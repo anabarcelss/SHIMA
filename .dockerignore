@@ -1,0 +1,14 @@
+node_modules
+npm-debug.log*
+*.log
+.git
+.gitignore
+.vscode
+.env
+.env.*
+!.env.example
+.wwebjs_auth
+.wwebjs_cache
+coverage
+.nyc_output
+src/config/config.json

@@ -17,11 +17,13 @@ API REST para um restaurante de sushi ("Shimã Sushi"), com CRUD de **clientes**
 
 > **ATENÇÃO — LEIA ANTES DE QUALQUER ALTERAÇÃO:**
 
-1. **NUNCA, EM HIPÓTESE ALGUMA, altere os testes para que o resultado passe (O Teste é o Ultimato):**
-   - É terminantemente **proibido** alterar, afrouxar, remover asserções, comentar ou pular (`skip`) testes existentes para forçar aprovação.
-   - **O teste é o ultimato:** se o código não passar na bateria de testes, essa linha de desenvolvimento está incorreta e **NÃO irá para frente**. Corrija a implementação ou descarte a abordagem — jamais o teste.
-2. **Teste de Não-Regressão Automático para Cada Bug Corrigido:**
-   - Para **cada bug corrigido** neste projeto, deve ser criado **automaticamente** um teste de não-regressão correspondente (em `tests/regression.test.js` ou na suíte pertinente dentro de `tests/`) que reproduza o cenário da falha e garanta que ela nunca mais ocorra.
+1. **NUNCA, EM HIPÓTESE ALGUMA, afrouxe testes para mascarar bugs (O Teste é o Ultimato):**
+   - É terminantemente **proibido** alterar, afrouxar, remover asserções, comentar ou pular (`skip`) testes existentes para forçar aprovação de código quebrado.
+   - **O teste é o ultimato:** se o código não passar na bateria de testes por regressão ou falha funcional, essa linha de desenvolvimento está incorreta e **NÃO irá para frente**. Corrija a implementação ou descarte a abordagem — jamais o teste.
+   - **Exceção Controlada — Endurecimento de Segurança e Autorização:** quando uma rota antes pública/desprotegida ou um contrato inseguro for endurecido (ex.: adição de `tokenValidate` → `401`, autorização RBAC/anti-IDOR em `authorize.js` → `403`, vínculo de `customer_id` ao JWT, cálculo de `total_amount` no servidor, exigência de `currentPassword` para troca de email/senha ou resposta anti-enumeração `401` no `/login`), os testes existentes que dependiam do acesso sem token ou do contrato inseguro **devem ser atualizados** para enviar tokens válidos (`userToken`/`adminToken`) nos fluxos legítimos **e** incluir asserções explícitas de `401` (sem token) e `403` (acesso indevido / BOLA / não-admin), mantendo intacta toda a cobertura funcional original.
+2. **Teste de Não-Regressão Automático para Cada Bug ou Vulnerabilidade Corrigida:**
+   - Para **cada bug ou vulnerabilidade corrigida** neste projeto, deve ser criado **automaticamente** um teste de não-regressão correspondente (em `tests/regression.test.js` ou na suíte pertinente dentro de `tests/`) que reproduza o cenário da falha e garanta que ela nunca mais ocorra.
+   - Os casos de regressão já catalogados (`REG-001` em diante) **nunca** devem ser removidos ou afrouxados.
 3. **Portão Obrigatório de Continuidade (`npm run test` 100% verde):**
    - O desenvolvimento **apenas continua** (e nenhuma tarefa pode ser considerada concluída) quando **toda a suíte de testes (`npm run test`) estiver passando com sucesso total** (`exit code 0`, zero falhas).
 
@@ -30,12 +32,15 @@ API REST para um restaurante de sushi ("Shimã Sushi"), com CRUD de **clientes**
 | Tarefa | Comando |
 |---|---|
 | Instalar dependências | `npm install` |
-| Subir MySQL (Docker) | `docker compose up -d` |
+| Subir stack Docker (MySQL + Migrate + Bot + API) | `docker compose up -d --build` (detalhes em `docker.md`) |
+| Subir apenas o MySQL (Docker) | `docker compose up -d mysql` |
+| Ver QR Code / logs do Bot Docker | `docker compose logs -f bot` |
 | Rodar em dev (watch) | `npm run dev` → `http://0.0.0.0:3000` |
 | Rodar bateria completa de testes | `npm run test` (detalhes em `tests.md`) |
 | Rodar apenas testes da API | `npm run test:api` |
 | Rodar apenas testes do Bot WhatsApp | `npm run test:bot` |
 | Rodar apenas testes de não-regressão | `npm run test:regression` |
+| Rodar apenas testes de validação | `npm run test:validation` |
 | Enviar pedido aleatório via CLI (WhatsApp) | `npm run test:random -- <numero>` |
 | Liberar pedido como Admin via CLI (WhatsApp) | `npm run test:dispatch -- <numero> [order_id]` |
 | Iniciar bot do WhatsApp | `node src/cfg/whatsappWeb.js` |
@@ -47,13 +52,19 @@ API REST para um restaurante de sushi ("Shimã Sushi"), com CRUD de **clientes**
 
 > Valide **sempre** qualquer alteração executando `npm run test` (documentado em `tests.md`).
 
-O `.sequelizerc` aponta o CLI para `src/config/config.json`, `src/models`, `src/migrations` e `src/seeders`.
+O `.sequelizerc` aponta o CLI para `src/config/config.js`, `src/models`, `src/migrations` e `src/seeders`.
 
 ## Estrutura
 
 ```
-server.js                 # Sobe o app na porta 3000 (ou PORT do .env)
+server.js                 # Valida env no boot e sobe o app na porta 3000 (ou PORT do .env)
 app.js                    # Monta Express: rotas → handler404 → errorHandler
+Dockerfile.api            # Imagem enxuta da API e do job migrate (sem Chromium)
+Dockerfile.bot            # Imagem isolada do Bot WhatsApp (Chromium + tini + gosu)
+docker-compose.yml        # Orquestra mysql, migrate, bot e api na rede shima-net
+docker.md                 # Documentação completa dos containers, volumes, rede e operação Docker
+.dockerignore             # Exclusões do contexto de build Docker
+.env.example              # Modelo das variáveis de ambiente necessárias (sem segredos reais)
 tests.md                  # Documentação completa da bateria de testes e resultados possíveis
 docs/
   whatsapp-bot.md         # Documentação das funções e fluxo do bot de WhatsApp
@@ -62,55 +73,67 @@ tests/
   api.test.js             # Bateria dos endpoints HTTP da API
   whatsappBot.test.js     # Bateria funcional do bot de WhatsApp
   regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos
+  inputValidation.test.js # Suíte de sanitização e validação de input
   sendRandomOrder.js      # CLI executável para sortear e enviar pedido real do DB no WhatsApp
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp
 src/
-  routes/                 # index.js agrega customer/order/menuItem routes
+  routes/                 # index.js agrega customer/order/menuItem/menuImage/address routes e monta Swagger
+  docs/                   # Especificação OpenAPI 3.0.3 (swaggerSpec.js, schemas.js, paths/) e mountSwagger.js
   controller/             # Controller.js (base genérica) + subclasses por entidade
-  services/               # Services.js (base genérica) + subclasses por entidade
+  services/               # Services.js (base genérica com whitelist de campos) + subclasses
   models/                 # Modelos Sequelize; index.js carrega todos automaticamente
   migrations/             # Migrations do sequelize-cli (ordem por timestamp)
   seeders/                # Dados demo (customers, menu_items, orders)
   errors/                 # BaseError, NotFound (404), RequisicaoIncorreta (400)
-  middlewares/            # errorHandler, handler404, jwToken (JWT)
-  cfg/                    # bcryptHash.js, whatsappWeb.js; dbConnect.js (legado, mysql2 cru)
-  config/config.json      # Config do Sequelize por ambiente (NODE_ENV)
-scripts/seedUsers.js      # Gera usuários fake via HTTP
+  middlewares/            # errorHandler, handler404, jwToken (JWT HS256/issuer), authorize (RBAC/IDOR), inputValidator
+  cfg/                    # bcryptHash.js, validateEnv.js, botInternalAuth.js, botClient.js, whatsappWeb.js; dbConnect.js (legado, mysql2 cru)
+  botApp.js               # Servidor Express interno do container Bot (/internal/*)
+  botServer.js            # Bootstrap HTTP + limpeza de locks Chromium do container Bot
+  config/config.js        # Config do Sequelize lendo variáveis de ambiente (.env)
+scripts/
+  docker-migrate.js       # Aguarda MySQL, roda db:migrate e seeders sob demanda no container migrate
+  bot-entrypoint.sh       # Ajusta permissões dos volumes .wwebjs_auth/.wwebjs_cache e executa como node
+  seedUsers.js            # Gera usuários fake via HTTP
 ```
 
 ## Arquitetura (camadas)
 
 `Route → Controller → Service → Model (Sequelize)`
 
-- **`Services`** (`src/services/Services.js`) recebe o **nome do modelo** como string (ex.: `'Customer'`) e acessa `require('../models')[modelName]`. Métodos: `getAllRegistries`, `getRegistryById`, `createRegistry`, `updateRegistry`, `deleteRegistry`.
+- **`Services`** (`src/services/Services.js`) recebe o **nome do modelo** como string (ex.: `'Customer'`) e opcionalmente `{ createFields, updateFields }` para evitar *mass assignment*. Acessa `require('../models')[modelName]`. Métodos: `getAllRegistries`, `getRegistryById`, `createRegistry`, `updateRegistry`, `deleteRegistry`.
 - **`Controller`** (`src/controller/Controller.js`) recebe uma instância de service e implementa `getAll`, `getById`, `createData`, `updateData`, `deleteData`.
 - Subclasses (`CustomerController`, `OrderServices`, etc.) só passam a dependência no `super(...)`. **Lógica específica de entidade deve ir em métodos novos na subclasse**, não na base.
 - Rotas chamam o controller com arrow function repassando `next`:
   ```js
-  routes.get("/pedidos/:id", (req, res, next) => orderController.getById(req, res, next));
+  routes.get("/pedidos/:id", tokenValidate, validateIdParam, requireOrderOwnerOrAdmin, (req, res, next) => orderController.getById(req, res, next));
   ```
 
 ### Endpoints atuais
 
-| Recurso | Base / Rotas | Modelo / Tabela |
-|---|---|---|
-| Raiz | `GET /` | — |
-| Auth & Clientes | `/register`, `/login`, `/users/` | `Customer` / `Admin` / `customers` |
-| Itens do cardápio | `/menu/` (`POST`, `PUT`, `DELETE` com `tokenValidate`) | `Menu_item` / `menu_items` |
-| Pedidos | `/pedidos/`, `PATCH /pedidos/despachar-ultimo`, `PATCH /pedidos/:id/despachar` | `Order` / `orders` |
+| Recurso | Base / Rotas | Proteção & Regras | Modelo / Tabela |
+|---|---|---|---|
+| Raiz | `GET /` | Pública | — |
+| Documentação | `GET /api-docs`, `GET /api-docs.json` | Habilitada fora de `NODE_ENV=production` ou quando `ENABLE_SWAGGER=true`; ignorada com segurança quando `swagger-ui-express` (`devDependency`) não estiver instalada | — |
+| Auth | `/register`, `/login` | Públicas com `inputValidator`; `/login` responde `401` uniforme (anti-enumeração) | `Customer` / `customers` |
+| Clientes | `POST /users/`, `GET /users/`, `GET/PUT/DELETE /users/:id` | `POST /users/` é alias público de `/register`; demais exigem `tokenValidate`; `GET /users/` apenas `admin`; `/:id` exige dono ou `admin` (`requireSelfOrAdmin`); alterar CPF/senha exige `currentPassword` (exceto `admin`) | `Customer` / `Admin` / `customers` |
+| Endereços | `GET/POST /addresses/`, `GET/PUT/DELETE /addresses/:id` | `tokenValidate` em todas; `GET /addresses/` filtra pelo usuário autenticado (exceto `admin`); `/:id` exige dono ou `admin` (`requireAddressOwnerOrAdmin`) e sincroniza resumo em `customers.address` | `Address` / `addresses` |
+| Itens do cardápio | `GET /menu/`, `GET /menu/:id`, `GET /menu/:id/images`, `POST /menu/`, `POST /menu/:id/images`, `PUT/DELETE /menu/:id` | `GET` público (`/:id` com `validateIdParam`; `GET /menu/` e `GET /menu/:id` incluem `images` ordenadas por `is_primary DESC, id ASC`); `POST /menu/` aceita `images` ou `image_url` opcionais (auto-define a primeira imagem como `is_primary: true`); escrita exclusiva para `admin` (`requireRole('admin')`) + validação de input | `Menu_item` / `menu_items` |
+| Imagens do cardápio | `GET /menu-images/` (`?menu_item_id=`), `GET /menu-images/:id`, `POST /menu-images/`, `PUT/DELETE /menu-images/:id` | `GET` público (`/:id` com `validateIdParam`); escrita exclusiva para `admin` (`requireRole('admin')`) + validação estrita de URL (`http(s)` ou `/` sem traversal); define primeira imagem como `is_primary: true` e promove a mais antiga restante ao remover/desmarcar a principal | `Menu_image` / `menu_images` |
+| Pedidos | `POST/GET /pedidos/`, `GET/PUT/DELETE /pedidos/:id`, `PATCH /pedidos/despachar-ultimo`, `PATCH /pedidos/:id/despachar` | `tokenValidate` em todas; `POST` vincula `customer_id` ao JWT, calcula `total_amount` no servidor e valida `payment_method` enviado no `req.body` (`'Cartão Crédito'`, `'Cartão Débito'`, `'Cartão Crédito e Débito'`, `'Pix'`, `'Voucher'`, `'Dinheiro'`; padrão `'Pix'`); `GET /pedidos/` filtra por dono (exceto `admin`); `GET /:id` exige dono ou `admin`; `PUT/DELETE/PATCH despacho` exclusivos `admin` (`GET /teste` removido) | `Order` / `orders` |
 
 ### Modelos e relações
 
 - `Customer` (e subclasse `Admin` com `role: 'admin'`): name, password, email, address, phone, role — `hasMany Order` (`customer_id`, alias `customerOrders`)
-- `Menu_item`: name, category, ingredients, price, description, quantity, stock — `hasMany Order` (`order_items_id`)
-- `Order`: customer_id, order_date, order_items_id, total_amount, status (`defaultValue: 'Em preparo'`) — `belongsTo Customer` e `Menu_item`
+- `Menu_item`: name, category, ingredients, price, description, quantity, stock — `hasMany Order` (`order_items_id`) e `hasMany Menu_image` (`menu_item_id`, alias `images`)
+- `Menu_image`: menu_item_id (`ON DELETE CASCADE`), url, is_primary — `belongsTo Menu_item` (`menu_item_id`, alias `menuItem`)
+- `Order`: customer_id, order_date, order_items_id, total_amount, status (`defaultValue: 'Em preparo'`), payment_method (`defaultValue: 'Pix'`) — `belongsTo Customer` e `Menu_item`
 
 ## Convenções
 
 ### Tratamento de erros
 - **Nunca** responda erro direto no controller com `res.status(...)`. Faça `return next(new NotFound("..."))` ou `next(erro)` no `catch`.
 - Erros customizados estendem `BaseError` (`message`, `status`, `sendResponse(res)`). Novos tipos vão em `src/errors/`.
-- `errorHandler` converte erros MySQL (`ER_*`) e erros `Sequelize*Error` em **400 RequisicaoIncorreta**; o resto vira 500. Ao adicionar novos códigos tratáveis, atualize as listas lá.
+- `errorHandler` converte JSON malformado (`400`), payload > 16kb (`413`), conflito de chave estrangeira (`409`), erros MySQL tratáveis (`ER_*`) e erros `SequelizeValidationError`/`SequelizeUniqueConstraintError`/`SequelizeForeignKeyConstraintError` em **400 RequisicaoIncorreta**; o resto vira 500 (registrado via `console.error` fora de `NODE_ENV=test`).
 - Formato de resposta de erro: `{ "msg": "...", "status": <código> }`.
 
 ### Banco de dados
@@ -120,9 +143,9 @@ scripts/seedUsers.js      # Gera usuários fake via HTTP
 
 ### Adicionando uma nova entidade
 1. `npx sequelize-cli model:generate` ou crie migration + model manualmente.
-2. `src/services/<Entidade>Services.js` estendendo `Services` com `super('<ModelName>')`.
+2. `src/services/<Entidade>Services.js` estendendo `Services` com `super('<ModelName>', { createFields, updateFields })`.
 3. `src/controller/<Entidade>Controller.js` estendendo `Controller`.
-4. `src/routes/<entidade>Routes.js` e registrar em `src/routes/index.js`.
+4. `src/routes/<entidade>Routes.js` (protegida com `tokenValidate` e `authorize.js` quando aplicável) e registrar em `src/routes/index.js`.
 5. (Opcional) seeder em `src/seeders/`.
 6. Testes correspondentes na pasta `tests/`.
 
@@ -133,18 +156,21 @@ scripts/seedUsers.js      # Gera usuários fake via HTTP
 
 ## Variáveis de ambiente (`.env`, não versionado)
 
-`PORT`, `HOST`, `USERDB`, `PASSWORD`, `DATABASE` (usadas pelo legado `dbConnect.js`), `SALTROUNDS` (bcrypt), `JWTSECRET` (JWT), `CHROME_EXECUTABLE_PATH` (opcional, WhatsApp). Carregadas com `require("dotenv/config")`.
+Consulte `.env.example` e `docker.md` para referência. Chaves suportadas:
+`PORT`, `APP_PORT`, `DOCKER_API_PORT`, `DB_HOST` (ou `HOST`), `DB_PORT`, `DB_USER` (ou `USERDB`), `DB_PASS` (ou `PASSWORD`), `DB_NAME` (ou `DATABASE`), `DB_NAME_TEST`, `DB_NAME_PROD`, `MYSQL_ROOT_PASSWORD`, `SALTROUNDS` (inteiro 4..31), `JWTSECRET` (mínimo 32 caracteres), `BOT_INTERNAL_URL`, `BOT_INTERNAL_PORT`, `BOT_INTERNAL_TOKEN`, `BOT_HTTP_TIMEOUT_MS`, `BOT_SKIP_LOCK_CLEANUP`, `RUN_SEEDERS`, `SEED_USER_PASSWORD`, `SEED_ADMIN_PASSWORD`, `CHROME_EXECUTABLE_PATH`, `ENABLE_SWAGGER` (opcional; controla exposição de `/api-docs` e `/api-docs.json`). Carregadas com `require("dotenv/config")` e validadas no boot por `src/cfg/validateEnv.js`.
 
-> O Sequelize **não** lê o `.env`: usa `src/config/config.json`.
+> O Sequelize lê o `.env` dinamicamente através de `src/config/config.js` (nunca versione `src/config/config.json` com credenciais).
 
 ## Segurança — atenção
 
-- **Nunca** commite `.env`, `.wwebjs_auth/` ou `.wwebjs_cache/`, nem exponha o conteúdo do `.env` em logs ou respostas.
-- `src/config/config.json` contém credenciais e **não está no `.gitignore`**; `docker-compose.yml` tem senha root hardcoded. Não espalhe essas credenciais; prefira migrar para `use_env_variable`/`.env`.
+- **Nunca** commite `.env`, `src/config/config.json`, `.wwebjs_auth/` ou `.wwebjs_cache/`, nem exponha o conteúdo do `.env` em logs ou respostas.
+- `docker-compose.yml` expõe MySQL apenas em `127.0.0.1:3306` usando variáveis de ambiente; seeders usam variáveis de ambiente ou senhas aleatórias.
 - `CustomerServices` e `OrderServices` excluem `password` das consultas públicas (`attributes: { exclude: ['password'] }`); mantenha essa exclusão em qualquer nova consulta de cliente.
-- O histórico já corrigiu um problema de **BOLA** (acesso a recurso de outro usuário). Ao proteger rotas com `tokenValidate`, sempre verifique se o `id` ou `role` do token corresponde ao recurso acessado.
+- Toda rota autenticada usa `tokenValidate` (JWT `HS256` + `issuer: 'shima-api'`) combinado aos middlewares de `src/middlewares/authorize.js` (`requireRole`, `requireSelfOrAdmin`, `requireOrderOwnerOrAdmin`) que validam o papel atual do usuário no banco, prevenindo IDOR/BOLA.
+- O arquivo legado inseguro `src/cfg/jwtToken.js` foi removido.
 
 ## Pendências conhecidas (contexto, não corrija sem pedir)
 
 - `scripts/seedUsers.js` ainda aponta para `POST /register` com campos legados (`age`, `number`).
 - `src/cfg/dbConnect.js` é legado e não é importado por ninguém.
+- Implementação de `express-rate-limit`, `cors` e `helmet` fica reservada para etapa futura quando a instalação de novas dependências for autorizada.

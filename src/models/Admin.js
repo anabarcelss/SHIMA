@@ -10,6 +10,10 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'customer_id',
         as: 'customerOrders'
       });
+      Admin.hasMany(models.Address, {
+        foreignKey: 'customer_id',
+        as: 'addresses'
+      });
     }
 
     get unrestrictedPermissions() {

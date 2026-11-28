@@ -57,11 +57,42 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
     let server;
     let baseUrl;
 
+    function buildValidCpf(offset = 0) {
+        const num = 300000000 + ((Date.now() + offset * 173 + Math.floor(Math.random() * 50)) % 600000000);
+        const digits = String(num).slice(0, 9).split('').map(Number);
+        if (digits.every((d) => d === digits[0])) {
+            digits[8] = (digits[8] + 1) % 10;
+        }
+        let sum1 = 0;
+        for (let i = 0; i < 9; i++) sum1 += digits[i] * (10 - i);
+        let d1 = (sum1 * 10) % 11;
+        if (d1 === 10) d1 = 0;
+        const ten = [...digits, d1];
+        let sum2 = 0;
+        for (let i = 0; i < 10; i++) sum2 += ten[i] * (11 - i);
+        let d2 = (sum2 * 10) % 11;
+        if (d2 === 10) d2 = 0;
+        return `${digits.join('')}${d1}${d2}`;
+    }
+
+    function formatCpfWithMask(cpf) {
+        return `${cpf.slice(0, 3)}.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-${cpf.slice(9)}`;
+    }
+
     const uniqueSuffix = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-    const userEmailRaw = `  Teste.XSS.${uniqueSuffix}@SHIMA.TEST  `;
-    const userEmailClean = `teste.xss.${uniqueSuffix}@shima.test`;
-    const secondUserEmail = `outro.${uniqueSuffix}@shima.test`;
-    const adminEmail = `val.admin.${uniqueSuffix}@shima.test`;
+    const userCpfClean = buildValidCpf(1);
+    const userCpfRaw = `  ${formatCpfWithMask(userCpfClean)}  `;
+    const secondUserCpf = buildValidCpf(2);
+    const adminCpf = buildValidCpf(3);
+    const validAddress = {
+        CEP: '29010-000',
+        estado: 'es',
+        rua: 'Rua das Flores',
+        numero_casa: '120',
+        bairro: 'Centro',
+        cidade: 'Vitória',
+        referencia: 'Perto da praça',
+    };
     const passwordValid = 'SenhaSegura123!';
 
     let sanitizedUserId;
@@ -98,7 +129,7 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
         const admin = await dataSource.Customer.create({
             name: 'Admin Validação',
             password: hashedAdminPw,
-            email: adminEmail,
+            cpf: adminCpf,
             address: 'Rua Admin, 100 - Centro',
             phone: '27999990001',
             role: 'admin',
@@ -123,7 +154,7 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
 
         const adminLogin = await apiRequest('/login', {
             method: 'POST',
-            body: { email: adminEmail, password: passwordValid },
+            body: { cpf: adminCpf, password: passwordValid },
         });
         adminToken = adminLogin.data.token;
     });
@@ -146,15 +177,23 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
     });
 
     describe('1. Registro de Usuário (/register e /users/) — Sanitização e Mass Assignment', () => {
-        it('deve remover tags <script>/HTML, normalizar email/telefone e ignorar tentativa de enviar role: "admin"', async () => {
+        it('deve remover tags <script>/HTML, normalizar CPF/telefone/endereço e ignorar tentativa de enviar role: "admin"', async () => {
             const res = await apiRequest('/register', {
                 method: 'POST',
                 body: {
                     name: '  <script>alert(1)</script>João   <b>Silva</b>  ',
                     password: passwordValid,
                     repeatPassword: passwordValid,
-                    email: userEmailRaw,
-                    address: '  Rua   <img src=x onerror=alert(1)> das Flores,   120  ',
+                    cpf: userCpfRaw,
+                    address: {
+                        CEP: ' 29010-000 ',
+                        estado: ' es ',
+                        rua: '  Rua   <img src=x onerror=alert(1)> das Flores  ',
+                        numero_casa: ' 120 ',
+                        bairro: '<b>Centro</b>',
+                        cidade: '  Vitória  ',
+                        referencia: '<script>xss</script>Perto da   praça',
+                    },
                     phone: '(027) 98846-0599',
                     role: 'admin',
                 },
@@ -162,32 +201,52 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
 
             assert.equal(res.status, 201);
             assert.equal(res.data.user.name, 'João Silva');
-            assert.equal(res.data.user.email, userEmailClean);
-            assert.equal(res.data.user.address, 'Rua das Flores, 120');
+            assert.equal(res.data.user.cpf, userCpfClean);
             assert.equal(res.data.user.phone, '27988460599');
             assert.equal(res.data.user.role, 'user');
+            assert.equal(res.data.user.addresses[0].CEP, '29010000');
+            assert.equal(res.data.user.addresses[0].estado, 'ES');
+            assert.equal(res.data.user.addresses[0].rua, 'Rua das Flores');
+            assert.equal(res.data.user.addresses[0].numero_casa, '120');
+            assert.equal(res.data.user.addresses[0].bairro, 'Centro');
+            assert.equal(res.data.user.addresses[0].cidade, 'Vitória');
+            assert.equal(res.data.user.addresses[0].referencia, 'Perto da praça');
             sanitizedUserId = res.data.user.id;
         });
 
-        it('deve rejeitar dados inválidos (XSS vazio, email malformado, senha curta/longa, DDD inválido, endereço curto, tipo objeto)', async () => {
+        it('deve rejeitar dados inválidos (XSS vazio, CPF inválido, senha curta/longa, DDD inválido, endereço inválido, tipo objeto)', async () => {
             const basePayload = {
                 name: 'Maria Souza',
                 password: passwordValid,
                 repeatPassword: passwordValid,
-                email: `valido.${uniqueSuffix}@shima.test`,
-                address: 'Av. Central, 300',
+                cpf: buildValidCpf(9),
+                address: validAddress,
                 phone: '27988460599',
             };
+
+            const flippedCpf = `${basePayload.cpf.slice(0, 10)}${basePayload.cpf[10] === '0' ? '1' : '0'}`;
 
             const invalidCases = [
                 { ...basePayload, name: '<script>evil()</script>' },
                 { ...basePayload, name: '123456' },
-                { ...basePayload, email: 'email-sem-arroba.com' },
+                { ...basePayload, cpf: '111.111.111-11' },
+                { ...basePayload, cpf: '00000000000' },
+                { ...basePayload, cpf: '1234567890' },
+                { ...basePayload, cpf: flippedCpf },
+                { ...basePayload, cpf: { $ne: null } },
+                { ...basePayload, cpf: 12345678909 },
                 { ...basePayload, password: '123', repeatPassword: '123' },
                 { ...basePayload, password: 'a'.repeat(73), repeatPassword: 'a'.repeat(73) },
                 { ...basePayload, phone: '00988460599' },
                 { ...basePayload, phone: '12345' },
-                { ...basePayload, address: 'Rua' },
+                { ...basePayload, address: 'Rua simples texto' },
+                { ...basePayload, address: { ...validAddress, CEP: '1234' } },
+                { ...basePayload, address: { ...validAddress, CEP: '00000000' } },
+                { ...basePayload, address: { ...validAddress, estado: '12' } },
+                { ...basePayload, address: { ...validAddress, rua: 'A' } },
+                { ...basePayload, address: { ...validAddress, numero_casa: '' } },
+                { ...basePayload, address: { ...validAddress, bairro: '<script>x</script>' } },
+                { ...basePayload, address: { ...validAddress, cidade: '1' } },
                 { ...basePayload, name: { $ne: null } },
                 { ...basePayload, phone: ['27988460599'] },
             ];
@@ -200,11 +259,11 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
     });
 
     describe('2. Login (/login) — Sanitização e Proteção contra Injeção de Tipo', () => {
-        it('deve autenticar corretamente quando o email vem com espaços e maiúsculas', async () => {
+        it('deve autenticar corretamente quando o CPF vem com máscara e espaços', async () => {
             const res = await apiRequest('/login', {
                 method: 'POST',
                 body: {
-                    email: `   ${userEmailClean.toUpperCase()}  `,
+                    cpf: userCpfRaw,
                     password: passwordValid,
                 },
             });
@@ -213,13 +272,14 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
             userToken = res.data.token;
         });
 
-        it('deve bloquear operator injection, email inválido e senha acima do limite com 400', async () => {
+        it('deve bloquear operator injection, CPF inválido e senha acima do limite com 400', async () => {
             const badCases = [
-                { email: { $ne: null }, password: passwordValid },
-                { email: userEmailClean, password: ['123456'] },
-                { email: 'nao-e-email', password: passwordValid },
-                { email: userEmailClean, password: 'x'.repeat(129) },
-                { email: userEmailClean, password: 'abc\0def' },
+                { cpf: { $ne: null }, password: passwordValid },
+                { cpf: userCpfClean, password: ['123456'] },
+                { cpf: '111.111.111-11', password: passwordValid },
+                { cpf: '12345', password: passwordValid },
+                { cpf: userCpfClean, password: 'x'.repeat(129) },
+                { cpf: userCpfClean, password: 'abc\0def' },
             ];
 
             for (const body of badCases) {
@@ -230,22 +290,25 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
     });
 
     describe('3. Atualização e Parâmetros de Usuário (/users/:id)', () => {
-        it('deve rejeitar :id não numérico ou <= 0 com 400', async () => {
+        it('deve exigir autenticação (401) e rejeitar :id não numérico ou <= 0 com 400', async () => {
+            const noToken = await apiRequest(`/users/${sanitizedUserId}`);
+            assert.equal(noToken.status, 401);
+
             for (const badId of ['abc', '0', '-5', '1.5']) {
-                const res = await apiRequest(`/users/${badId}`);
+                const res = await apiRequest(`/users/${badId}`, { token: userToken });
                 assert.equal(res.status, 400);
             }
         });
 
-        it('deve bloquear tentativa de escalonar role para admin, email duplicado e formatos inválidos no PUT /users/:id', async () => {
+        it('deve bloquear tentativa de escalonar role para admin, CPF duplicado e formatos inválidos no PUT /users/:id', async () => {
             const secondRes = await apiRequest('/users/', {
                 method: 'POST',
                 body: {
                     name: 'Segundo Usuário',
                     password: passwordValid,
                     repeatPassword: passwordValid,
-                    email: secondUserEmail,
-                    address: 'Av. Vitória, 900',
+                    cpf: secondUserCpf,
+                    address: validAddress,
                     phone: '27988460598',
                 },
             });
@@ -255,21 +318,32 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
             // Apenas role não permitido -> 400
             const roleOnly = await apiRequest(`/users/${sanitizedUserId}`, {
                 method: 'PUT',
+                token: userToken,
                 body: { role: 'admin' },
             });
             assert.equal(roleOnly.status, 400);
 
-            // Email já pertencente a outro usuário -> 400
-            const dupEmail = await apiRequest(`/users/${sanitizedUserId}`, {
+            // Trocar CPF sem currentPassword -> 400
+            const cpfNoPw = await apiRequest(`/users/${sanitizedUserId}`, {
                 method: 'PUT',
-                body: { email: secondUserEmail },
+                token: userToken,
+                body: { cpf: secondUserCpf },
             });
-            assert.equal(dupEmail.status, 400);
-            assert.equal(dupEmail.data.msg, 'Email já cadastrado');
+            assert.equal(cpfNoPw.status, 400);
+
+            // CPF já pertencente a outro usuário (com currentPassword válida) -> 400
+            const dupCpf = await apiRequest(`/users/${sanitizedUserId}`, {
+                method: 'PUT',
+                token: userToken,
+                body: { cpf: secondUserCpf, currentPassword: passwordValid },
+            });
+            assert.equal(dupCpf.status, 400);
+            assert.equal(dupCpf.data.msg, 'CPF já cadastrado');
 
             // Dados válidos acompanhados de role: 'admin' -> atualiza dados limpos, mas mantém role: 'user'
             const cleanUpdate = await apiRequest(`/users/${sanitizedUserId}`, {
                 method: 'PUT',
+                token: userToken,
                 body: {
                     name: '<b>João Atualizado</b>',
                     phone: '(27) 99999-8888',
@@ -278,11 +352,85 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
             });
             assert.equal(cleanUpdate.status, 200);
 
-            const checkUser = await apiRequest(`/users/${sanitizedUserId}`);
+            const checkUser = await apiRequest(`/users/${sanitizedUserId}`, { token: userToken });
             assert.equal(checkUser.status, 200);
             assert.equal(checkUser.data.name, 'João Atualizado');
             assert.equal(checkUser.data.phone, '27999998888');
             assert.equal(checkUser.data.role, 'user');
+        });
+
+        it('deve validar sanitização, zero à esquerda em CPF/CEP e entradas inválidas/IDOR em /addresses/', async () => {
+            const { sanitizeCpf, sanitizeCep, isValidCpf, isValidCep } = require('../src/middlewares/inputValidator.js');
+            assert.equal(sanitizeCpf('012.345.678-90'), '01234567890');
+            assert.equal(isValidCpf('01234567890'), true);
+            assert.equal(sanitizeCep('01001-000'), '01001000');
+            assert.equal(isValidCep('01001000'), true);
+
+            assert.equal((await apiRequest('/addresses/abc', { token: userToken })).status, 400);
+            assert.equal((await apiRequest('/addresses/0', { token: userToken })).status, 400);
+
+            const idorPost = await apiRequest('/addresses/', {
+                method: 'POST',
+                token: userToken,
+                body: { ...validAddress, customer_id: secondUserId },
+            });
+            assert.equal(idorPost.status, 403);
+
+            const badAddrCases = [
+                {},
+                { ...validAddress, CEP: '123' },
+                { ...validAddress, CEP: '29010000', cep: '29020000' },
+                { ...validAddress, estado: '123' },
+                { ...validAddress, rua: '<script>x</script>' },
+                { ...validAddress, numero_casa: '' },
+                { ...validAddress, bairro: 'A' },
+                { ...validAddress, cidade: '99' },
+            ];
+            for (const body of badAddrCases) {
+                const res = await apiRequest('/addresses/', { method: 'POST', token: userToken, body });
+                assert.equal(res.status, 400);
+            }
+
+            const cleanCreate = await apiRequest('/addresses/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    CEP: '01001-000',
+                    estado: 'sp',
+                    rua: '<b>Praça da Sé</b>',
+                    numero_casa: '10',
+                    bairro: 'Sé',
+                    cidade: 'São Paulo',
+                    referencia: '<script>x</script>Marco Zero',
+                },
+            });
+            assert.equal(cleanCreate.status, 201);
+            assert.equal(cleanCreate.data.CEP, '01001000');
+            assert.equal(cleanCreate.data.estado, 'SP');
+            assert.equal(cleanCreate.data.rua, 'Praça da Sé');
+            assert.equal(cleanCreate.data.referencia, 'Marco Zero');
+
+            const createdAddrId = cleanCreate.data.id;
+            try {
+                const emptyPut = await apiRequest(`/addresses/${createdAddrId}`, {
+                    method: 'PUT',
+                    token: userToken,
+                    body: { campoInvalido: 'x' },
+                });
+                assert.equal(emptyPut.status, 400);
+
+                const okPut = await apiRequest(`/addresses/${createdAddrId}`, {
+                    method: 'PUT',
+                    token: userToken,
+                    body: { numero_casa: '<b>15B</b>', referencia: null },
+                });
+                assert.equal(okPut.status, 200);
+            } finally {
+                await apiRequest(`/addresses/${createdAddrId}`, {
+                    method: 'DELETE',
+                    token: userToken,
+                });
+            }
         });
     });
 
@@ -290,8 +438,8 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
         let validOrderId;
 
         it('deve rejeitar :id inválido em GET/PUT/DELETE/PATCH /pedidos/:id com 400', async () => {
-            assert.equal((await apiRequest('/pedidos/abc')).status, 400);
-            assert.equal((await apiRequest('/pedidos/0')).status, 400);
+            assert.equal((await apiRequest('/pedidos/abc', { token: userToken })).status, 400);
+            assert.equal((await apiRequest('/pedidos/0', { token: userToken })).status, 400);
             assert.equal(
                 (await apiRequest('/pedidos/abc/despachar', { method: 'PATCH', token: adminToken }))
                     .status,
@@ -330,35 +478,37 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
             }
         });
 
-        it('deve criar pedido válido mesmo omitindo order_date e arredondando total_amount', async () => {
+        it('deve criar pedido válido vinculando customer_id ao JWT e calculando total_amount no servidor', async () => {
             const res = await apiRequest('/pedidos/', {
                 method: 'POST',
                 token: userToken,
                 body: {
-                    customer_id: String(sanitizedUserId),
                     order_items_id: menuItemId,
-                    total_amount: '42.556',
+                    quantity: 2,
+                    total_amount: 0.01,
                     address: '<script>xss</script>Rua Limpa, 99',
                 },
             });
             assert.equal(res.status, 201);
             assert.equal(res.data.customer_id, sanitizedUserId);
-            assert.equal(res.data.total_amount, 42.56);
+            assert.equal(res.data.total_amount, 85);
             assert.equal(res.data.status, 'Em preparo');
             assert.ok(res.data.order_date);
             validOrderId = res.data.id;
             createdOrderIds.push(validOrderId);
         });
 
-        it('deve validar PUT /pedidos/:id e sanitizar textos opcionais em PATCH /pedidos/:id/despachar', async () => {
+        it('deve validar PUT /pedidos/:id (admin), bloquear sobrescrita de phone e sanitizar textos opcionais no despacho', async () => {
             const badPut = await apiRequest(`/pedidos/${validOrderId}`, {
                 method: 'PUT',
+                token: adminToken,
                 body: { status: 'Invalido' },
             });
             assert.equal(badPut.status, 400);
 
             const noAllowedFields = await apiRequest(`/pedidos/${validOrderId}`, {
                 method: 'PUT',
+                token: adminToken,
                 body: { campoDesconhecido: 123 },
             });
             assert.equal(noAllowedFields.status, 400);
@@ -370,19 +520,272 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
             });
             assert.equal(badDispatchPhone.status, 400);
 
+            const overridePhoneAttempt = await apiRequest(`/pedidos/${validOrderId}/despachar`, {
+                method: 'PATCH',
+                token: adminToken,
+                body: { phone: '27988460599' },
+            });
+            assert.equal(overridePhoneAttempt.status, 400);
+
             const cleanDispatch = await apiRequest(`/pedidos/${validOrderId}/despachar`, {
                 method: 'PATCH',
                 token: adminToken,
                 body: {
                     courierName: '<script>alert(1)</script><b>Carlos   Entregador</b>',
-                    phone: '(27) 98846-0599',
                     estimatedTime: '20 minutos',
                 },
             });
             assert.equal(cleanDispatch.status, 200);
             assert.equal(capturedDispatches.length, 1);
             assert.equal(capturedDispatches[0].dispatchData.courierName, 'Carlos Entregador');
-            assert.equal(capturedDispatches[0].dispatchData.phone, '27988460599');
+            assert.equal(capturedDispatches[0].dispatchData.estimatedTime, '20 minutos');
+            assert.equal(capturedDispatches[0].dispatchData.phone, undefined);
+        });
+
+        it('deve sanitizar e normalizar payment_method/paymentMethod no req.body e rejeitar formas inválidas (400)', async () => {
+            const normalizationCases = [
+                { body: { order_items_id: menuItemId, payment_method: '  <b>pix</b>  ' }, expected: 'Pix' },
+                { body: { order_items_id: menuItemId, payment_method: 'cartao de credito' }, expected: 'Cartão Crédito' },
+                { body: { order_items_id: menuItemId, payment_method: 'CARTAO DEBITO' }, expected: 'Cartão Débito' },
+                { body: { order_items_id: menuItemId, payment_method: 'cartão crédito e débito' }, expected: 'Cartão Crédito e Débito' },
+                { body: { order_items_id: menuItemId, payment_method: 'VOUCHER' }, expected: 'Voucher' },
+                { body: { order_items_id: menuItemId, payment_method: 'dinheiro' }, expected: 'Dinheiro' },
+                { body: { order_items_id: menuItemId, paymentMethod: 'Voucher' }, expected: 'Voucher' },
+            ];
+
+            for (const testCase of normalizationCases) {
+                const res = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: testCase.body,
+                });
+                assert.equal(res.status, 201, `Esperava 201 para ${JSON.stringify(testCase.body)}`);
+                assert.equal(res.data.payment_method, testCase.expected);
+                createdOrderIds.push(res.data.id);
+            }
+
+            const invalidPaymentPayloads = [
+                { order_items_id: menuItemId, payment_method: 'Boleto' },
+                { order_items_id: menuItemId, payment_method: 'Fiado' },
+                { order_items_id: menuItemId, payment_method: '' },
+                { order_items_id: menuItemId, payment_method: '   ' },
+                { order_items_id: menuItemId, payment_method: '<script>alert(1)</script>' },
+                { order_items_id: menuItemId, payment_method: 123 },
+                { order_items_id: menuItemId, payment_method: true },
+                { order_items_id: menuItemId, payment_method: null },
+                { order_items_id: menuItemId, payment_method: ['Pix'] },
+                { order_items_id: menuItemId, payment_method: { metodo: 'Pix' } },
+                { order_items_id: menuItemId, payment_method: 'Pix', paymentMethod: 'Dinheiro' },
+            ];
+
+            for (const body of invalidPaymentPayloads) {
+                const res = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para payment_method: ${JSON.stringify(body)}`);
+            }
+        });
+    });
+
+    describe('5. Cardápio (/menu/), Bytes UTF-8 no Bcrypt e Borda HTTP (400/413)', () => {
+        it('deve validar :id e inputs de POST/PUT /menu/ bloqueando mass assignment e valores inválidos', async () => {
+            const badMenuId = await apiRequest('/menu/abc');
+            assert.equal(badMenuId.status, 400);
+
+            const invalidMenuPayloads = [
+                { name: 'Item Preço Zero', price: 0 },
+                { name: 'Item Preço Negativo', price: -15.5 },
+                { name: 'Item Estoque Negativo', price: 20, stock: -1 },
+                { name: '<script>x</script>', price: 20 },
+            ];
+            for (const body of invalidMenuPayloads) {
+                const res = await apiRequest('/menu/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para menu: ${JSON.stringify(body)}`);
+            }
+
+            const createdMenu = await apiRequest('/menu/', {
+                method: 'POST',
+                token: adminToken,
+                body: {
+                    id: 9999,
+                    name: '<b>Hot   Roll Especial</b>',
+                    category: 'Fritos',
+                    ingredients: 'Salmão e cream cheese',
+                    price: '34.556',
+                    stock: 15,
+                },
+            });
+            assert.equal(createdMenu.status, 201);
+            assert.notEqual(createdMenu.data.id, 9999);
+            assert.equal(createdMenu.data.name, 'Hot Roll Especial');
+            assert.equal(createdMenu.data.price, 34.56);
+
+            const extraMenuId = createdMenu.data.id;
+            try {
+                const noAllowedPut = await apiRequest(`/menu/${extraMenuId}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { id: 1, campoDesconhecido: 'x' },
+                });
+                assert.equal(noAllowedPut.status, 400);
+            } finally {
+                await apiRequest(`/menu/${extraMenuId}`, {
+                    method: 'DELETE',
+                    token: adminToken,
+                });
+            }
+        });
+
+        it('deve validar e sanitizar /menu-images/, /menu/:id/images e images aninhadas em /menu/', async () => {
+            const badImgId = await apiRequest('/menu-images/abc');
+            assert.equal(badImgId.status, 400);
+
+            const badQuery = await apiRequest('/menu-images/?menu_item_id=0');
+            assert.equal(badQuery.status, 400);
+
+            const invalidImagePayloads = [
+                { menu_item_id: menuItemId, url: 'javascript:alert(1)' },
+                { menu_item_id: menuItemId, url: 'data:text/html,<script>alert(1)</script>' },
+                { menu_item_id: menuItemId, url: '//evil.com/a.png' },
+                { menu_item_id: menuItemId, url: '/images/../../etc/passwd' },
+                { menu_item_id: menuItemId, url: '/images/%2e%2e/etc/passwd' },
+                { menu_item_id: menuItemId, url: 'https://cdn.example.com/<script>.png' },
+                { menu_item_id: menuItemId, url: 'https://cdn.example.com/foto com espaco.png' },
+                { menu_item_id: menuItemId, url: 'https://cdn.example.com/ok.png', is_primary: 'sim' },
+                {
+                    menu_item_id: menuItemId,
+                    url: 'https://cdn.example.com/a.png',
+                    image_url: 'https://cdn.example.com/b.png',
+                },
+            ];
+
+            for (const body of invalidImagePayloads) {
+                const res = await apiRequest('/menu-images/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para imagem: ${JSON.stringify(body)}`);
+            }
+
+            // Conflito entre :id da rota aninhada e menu_item_id no corpo
+            const conflictNested = await apiRequest(`/menu/${menuItemId}/images`, {
+                method: 'POST',
+                token: adminToken,
+                body: {
+                    menu_item_id: menuItemId + 1,
+                    url: 'https://cdn.example.com/ok.png',
+                },
+            });
+            assert.equal(conflictNested.status, 400);
+
+            // Validação de imagens aninhadas inválidas no POST /menu/
+            const invalidNestedMenuPayloads = [
+                {
+                    name: 'Sushi URL Invalida',
+                    price: 30,
+                    image_url: 'javascript:alert(1)',
+                },
+                {
+                    name: 'Sushi Duas Primarias',
+                    price: 30,
+                    images: [
+                        { url: 'https://cdn.example.com/1.png', is_primary: true },
+                        { url: 'https://cdn.example.com/2.png', is_primary: true },
+                    ],
+                },
+                {
+                    name: 'Sushi Conflito Campos',
+                    price: 30,
+                    image_url: 'https://cdn.example.com/1.png',
+                    images: ['https://cdn.example.com/2.png'],
+                },
+            ];
+            for (const body of invalidNestedMenuPayloads) {
+                const res = await apiRequest('/menu/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body,
+                });
+                assert.equal(res.status, 400);
+            }
+
+            // Sanitização de URL, bloqueio de mass assignment de id e rejeição de campos removidos (alt_text/display_order)
+            let createdImageId = null;
+            try {
+                const sanitizedRes = await apiRequest('/menu-images/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        id: 9999,
+                        menu_item_id: menuItemId,
+                        url: '  https://cdn.example.com/temaki-valido.png  ',
+                        is_primary: true,
+                    },
+                });
+                assert.equal(sanitizedRes.status, 201);
+                createdImageId = sanitizedRes.data.id;
+                assert.notEqual(createdImageId, 9999);
+                assert.equal(sanitizedRes.data.url, 'https://cdn.example.com/temaki-valido.png');
+                assert.equal(sanitizedRes.data.is_primary, true);
+
+                const emptyUpdate = await apiRequest(`/menu-images/${createdImageId}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { id: 1, alt_text: 'ignorado', display_order: 2 },
+                });
+                assert.equal(emptyUpdate.status, 400);
+            } finally {
+                if (createdImageId) {
+                    await apiRequest(`/menu-images/${createdImageId}`, {
+                        method: 'DELETE',
+                        token: adminToken,
+                    });
+                }
+            }
+        });
+
+        it('deve bloquear senha com mais de 72 bytes UTF-8, JSON malformado (400) e payload > 16kb (413)', async () => {
+            const emojiPw = '😀'.repeat(20); // 20 chars, mas 80 bytes UTF-8 (> 72)
+            const regRes = await apiRequest('/register', {
+                method: 'POST',
+                body: {
+                    name: 'Teste UTF8',
+                    password: emojiPw,
+                    repeatPassword: emojiPw,
+                    cpf: buildValidCpf(11),
+                    address: validAddress,
+                    phone: '27988460599',
+                },
+            });
+            assert.equal(regRes.status, 400);
+
+            const loginUtf8 = await apiRequest('/login', {
+                method: 'POST',
+                body: { cpf: userCpfClean, password: emojiPw },
+            });
+            assert.equal(loginUtf8.status, 400);
+
+            const malformedRes = await fetch(`${baseUrl}/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{"cpf":',
+            });
+            assert.equal(malformedRes.status, 400);
+            const malformedJson = await malformedRes.json();
+            assert.equal(malformedJson.status, 400);
+
+            const largeRes = await apiRequest('/login', {
+                method: 'POST',
+                body: { cpf: userCpfClean, password: 'a'.repeat(20000) },
+            });
+            assert.equal(largeRes.status, 413);
         });
     });
 });

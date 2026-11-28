@@ -2,6 +2,16 @@
 const {
   Model
 } = require('sequelize');
+
+const ALLOWED_PAYMENT_METHODS = [
+  'Cartão Crédito',
+  'Cartão Débito',
+  'Cartão Crédito e Débito',
+  'Pix',
+  'Voucher',
+  'Dinheiro'
+];
+
 module.exports = (sequelize, DataTypes) => {
   class Order extends Model {
     /**
@@ -28,6 +38,17 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.STRING,
       allowNull: false,
       defaultValue: 'Em preparo'
+    },
+    payment_method: {
+      type: DataTypes.STRING(50),
+      allowNull: false,
+      defaultValue: 'Pix',
+      validate: {
+        isIn: {
+          args: [ALLOWED_PAYMENT_METHODS],
+          msg: 'Forma de pagamento inválida'
+        }
+      }
     }
   }, {
     sequelize,

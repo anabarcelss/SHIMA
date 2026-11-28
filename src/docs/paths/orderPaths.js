@@ -1,0 +1,233 @@
+// Especificação das rotas de pedidos e despacho para entrega
+
+module.exports = {
+    '/pedidos/': {
+        post: {
+            tags: ['Pedidos'],
+            summary: 'Criar novo pedido',
+            description:
+                'Cria um pedido vinculado ao cliente autenticado (apenas `admin` pode informar `customer_id` de outro cliente). O `total_amount` é sempre calculado no servidor (`Menu_item.price * quantity`), o `status` inicial é fixado em `"Em preparo"` e `payment_method` (ou `paymentMethod`) é normalizado para uma das opções permitidas (padrão `"Pix"`).',
+            security: [{ bearerAuth: [] }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/CreateOrderRequest' },
+                        examples: {
+                            pedidoPadrao: {
+                                summary: 'Pedido padrão com quantidade e Pix',
+                                value: {
+                                    order_items_id: 1,
+                                    quantity: 2,
+                                    payment_method: 'Pix',
+                                },
+                            },
+                            pedidoComAliasECamposApp: {
+                                summary: 'Pedido com alias paymentMethod e metadados de entrega do app',
+                                value: {
+                                    order_items_id: 1,
+                                    quantity: 1,
+                                    paymentMethod: 'Cartão Crédito',
+                                    address: 'Rua das Flores',
+                                    addressNumber: '200',
+                                    estimatedTime: '30 a 40 min',
+                                    deliveryFee: 0,
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                201: {
+                    description: 'Pedido criado com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/Order' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        get: {
+            tags: ['Pedidos'],
+            summary: 'Listar pedidos',
+            description:
+                'Usuários comuns (`user`) listam apenas os próprios pedidos; administradores (`admin`) visualizam todos os pedidos cadastrados.',
+            security: [{ bearerAuth: [] }],
+            responses: {
+                200: {
+                    description: 'Lista de pedidos retornada com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'array',
+                                items: { $ref: '#/components/schemas/Order' },
+                            },
+                        },
+                    },
+                },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/pedidos/despachar-ultimo': {
+        patch: {
+            tags: ['Pedidos'],
+            summary: 'Despachar último pedido pendente (Admin)',
+            description:
+                'Seleciona o pedido pendente de maior ID (`status` diferente de `"Saiu para entrega"`, `"Entregue"` e `"Cancelado"`), altera seu status para `"Saiu para entrega"` e envia a notificação automática via WhatsApp Web para o telefone cadastrado do cliente (exclusivo `admin`).',
+            security: [{ bearerAuth: [] }],
+            requestBody: {
+                required: false,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/DispatchOrderRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Último pedido pendente liberado para entrega e cliente notificado.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/DispatchOrderResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                503: { $ref: '#/components/responses/ServiceUnavailable' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/pedidos/{id}/despachar': {
+        patch: {
+            tags: ['Pedidos'],
+            summary: 'Despachar pedido específico por ID (Admin)',
+            description:
+                'Libera o pedido `{id}` para entrega (`status` → `"Saiu para entrega"`) e envia notificação via WhatsApp Web para o cliente (exclusivo `admin`). Rejeita pedidos cancelados ou já despachados sem `forceResend: true`.',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            requestBody: {
+                required: false,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/DispatchOrderRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Pedido liberado para entrega e cliente notificado.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/DispatchOrderResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                503: { $ref: '#/components/responses/ServiceUnavailable' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/pedidos/{id}': {
+        get: {
+            tags: ['Pedidos'],
+            summary: 'Buscar pedido por ID',
+            description: 'Retorna os detalhes de um pedido específico. Permitido apenas ao dono do pedido (`customer_id`) ou a um administrador (`requireOrderOwnerOrAdmin`).',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: {
+                    description: 'Pedido encontrado.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/Order' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        put: {
+            tags: ['Pedidos'],
+            summary: 'Atualizar pedido por ID (Admin)',
+            description: 'Atualiza campos de um pedido existente (exclusivo `admin`).',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/UpdateOrderRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Pedido atualizado com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/UpdateSuccessResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        delete: {
+            tags: ['Pedidos'],
+            summary: 'Excluir pedido por ID (Admin)',
+            description: 'Remove um pedido do banco de dados (exclusivo `admin`).',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: {
+                    description: 'Pedido excluído com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/DeleteSuccessResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+};

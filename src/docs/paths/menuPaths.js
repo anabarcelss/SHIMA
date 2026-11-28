@@ -1,0 +1,228 @@
+// Especificação das rotas do cardápio e rotas aninhadas de imagens do item
+
+module.exports = {
+    '/menu/': {
+        get: {
+            tags: ['Cardápio'],
+            summary: 'Listar itens do cardápio',
+            description: 'Lista publicamente todos os itens do cardápio ordenados por ID, incluindo o array `images` ordenado por `is_primary DESC, id ASC`.',
+            responses: {
+                200: {
+                    description: 'Lista de itens do cardápio.',
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'array',
+                                items: { $ref: '#/components/schemas/MenuItem' },
+                            },
+                        },
+                    },
+                },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        post: {
+            tags: ['Cardápio'],
+            summary: 'Criar item do cardápio (Admin)',
+            description:
+                'Cria um novo item no cardápio (exclusivo `admin`). Aceita imagens opcionais via `images` (array de URLs ou objetos, máx. 20) ou `image_url` (string única); se nenhuma imagem tiver `is_primary: true`, a primeira é marcada automaticamente como principal.',
+            security: [{ bearerAuth: [] }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/CreateMenuItemRequest' },
+                        examples: {
+                            comListaImagens: {
+                                summary: 'Item completo com array `images`',
+                                value: {
+                                    name: 'Combo Salmão Premium',
+                                    category: 'Combo Premium',
+                                    ingredients: 'Salmão fresco, atum e camarão',
+                                    price: 110,
+                                    description: '50 peças especiais do chef',
+                                    quantity: 50,
+                                    stock: 15,
+                                    images: [
+                                        { url: 'https://cdn.example.com/combo-capa.jpg', is_primary: true },
+                                        'https://cdn.example.com/combo-detalhe.jpg',
+                                    ],
+                                },
+                            },
+                            comImageUrlSimples: {
+                                summary: 'Item com atalho `image_url`',
+                                value: {
+                                    name: 'Temaki Salmão',
+                                    category: 'Combos Simples',
+                                    price: 45,
+                                    image_url: 'https://cdn.example.com/temaki.jpg',
+                                },
+                            },
+                            semImagens: {
+                                summary: 'Item mínimo sem imagens',
+                                value: {
+                                    name: 'Hot Roll 20 peças',
+                                    price: 48,
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                201: {
+                    description: 'Item do cardápio criado com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/MenuItem' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/menu/{id}': {
+        get: {
+            tags: ['Cardápio'],
+            summary: 'Buscar item do cardápio por ID',
+            description: 'Retorna os detalhes públicos de um item específico do cardápio com suas imagens ordenadas.',
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: {
+                    description: 'Item do cardápio encontrado.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/MenuItem' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                404: { $ref: '#/components/responses/NotFound' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        put: {
+            tags: ['Cardápio'],
+            summary: 'Atualizar item do cardápio (Admin)',
+            description: 'Atualiza os campos de um item existente do cardápio (exclusivo `admin`).',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/UpdateMenuItemRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Item atualizado com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/UpdateSuccessResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        delete: {
+            tags: ['Cardápio'],
+            summary: 'Excluir item do cardápio (Admin)',
+            description:
+                'Remove o item do cardápio e suas imagens vinculadas em cascata (`ON DELETE CASCADE`). Retorna `409` caso existam pedidos referenciando o item.',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: {
+                    description: 'Item excluído com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/DeleteSuccessResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                409: { $ref: '#/components/responses/Conflict' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/menu/{id}/images': {
+        get: {
+            tags: ['Cardápio', 'Imagens do Cardápio'],
+            summary: 'Listar imagens de um item do cardápio',
+            description: 'Lista publicamente as imagens associadas ao item informado, ordenadas por `is_primary DESC, id ASC`. Retorna `404` se o item não existir.',
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: {
+                    description: 'Lista de imagens do item.',
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'array',
+                                items: { $ref: '#/components/schemas/MenuImage' },
+                            },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                404: { $ref: '#/components/responses/NotFound' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        post: {
+            tags: ['Cardápio', 'Imagens do Cardápio'],
+            summary: 'Adicionar imagem a um item do cardápio (Admin)',
+            description:
+                'Adiciona uma nova imagem vinculada ao item `{id}` (exclusivo `admin`). A primeira imagem do item é marcada automaticamente com `is_primary: true`; enviar `is_primary: true` desmarca a principal anterior.',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/CreateNestedMenuImageRequest' },
+                    },
+                },
+            },
+            responses: {
+                201: {
+                    description: 'Imagem adicionada ao item com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/MenuImage' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+};

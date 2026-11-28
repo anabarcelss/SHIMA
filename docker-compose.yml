@@ -2,14 +2,135 @@ services:
   mysql:
     image: mysql:latest
     container_name: mysql-container
+    restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: guigui123
-      # uncomment below if you want to automatically create and select a database
-      MYSQL_DATABASE: shima_database
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-${PASSWORD:-${DB_PASS}}}
+      MYSQL_DATABASE: ${DB_NAME:-${DATABASE:-shima_database}}
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - shima-net
+
+  migrate:
+    image: shima-api:latest
+    container_name: shima-migrate
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: "no"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      DB_HOST: mysql
+      HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER:-${USERDB:-root}}
+      DB_PASS: ${DB_PASS:-${PASSWORD}}
+      DB_NAME: ${DB_NAME:-${DATABASE:-shima_database}}
+      DB_NAME_PROD: ${DB_NAME_PROD:-${DB_NAME:-${DATABASE:-shima_database}}}
+      RUN_SEEDERS: ${RUN_SEEDERS:-false}
+    command: ["node", "scripts/docker-migrate.js"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - shima-net
+
+  bot:
+    image: shima-bot:latest
+    container_name: shima-bot
+    build:
+      context: .
+      dockerfile: Dockerfile.bot
+    restart: unless-stopped
+    shm_size: "1gb"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DB_HOST: mysql
+      HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER:-${USERDB:-root}}
+      DB_PASS: ${DB_PASS:-${PASSWORD}}
+      DB_NAME: ${DB_NAME:-${DATABASE:-shima_database}}
+      DB_NAME_PROD: ${DB_NAME_PROD:-${DB_NAME:-${DATABASE:-shima_database}}}
+      BOT_INTERNAL_PORT: ${BOT_INTERNAL_PORT:-3001}
+      BOT_INTERNAL_TOKEN: ${BOT_INTERNAL_TOKEN:-}
+      CHROME_EXECUTABLE_PATH: /usr/bin/chromium
+    expose:
+      - "3001"
+    volumes:
+      - wwebjs_auth:/app/.wwebjs_auth
+      - wwebjs_cache:/app/.wwebjs_cache
+    depends_on:
+      mysql:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "const {resolveBotInternalToken,resolveBotPort}=require('./src/cfg/botInternalAuth.js');fetch('http://127.0.0.1:'+resolveBotPort()+'/internal/health',{headers:{'x-bot-internal-token':resolveBotInternalToken()}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    networks:
+      - shima-net
+
+  api:
+    image: shima-api:latest
+    container_name: shima-api
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      APP_PORT: "3000"
+      DB_HOST: mysql
+      HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER:-${USERDB:-root}}
+      DB_PASS: ${DB_PASS:-${PASSWORD}}
+      DB_NAME: ${DB_NAME:-${DATABASE:-shima_database}}
+      DB_NAME_PROD: ${DB_NAME_PROD:-${DB_NAME:-${DATABASE:-shima_database}}}
+      ENABLE_SWAGGER: ${ENABLE_SWAGGER:-true}
+      BOT_INTERNAL_URL: http://bot:3001
+      BOT_INTERNAL_TOKEN: ${BOT_INTERNAL_TOKEN:-}
+    ports:
+      - "${DOCKER_API_PORT:-${APP_PORT:-3000}}:3000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      bot:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - shima-net
+
+networks:
+  shima-net:
+    driver: bridge
 
 volumes:
   mysql-data:
+  wwebjs_auth:
+  wwebjs_cache:

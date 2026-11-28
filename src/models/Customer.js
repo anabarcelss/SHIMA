@@ -19,12 +19,22 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'customer_id',
         as: 'customerOrders'
       });
+      Customer.hasMany(models.Address, {
+        foreignKey: 'customer_id',
+        as: 'addresses'
+      });
     }
   }
   Customer.init({
     name: DataTypes.STRING,
     password: DataTypes.STRING,
+    // Mantido no model para sincronia com a coluna existente no database
     email: DataTypes.STRING,
+    cpf: {
+      type: DataTypes.STRING(14),
+      allowNull: false,
+      unique: true
+    },
     address: DataTypes.STRING,
     phone: DataTypes.STRING,
     // Define o papel padrão 'user' para novos clientes

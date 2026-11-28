@@ -39,6 +39,11 @@ async function stubDispatchOrderForDelivery(orderId, dispatchData = {}) {
     if (!existing) {
         throw new NotFound(`Pedido #${orderId} não encontrado.`);
     }
+    if (existing.status === 'Cancelado') {
+        throw new RequisicaoIncorreta(
+            `O pedido #${existing.id} está cancelado e não pode ser liberado para entrega.`
+        );
+    }
     if (
         (existing.status === 'Saiu para entrega' || existing.status === 'Entregue') &&
         !dispatchData.forceResend
@@ -104,9 +109,38 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
     let server;
     let baseUrl;
 
+    function buildValidCpf(offset = 0) {
+        const num = 200000000 + ((Date.now() + offset * 131 + Math.floor(Math.random() * 50)) % 700000000);
+        const digits = String(num).slice(0, 9).split('').map(Number);
+        if (digits.every((d) => d === digits[0])) {
+            digits[8] = (digits[8] + 1) % 10;
+        }
+        let sum1 = 0;
+        for (let i = 0; i < 9; i++) sum1 += digits[i] * (10 - i);
+        let d1 = (sum1 * 10) % 11;
+        if (d1 === 10) d1 = 0;
+        const ten = [...digits, d1];
+        let sum2 = 0;
+        for (let i = 0; i < 10; i++) sum2 += ten[i] * (11 - i);
+        let d2 = (sum2 * 10) % 11;
+        if (d2 === 10) d2 = 0;
+        return `${digits.join('')}${d1}${d2}`;
+    }
+
     const uniqueSuffix = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-    const customerEmail = `teste.cliente.${uniqueSuffix}@shima.test`;
-    const adminEmail = `teste.admin.${uniqueSuffix}@shima.test`;
+    const customerCpf = buildValidCpf(1);
+    const extraCustomerCpf = buildValidCpf(2);
+    const adminCpf = buildValidCpf(3);
+    const unknownCpf = buildValidCpf(4);
+    const customerAddress = {
+        CEP: '29010-000',
+        estado: 'ES',
+        rua: 'Rua das Flores',
+        numero_casa: '200',
+        bairro: 'Centro',
+        cidade: 'Vitória',
+        referencia: 'Próximo à praça',
+    };
     let customerPassword = 'SenhaUser123!';
     const adminPassword = 'SenhaAdmin123!';
 
@@ -149,7 +183,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
         const admin = await dataSource.Customer.create({
             name: 'Admin Teste API',
             password: hashedAdminPw,
-            email: adminEmail,
+            cpf: adminCpf,
             address: 'Rua do Restaurante, 100 - Centro',
             phone: '27999990000',
             role: 'admin',
@@ -192,9 +226,204 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(res.data.status, 404);
             assert.equal(res.data.msg, 'Página não encontrada');
         });
+
+        describe('1.1 Documentação OpenAPI / Swagger (/api-docs, /api-docs.json)', () => {
+            function extractExpressRoutes(expressApp) {
+                const router = expressApp.router || expressApp._router;
+                const operations = [];
+                function walk(stack, prefix = '') {
+                    for (const layer of stack) {
+                        if (layer.route) {
+                            const fullPath = prefix + layer.route.path;
+                            const methods = Object.keys(layer.route.methods).filter(
+                                (m) => layer.route.methods[m] && m !== '_all'
+                            );
+                            const requiresAuth = layer.route.stack.some(
+                                (routeLayer) => routeLayer.name === 'tokenValidate'
+                            );
+                            for (const method of methods) {
+                                operations.push({
+                                    method: method.toLowerCase(),
+                                    path: fullPath,
+                                    requiresAuth,
+                                });
+                            }
+                        } else if (layer.handle && Array.isArray(layer.handle.stack)) {
+                            walk(layer.handle.stack, prefix + (layer.path || ''));
+                        }
+                    }
+                }
+                walk(router.stack);
+                return operations;
+            }
+
+            function normalizeRoutePath(routePath) {
+                const withOpenApiParams = routePath.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+                return withOpenApiParams.length > 1
+                    ? withOpenApiParams.replace(/\/+$/, '')
+                    : withOpenApiParams;
+            }
+
+            it('GET /api-docs.json deve responder 200 com especificação OpenAPI 3.0.3 e esquemas completos', async () => {
+                const res = await apiRequest('/api-docs.json');
+                assert.equal(res.status, 200);
+                assert.ok(
+                    (res.headers.get('content-type') || '').includes('application/json'),
+                    'Content-Type de /api-docs.json deve ser application/json'
+                );
+
+                const spec = res.data;
+                assert.equal(spec.openapi, '3.0.3');
+                assert.equal(spec.info?.title, 'Shimã Sushi API');
+                assert.ok(spec.components?.securitySchemes?.bearerAuth);
+                for (const schemaName of [
+                    'Customer',
+                    'Address',
+                    'MenuItem',
+                    'MenuImage',
+                    'Order',
+                    'ErrorResponse',
+                ]) {
+                    assert.ok(
+                        spec.components?.schemas?.[schemaName],
+                        `Schema ${schemaName} deve estar definido em components.schemas`
+                    );
+                }
+
+                // Valida conformidade estrita OpenAPI 3.0.3 ($ref interno e exclusiveMinimum/exclusiveMaximum booleanos)
+                function resolveInternalRef(ref) {
+                    if (typeof ref !== 'string' || !ref.startsWith('#/')) return null;
+                    let cur = spec;
+                    for (const part of ref.slice(2).split('/')) {
+                        if (!cur || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, part)) {
+                            return null;
+                        }
+                        cur = cur[part];
+                    }
+                    return cur;
+                }
+
+                function validateOpenApi3Node(node, nodePath = 'spec') {
+                    if (!node || typeof node !== 'object') return;
+                    if (Array.isArray(node)) {
+                        node.forEach((item, idx) => validateOpenApi3Node(item, `${nodePath}[${idx}]`));
+                        return;
+                    }
+                    if (Object.prototype.hasOwnProperty.call(node, '$ref')) {
+                        const target = resolveInternalRef(node.$ref);
+                        assert.ok(
+                            target && typeof target === 'object',
+                            `Referência $ref inválida em ${nodePath}: ${node.$ref}`
+                        );
+                        const siblingKeys = Object.keys(node).filter((k) => k !== '$ref');
+                        assert.deepEqual(
+                            siblingKeys,
+                            [],
+                            `OpenAPI 3.0.3 não permite chaves irmãs junto a $ref em ${nodePath}: ${siblingKeys.join(', ')}`
+                        );
+                    }
+                    if (Object.prototype.hasOwnProperty.call(node, 'exclusiveMinimum')) {
+                        assert.equal(
+                            typeof node.exclusiveMinimum,
+                            'boolean',
+                            `exclusiveMinimum deve ser booleano em OpenAPI 3.0.3 (${nodePath})`
+                        );
+                    }
+                    if (Object.prototype.hasOwnProperty.call(node, 'exclusiveMaximum')) {
+                        assert.equal(
+                            typeof node.exclusiveMaximum,
+                            'boolean',
+                            `exclusiveMaximum deve ser booleano em OpenAPI 3.0.3 (${nodePath})`
+                        );
+                    }
+                    for (const [k, v] of Object.entries(node)) {
+                        validateOpenApi3Node(v, `${nodePath}.${k}`);
+                    }
+                }
+
+                validateOpenApi3Node(spec);
+            });
+
+            it('GET /api-docs e GET /api-docs/ devem servir a interface Swagger UI sem cair no 404', async () => {
+                const redirectRes = await fetch(`${baseUrl}/api-docs`, { redirect: 'manual' });
+                assert.ok(
+                    redirectRes.status === 301 || redirectRes.status === 200,
+                    `GET /api-docs deveria responder 301 ou 200, recebeu ${redirectRes.status}`
+                );
+
+                const uiRes = await apiRequest('/api-docs/');
+                assert.equal(uiRes.status, 200);
+                assert.ok(
+                    (uiRes.headers.get('content-type') || '').includes('text/html'),
+                    'GET /api-docs/ deve retornar HTML'
+                );
+                assert.ok(uiRes.data.includes('Shimã Sushi API — Documentação Swagger'));
+                assert.ok(uiRes.data.includes('swagger-ui'));
+
+                const initRes = await apiRequest('/api-docs/swagger-ui-init.js');
+                assert.equal(initRes.status, 200);
+                assert.ok(initRes.data.includes('Shimã Sushi API'));
+            });
+
+            it('OpenAPI deve cobrir 100% das rotas do Express sem endpoints faltantes ou fantasmas e manter paridade de segurança', async () => {
+                const { data: spec } = await apiRequest('/api-docs.json');
+
+                const expressOperations = extractExpressRoutes(app).filter(
+                    (op) => op.path !== '/api-docs.json' && !op.path.startsWith('/api-docs')
+                );
+                const expressMap = new Map();
+                for (const op of expressOperations) {
+                    const key = `${op.method.toUpperCase()} ${normalizeRoutePath(op.path)}`;
+                    expressMap.set(key, op);
+                }
+
+                const httpMethods = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'head']);
+                const openApiMap = new Map();
+                for (const [docPath, pathItem] of Object.entries(spec.paths || {})) {
+                    if (docPath === '/api-docs.json' || docPath.startsWith('/api-docs')) {
+                        continue;
+                    }
+                    for (const [method, operation] of Object.entries(pathItem || {})) {
+                        if (!httpMethods.has(method.toLowerCase())) continue;
+                        const key = `${method.toUpperCase()} ${normalizeRoutePath(docPath)}`;
+                        openApiMap.set(key, operation);
+                    }
+                }
+
+                const expressKeys = Array.from(expressMap.keys()).sort();
+                const openApiKeys = Array.from(openApiMap.keys()).sort();
+                assert.deepEqual(
+                    openApiKeys,
+                    expressKeys,
+                    'As rotas documentadas no OpenAPI devem corresponder exatamente às rotas registradas no Express'
+                );
+                assert.equal(openApiKeys.length, 32);
+
+                for (const [key, expressOp] of expressMap.entries()) {
+                    const docOp = openApiMap.get(key);
+                    const hasBearerAuth =
+                        Array.isArray(docOp.security) &&
+                        docOp.security.some((sec) => Object.prototype.hasOwnProperty.call(sec, 'bearerAuth'));
+
+                    if (expressOp.requiresAuth) {
+                        assert.equal(
+                            hasBearerAuth,
+                            true,
+                            `Rota protegida ${key} deve exigir bearerAuth no OpenAPI`
+                        );
+                    } else {
+                        assert.equal(
+                            !docOp.security || docOp.security.length === 0,
+                            true,
+                            `Rota pública ${key} não deve exigir autenticação no OpenAPI`
+                        );
+                    }
+                }
+            });
+        });
     });
 
-    describe('2. Clientes e Autenticação (/register, /login, /users/)', () => {
+    describe('2. Clientes e Autenticação (/register, /login, /users/, /addresses/)', () => {
         it('POST /register sem campos obrigatórios deve retornar 400', async () => {
             const res = await apiRequest('/register', {
                 method: 'POST',
@@ -211,8 +440,8 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     name: 'Cliente Teste',
                     password: customerPassword,
                     repeatPassword: 'OutraSenha999',
-                    email: customerEmail,
-                    address: 'Av. Central, 50',
+                    cpf: customerCpf,
+                    address: customerAddress,
                     phone: '27988460599',
                 },
             });
@@ -220,56 +449,74 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(res.data.msg, 'As senhas não coincidem');
         });
 
-        it('POST /register válido deve retornar 201 com role user e sem expor password', async () => {
+        it('POST /register válido deve retornar 201 com role user, CPF salvo, endereço na tabela addresses e sem expor password', async () => {
             const res = await apiRequest('/register', {
                 method: 'POST',
                 body: {
                     name: 'Cliente Teste API',
                     password: customerPassword,
                     repeatPassword: customerPassword,
-                    email: customerEmail,
-                    address: 'Rua das Flores, 200',
+                    cpf: `${customerCpf.slice(0, 3)}.${customerCpf.slice(3, 6)}.${customerCpf.slice(6, 9)}-${customerCpf.slice(9)}`,
+                    address: customerAddress,
                     phone: '27988460599',
                 },
             });
             assert.equal(res.status, 201);
             assert.equal(res.data.msg, 'Usuário criado com sucesso');
             assert.ok(res.data.user.id);
+            assert.equal(res.data.user.cpf, customerCpf);
             assert.equal(res.data.user.role, 'user');
             assert.equal(res.data.user.password, undefined);
+            assert.ok(Array.isArray(res.data.user.addresses));
+            assert.equal(res.data.user.addresses.length, 1);
+            assert.equal(res.data.user.addresses[0].CEP, '29010000');
+            assert.equal(res.data.user.addresses[0].estado, 'ES');
+            assert.equal(res.data.user.addresses[0].rua, 'Rua das Flores');
+            assert.equal(res.data.user.addresses[0].numero_casa, '200');
+            assert.equal(res.data.user.addresses[0].bairro, 'Centro');
+            assert.equal(res.data.user.addresses[0].cidade, 'Vitória');
+            assert.equal(res.data.user.addresses[0].referencia, 'Próximo à praça');
             customerId = res.data.user.id;
         });
 
-        it('POST /register com email duplicado deve retornar 400', async () => {
+        it('POST /register com CPF duplicado deve retornar 400', async () => {
             const res = await apiRequest('/register', {
                 method: 'POST',
                 body: {
                     name: 'Duplicado',
                     password: customerPassword,
                     repeatPassword: customerPassword,
-                    email: customerEmail,
-                    address: 'Rua B, 10',
+                    cpf: customerCpf,
+                    address: customerAddress,
                     phone: '27988460599',
                 },
             });
             assert.equal(res.status, 400);
-            assert.equal(res.data.msg, 'Email já cadastrado');
+            assert.equal(res.data.msg, 'CPF já cadastrado');
         });
 
-        it('POST /users/ deve registrar um segundo cliente via alias de cadastro', async () => {
+        it('POST /users/ deve registrar um segundo cliente via alias de cadastro com endereço plano', async () => {
             const res = await apiRequest('/users/', {
                 method: 'POST',
                 body: {
                     name: 'Cliente Alias Users',
                     password: customerPassword,
                     repeatPassword: customerPassword,
-                    email: `alias.${uniqueSuffix}@shima.test`,
-                    address: 'Rua Alias, 77',
+                    cpf: extraCustomerCpf,
+                    CEP: '29055-200',
+                    estado: 'es',
+                    rua: 'Rua Alias',
+                    numero_casa: '77',
+                    bairro: 'Praia do Canto',
+                    cidade: 'Vitória',
                     phone: '27988460598',
                 },
             });
             assert.equal(res.status, 201);
             assert.equal(res.data.user.password, undefined);
+            assert.equal(res.data.user.cpf, extraCustomerCpf);
+            assert.equal(res.data.user.addresses[0].estado, 'ES');
+            assert.equal(res.data.user.addresses[0].referencia, null);
             extraCustomerId = res.data.user.id;
         });
 
@@ -278,26 +525,26 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(res.status, 400);
         });
 
-        it('POST /login com email inexistente deve retornar 404', async () => {
-            const res = await apiRequest('/login', {
+        it('POST /login com CPF inexistente ou senha incorreta deve retornar 401 uniforme (anti-enumeração)', async () => {
+            const noUserRes = await apiRequest('/login', {
                 method: 'POST',
-                body: { email: 'naoexiste@shima.test', password: '123' },
+                body: { cpf: unknownCpf, password: 'SenhaQualquer123' },
             });
-            assert.equal(res.status, 404);
-        });
+            assert.equal(noUserRes.status, 401);
+            assert.equal(noUserRes.data.msg, 'CPF ou senha inválidos');
 
-        it('POST /login com senha incorreta deve retornar 400', async () => {
-            const res = await apiRequest('/login', {
+            const wrongPwRes = await apiRequest('/login', {
                 method: 'POST',
-                body: { email: customerEmail, password: 'SenhaErrada' },
+                body: { cpf: customerCpf, password: 'SenhaErrada123' },
             });
-            assert.equal(res.status, 400);
+            assert.equal(wrongPwRes.status, 401);
+            assert.equal(wrongPwRes.data.msg, 'CPF ou senha inválidos');
         });
 
         it('POST /login válido deve autenticar cliente e admin retornando tokens JWT', async () => {
             const userLogin = await apiRequest('/login', {
                 method: 'POST',
-                body: { email: customerEmail, password: customerPassword },
+                body: { cpf: customerCpf, password: customerPassword },
             });
             assert.equal(userLogin.status, 200);
             assert.ok(userLogin.data.token);
@@ -306,15 +553,21 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
 
             const adminLogin = await apiRequest('/login', {
                 method: 'POST',
-                body: { email: adminEmail, password: adminPassword },
+                body: { cpf: adminCpf, password: adminPassword },
             });
             assert.equal(adminLogin.status, 200);
             assert.ok(adminLogin.data.token);
             adminToken = adminLogin.data.token;
         });
 
-        it('GET /users/ deve retornar lista de clientes sem o campo password', async () => {
-            const res = await apiRequest('/users/');
+        it('GET /users/ deve exigir admin (401/403) e retornar lista sem password para admin (200)', async () => {
+            const noToken = await apiRequest('/users/');
+            assert.equal(noToken.status, 401);
+
+            const nonAdmin = await apiRequest('/users/', { token: userToken });
+            assert.equal(nonAdmin.status, 403);
+
+            const res = await apiRequest('/users/', { token: adminToken });
             assert.equal(res.status, 200);
             assert.ok(Array.isArray(res.data));
             assert.ok(res.data.length > 0);
@@ -323,50 +576,183 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             }
         });
 
-        it('GET /users/:id existente deve retornar 200 sem password e inexistente 404', async () => {
-            const okRes = await apiRequest(`/users/${customerId}`);
+        it('GET /users/:id deve bloquear anônimo (401) e outro usuário (403 BOLA), e permitir dono/admin (200/404)', async () => {
+            const noToken = await apiRequest(`/users/${customerId}`);
+            assert.equal(noToken.status, 401);
+
+            const bolaAttempt = await apiRequest(`/users/${extraCustomerId}`, { token: userToken });
+            assert.equal(bolaAttempt.status, 403);
+
+            const okRes = await apiRequest(`/users/${customerId}`, { token: userToken });
             assert.equal(okRes.status, 200);
             assert.equal(okRes.data.id, customerId);
+            assert.equal(okRes.data.cpf, customerCpf);
             assert.equal(okRes.data.password, undefined);
+            assert.ok(Array.isArray(okRes.data.addresses));
+            assert.equal(okRes.data.addresses.length, 1);
 
-            const notFoundRes = await apiRequest('/users/999999');
+            const notFoundRes = await apiRequest('/users/999999', { token: adminToken });
             assert.equal(notFoundRes.status, 404);
         });
 
-        it('PUT /users/:id deve validar body vazio (400), ID inexistente (404) e atualizar senha criptografada (200)', async () => {
+        it('PUT /users/:id deve exigir auth/dono (401/403), exigir currentPassword para senha/CPF e atualizar (200)', async () => {
+            const noToken = await apiRequest(`/users/${customerId}`, {
+                method: 'PUT',
+                body: { name: 'Sem Auth' },
+            });
+            assert.equal(noToken.status, 401);
+
+            const bolaAttempt = await apiRequest(`/users/${extraCustomerId}`, {
+                method: 'PUT',
+                token: userToken,
+                body: { name: 'Invasor' },
+            });
+            assert.equal(bolaAttempt.status, 403);
+
             const emptyRes = await apiRequest(`/users/${customerId}`, {
                 method: 'PUT',
+                token: userToken,
                 body: {},
             });
             assert.equal(emptyRes.status, 400);
 
             const notFoundRes = await apiRequest('/users/999999', {
                 method: 'PUT',
+                token: adminToken,
                 body: { name: 'Ninguém' },
             });
             assert.equal(notFoundRes.status, 404);
 
             const newPassword = 'NovaSenhaUser456!';
+            const missingCurrentPw = await apiRequest(`/users/${customerId}`, {
+                method: 'PUT',
+                token: userToken,
+                body: { password: newPassword },
+            });
+            assert.equal(missingCurrentPw.status, 400);
+
+            const wrongCurrentPw = await apiRequest(`/users/${customerId}`, {
+                method: 'PUT',
+                token: userToken,
+                body: { password: newPassword, currentPassword: 'SenhaErradaAtual!' },
+            });
+            assert.equal(wrongCurrentPw.status, 401);
+
             const okRes = await apiRequest(`/users/${customerId}`, {
                 method: 'PUT',
-                body: { name: 'Cliente Atualizado', password: newPassword },
+                token: userToken,
+                body: {
+                    name: 'Cliente Atualizado',
+                    password: newPassword,
+                    currentPassword: customerPassword,
+                    address: { numero_casa: '250A', referencia: 'Portão azul' },
+                },
             });
             assert.equal(okRes.status, 200);
             assert.equal(okRes.data.update, true);
             customerPassword = newPassword;
 
+            const updatedCheck = await apiRequest(`/users/${customerId}`, { token: userToken });
+            assert.equal(updatedCheck.status, 200);
+            assert.equal(updatedCheck.data.addresses[0].numero_casa, '250A');
+            assert.equal(updatedCheck.data.addresses[0].referencia, 'Portão azul');
+
             const reloginRes = await apiRequest('/login', {
                 method: 'POST',
-                body: { email: customerEmail, password: customerPassword },
+                body: { cpf: customerCpf, password: customerPassword },
             });
             assert.equal(reloginRes.status, 200);
+            userToken = reloginRes.data.token;
         });
 
-        it('DELETE /users/:id deve retornar 404 para inexistente e 200 para cliente válido', async () => {
-            const notFoundRes = await apiRequest('/users/999999', { method: 'DELETE' });
+        it('GET/POST/PUT/DELETE /addresses/ deve respeitar auth/RBAC/anti-IDOR e validar campos', async () => {
+            const noToken = await apiRequest('/addresses/');
+            assert.equal(noToken.status, 401);
+
+            const userList = await apiRequest('/addresses/', { token: userToken });
+            assert.equal(userList.status, 200);
+            assert.equal(userList.data.length, 1);
+            const firstAddrId = userList.data[0].id;
+
+            const extraUserList = await apiRequest('/addresses/', { token: adminToken });
+            const extraAddr = extraUserList.data.find((a) => a.customer_id === extraCustomerId);
+            assert.ok(extraAddr);
+
+            // BOLA: usuário comum tentando ler/editar/deletar endereço de outro cliente
+            assert.equal((await apiRequest(`/addresses/${extraAddr.id}`, { token: userToken })).status, 403);
+            assert.equal(
+                (await apiRequest(`/addresses/${extraAddr.id}`, {
+                    method: 'PUT',
+                    token: userToken,
+                    body: { rua: 'Rua Invadida' },
+                })).status,
+                403
+            );
+            assert.equal(
+                (await apiRequest(`/addresses/${extraAddr.id}`, {
+                    method: 'DELETE',
+                    token: userToken,
+                })).status,
+                403
+            );
+
+            // Criar endereço adicional para o próprio usuário
+            const createdAddr = await apiRequest('/addresses/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    CEP: '29060-110',
+                    estado: 'ES',
+                    rua: 'Av. Dante Michelini',
+                    numero_casa: '500',
+                    bairro: 'Jardim da Penha',
+                    cidade: 'Vitória',
+                    referencia: 'Kiosk 4',
+                },
+            });
+            assert.equal(createdAddr.status, 201);
+            assert.equal(createdAddr.data.customer_id, customerId);
+            assert.equal(createdAddr.data.CEP, '29060110');
+
+            // Atualizar endereço criado
+            const updatedAddr = await apiRequest(`/addresses/${createdAddr.data.id}`, {
+                method: 'PUT',
+                token: userToken,
+                body: { numero_casa: '510' },
+            });
+            assert.equal(updatedAddr.status, 200);
+
+            // Excluir endereço adicional criado
+            const deletedAddr = await apiRequest(`/addresses/${createdAddr.data.id}`, {
+                method: 'DELETE',
+                token: userToken,
+            });
+            assert.equal(deletedAddr.status, 200);
+
+            const checkRemaining = await apiRequest(`/addresses/${firstAddrId}`, { token: userToken });
+            assert.equal(checkRemaining.status, 200);
+        });
+
+        it('DELETE /users/:id deve exigir auth/dono/admin (401/403), retornar 404 para inexistente e 200 para exclusão válida', async () => {
+            const noToken = await apiRequest(`/users/${extraCustomerId}`, { method: 'DELETE' });
+            assert.equal(noToken.status, 401);
+
+            const bolaAttempt = await apiRequest(`/users/${extraCustomerId}`, {
+                method: 'DELETE',
+                token: userToken,
+            });
+            assert.equal(bolaAttempt.status, 403);
+
+            const notFoundRes = await apiRequest('/users/999999', {
+                method: 'DELETE',
+                token: adminToken,
+            });
             assert.equal(notFoundRes.status, 404);
 
-            const okRes = await apiRequest(`/users/${extraCustomerId}`, { method: 'DELETE' });
+            const okRes = await apiRequest(`/users/${extraCustomerId}`, {
+                method: 'DELETE',
+                token: adminToken,
+            });
             assert.equal(okRes.status, 200);
             extraCustomerId = null;
         });
@@ -377,9 +763,12 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             const res = await apiRequest('/menu/');
             assert.equal(res.status, 200);
             assert.ok(Array.isArray(res.data));
+            for (const item of res.data) {
+                assert.ok(Array.isArray(item.images));
+            }
         });
 
-        it('POST /menu/ deve exigir JWT (401), validar body vazio (400) e criar item com token válido (201)', async () => {
+        it('POST /menu/ deve exigir JWT (401), exigir admin (403), validar body vazio (400) e criar item como admin (201)', async () => {
             const noToken = await apiRequest('/menu/', {
                 method: 'POST',
                 body: { name: 'Teste', price: 10 },
@@ -392,6 +781,13 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                 body: { name: 'Teste', price: 10 },
             });
             assert.equal(badToken.status, 401);
+
+            const nonAdmin = await apiRequest('/menu/', {
+                method: 'POST',
+                token: userToken,
+                body: { name: 'Item Não Admin', price: 25 },
+            });
+            assert.equal(nonAdmin.status, 403);
 
             const emptyBody = await apiRequest('/menu/', {
                 method: 'POST',
@@ -427,12 +823,19 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(notFoundRes.status, 404);
         });
 
-        it('PUT /menu/:id deve exigir JWT (401), validar body/ID (400/404) e atualizar (200)', async () => {
+        it('PUT /menu/:id deve exigir JWT (401), exigir admin (403), validar body/ID (400/404) e atualizar (200)', async () => {
             const noToken = await apiRequest(`/menu/${createdMenuItemId}`, {
                 method: 'PUT',
                 body: { price: 65.0 },
             });
             assert.equal(noToken.status, 401);
+
+            const nonAdmin = await apiRequest(`/menu/${createdMenuItemId}`, {
+                method: 'PUT',
+                token: userToken,
+                body: { price: 1.0 },
+            });
+            assert.equal(nonAdmin.status, 403);
 
             const emptyBody = await apiRequest(`/menu/${createdMenuItemId}`, {
                 method: 'PUT',
@@ -456,16 +859,273 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(okRes.status, 200);
             assert.equal(okRes.data.update, true);
         });
+
+        it('CRUD de imagens (/menu-images/ e /menu/:id/images) deve permitir leitura pública (200/400/404), exigir admin (401/403), gerenciar is_primary automaticamente e ordenar images em GET /menu/:id', async () => {
+            const tempImageIds = [];
+            try {
+                // Leituras públicas iniciais
+                const publicList = await apiRequest('/menu-images/');
+                assert.equal(publicList.status, 200);
+                assert.ok(Array.isArray(publicList.data));
+
+                const badQuery = await apiRequest('/menu-images/?menu_item_id=abc');
+                assert.equal(badQuery.status, 400);
+
+                const missingMenuImages = await apiRequest('/menu/999999/images');
+                assert.equal(missingMenuImages.status, 404);
+
+                const missingImageById = await apiRequest('/menu-images/999999');
+                assert.equal(missingImageById.status, 404);
+
+                // Bloqueios 401 e 403 na escrita
+                assert.equal(
+                    (await apiRequest('/menu-images/', {
+                        method: 'POST',
+                        body: { menu_item_id: createdMenuItemId, url: '/images/menu/item-1.jpg' },
+                    })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest('/menu-images/', {
+                        method: 'POST',
+                        token: userToken,
+                        body: { menu_item_id: createdMenuItemId, url: '/images/menu/item-1.jpg' },
+                    })).status,
+                    403
+                );
+                assert.equal(
+                    (await apiRequest(`/menu/${createdMenuItemId}/images`, {
+                        method: 'POST',
+                        token: userToken,
+                        body: { url: '/images/menu/item-1.jpg' },
+                    })).status,
+                    403
+                );
+
+                // FK inexistente no POST /menu-images/ (400) e rota aninhada inexistente (404)
+                const missingFk = await apiRequest('/menu-images/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { menu_item_id: 999999, url: 'https://cdn.example.com/sushi.jpg' },
+                });
+                assert.equal(missingFk.status, 400);
+
+                const missingNestedFk = await apiRequest('/menu/999999/images', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { url: 'https://cdn.example.com/sushi.jpg' },
+                });
+                assert.equal(missingNestedFk.status, 404);
+
+                // 1) Primeira imagem sem is_primary -> deve ficar is_primary: true automaticamente
+                const firstImgRes = await apiRequest('/menu-images/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        menu_item_id: createdMenuItemId,
+                        url: 'https://cdn.example.com/combinado-1.jpg',
+                    },
+                });
+                assert.equal(firstImgRes.status, 201);
+                assert.equal(firstImgRes.data.is_primary, true);
+                tempImageIds.push(firstImgRes.data.id);
+
+                // 2) Segunda imagem sem is_primary -> deve ficar is_primary: false
+                const secondImgRes = await apiRequest(`/menu/${createdMenuItemId}/images`, {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        url: '/images/menu/combinado-2.webp',
+                    },
+                });
+                assert.equal(secondImgRes.status, 201);
+                assert.equal(secondImgRes.data.is_primary, false);
+                tempImageIds.push(secondImgRes.data.id);
+
+                // 3) Terceira imagem com is_primary: true -> torna-se principal e desmarca a primeira
+                const thirdImgRes = await apiRequest('/menu-images/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        menu_item_id: createdMenuItemId,
+                        url: '/images/menu/combinado-3.webp',
+                        is_primary: true,
+                    },
+                });
+                assert.equal(thirdImgRes.status, 201);
+                assert.equal(thirdImgRes.data.is_primary, true);
+                tempImageIds.push(thirdImgRes.data.id);
+
+                // Verifica ordenação (is_primary DESC, id ASC): [img3, img1, img2]
+                const menuItemWithImgs = await apiRequest(`/menu/${createdMenuItemId}`);
+                assert.equal(menuItemWithImgs.status, 200);
+                assert.equal(menuItemWithImgs.data.images.length, 3);
+                assert.equal(menuItemWithImgs.data.images[0].id, thirdImgRes.data.id);
+                assert.equal(menuItemWithImgs.data.images[0].is_primary, true);
+                assert.equal(menuItemWithImgs.data.images[1].id, firstImgRes.data.id);
+                assert.equal(menuItemWithImgs.data.images[1].is_primary, false);
+                assert.equal(menuItemWithImgs.data.images[2].id, secondImgRes.data.id);
+                assert.equal(menuItemWithImgs.data.images[2].is_primary, false);
+
+                // Filtro por query e rota aninhada pública
+                const filteredList = await apiRequest(`/menu-images/?menu_item_id=${createdMenuItemId}`);
+                assert.equal(filteredList.status, 200);
+                assert.equal(filteredList.data.length, 3);
+
+                const nestedList = await apiRequest(`/menu/${createdMenuItemId}/images`);
+                assert.equal(nestedList.status, 200);
+                assert.equal(nestedList.data.length, 3);
+
+                const singleImg = await apiRequest(`/menu-images/${firstImgRes.data.id}`);
+                assert.equal(singleImg.status, 200);
+                assert.equal(singleImg.data.id, firstImgRes.data.id);
+
+                // PUT /menu-images/:id (auth/RBAC + 400 + 404 + promoção de imagem #2)
+                assert.equal(
+                    (await apiRequest(`/menu-images/${secondImgRes.data.id}`, {
+                        method: 'PUT',
+                        body: { url: '/images/menu/sem-token.jpg' },
+                    })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest(`/menu-images/${secondImgRes.data.id}`, {
+                        method: 'PUT',
+                        token: userToken,
+                        body: { url: '/images/menu/nao-admin.jpg' },
+                    })).status,
+                    403
+                );
+                assert.equal(
+                    (await apiRequest(`/menu-images/${secondImgRes.data.id}`, {
+                        method: 'PUT',
+                        token: adminToken,
+                        body: {},
+                    })).status,
+                    400
+                );
+                assert.equal(
+                    (await apiRequest(`/menu-images/${secondImgRes.data.id}`, {
+                        method: 'PUT',
+                        token: adminToken,
+                        body: { menu_item_id: 999999 },
+                    })).status,
+                    400
+                );
+                assert.equal(
+                    (await apiRequest('/menu-images/999999', {
+                        method: 'PUT',
+                        token: adminToken,
+                        body: { url: '/images/menu/inexistente.jpg' },
+                    })).status,
+                    404
+                );
+
+                const updatePrimaryRes = await apiRequest(`/menu-images/${secondImgRes.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { url: '/images/menu/combinado-2-atualizada.webp', is_primary: true },
+                });
+                assert.equal(updatePrimaryRes.status, 200);
+                assert.equal(updatePrimaryRes.data.update, true);
+
+                const rechecked = await apiRequest(`/menu/${createdMenuItemId}/images`);
+                assert.equal(rechecked.status, 200);
+                assert.equal(rechecked.data[0].id, secondImgRes.data.id);
+                assert.equal(rechecked.data[0].is_primary, true);
+                assert.equal(rechecked.data[0].url, '/images/menu/combinado-2-atualizada.webp');
+                assert.equal(rechecked.data.filter((img) => img.is_primary).length, 1);
+
+                // DELETE /menu-images/:id (401/403/404/200 + promoção automática da imagem mais antiga restante #1)
+                assert.equal(
+                    (await apiRequest(`/menu-images/${secondImgRes.data.id}`, { method: 'DELETE' })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest(`/menu-images/${secondImgRes.data.id}`, {
+                        method: 'DELETE',
+                        token: userToken,
+                    })).status,
+                    403
+                );
+                assert.equal(
+                    (await apiRequest('/menu-images/999999', {
+                        method: 'DELETE',
+                        token: adminToken,
+                    })).status,
+                    404
+                );
+
+                const delPrimary = await apiRequest(`/menu-images/${secondImgRes.data.id}`, {
+                    method: 'DELETE',
+                    token: adminToken,
+                });
+                assert.equal(delPrimary.status, 200);
+
+                const afterDeleteList = await apiRequest(`/menu/${createdMenuItemId}/images`);
+                assert.equal(afterDeleteList.status, 200);
+                assert.equal(afterDeleteList.data.length, 2);
+                assert.equal(afterDeleteList.data[0].id, firstImgRes.data.id);
+                assert.equal(afterDeleteList.data[0].is_primary, true);
+                assert.equal(afterDeleteList.data[1].id, thirdImgRes.data.id);
+                assert.equal(afterDeleteList.data[1].is_primary, false);
+            } finally {
+                for (const imgId of tempImageIds) {
+                    await dataSource.Menu_image.destroy({ where: { id: imgId } }).catch(() => {});
+                }
+            }
+        });
+
+        it('POST /menu/ com images aninhadas deve auto-definir primeira como principal (201) e DELETE /menu/:id deve excluir em cascata', async () => {
+            let nestedMenuId = null;
+            try {
+                const createdWithImages = await apiRequest('/menu/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        name: `Combinado Com Fotos ${uniqueSuffix}`,
+                        category: 'Combinados',
+                        ingredients: 'Salmão fresco e atum',
+                        price: 89.9,
+                        images: [
+                            'https://cdn.example.com/foto-1.jpg',
+                            '/images/menu/foto-2.jpg',
+                        ],
+                    },
+                });
+                assert.equal(createdWithImages.status, 201);
+                nestedMenuId = createdWithImages.data.id;
+                assert.ok(Array.isArray(createdWithImages.data.images));
+                assert.equal(createdWithImages.data.images.length, 2);
+                assert.equal(createdWithImages.data.images[0].is_primary, true);
+                assert.equal(createdWithImages.data.images[1].is_primary, false);
+
+                const delMenuRes = await apiRequest(`/menu/${nestedMenuId}`, {
+                    method: 'DELETE',
+                    token: adminToken,
+                });
+                assert.equal(delMenuRes.status, 200);
+                const leftoverCount = await dataSource.Menu_image.count({
+                    where: { menu_item_id: nestedMenuId },
+                });
+                assert.equal(leftoverCount, 0);
+                nestedMenuId = null;
+            } finally {
+                if (nestedMenuId) {
+                    await dataSource.Menu_item.destroy({ where: { id: nestedMenuId } }).catch(() => {});
+                }
+            }
+        });
     });
 
     describe('4. Pedidos e Liberação de Entrega pelo Admin (/pedidos/)', () => {
         let firstOrderId;
         let lastOrderId;
 
-        it('POST /pedidos/ deve exigir JWT (401), validar body/FK (400) e criar pedido com status "Em preparo" (201)', async () => {
+        it('POST /pedidos/ deve exigir JWT (401), bloquear IDOR (403), validar FK (400) e calcular total_amount no servidor (201)', async () => {
             const noToken = await apiRequest('/pedidos/', {
                 method: 'POST',
-                body: { customer_id: customerId, order_date: new Date(), order_items_id: createdMenuItemId, total_amount: 64.9 },
+                body: { order_items_id: createdMenuItemId },
             });
             assert.equal(noToken.status, 401);
 
@@ -476,14 +1136,22 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             });
             assert.equal(emptyBody.status, 400);
 
-            const invalidFk = await apiRequest('/pedidos/', {
+            const idorCreate = await apiRequest('/pedidos/', {
                 method: 'POST',
                 token: userToken,
                 body: {
-                    customer_id: 999999,
-                    order_date: new Date().toISOString(),
+                    customer_id: adminId,
                     order_items_id: createdMenuItemId,
-                    total_amount: 64.9,
+                },
+            });
+            assert.equal(idorCreate.status, 403);
+
+            const invalidFk = await apiRequest('/pedidos/', {
+                method: 'POST',
+                token: adminToken,
+                body: {
+                    customer_id: 999999,
+                    order_items_id: createdMenuItemId,
                 },
             });
             assert.equal(invalidFk.status, 400);
@@ -492,51 +1160,92 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                 method: 'POST',
                 token: userToken,
                 body: {
-                    customer_id: customerId,
-                    order_date: new Date().toISOString(),
                     order_items_id: createdMenuItemId,
-                    total_amount: 64.9,
+                    total_amount: 0.01,
                 },
             });
             assert.equal(okRes.status, 201);
+            assert.equal(okRes.data.customer_id, customerId);
+            assert.equal(okRes.data.total_amount, 64.9);
             assert.equal(okRes.data.status, 'Em preparo');
             firstOrderId = okRes.data.id;
             createdOrderIds.push(firstOrderId);
         });
 
-        it('GET /pedidos/ deve exigir JWT (401) e listar pedidos com token válido (200)', async () => {
+        it('GET /pedidos/ deve exigir JWT (401) e filtrar apenas pedidos do próprio cliente (200)', async () => {
             const noToken = await apiRequest('/pedidos/');
             assert.equal(noToken.status, 401);
 
             const okRes = await apiRequest('/pedidos/', { token: userToken });
             assert.equal(okRes.status, 200);
             assert.ok(Array.isArray(okRes.data));
+            assert.ok(okRes.data.some((order) => order.id === firstOrderId));
+            for (const order of okRes.data) {
+                assert.equal(order.customer_id, customerId);
+            }
         });
 
-        it('GET /pedidos/:id deve retornar 200 para existente e 404 para inexistente', async () => {
-            const okRes = await apiRequest(`/pedidos/${firstOrderId}`);
+        it('GET /pedidos/:id deve exigir auth/dono (401/403) e retornar 200 para dono e 404 para inexistente', async () => {
+            const noToken = await apiRequest(`/pedidos/${firstOrderId}`);
+            assert.equal(noToken.status, 401);
+
+            // Cria pedido do admin temporariamente para validar bloqueio BOLA em GET /pedidos/:id
+            const adminOrderRes = await apiRequest('/pedidos/', {
+                method: 'POST',
+                token: adminToken,
+                body: { order_items_id: createdMenuItemId },
+            });
+            assert.equal(adminOrderRes.status, 201);
+            const adminOrderId = adminOrderRes.data.id;
+            try {
+                const bolaGet = await apiRequest(`/pedidos/${adminOrderId}`, { token: userToken });
+                assert.equal(bolaGet.status, 403);
+            } finally {
+                await apiRequest(`/pedidos/${adminOrderId}`, {
+                    method: 'DELETE',
+                    token: adminToken,
+                });
+            }
+
+            const okRes = await apiRequest(`/pedidos/${firstOrderId}`, { token: userToken });
             assert.equal(okRes.status, 200);
             assert.equal(okRes.data.id, firstOrderId);
 
-            const notFound = await apiRequest('/pedidos/999999');
+            const notFound = await apiRequest('/pedidos/999999', { token: adminToken });
             assert.equal(notFound.status, 404);
         });
 
-        it('PUT /pedidos/:id deve validar body vazio (400), inexistente (404) e atualizar pedido (200)', async () => {
+        it('PUT /pedidos/:id deve exigir JWT/admin (401/403), validar body/ID (400/404) e atualizar (200)', async () => {
+            const noToken = await apiRequest(`/pedidos/${firstOrderId}`, {
+                method: 'PUT',
+                body: { total_amount: 70.0 },
+            });
+            assert.equal(noToken.status, 401);
+
+            const nonAdmin = await apiRequest(`/pedidos/${firstOrderId}`, {
+                method: 'PUT',
+                token: userToken,
+                body: { status: 'Entregue' },
+            });
+            assert.equal(nonAdmin.status, 403);
+
             const emptyBody = await apiRequest(`/pedidos/${firstOrderId}`, {
                 method: 'PUT',
+                token: adminToken,
                 body: {},
             });
             assert.equal(emptyBody.status, 400);
 
             const notFound = await apiRequest('/pedidos/999999', {
                 method: 'PUT',
+                token: adminToken,
                 body: { total_amount: 70.0 },
             });
             assert.equal(notFound.status, 404);
 
             const okRes = await apiRequest(`/pedidos/${firstOrderId}`, {
                 method: 'PUT',
+                token: adminToken,
                 body: { total_amount: 69.9 },
             });
             assert.equal(okRes.status, 200);
@@ -590,13 +1299,12 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                 method: 'POST',
                 token: userToken,
                 body: {
-                    customer_id: customerId,
-                    order_date: new Date().toISOString(),
                     order_items_id: createdMenuItemId,
-                    total_amount: 129.8,
+                    quantity: 2,
                 },
             });
             assert.equal(secondOrderRes.status, 201);
+            assert.equal(secondOrderRes.data.total_amount, 129.8);
             lastOrderId = secondOrderRes.data.id;
             createdOrderIds.push(lastOrderId);
 
@@ -616,9 +1324,81 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(okRes.data.status, 'Saiu para entrega');
         });
 
-        it('DELETE /pedidos/:id e DELETE /menu/:id devem exigir JWT (401), validar 404 e excluir (200)', async () => {
+        it('POST /pedidos/ e PUT /pedidos/:id devem aceitar as formas de pagamento permitidas no req.body e rejeitar opção inválida (400)', async () => {
+            const allowedMethods = [
+                'Cartão Crédito',
+                'Cartão Débito',
+                'Cartão Crédito e Débito',
+                'Pix',
+                'Voucher',
+                'Dinheiro',
+            ];
+            const paymentOrderIds = [];
+
+            try {
+                for (const method of allowedMethods) {
+                    const createRes = await apiRequest('/pedidos/', {
+                        method: 'POST',
+                        token: userToken,
+                        body: {
+                            order_items_id: createdMenuItemId,
+                            payment_method: method,
+                        },
+                    });
+                    assert.equal(createRes.status, 201, `Esperava 201 para forma de pagamento ${method}`);
+                    assert.equal(createRes.data.payment_method, method);
+                    paymentOrderIds.push(createRes.data.id);
+
+                    const getRes = await apiRequest(`/pedidos/${createRes.data.id}`, {
+                        token: userToken,
+                    });
+                    assert.equal(getRes.status, 200);
+                    assert.equal(getRes.data.payment_method, method);
+                }
+
+                const targetOrderId = paymentOrderIds[0];
+                const updateRes = await apiRequest(`/pedidos/${targetOrderId}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { payment_method: 'Dinheiro' },
+                });
+                assert.equal(updateRes.status, 200);
+                assert.equal(updateRes.data.update, true);
+
+                const updatedGet = await apiRequest(`/pedidos/${targetOrderId}`, {
+                    token: userToken,
+                });
+                assert.equal(updatedGet.status, 200);
+                assert.equal(updatedGet.data.payment_method, 'Dinheiro');
+
+                const invalidCreate = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_items_id: createdMenuItemId,
+                        payment_method: 'Boleto',
+                    },
+                });
+                assert.equal(invalidCreate.status, 400);
+            } finally {
+                for (const oid of paymentOrderIds) {
+                    await apiRequest(`/pedidos/${oid}`, {
+                        method: 'DELETE',
+                        token: adminToken,
+                    });
+                }
+            }
+        });
+
+        it('DELETE /pedidos/:id e DELETE /menu/:id devem exigir JWT/admin (401/403), validar 404 e excluir (200)', async () => {
             const noTokenOrder = await apiRequest(`/pedidos/${firstOrderId}`, { method: 'DELETE' });
             assert.equal(noTokenOrder.status, 401);
+
+            const nonAdminOrder = await apiRequest(`/pedidos/${firstOrderId}`, {
+                method: 'DELETE',
+                token: userToken,
+            });
+            assert.equal(nonAdminOrder.status, 403);
 
             const notFoundOrder = await apiRequest('/pedidos/999999', {
                 method: 'DELETE',
@@ -637,6 +1417,12 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
 
             const noTokenMenu = await apiRequest(`/menu/${createdMenuItemId}`, { method: 'DELETE' });
             assert.equal(noTokenMenu.status, 401);
+
+            const nonAdminMenu = await apiRequest(`/menu/${createdMenuItemId}`, {
+                method: 'DELETE',
+                token: userToken,
+            });
+            assert.equal(nonAdminMenu.status, 403);
 
             const notFoundMenu = await apiRequest('/menu/999999', {
                 method: 'DELETE',

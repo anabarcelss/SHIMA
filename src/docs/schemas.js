@@ -1,0 +1,878 @@
+// Componentes reutilizáveis da especificação OpenAPI 3.0.3 (esquemas, parâmetros, respostas e segurança)
+
+const securitySchemes = {
+    bearerAuth: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description:
+            'Token JWT (HS256, issuer "shima-api", expiração de 15 minutos) obtido em POST /login. O middleware tokenValidate aceita "Bearer <token>" ou "<token>" puro no cabeçalho Authorization.',
+    },
+};
+
+const parameters = {
+    IdParam: {
+        name: 'id',
+        in: 'path',
+        required: true,
+        description: 'Identificador numérico inteiro positivo do registro (1 a 2147483647).',
+        schema: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 2147483647,
+        },
+        example: 1,
+    },
+    MenuItemIdQuery: {
+        name: 'menu_item_id',
+        in: 'query',
+        required: false,
+        description: 'Filtra as imagens pelo ID inteiro positivo do item do cardápio.',
+        schema: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 2147483647,
+        },
+        example: 1,
+    },
+};
+
+const schemas = {
+    ErrorResponse: {
+        type: 'object',
+        required: ['msg', 'status'],
+        properties: {
+            msg: {
+                type: 'string',
+                description: 'Mensagem descritiva do erro.',
+                example: 'Um ou mais dados fornecidos estão incorretos',
+            },
+            status: {
+                type: 'integer',
+                description: 'Código HTTP correspondente ao erro.',
+                example: 400,
+            },
+        },
+    },
+    UpdateSuccessResponse: {
+        type: 'object',
+        required: ['msg', 'update'],
+        properties: {
+            msg: {
+                type: 'string',
+                example: 'Alterado com sucesso',
+            },
+            update: {
+                type: 'boolean',
+                description: 'Indica se houve alteração efetiva no banco de dados.',
+                example: true,
+            },
+        },
+    },
+    DeleteSuccessResponse: {
+        type: 'object',
+        required: ['msg'],
+        properties: {
+            msg: {
+                type: 'string',
+                example: 'ID 1 deletado com sucesso',
+            },
+        },
+    },
+    Address: {
+        type: 'object',
+        properties: {
+            id: { type: 'integer', example: 1 },
+            customer_id: { type: 'integer', example: 1 },
+            CEP: { type: 'string', example: '29010000' },
+            estado: { type: 'string', example: 'ES' },
+            rua: { type: 'string', example: 'Rua das Flores' },
+            numero_casa: { type: 'string', example: '200' },
+            bairro: { type: 'string', example: 'Centro' },
+            cidade: { type: 'string', example: 'Vitória' },
+            referencia: {
+                type: 'string',
+                nullable: true,
+                example: 'Próximo à praça',
+            },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+        },
+    },
+    AddressInput: {
+        type: 'object',
+        description:
+            'Endereço estruturado. Aceita o campo canônico `CEP` ou o alias `cep` (desde que não haja conflito entre ambos).',
+        required: ['CEP', 'estado', 'rua', 'numero_casa', 'bairro', 'cidade'],
+        properties: {
+            CEP: {
+                type: 'string',
+                description: '8 dígitos válidos (aceita máscara como "29010-000"; não pode ser "00000000").',
+                example: '29010-000',
+            },
+            cep: {
+                type: 'string',
+                description: 'Alias opcional de `CEP` (rejeita se enviado junto com `CEP` em valor divergente).',
+                example: '29010000',
+            },
+            estado: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 60,
+                description: 'Estado ou UF (2 a 60 caracteres com letras; UFs de 2 letras são convertidas para maiúsculas).',
+                example: 'ES',
+            },
+            rua: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 150,
+                description: 'Logradouro (2 a 150 caracteres com letras).',
+                example: 'Rua das Flores',
+            },
+            numero_casa: {
+                oneOf: [
+                    { type: 'string', minLength: 1, maxLength: 20 },
+                    { type: 'integer', minimum: 1 },
+                ],
+                description: 'Número da residência (1 a 20 caracteres alfanuméricos).',
+                example: '200',
+            },
+            bairro: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 120,
+                description: 'Bairro (2 a 120 caracteres com letras).',
+                example: 'Centro',
+            },
+            cidade: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 120,
+                description: 'Cidade (2 a 120 caracteres com letras).',
+                example: 'Vitória',
+            },
+            referencia: {
+                type: 'string',
+                nullable: true,
+                maxLength: 255,
+                description: 'Ponto de referência opcional (até 255 caracteres).',
+                example: 'Próximo à praça',
+            },
+        },
+    },
+    AddressPartialInput: {
+        type: 'object',
+        minProperties: 1,
+        description: 'Campos opcionais para atualização parcial de endereço (ao menos um campo válido deve ser informado).',
+        properties: {
+            CEP: { type: 'string', example: '29010-000' },
+            cep: { type: 'string', example: '29010000' },
+            estado: { type: 'string', minLength: 2, maxLength: 60, example: 'ES' },
+            rua: { type: 'string', minLength: 2, maxLength: 150, example: 'Rua das Flores' },
+            numero_casa: {
+                oneOf: [
+                    { type: 'string', minLength: 1, maxLength: 20 },
+                    { type: 'integer', minimum: 1 },
+                ],
+                example: '205',
+            },
+            bairro: { type: 'string', minLength: 2, maxLength: 120, example: 'Centro' },
+            cidade: { type: 'string', minLength: 2, maxLength: 120, example: 'Vitória' },
+            referencia: { type: 'string', nullable: true, maxLength: 255, example: 'Portão azul' },
+        },
+    },
+    CreateAddressRequest: {
+        type: 'object',
+        required: ['CEP', 'estado', 'rua', 'numero_casa', 'bairro', 'cidade'],
+        description:
+            'Criação de endereço. Aceita `CEP` ou alias `cep`. Apenas administradores podem enviar `customer_id` diferente do usuário do JWT.',
+        properties: {
+            customer_id: {
+                type: 'integer',
+                minimum: 1,
+                maximum: 2147483647,
+                description:
+                    'ID do cliente dono do endereço (opcional; usuários comuns só podem omitir ou informar o próprio ID, caso contrário recebem 403).',
+                example: 1,
+            },
+            CEP: { type: 'string', example: '29010-000' },
+            cep: { type: 'string', example: '29010000' },
+            estado: { type: 'string', minLength: 2, maxLength: 60, example: 'ES' },
+            rua: { type: 'string', minLength: 2, maxLength: 150, example: 'Rua das Flores' },
+            numero_casa: {
+                oneOf: [
+                    { type: 'string', minLength: 1, maxLength: 20 },
+                    { type: 'integer', minimum: 1 },
+                ],
+                example: '200',
+            },
+            bairro: { type: 'string', minLength: 2, maxLength: 120, example: 'Centro' },
+            cidade: { type: 'string', minLength: 2, maxLength: 120, example: 'Vitória' },
+            referencia: { type: 'string', nullable: true, maxLength: 255, example: 'Próximo à praça' },
+        },
+    },
+    Customer: {
+        type: 'object',
+        description: 'Registro público de cliente. O campo `password` é sempre omitido das respostas da API.',
+        properties: {
+            id: { type: 'integer', example: 1 },
+            name: { type: 'string', example: 'João da Silva' },
+            email: {
+                type: 'string',
+                nullable: true,
+                description: 'Coluna mantida no banco de dados (atualmente opcional/nula no fluxo por CPF).',
+                example: null,
+            },
+            cpf: { type: 'string', description: 'CPF normalizado com 11 dígitos.', example: '52998224725' },
+            address: {
+                type: 'string',
+                nullable: true,
+                description: 'Resumo textual sincronizado automaticamente a partir do endereço principal na tabela `addresses`.',
+                example: 'Rua das Flores, 200 - Centro, Vitória/ES - CEP 29010000 (Próximo à praça)',
+            },
+            phone: { type: 'string', description: 'Telefone brasileiro sanitizado (apenas dígitos).', example: '27988460599' },
+            role: { type: 'string', enum: ['user', 'admin'], example: 'user' },
+            addresses: {
+                type: 'array',
+                description: 'Lista de endereços estruturados vinculados ao cliente.',
+                items: { $ref: '#/components/schemas/Address' },
+            },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+        },
+    },
+    RegisterNestedAddressRequest: {
+        type: 'object',
+        description: 'Formato canônico de cadastro com endereço estruturado em `address`.',
+        required: ['name', 'password', 'repeatPassword', 'cpf', 'phone', 'address'],
+        properties: {
+            name: { type: 'string', minLength: 2, maxLength: 120, example: 'João da Silva' },
+            password: {
+                type: 'string',
+                minLength: 8,
+                maxLength: 72,
+                description: 'Senha entre 8 e 72 bytes UTF-8.',
+                example: 'SenhaForte123!',
+            },
+            repeatPassword: {
+                type: 'string',
+                minLength: 8,
+                maxLength: 72,
+                description: 'Confirmação idêntica a `password`.',
+                example: 'SenhaForte123!',
+            },
+            cpf: {
+                type: 'string',
+                description: 'CPF válido de 11 dígitos (aceita pontuação/máscara).',
+                example: '52998224725',
+            },
+            phone: {
+                oneOf: [
+                    { type: 'string' },
+                    { type: 'integer' },
+                ],
+                description: 'Telefone brasileiro válido (DDD 11..99 com 10-11 dígitos ou 12-13 com DDI 55).',
+                example: '27988460599',
+            },
+            address: { $ref: '#/components/schemas/AddressInput' },
+        },
+    },
+    RegisterFlatAddressRequest: {
+        type: 'object',
+        description: 'Formato alternativo de cadastro com os campos de endereço diretamente na raiz do JSON (aceita `CEP` ou `cep`).',
+        required: ['name', 'password', 'repeatPassword', 'cpf', 'phone', 'CEP', 'estado', 'rua', 'numero_casa', 'bairro', 'cidade'],
+        properties: {
+            name: { type: 'string', minLength: 2, maxLength: 120, example: 'Maria Oliveira' },
+            password: { type: 'string', minLength: 8, maxLength: 72, example: 'SenhaForte123!' },
+            repeatPassword: { type: 'string', minLength: 8, maxLength: 72, example: 'SenhaForte123!' },
+            cpf: { type: 'string', example: '52998224725' },
+            phone: {
+                oneOf: [
+                    { type: 'string' },
+                    { type: 'integer' },
+                ],
+                example: '(27) 98846-0599',
+            },
+            CEP: { type: 'string', example: '29010-000' },
+            cep: { type: 'string', example: '29010000' },
+            estado: { type: 'string', minLength: 2, maxLength: 60, example: 'ES' },
+            rua: { type: 'string', minLength: 2, maxLength: 150, example: 'Av. Nossa Senhora da Penha' },
+            numero_casa: {
+                oneOf: [
+                    { type: 'string', minLength: 1, maxLength: 20 },
+                    { type: 'integer', minimum: 1 },
+                ],
+                example: '500',
+            },
+            bairro: { type: 'string', minLength: 2, maxLength: 120, example: 'Praia do Canto' },
+            cidade: { type: 'string', minLength: 2, maxLength: 120, example: 'Vitória' },
+            referencia: { type: 'string', nullable: true, maxLength: 255, example: 'Apto 302' },
+        },
+    },
+    RegisterCustomerRequest: {
+        oneOf: [
+            { $ref: '#/components/schemas/RegisterNestedAddressRequest' },
+            { $ref: '#/components/schemas/RegisterFlatAddressRequest' },
+        ],
+        description:
+            'Aceita endereço aninhado (`address: { ... }`) ou plano na raiz. Campos extras como `role` ou `id` são descartados pelo validador (`role` é sempre fixado como `"user"`).',
+    },
+    RegisterCustomerResponse: {
+        type: 'object',
+        required: ['msg', 'user'],
+        properties: {
+            msg: { type: 'string', example: 'Usuário criado com sucesso' },
+            user: { $ref: '#/components/schemas/Customer' },
+        },
+    },
+    LoginRequest: {
+        type: 'object',
+        required: ['cpf', 'password'],
+        properties: {
+            cpf: {
+                type: 'string',
+                description: 'CPF cadastrado com 11 dígitos válidos (aceita máscara).',
+                example: '52998224725',
+            },
+            password: {
+                type: 'string',
+                maxLength: 72,
+                description: 'Senha cadastrada (até 72 bytes UTF-8).',
+                example: 'SenhaForte123!',
+            },
+        },
+    },
+    LoginResponse: {
+        type: 'object',
+        required: ['msg', 'token'],
+        properties: {
+            msg: { type: 'string', example: 'Tudo correto, Logando' },
+            token: {
+                type: 'string',
+                description: 'Token JWT HS256 assinado com issuer "shima-api" e validade de 15 minutos.',
+                example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+            },
+        },
+    },
+    UpdateCustomerRequest: {
+        type: 'object',
+        minProperties: 1,
+        description:
+            'Atualização parcial do cliente. Usuários não-admin precisam enviar `currentPassword` sempre que alterarem `cpf` ou `password`. Endereço pode ser atualizado via objeto `address` ou campos planos na raiz (`CEP`/`cep`, `estado`, `rua`, `numero_casa`, `bairro`, `cidade`, `referencia`). Tentativas de alterar `role` ou `id` são ignoradas.',
+        properties: {
+            name: { type: 'string', minLength: 2, maxLength: 120, example: 'João da Silva Atualizado' },
+            cpf: { type: 'string', example: '52998224725' },
+            phone: {
+                oneOf: [
+                    { type: 'string' },
+                    { type: 'integer' },
+                ],
+                example: '27999998888',
+            },
+            password: { type: 'string', minLength: 8, maxLength: 72, example: 'NovaSenha123!' },
+            currentPassword: {
+                type: 'string',
+                maxLength: 72,
+                description: 'Obrigatória para usuários não-admin ao alterar `cpf` ou `password`.',
+                example: 'SenhaForte123!',
+            },
+            address: { $ref: '#/components/schemas/AddressPartialInput' },
+            CEP: { type: 'string', example: '29010-000' },
+            cep: { type: 'string', example: '29010000' },
+            estado: { type: 'string', minLength: 2, maxLength: 60, example: 'ES' },
+            rua: { type: 'string', minLength: 2, maxLength: 150, example: 'Rua Nova' },
+            numero_casa: {
+                oneOf: [
+                    { type: 'string', minLength: 1, maxLength: 20 },
+                    { type: 'integer', minimum: 1 },
+                ],
+                example: '42',
+            },
+            bairro: { type: 'string', minLength: 2, maxLength: 120, example: 'Centro' },
+            cidade: { type: 'string', minLength: 2, maxLength: 120, example: 'Vitória' },
+            referencia: { type: 'string', nullable: true, maxLength: 255, example: 'Casa 2' },
+        },
+    },
+    MenuImage: {
+        type: 'object',
+        properties: {
+            id: { type: 'integer', example: 1 },
+            menu_item_id: { type: 'integer', example: 1 },
+            url: {
+                type: 'string',
+                maxLength: 2048,
+                description: 'URL http(s) ou caminho relativo iniciado por "/".',
+                example: 'https://cdn.example.com/combo-salmao.jpg',
+            },
+            is_primary: {
+                type: 'boolean',
+                description: 'Indica se é a imagem principal do item do cardápio.',
+                example: true,
+            },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+        },
+    },
+    MenuItem: {
+        type: 'object',
+        properties: {
+            id: { type: 'integer', example: 1 },
+            name: { type: 'string', example: 'Combo Salmão Classic' },
+            category: { type: 'string', nullable: true, example: 'Combos Classic' },
+            ingredients: { type: 'string', nullable: true, example: 'Salmão, arroz, alga nori e cream cheese' },
+            price: { type: 'number', format: 'float', example: 70 },
+            description: { type: 'string', nullable: true, example: 'Combinado com 30 peças frescas' },
+            quantity: { type: 'integer', nullable: true, example: 30 },
+            stock: { type: 'integer', nullable: true, example: 15 },
+            images: {
+                type: 'array',
+                description: 'Imagens do item ordenadas por `is_primary DESC, id ASC`.',
+                items: { $ref: '#/components/schemas/MenuImage' },
+            },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+        },
+    },
+    NestedMenuImageInput: {
+        oneOf: [
+            {
+                type: 'string',
+                description: 'URL http(s) ou caminho relativo iniciado por "/" (ex.: "/uploads/item.jpg").',
+                example: 'https://cdn.example.com/combo-1.jpg',
+            },
+            {
+                type: 'object',
+                description: 'Objeto de imagem aninhada (aceita `url` ou o alias `image_url`; não informe `menu_item_id`).',
+                properties: {
+                    url: { type: 'string', example: 'https://cdn.example.com/combo-1.jpg' },
+                    image_url: { type: 'string', description: 'Alias de `url`.', example: 'https://cdn.example.com/combo-1.jpg' },
+                    is_primary: { type: 'boolean', example: true },
+                },
+            },
+        ],
+    },
+    CreateMenuItemRequest: {
+        type: 'object',
+        required: ['name', 'price'],
+        description:
+            'Criação de item do cardápio. Opcionalmente aceita `images` (até 20 imagens) OU `image_url` (mutuamente exclusivos). Caso nenhuma imagem tenha `is_primary: true`, a primeira é marcada automaticamente como principal.',
+        properties: {
+            name: { type: 'string', minLength: 2, maxLength: 120, example: 'Combo Salmão Premium' },
+            price: {
+                type: 'number',
+                minimum: 0,
+                exclusiveMinimum: true,
+                maximum: 100000,
+                example: 92,
+            },
+            category: { type: 'string', minLength: 1, maxLength: 80, example: 'Combo Premium' },
+            ingredients: { type: 'string', minLength: 1, maxLength: 255, example: 'Salmão fresco, atum e camarão' },
+            description: { type: 'string', minLength: 1, maxLength: 255, example: '40 peças especiais do chef' },
+            quantity: { type: 'integer', minimum: 0, maximum: 100000, example: 40 },
+            stock: { type: 'integer', minimum: 0, maximum: 100000, example: 20 },
+            images: {
+                type: 'array',
+                maxItems: 20,
+                description: 'Lista opcional de imagens aninhadas (mutuamente exclusiva com `image_url`; no máximo 1 com `is_primary: true`).',
+                items: { $ref: '#/components/schemas/NestedMenuImageInput' },
+            },
+            image_url: {
+                type: 'string',
+                description: 'Atalho opcional para criar uma única imagem principal (mutuamente exclusivo com `images`).',
+                example: 'https://cdn.example.com/combo-premium.jpg',
+            },
+        },
+    },
+    UpdateMenuItemRequest: {
+        type: 'object',
+        minProperties: 1,
+        description:
+            'Atualização parcial do item do cardápio. Para gerenciar imagens após a criação, utilize as rotas `/menu/{id}/images` ou `/menu-images/`.',
+        properties: {
+            name: { type: 'string', minLength: 2, maxLength: 120, example: 'Combo Salmão Especial' },
+            price: { type: 'number', minimum: 0, exclusiveMinimum: true, maximum: 100000, example: 98.5 },
+            category: { type: 'string', minLength: 1, maxLength: 80, example: 'Combo Premium' },
+            ingredients: { type: 'string', minLength: 1, maxLength: 255, example: 'Salmão maçaricado e cream cheese' },
+            description: { type: 'string', minLength: 1, maxLength: 255, example: '40 peças selecionadas' },
+            quantity: { type: 'integer', minimum: 0, maximum: 100000, example: 40 },
+            stock: { type: 'integer', minimum: 0, maximum: 100000, example: 12 },
+        },
+    },
+    CreateMenuImageRequest: {
+        type: 'object',
+        required: ['menu_item_id'],
+        description:
+            'Cria imagem vinculada a um item do cardápio. Informe `url` ou o alias `image_url` (se ambos forem enviados com valores distintos, retorna 400). A primeira imagem do item é marcada automaticamente como `is_primary: true`.',
+        properties: {
+            menu_item_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 1 },
+            url: {
+                type: 'string',
+                minLength: 4,
+                maxLength: 2048,
+                description: 'URL http(s) válida ou caminho relativo iniciado por "/" (sem path traversal).',
+                example: 'https://cdn.example.com/sashimi-1.jpg',
+            },
+            image_url: {
+                type: 'string',
+                minLength: 4,
+                maxLength: 2048,
+                description: 'Alias opcional para `url`.',
+                example: 'https://cdn.example.com/sashimi-1.jpg',
+            },
+            is_primary: { type: 'boolean', example: true },
+        },
+    },
+    CreateNestedMenuImageRequest: {
+        type: 'object',
+        description:
+            'Cria imagem para o item indicado na rota `/menu/{id}/images`. Informe `url` ou `image_url`. Caso `menu_item_id` seja enviado no corpo, deve coincidir com o `{id}` da URL.',
+        properties: {
+            url: {
+                type: 'string',
+                minLength: 4,
+                maxLength: 2048,
+                example: 'https://cdn.example.com/sashimi-2.jpg',
+            },
+            image_url: {
+                type: 'string',
+                minLength: 4,
+                maxLength: 2048,
+                description: 'Alias opcional para `url`.',
+                example: 'https://cdn.example.com/sashimi-2.jpg',
+            },
+            is_primary: { type: 'boolean', example: false },
+            menu_item_id: {
+                type: 'integer',
+                minimum: 1,
+                maximum: 2147483647,
+                description: 'Opcional; se informado, deve ser igual ao `{id}` da rota.',
+                example: 1,
+            },
+        },
+    },
+    UpdateMenuImageRequest: {
+        type: 'object',
+        minProperties: 1,
+        description:
+            'Atualiza imagem existente. Mantém exclusividade de `is_primary: true` por item e promove automaticamente a imagem mais antiga restante caso a principal seja desmarcada ou movida de item.',
+        properties: {
+            menu_item_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 1 },
+            url: { type: 'string', minLength: 4, maxLength: 2048, example: 'https://cdn.example.com/nova-foto.jpg' },
+            image_url: { type: 'string', minLength: 4, maxLength: 2048, example: 'https://cdn.example.com/nova-foto.jpg' },
+            is_primary: { type: 'boolean', example: true },
+        },
+    },
+    OrderStatus: {
+        type: 'string',
+        enum: ['Em preparo', 'Pendente', 'Confirmado', 'Saiu para entrega', 'Entregue', 'Cancelado'],
+        example: 'Em preparo',
+    },
+    PaymentMethod: {
+        type: 'string',
+        enum: ['Cartão Crédito', 'Cartão Débito', 'Cartão Crédito e Débito', 'Pix', 'Voucher', 'Dinheiro'],
+        description:
+            'Forma de pagamento normalizada. Também aceita variantes sem acento ou abreviações comuns (ex.: "pix", "credito", "cartao de credito", "debito", "cartao credito/debito", "voucher", "dinheiro").',
+        example: 'Pix',
+    },
+    Order: {
+        type: 'object',
+        properties: {
+            id: { type: 'integer', example: 1 },
+            customer_id: { type: 'integer', example: 1 },
+            order_date: { type: 'string', format: 'date-time' },
+            order_items_id: { type: 'integer', example: 1 },
+            total_amount: { type: 'number', format: 'float', example: 140 },
+            status: { $ref: '#/components/schemas/OrderStatus' },
+            payment_method: { $ref: '#/components/schemas/PaymentMethod' },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+        },
+    },
+    OrderAppItemInput: {
+        oneOf: [
+            { type: 'string', example: '2x Combo Salmão Classic' },
+            {
+                type: 'object',
+                properties: {
+                    name: { type: 'string', example: 'Combo Salmão Classic' },
+                    title: { type: 'string', description: 'Alias para `name`.', example: 'Combo Salmão Classic' },
+                    quantity: { type: 'integer', minimum: 1, example: 2 },
+                    qty: { type: 'integer', minimum: 1, description: 'Alias para `quantity`.', example: 2 },
+                    price: { type: 'number', minimum: 0, example: 70 },
+                    unitPrice: { type: 'number', minimum: 0, description: 'Alias para `price`.', example: 70 },
+                },
+            },
+        ],
+    },
+    CreateOrderRequest: {
+        type: 'object',
+        required: ['order_items_id'],
+        description:
+            'Criação de pedido. `total_amount` e `status` são controlados no servidor (`menuItem.price * quantity` e `"Em preparo"`, respectivamente), e `customer_id` é vinculado ao usuário do JWT (apenas `admin` pode informar `customer_id` de outro cliente).',
+        properties: {
+            order_items_id: {
+                type: 'integer',
+                minimum: 1,
+                maximum: 2147483647,
+                description: 'ID do item do cardápio desejado.',
+                example: 1,
+            },
+            quantity: {
+                type: 'integer',
+                minimum: 1,
+                maximum: 2147483647,
+                default: 1,
+                description: 'Quantidade de unidades do item (padrão 1). Usada no cálculo do `total_amount` no servidor.',
+                example: 2,
+            },
+            payment_method: {
+                $ref: '#/components/schemas/PaymentMethod',
+            },
+            paymentMethod: {
+                allOf: [{ $ref: '#/components/schemas/PaymentMethod' }],
+                description: 'Alias opcional para `payment_method` (não pode divergir se ambos forem enviados).',
+            },
+            customer_id: {
+                type: 'integer',
+                minimum: 1,
+                maximum: 2147483647,
+                description: 'Opcional; usuário comum recebe 403 ao tentar criar pedido para outro cliente.',
+                example: 1,
+            },
+            order_date: {
+                type: 'string',
+                format: 'date-time',
+                description: 'Opcional; aceito na validação, porém o servidor grava a data/hora atual na criação.',
+            },
+            status: {
+                allOf: [{ $ref: '#/components/schemas/OrderStatus' }],
+                description: 'Opcional na entrada; na criação o servidor sempre define `"Em preparo"`.',
+            },
+            total_amount: {
+                type: 'number',
+                minimum: 0,
+                exclusiveMinimum: true,
+                maximum: 100000,
+                description: 'Opcional na validação; ignorado na criação porque o servidor calcula pelo preço oficial do cardápio.',
+            },
+            address: { type: 'string', maxLength: 255, description: 'Campo opcional de app/entrega validado e sanitizado.' },
+            addressNumber: { type: 'string', maxLength: 255, description: 'Número do endereço opcional.' },
+            numero: { type: 'string', maxLength: 255, description: 'Alias opcional para `addressNumber`.' },
+            customerName: { type: 'string', maxLength: 255, description: 'Nome opcional para exibição no app.' },
+            phone: {
+                oneOf: [{ type: 'string' }, { type: 'integer' }],
+                description: 'Telefone brasileiro opcional.',
+            },
+            customerPhone: {
+                oneOf: [{ type: 'string' }, { type: 'integer' }],
+                description: 'Alias opcional para `phone`.',
+            },
+            customer_phone: {
+                oneOf: [{ type: 'string' }, { type: 'integer' }],
+                description: 'Alias opcional para `phone`.',
+            },
+            estimatedTime: {
+                oneOf: [
+                    { type: 'number', minimum: 0, exclusiveMinimum: true, maximum: 600 },
+                    { type: 'string', maxLength: 60 },
+                ],
+                description: 'Previsão opcional de preparo/entrega.',
+            },
+            deliveryFee: {
+                type: 'number',
+                minimum: 0,
+                maximum: 10000,
+                description: 'Taxa de entrega opcional.',
+            },
+            items: {
+                oneOf: [
+                    { type: 'string' },
+                    {
+                        type: 'array',
+                        items: { $ref: '#/components/schemas/OrderAppItemInput' },
+                    },
+                ],
+                description: 'Detalhamento opcional de itens para o aplicativo.',
+            },
+        },
+    },
+    UpdateOrderRequest: {
+        type: 'object',
+        minProperties: 1,
+        description: 'Atualização de pedido exclusiva para administradores.',
+        properties: {
+            customer_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 1 },
+            order_items_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 2 },
+            order_date: { type: 'string', format: 'date-time' },
+            total_amount: { type: 'number', minimum: 0, exclusiveMinimum: true, maximum: 100000, example: 150 },
+            status: { $ref: '#/components/schemas/OrderStatus' },
+            payment_method: { $ref: '#/components/schemas/PaymentMethod' },
+            paymentMethod: {
+                allOf: [{ $ref: '#/components/schemas/PaymentMethod' }],
+                description: 'Alias opcional para `payment_method`.',
+            },
+        },
+    },
+    DispatchOrderRequest: {
+        type: 'object',
+        description:
+            'Corpo opcional para liberação de entrega (pode ser `{}`). Campos de telefone (`phone`, `customerPhone`, `customer_phone`) são rejeitados com 400 por segurança.',
+        properties: {
+            courierName: {
+                type: 'string',
+                maxLength: 120,
+                description: 'Nome do entregador para inclusão na mensagem do WhatsApp.',
+                example: 'Carlos Motoboy',
+            },
+            delivererName: {
+                type: 'string',
+                maxLength: 120,
+                description: 'Alias alternativo para `courierName`.',
+                example: 'Carlos Motoboy',
+            },
+            estimatedTime: {
+                oneOf: [
+                    { type: 'number', minimum: 0, exclusiveMinimum: true, maximum: 600, example: 25 },
+                    { type: 'string', maxLength: 60, example: '20 a 30 minutos' },
+                ],
+                description: 'Previsão de entrega exibida ao cliente.',
+            },
+            forceResend: {
+                type: 'boolean',
+                description: 'Quando `true`, permite reenviar a notificação para pedidos já marcados como "Saiu para entrega" ou "Entregue".',
+                example: false,
+            },
+        },
+    },
+    DispatchOrderResponse: {
+        type: 'object',
+        required: ['msg', 'orderId', 'status', 'chatId'],
+        properties: {
+            msg: {
+                type: 'string',
+                example: 'Pedido #12 liberado para entrega e cliente notificado.',
+            },
+            orderId: { type: 'integer', example: 12 },
+            status: { type: 'string', example: 'Saiu para entrega' },
+            chatId: { type: 'string', example: '5527988460599@c.us' },
+        },
+    },
+};
+
+const responses = {
+    BadRequest: {
+        description: 'Requisição inválida: erro de validação, sintaxe JSON ou regra de negócio.',
+        content: {
+            'application/json': {
+                schema: { $ref: '#/components/schemas/ErrorResponse' },
+                example: {
+                    msg: 'Um ou mais dados fornecidos estão incorretos',
+                    status: 400,
+                },
+            },
+        },
+    },
+    Unauthorized: {
+        description: 'Não autenticado: token JWT ausente, inválido, expirado ou senha atual incorreta.',
+        content: {
+            'application/json': {
+                schema: { $ref: '#/components/schemas/ErrorResponse' },
+                example: {
+                    msg: 'Acesso negado.',
+                    status: 401,
+                },
+            },
+        },
+    },
+    Forbidden: {
+        description: 'Acesso proibido: papel insuficiente (`admin` requerido) ou tentativa de acesso a recurso de outro usuário (anti-IDOR/BOLA).',
+        content: {
+            'application/json': {
+                schema: { $ref: '#/components/schemas/ErrorResponse' },
+                example: {
+                    msg: 'Acesso negado: permissão insuficiente.',
+                    status: 403,
+                },
+            },
+        },
+    },
+    NotFound: {
+        description: 'Registro ou rota não encontrada.',
+        content: {
+            'application/json': {
+                schema: { $ref: '#/components/schemas/ErrorResponse' },
+                example: {
+                    msg: 'Registro não encontrado',
+                    status: 404,
+                },
+            },
+        },
+    },
+    Conflict: {
+        description: 'Conflito de integridade referencial no banco de dados.',
+        content: {
+            'application/json': {
+                schema: { $ref: '#/components/schemas/ErrorResponse' },
+                example: {
+                    msg: 'Não é possível excluir registro vinculado a pedidos existentes.',
+                    status: 409,
+                },
+            },
+        },
+    },
+    PayloadTooLarge: {
+        description: 'Corpo da requisição excede o limite de 16kb.',
+        content: {
+            'application/json': {
+                schema: { $ref: '#/components/schemas/ErrorResponse' },
+                example: {
+                    msg: 'Corpo da requisição excede o limite permitido (16kb).',
+                    status: 413,
+                },
+            },
+        },
+    },
+    TooManyRequests: {
+        description: 'Limite de requisições por IP excedido (`express-rate-limit`).',
+        content: {
+            'application/json': {
+                schema: { $ref: '#/components/schemas/ErrorResponse' },
+                example: {
+                    msg: 'Você enviou muitas solicitações. Aguarde um pouco e tente novamente.',
+                    status: 429,
+                },
+            },
+        },
+    },
+    ServiceUnavailable: {
+        description: 'Cliente do WhatsApp Web ainda não está conectado/pronto para enviar mensagens.',
+        content: {
+            'application/json': {
+                schema: { $ref: '#/components/schemas/ErrorResponse' },
+                example: {
+                    msg: 'Cliente do WhatsApp ainda não está pronto para enviar mensagens.',
+                    status: 503,
+                },
+            },
+        },
+    },
+    InternalServerError: {
+        description: 'Erro interno inesperado do servidor.',
+        content: {
+            'application/json': {
+                schema: { $ref: '#/components/schemas/ErrorResponse' },
+                example: {
+                    msg: 'Erro interno do servidor',
+                    status: 500,
+                },
+            },
+        },
+    },
+};
+
+module.exports = {
+    securitySchemes,
+    parameters,
+    schemas,
+    responses,
+};

@@ -14,24 +14,20 @@ if (!rawPhone || numericDigits.length < 10) {
     process.exit(1);
 }
 
-const dataSource = require('../src/models');
-const {
-    dispatchOrderForDelivery,
-    dispatchLastCustomerOrder,
-    waitUntilBotReady,
-    disconnectBot,
-} = require('../src/cfg/whatsappWeb.js');
+require('dotenv/config');
+const { createBotClient } = require('../src/cfg/botClient.js');
+
+const botClient = createBotClient();
+const dataSource = botClient.isRemote ? null : require('../src/models');
 
 async function main() {
     try {
-        await waitUntilBotReady(60000);
-
         const result = optionalOrderId
-            ? await dispatchOrderForDelivery(optionalOrderId, {
+            ? await botClient.dispatchOrderForDelivery(optionalOrderId, {
                   adminRole: 'admin',
                   phone: rawPhone,
               })
-            : await dispatchLastCustomerOrder(rawPhone, {
+            : await botClient.dispatchLastCustomerOrder(rawPhone, {
                   adminRole: 'admin',
               });
 
@@ -41,8 +37,10 @@ async function main() {
         console.log('--- Mensagem enviada ---');
         console.log(result.message);
     } finally {
-        await disconnectBot().catch(() => {});
-        await dataSource.sequelize.close().catch(() => {});
+        await botClient.disconnect().catch(() => {});
+        if (dataSource) {
+            await dataSource.sequelize.close().catch(() => {});
+        }
     }
 }
 

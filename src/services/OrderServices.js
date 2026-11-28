@@ -1,21 +1,20 @@
 const { Op } = require("sequelize");
 const Services = require("./Services.js");
+const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const dataSource = require("../models");
 
 class OrderServices extends Services {
     constructor() {
-        super('Order');
+        super('Order', {
+            createFields: ['customer_id', 'order_date', 'order_items_id', 'total_amount', 'status', 'payment_method'],
+            updateFields: ['customer_id', 'order_date', 'order_items_id', 'total_amount', 'status', 'payment_method'],
+        });
     }
 
     async getOrdersByCustomerId(customerId) {
-        return dataSource[this.model].findByPk(customerId, {
-            where: { customer_id: customerId },
-            include: [
-                {
-                    model: dataSource.Customer,
-                    attributes: ['id', 'name', 'email', 'phone'],
-                },
-            ],
+        return dataSource[this.model].findAll({
+            where: { customer_id: Number(customerId) },
+            order: [['id', 'ASC']],
         });
     }
 
@@ -64,6 +63,11 @@ class OrderServices extends Services {
         const order = await this.getOrderWithDetailsById(orderId);
         if (!order) {
             return { order: null, alreadyDispatched: false };
+        }
+        if (order.status === 'Cancelado') {
+            throw new RequisicaoIncorreta(
+                `O pedido #${order.id} está cancelado e não pode ser liberado para entrega.`
+            );
         }
         if (order.status === 'Saiu para entrega' || order.status === 'Entregue') {
             return { order, alreadyDispatched: true };

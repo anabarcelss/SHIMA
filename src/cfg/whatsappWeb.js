@@ -13,13 +13,16 @@ const orderServices = new OrderServices();
 
 const BOT_SIGNATURE_PREFIX = '🍣 *Shimã Sushi';
 let isBotReady = false;
+let isQrPending = false;
 let isAttachedBrowser = false;
 let initPromise = null;
 
-// Usa o Chrome do sistema quando disponível ou delega para o Chromium do Puppeteer
+// Usa o Chrome/Chromium do sistema quando disponível ou delega para o Chromium do Puppeteer
 const chromeExecutablePath =
     process.env.CHROME_EXECUTABLE_PATH ||
-    (fs.existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined);
+    ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((candidate) =>
+        fs.existsSync(candidate)
+    );
 
 // Armazena sessão e cache na raiz do projeto (fora de src/ e ignorados pelo git)
 const authDataPath = path.resolve(__dirname, '../../.wwebjs_auth');
@@ -55,15 +58,18 @@ bot.on('loading_screen', (percent, message) => {
 });
 
 bot.on('qr', (qr) => {
+    isQrPending = true;
     console.log('Escaneie este QR Code com o WhatsApp no celular:');
     qrcode.generate(qr, { small: true });
 });
 
 bot.on('authenticated', () => {
+    isQrPending = false;
     console.log('Cliente do WhatsApp autenticado.');
 });
 
 bot.on('ready', () => {
+    isQrPending = false;
     isBotReady = true;
     console.log('Cliente do WhatsApp está pronto!');
 });
@@ -73,6 +79,7 @@ bot.on('auth_failure', (error) => {
 });
 
 bot.on('disconnected', (reason) => {
+    isQrPending = false;
     isBotReady = false;
     console.error('Cliente do WhatsApp desconectado:', reason);
 });
@@ -195,7 +202,7 @@ function formatOrderItems(order, appOrderData = {}) {
 }
 
 // Extrai e normaliza os campos compartilhados entre confirmação e saída para entrega
-function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '40 a 50 minutos') {
+function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a 60 minutos') {
     const customer = order.Customer || {};
     const customerName =
         extraData.customerName || extraData.customer_name || customer.name || 'Cliente';
@@ -241,6 +248,13 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '40 a
             : itemsPrice + deliveryFee;
     const totalAmount = Number.isFinite(rawTotal) ? rawTotal : itemsPrice + deliveryFee;
 
+    const rawPaymentMethod =
+        extraData.payment_method ?? extraData.paymentMethod ?? order.payment_method;
+    const paymentMethod =
+        typeof rawPaymentMethod === 'string' && rawPaymentMethod.trim()
+            ? rawPaymentMethod.trim()
+            : null;
+
     return {
         customerName,
         formattedPhone,
@@ -250,6 +264,7 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '40 a
         itemsPrice,
         deliveryFee,
         totalAmount,
+        paymentMethod,
     };
 }
 
@@ -269,10 +284,12 @@ function formatOrderMessage(order, appOrderData = {}) {
         itemsPrice,
         deliveryFee,
         totalAmount,
+        paymentMethod,
     } = extractOrderSummary(order, appOrderData, '40 a 50 minutos');
     const orderTime = formatOrderDate(
         appOrderData.orderDate || appOrderData.order_date || order.order_date || order.createdAt
     );
+    const paymentLine = paymentMethod ? `\n💳 *Forma de pagamento:* ${paymentMethod}` : '';
 
     return [
         ORDER_HEADER,
@@ -290,7 +307,7 @@ function formatOrderMessage(order, appOrderData = {}) {
         '',
         `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
         `🛵 *Taxa de entrega:* ${deliveryFee === 0 ? 'Grátis (R$ 0,00)' : formatCurrency(deliveryFee)}`,
-        `🧾 *Total:* ${formatCurrency(totalAmount)}`,
+        `🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
         '',
         'Obrigado pela preferência! Em breve seu pedido sairá para entrega. 🥢',
     ].join('\n');
@@ -312,10 +329,12 @@ function formatDispatchMessage(order, dispatchData = {}) {
         itemsPrice,
         deliveryFee,
         totalAmount,
+        paymentMethod,
     } = extractOrderSummary(order, dispatchData, '20 a 30 minutos');
     const dispatchTime = formatOrderDate(dispatchData.dispatchedAt || new Date());
     const courierName = (dispatchData.courierName || dispatchData.delivererName || '').trim();
     const courierLine = courierName ? `\n🏍️ *Entregador:* ${courierName}` : '';
+    const paymentLine = paymentMethod ? `\n💳 *Forma de pagamento:* ${paymentMethod}` : '';
 
     return [
         DISPATCH_HEADER,
@@ -335,7 +354,7 @@ function formatDispatchMessage(order, dispatchData = {}) {
         '',
         `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
         `🛵 *Taxa de entrega:* ${deliveryFee === 0 ? 'Grátis (R$ 0,00)' : formatCurrency(deliveryFee)}`,
-        `🧾 *Total:* ${formatCurrency(totalAmount)}`,
+        `🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
         '',
         'Fique atento(a) ao interfone ou celular para receber o entregador. Bom apetite! 🥢',
     ].join('\n');
@@ -451,6 +470,12 @@ async function dispatchOrderForDelivery(orderInput, dispatchData = {}) {
     const existingOrder = await orderServices.getOrderWithDetailsById(orderId);
     if (!existingOrder) {
         throw new NotFound(`Pedido #${orderId} não encontrado.`);
+    }
+
+    if (existingOrder.status === 'Cancelado') {
+        throw new RequisicaoIncorreta(
+            `O pedido #${existingOrder.id} está cancelado e não pode ser liberado para entrega.`
+        );
     }
 
     if (
@@ -570,13 +595,12 @@ const handleTestMessage = async (message) => {
         return;
     }
 
-    const contact = message.fromMe ? message.to : message.from;
-    console.log(
-        `Mensagem ${message.fromMe ? 'enviada por você para' : 'recebida de'} ${contact}: ${body}`
-    );
-
     const normalizedBody = body.toLowerCase();
     if (['!ping', 'ping', '!teste', 'teste'].includes(normalizedBody)) {
+        const contact = message.fromMe ? message.to : message.from;
+        console.log(
+            `Comando de teste recebido (${message.fromMe ? 'enviado por você para' : 'de'} ${contact})`
+        );
         try {
             await message.reply(
                 TEST_REPLY,
@@ -740,4 +764,5 @@ module.exports = {
     formatDispatchMessage,
     waitUntilBotReady,
     disconnectBot,
+    isWaitingQr: () => isQrPending,
 };

@@ -10,9 +10,9 @@ Documentação completa da estrutura de testes em `tests/`, dos comandos execut�
 tests/
 ├── runTests.js            # Orquestrador principal acionado por `npm run test`
 ├── api.test.js            # Bateria automatizada dos endpoints HTTP da API (26 testes / 5 suítes)
-├── whatsappBot.test.js    # Bateria automatizada do Bot WhatsApp (10 testes / 5 suítes)
-├── regression.test.js     # Suíte de não-regressão do estado atual e bugs corrigidos (8 testes REG-001..REG-008)
-├── inputValidation.test.js# Suíte de sanitização e validação de input (10 testes / 5 suítes)
+├── whatsappBot.test.js    # Bateria automatizada do Bot WhatsApp (11 testes / 5 suítes)
+├── regression.test.js     # Suíte de não-regressão do estado atual e bugs corrigidos (13 testes REG-001..REG-013)
+├── inputValidation.test.js# Suíte de sanitização e validação de input (13 testes / 6 suítes)
 ├── sendRandomOrder.js     # Utilitário CLI executável: sorteia um pedido real do banco e envia no WhatsApp
 └── dispatchLastOrder.js   # Utilitário CLI executável: libera pedido para entrega como admin e notifica
 ```
@@ -76,6 +76,8 @@ Todos os erros tratados pelo `errorHandler` seguem o formato JSON:
 |---|---|---|---|
 | `GET /` | Raiz da API | `200 OK` | Texto `"Shimã Sushi API"` |
 | `GET /rota-que-nao-existe` | Rota não mapeada (`handler404`) | `404 Not Found` | `{ "msg": "Página não encontrada", "status": 404 }` |
+| `GET /api-docs.json` | Especificação OpenAPI 3.0.3 e paridade automática Express ↔ OpenAPI | `200 OK` | JSON OpenAPI `3.0.3` com `bearerAuth`, schemas principais (`Customer`, `Address`, `MenuItem`, `MenuImage`, `Order`, `ErrorResponse`), cobertura de 100% das 32 rotas do Express e paridade de segurança (`tokenValidate` ↔ `bearerAuth`) |
+| `GET /api-docs` / `GET /api-docs/` | Interface Swagger UI | `301` / `200 OK` | Redireciona para `/api-docs/`, serve HTML com título `"Shimã Sushi API — Documentação Swagger"` e `/api-docs/swagger-ui-init.js` (`200 OK`) |
 
 ### 4.2 Clientes & Autenticação (`/register`, `/users/`, `/login`)
 
@@ -86,57 +88,57 @@ Todos os erros tratados pelo `errorHandler` seguem o formato JSON:
 | `POST /register` | E-mail já cadastrado | `400 Bad Request` | `{ "msg": "Email já cadastrado", "status": 400 }` |
 | `POST /register` / `POST /users/` | Cadastro válido | `201 Created` | `{ "msg": "Usuário criado com sucesso", "user": { ... } }` com `role: "user"` e **sem** campo `password` |
 | `POST /login` | `email` ou `password` ausentes | `400 Bad Request` | `{ "msg": "Email e senha são obrigatórios", "status": 400 }` |
-| `POST /login` | E-mail não encontrado | `404 Not Found` | `{ "msg": "Usuário não encontrado", "status": 404 }` |
-| `POST /login` | Senha incorreta | `400 Bad Request` | `{ "msg": "Erro na requisição, senha ou email incorretos", "status": 400 }` |
+| `POST /login` | E-mail não encontrado ou senha incorreta | `401 Unauthorized` | `{ "msg": "Email ou senha inválidos", "status": 401 }` (resposta uniforme anti-enumeração) |
 | `POST /login` | Credenciais válidas (cliente ou admin) | `200 OK` | `{ "msg": "Tudo correto, Logando", "token": "<jwt>" }` + header `authorization` |
-| `GET /users/` | Listagem pública | `200 OK` | Array de clientes sem o campo `password` |
-| `GET /users/:id` | ID existente | `200 OK` | Objeto do cliente sem o campo `password` |
-| `GET /users/:id` | ID inexistente (`999999`) | `404 Not Found` | `{ "msg": "Registro não encontrado", "status": 404 }` |
-| `PUT /users/:id` | Corpo `{}` vazio | `400 Bad Request` | `{ "msg": "Um ou mais dados fornecidos estão incorretos", "status": 400 }` |
-| `PUT /users/:id` | ID inexistente | `404 Not Found` | `{ "msg": "Registro não encontrado", "status": 404 }` |
-| `PUT /users/:id` | Atualização de dados e/ou senha | `200 OK` | `{ "msg": "Alterado com sucesso", "update": true }` (nova senha re-criptografada e validada via `/login`) |
-| `DELETE /users/:id` | ID inexistente | `404 Not Found` | `{ "msg": "ID 999999 não encontrado", "status": 404 }` |
-| `DELETE /users/:id` | Exclusão válida | `200 OK` | `{ "msg": "ID <id> deletado com sucesso" }` |
+| `GET /users/` | Sem token / Não-admin / Admin | `401` / `403` / `200 OK` | Array de clientes sem `password` (exclusivo `admin`) |
+| `GET /users/:id` | Sem token / Outro usuário (BOLA) / Dono / Inexistente (`admin`) | `401` / `403` / `200` / `404` | Objeto do cliente sem `password` |
+| `PUT /users/:id` | Sem token / Outro usuário / Sem `currentPassword` / `currentPassword` errada / Corpo `{}` / ID inexistente / Válido | `401` / `403` / `400` / `401` / `400` / `404` / `200` | `{ "msg": "Alterado com sucesso", "update": true }` (nova senha re-criptografada e validada via `/login`) |
+| `DELETE /users/:id` | Sem token / Outro usuário (BOLA) / ID inexistente (`admin`) / Exclusão válida (`admin`) | `401` / `403` / `404` / `200` | `{ "msg": "ID <id> deletado com sucesso" }` |
 
-### 4.3 Cardápio (`/menu/`)
+### 4.3 Cardápio (`/menu/`) e Imagens (`/menu-images/`, `/menu/:id/images`)
 
 | Método & Rota | Cenário testado | Resultado possível | Payload / Comportamento esperado |
 |---|---|---|---|
-| `GET /menu/` | Listagem pública | `200 OK` | Array de itens do cardápio |
-| `GET /menu/:id` | Item existente | `200 OK` | Objeto `Menu_item` |
-| `GET /menu/:id` | Item inexistente (`999999`) | `404 Not Found` | `{ "msg": "Registro não encontrado", "status": 404 }` |
-| `POST /menu/` | Sem header `authorization` ou token JWT inválido/expirado | `401 Unauthorized` | `{ "msg": "Acesso negado.", "status": 401 }` ou `{ "msg": "Token inválido ou expirado.", "status": 401 }` |
-| `POST /menu/` | Corpo `{}` vazio com token válido | `400 Bad Request` | `{ "msg": "Dados para criação não fornecidos", "status": 400 }` |
-| `POST /menu/` | Dados válidos com token | `201 Created` | Objeto criado com `id` |
-| `PUT /menu/:id` | Sem token | `401 Unauthorized` | `{ "msg": "Acesso negado.", "status": 401 }` |
+| `GET /menu/` | Listagem pública | `200 OK` | Array de itens do cardápio incluindo `images` ordenadas |
+| `GET /menu/:id` | Item existente / Inexistente (`999999`) / `:id` inválido | `200` / `404` / `400` | Objeto `Menu_item` (com `images`) ou erro padronizado |
+| `POST /menu/` | Sem token / Token inválido / Não-admin (`user`) | `401` / `401` / `403` | `{ "msg": "...", "status": 401 \| 403 }` |
+| `POST /menu/` | Corpo `{}` vazio com token `admin` | `400 Bad Request` | `{ "msg": "Dados para criação não fornecidos", "status": 400 }` |
+| `POST /menu/` | Dados válidos com token `admin` (com ou sem `images` / `image_url`) | `201 Created` | Objeto criado com `id` e array `images` |
+| `PUT /menu/:id` | Sem token / Não-admin (`user`) | `401` / `403` | `401` / `403` |
 | `PUT /menu/:id` | Corpo `{}` vazio | `400 Bad Request` | `RequisicaoIncorreta` (`400`) |
 | `PUT /menu/:id` | ID inexistente | `404 Not Found` | `NotFound` (`404`) |
-| `PUT /menu/:id` | Atualização válida com token | `200 OK` | `{ "msg": "Alterado com sucesso", "update": true }` |
-| `DELETE /menu/:id` | Sem token | `401 Unauthorized` | `401` |
-| `DELETE /menu/:id` | ID inexistente | `404 Not Found` | `404` |
-| `DELETE /menu/:id` | Exclusão válida com token | `200 OK` | `{ "msg": "ID <id> deletado com sucesso" }` |
+| `PUT /menu/:id` | Atualização válida com token `admin` | `200 OK` | `{ "msg": "Alterado com sucesso", "update": true }` |
+| `DELETE /menu/:id` | Sem token / Não-admin (`user`) | `401` / `403` | `401` / `403` |
+| `DELETE /menu/:id` | ID inexistente (`admin`) | `404 Not Found` | `404` |
+| `DELETE /menu/:id` | Exclusão válida com token `admin` | `200 OK` | `{ "msg": "ID <id> deletado com sucesso" }` (exclui `menu_images` em cascata) |
+| `GET /menu-images/` / `GET /menu/:id/images` | Leitura pública, filtro `?menu_item_id=`, query inválida (`400`) ou item inexistente (`404`) | `200` / `400` / `404` | Array de `Menu_image` ordenado por `is_primary DESC, id ASC` |
+| `GET /menu-images/:id` | Imagem existente / inexistente (`999999`) / `:id` inválido | `200` / `404` / `400` | Objeto `Menu_image` ou erro padronizado |
+| `POST /menu-images/` / `POST /menu/:id/images` | Sem token (`401`), não-admin (`403`), FK inexistente (`400` ou `404`) ou válido como `admin` (`201`) | `401` / `403` / `400` / `404` / `201` | Cria imagem vinculada; primeira imagem do item é marcada automaticamente como `is_primary: true` e novas `is_primary: true` desmarcam a anterior |
+| `PUT /menu-images/:id` | Sem token (`401`), não-admin (`403`), corpo vazio/FK inexistente (`400`), ID inexistente (`404`) ou atualização válida (`200`) | `401` / `403` / `400` / `404` / `200` | `{ "msg": "Alterado com sucesso", "update": true }` |
+| `DELETE /menu-images/:id` | Sem token (`401`), não-admin (`403`), ID inexistente (`404`) ou exclusão válida (`200`) | `401` / `403` / `404` / `200` | `{ "msg": "ID <id> deletado com sucesso" }` (promove a mais antiga restante se a removida era principal) |
 
 ### 4.4 Pedidos & Despacho pelo Admin (`/pedidos/`)
 
 | Método & Rota | Cenário testado | Resultado possível | Payload / Comportamento esperado |
 |---|---|---|---|
-| `POST /pedidos/` | Sem token | `401 Unauthorized` | `401` |
+| `POST /pedidos/` | Sem token / `customer_id` alheio (`user`) | `401` / `403` | `401` / `403` |
 | `POST /pedidos/` | Corpo `{}` vazio | `400 Bad Request` | `{ "msg": "Dados para criação não fornecidos", "status": 400 }` |
-| `POST /pedidos/` | `customer_id` inexistente (violação de FK no MySQL) | `400 Bad Request` | Convertido por `errorHandler` (`SequelizeForeignKeyConstraintError` / `ER_NO_REFERENCED_ROW_2`) |
-| `POST /pedidos/` | Pedido válido com token | `201 Created` | Pedido criado com `status: "Em preparo"` |
-| `GET /pedidos/` | Sem token / Com token | `401` / `200 OK` | Array de pedidos |
-| `GET /pedidos/:id` | Existente / Inexistente | `200 OK` / `404 Not Found` | Registro do pedido ou `404` |
-| `PUT /pedidos/:id` | Corpo vazio / Inexistente / Válido | `400` / `404` / `200 OK` | `{ "msg": "Alterado com sucesso", "update": true }` |
+| `POST /pedidos/` | `customer_id` ou `order_items_id` inexistente | `400 Bad Request` | `{ "msg": "Cliente ou item do cardápio não encontrado", "status": 400 }` |
+| `POST /pedidos/` | Pedido válido com token (`total_amount` ignorado e calculado no servidor; `payment_method` enviado no `req.body` ou padrão `'Pix'`) | `201 Created` | Pedido criado com `customer_id` do JWT, `total_amount` do cardápio, `status: "Em preparo"` e `payment_method` normalizado (`Cartão Crédito`, `Cartão Débito`, `Cartão Crédito e Débito`, `Pix`, `Voucher` ou `Dinheiro`) |
+| `POST /pedidos/` | `payment_method` fora da lista permitida ou tipo inválido | `400 Bad Request` | `{ "msg": "Forma de pagamento inválida...", "status": 400 }` |
+| `GET /pedidos/` | Sem token / Com token | `401` / `200 OK` | Cliente recebe apenas os próprios pedidos; `admin` recebe todos |
+| `GET /pedidos/:id` | Sem token / Pedido alheio (BOLA) / Dono / Inexistente (`admin`) | `401` / `403` / `200` / `404` | Registro do pedido ou erro padronizado |
+| `PUT /pedidos/:id` | Sem token / Não-admin / Corpo vazio / Inexistente / Válido (`admin`) | `401` / `403` / `400` / `404` / `200` | `{ "msg": "Alterado com sucesso", "update": true }` |
 | `PATCH /pedidos/:id/despachar` | Sem token | `401 Unauthorized` | `401` |
 | `PATCH /pedidos/:id/despachar` | Token de cliente comum (`role: "user"`) | `403 Forbidden` | `{ "msg": "Acesso negado: apenas administradores podem liberar pedidos para entrega.", "status": 403 }` |
 | `PATCH /pedidos/:id/despachar` | Bot WhatsApp desconectado/não pronto | `503 Service Unavailable` | `{ "msg": "Cliente do WhatsApp ainda não está pronto para enviar mensagens.", "status": 503 }` |
 | `PATCH /pedidos/:id/despachar` | Pedido inexistente (`999999`) | `404 Not Found` | `{ "msg": "Pedido #999999 não encontrado.", "status": 404 }` |
 | `PATCH /pedidos/:id/despachar` | Token `admin` + pedido `'Em preparo'` | `200 OK` | `{ "msg": "Pedido #<id> liberado para entrega e cliente notificado.", "orderId": <id>, "status": "Saiu para entrega", "chatId": "..." }` |
-| `PATCH /pedidos/:id/despachar` | Pedido já liberado anteriormente (`status: "Saiu para entrega"`) | `400 Bad Request` | `{ "msg": "O pedido #<id> já foi liberado para entrega (status: Saiu para entrega).", "status": 400 }` |
+| `PATCH /pedidos/:id/despachar` | Pedido já liberado ou `'Cancelado'` | `400 Bad Request` | Erro descritivo (`400`) |
 | `PATCH /pedidos/despachar-ultimo` | Token `role: "user"` | `403 Forbidden` | `403` |
 | `PATCH /pedidos/despachar-ultimo` | Sem pedidos pendentes no banco | `404 Not Found` | `{ "msg": "Não há pedidos pendentes (\"Em preparo\") aguardando liberação para entrega.", "status": 404 }` |
 | `PATCH /pedidos/despachar-ultimo` | Token `admin` + existe pedido `'Em preparo'` | `200 OK` | Seleciona o maior `id` pendente, atualiza `status` para `"Saiu para entrega"` e retorna `200` |
-| `DELETE /pedidos/:id` | Sem token / Inexistente / Válido | `401` / `404` / `200 OK` | `{ "msg": "ID <id> deletado com sucesso" }` |
+| `DELETE /pedidos/:id` | Sem token / Não-admin / Inexistente / Válido (`admin`) | `401` / `403` / `404` / `200` | `{ "msg": "ID <id> deletado com sucesso" }` |
 
 > **Observação sobre erros `500`:** Qualquer erro inesperado não mapeado no `errorHandler.js` retorna `{ "msg": "Erro interno do servidor", "status": 500 }`.
 
@@ -150,8 +152,8 @@ A suíte intercepta `whatsapp-web.js` e `puppeteer` via `Module._load` antes de 
 
 | Função | Cenários e Resultados Possíveis |
 |---|---|
-| `formatOrderMessage(order, appOrderData)` | Retorna `string` com cabeçalho `🍣 *Shimã Sushi — Confirmação de Pedido*`, número do pedido, nome, telefone formatado `(DD) 9XXXX-XXXX`, endereço + complemento (`Nº ...`), itens (lista do app ou inferência de quantidade `total_amount / price`), hora (`America/Sao_Paulo`), tempo estimado, preço, taxa (`Grátis (R$ 0,00)` ou `R$ X,XX`) e total. |
-| `formatDispatchMessage(order, dispatchData)` | Retorna `string` com cabeçalho `🛵 *Shimã Sushi — Pedido Saiu para Entrega!*`, status `Saiu para entrega`, linha opcional `🏍️ *Entregador:* ...` (quando `courierName`/`delivererName` for informado), previsão padrão `20 a 30 minutos` (ou customizada) e resumo do pedido. |
+| `formatOrderMessage(order, appOrderData)` | Retorna `string` com cabeçalho `🍣 *Shimã Sushi — Confirmação de Pedido*`, número do pedido, nome, telefone formatado `(DD) 9XXXX-XXXX`, endereço + complemento (`Nº ...`), itens (lista do app ou inferência de quantidade `total_amount / price`), hora (`America/Sao_Paulo`), tempo estimado, preço, taxa (`Grátis (R$ 0,00)` ou `R$ X,XX`), total e forma de pagamento (`💳 *Forma de pagamento:* ...`, quando presente). |
+| `formatDispatchMessage(order, dispatchData)` | Retorna `string` com cabeçalho `🛵 *Shimã Sushi — Pedido Saiu para Entrega!*`, status `Saiu para entrega`, linha opcional `🏍️ *Entregador:* ...` (quando `courierName`/`delivererName` for informado), previsão padrão `20 a 30 minutos` (ou customizada), resumo do pedido e forma de pagamento (quando presente). |
 | `sendTextMessage(phone, text)` | • **Sucesso (`Promise<{ chatId, message, sentMessage }>`)**: normaliza `27988460599` → `5527988460599`, resolve `@lid`/`@c.us` via `getNumberId` e envia com `{ sendSeen: false }`.<br>• **Erro `400`**: texto vazio/só espaços ou telefone com menos de 10 dígitos.<br>• **Erro `404`**: `bot.getNumberId` retorna `null` (número sem WhatsApp).<br>• **Erro `503`**: `bot.info` ou `bot.pupPage` ausentes. |
 | `sendCustomerOrder(orderInput, appOrderData)` | • **Sucesso**: busca `Order` + `Customer` (sem `password`) + `Menu_item` no MySQL e envia mensagem padronizada.<br>• **Erro `400`**: `orderId` ausente ou cliente sem telefone.<br>• **Erro `404`**: pedido inexistente no MySQL ou número sem WhatsApp.<br>• **Erro `503`**: bot não pronto. |
 | `sendRandomCustomerOrder(phone, appOrderData)` | • **Sucesso**: consulta `SELECT id FROM orders` (`getAllOrderIds`), sorteia um `id` existente via `crypto.randomInt` e envia o pedido real do banco.<br>• **Erro `404`**: tabela `orders` vazia ou número sem WhatsApp. |
@@ -175,11 +177,11 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 
 ### Política de Testes e Não-Regressão (`AGENTS.md`)
 
-- **O Teste é o Ultimato (Proibido Alterar Testes para Passar):** nunca altere, remova, afrouxe ou pule (`skip`) testes existentes para forçar aprovação. Se um teste falhar, a linha de desenvolvimento está errada e **não prossegue** — corrija o código da aplicação ou descarte a abordagem.
-- **Novo Bug = Novo Teste de Não-Regressão:** para cada bug corrigido, é obrigatório criar automaticamente um teste correspondente em `tests/regression.test.js` (ou na suíte pertinente em `tests/`).
+- **O Teste é o Ultimato (Proibido Afrouxar Testes para Mascarar Bugs):** nunca altere, remova, afrouxe ou pule (`skip`) testes existentes para forçar aprovação de código quebrado. Se um teste falhar por regressão, corrija o código da aplicação ou descarte a abordagem — jamais o teste. Quando uma rota antes pública for endurecida (auth/RBAC/anti-IDOR), os testes são atualizados mantendo o contrato funcional e adicionando cobertura `401`/`403`.
+- **Novo Bug ou Vulnerabilidade = Novo Teste de Não-Regressão:** para cada bug ou falha corrigida, é obrigatório criar automaticamente um teste correspondente em `tests/regression.test.js` (ou na suíte pertinente em `tests/`).
 - **Portão de Continuidade:** o desenvolvimento só continua quando `npm run test` inteiro retornar código `0` com **0 falhas**.
 
-### Catálogo dos casos `REG-001` a `REG-008`
+### Catálogo dos casos `REG-001` a `REG-020`
 
 | ID | Bug / Estado Protegido | Resultado `PASS` | Possíveis Causas de Regressão (`FAIL`) |
 |---|---|---|---|
@@ -191,19 +193,29 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 | `REG-006` | `sendRandomCustomerOrder` fiel aos IDs e itens reais cadastrados em `orders` | `getAllOrderIds()` retorna IDs em ordem crescente e `sendRandomCustomerOrder` envia o item real do pedido sorteado no MySQL. | Quebra na ordenação/consulta de IDs ou substituição dos itens do pedido por dados fictícios desconectados do `Order`. |
 | `REG-007` | Controle Admin e atomicidade na liberação de entrega (`dispatchOrderForDelivery`) | `adminRole: 'user'` retorna `403`; falha `404` no WhatsApp preserva `status === 'Em preparo'` no MySQL; `adminRole: 'admin'` muda para `'Saiu para entrega'` com `DISPATCH_HEADER`; reenvio sem `forceResend` retorna `400`. | Falha na checagem de permissão admin, atualização prematura de `status` no DB quando WhatsApp falha (`404`) ou permissão de despacho duplicado. |
 | `REG-008` | Integridade CommonJS, `server.js`/`app.js`, exclusão de `password` e formato de erro `{ msg, status }` | `package.json` usa `commonjs`, `server.js` não usa ESM `import`/`export`, `app.js` exporta função Express, `password` é omitido e `BaseError`/`NotFound`/`RequisicaoIncorreta` respondem `{ msg, status }`. | Introdução de `import`/`export` ESM, exclusão de `server.js`, exposição de `password` em queries ou mudança no contrato JSON de erros. |
+| `REG-009` | Remoção de `config.json`/`jwtToken.js`, `config.js`/`.env.example` ativos e remoção de senhas hardcoded | `config.json` e `jwtToken.js` ausentes; `config.js` e `.env.example` presentes; `127.0.0.1:3306:3306` no `docker-compose.yml` e sem senhas literais em `demo-customers.js`. | Reintrodução de segredos versionados ou exposição irrestrita da porta MySQL. |
+| `REG-010` | Bloqueio anti-IDOR/RBAC (`401`/`403`) em `/users`, `/menu`, `/pedidos` e remoção de `GET /teste` | Anônimo recebe `401`; usuário comum recebe `403` ao acessar outro cliente, editar cardápio ou alterar pedido; `GET /teste` retorna `404`. | Remoção de `tokenValidate`, `authorize.js` ou reintrodução de rota de debug. |
+| `REG-011` | Cálculo de `total_amount` no servidor, vínculo de `customer_id` ao JWT e bloqueio de despacho `'Cancelado'` | `POST /pedidos/` ignora `total_amount` adulterado (`0.01`) e grava preço do cardápio; `dispatchOrderForDelivery` rejeita pedido cancelado com `400` sem alterar DB. | Confiança em preço enviado pelo cliente ou despacho de pedidos cancelados. |
+| `REG-012` | JWT `HS256`/`issuer`, `401` uniforme no `/login`, borda HTTP (`400`/`413`) e remoção de `x-powered-by` | Token sem `issuer` retorna `401`; `/login` retorna `401` idêntico; JSON truncado retorna `400`; payload `> 16kb` retorna `413`; header `x-powered-by` ausente. | Falha de validação de `issuer`/algoritmo, enumeração de contas no login ou retorno `500` em payload malformado. |
+| `REG-013` | Sincronia da coluna `orders.payment_method` entre Sequelize Model, MySQL, `SequelizeMeta`, `OrderServices` e validação no `req.body` | `Order.rawAttributes.payment_method` tem `allowNull: false` e `defaultValue: 'Pix'`, `SHOW COLUMNS` confere, migration `20261125210500` consta em `SequelizeMeta`, `OrderServices` inclui `'payment_method'` em `createFields`/`updateFields`, `POST /pedidos/` grava o valor do `req.body` e rejeita opção inválida (`400`). | Remoção da whitelist de `OrderServices`, rollback/dessincronia da migration ou ausência de validação no `req.body`. |
+| `REG-017` | Tabela `menu_images` vinculada a `menu_items` (`ON DELETE CASCADE`), endpoints `/menu-images/` + `/menu/:id/images`, auto-primary, RBAC e inclusão em `GET /menu/` | `Menu_image` e associações `images`/`menuItem` registradas; `SHOW COLUMNS FROM menu_images` confere (`id`, `menu_item_id`, `url`, `is_primary`, `createdAt`, `updatedAt`), migration `20261128153000-create-menu-images.js` consta em `SequelizeMeta`; escrita exige `admin` (`401`/`403`), primeira imagem é auto-marcada `is_primary: true`, exclusão da principal promove a mais antiga restante e exclusão de `menu_item` remove imagens em cascata. | Quebra na associação, retorno de colunas removidas, falha na promoção automática, remoção de `requireRole('admin')` ou perda de `ON DELETE CASCADE`. |
+| `REG-019` | Swagger (`swagger-ui-express` em `devDependencies`), controle por ambiente e tolerância a `--omit=dev` | `swagger-ui-express` apenas em `devDependencies`; em dev/test `/api-docs.json` e `/api-docs/` respondem `200`; em `NODE_ENV=production` sem `ENABLE_SWAGGER` retornam `404` padronizado (`{ msg, status }`); com `ENABLE_SWAGGER=true` voltam a responder `200`; quando `swagger-ui-express` está ausente (`MODULE_NOT_FOUND`), `mountSwagger` retorna `false` sem derrubar o servidor. | Mover `swagger-ui-express` para `dependencies`, expor Swagger indevidamente em produção ou lançar exceção no boot em instalações `--omit=dev`. |
+| `REG-020` | Containerização desacoplada (`mysql`, `migrate`, `bot`, `api`), autenticação interna HMAC/timing-safe, limpeza de locks Chromium e despacho HTTP `api → bot` | `Dockerfile.api` (sem Chromium), `Dockerfile.bot` (`chromium`/`tini`), `docker-compose.yml` (4 serviços, rede `shima-net`, volumes, `127.0.0.1:3306:3306`, `bot` sem porta no host), `docker.md`, `cleanStaleChromiumLocks` remove symlinks quebrados, `botApp` exige `X-Bot-Internal-Token` (`401`/`403`) e `OrderController` despacha via HTTP propagando `503`/`200`. | Acoplamento direto de `whatsappWeb.js` no `OrderController`, exposição da porta do `bot` ou `mysql`, falha na limpeza de `SingletonLock` ou erro no fluxo HTTP `api → bot`. |
 
 ---
 
 ## 7. Suíte de Sanitização e Validação de Input (`tests/inputValidation.test.js`)
 
-Valida os middlewares de `src/middlewares/inputValidator.js` acoplados às rotas de login (`/login`), registro/atualização de clientes (`/register`, `/users/`, `/users/:id`) e pedidos (`/pedidos/`, `/pedidos/:id`, `/pedidos/:id/despachar`, `/pedidos/despachar-ultimo`).
+Valida os middlewares de `src/middlewares/inputValidator.js` acoplados às rotas de login (`/login`), registro/atualização de clientes (`/register`, `/users/`, `/users/:id`), cardápio (`/menu/`, `/menu/:id`), imagens do cardápio (`/menu-images/`, `/menu/:id/images`) e pedidos (`/pedidos/`, `/pedidos/:id`, `/pedidos/:id/despachar`, `/pedidos/despachar-ultimo`).
 
 | Grupo / Rota | Regras de Sanitização Aplicadas | Regras de Validação (`400 RequisicaoIncorreta` quando falham) |
 |---|---|---|
-| `POST /register` e `POST /users/` | • Remove chaves `__proto__`/`constructor`/`prototype`.<br>• `name` e `address`: normalização Unicode `NFC`, remoção de `<script>...</script>`, tags HTML, `javascript:`, bytes nulos e espaços extras.<br>• `email`: minúsculas e `trim`.<br>• `phone`: remove máscara e zero inicial de tronco (`(027) 98846-0599` → `27988460599`).<br>• Ignora `role`/`id` enviados no payload (`role` fixado como `'user'`). | • `name`: 2..120 chars com pelo menos uma letra.<br>• `email`: formato válido (≤ 254 chars).<br>• `password`: 6..72 chars sem `\0` e igual a `repeatPassword`.<br>• `address`: 5..255 chars.<br>• `phone`: 10–11 dígitos (DDD 11–99) ou 12–13 dígitos com `55`.<br>• Rejeita tipos objeto/array/booleano. |
-| `POST /login` | • `email`: minúsculas e `trim`.<br>• Repassa apenas `{ email, password }`. | • Exige tipo `string` (bloqueia operator injection `{ "$ne": null }`).<br>• `email` válido e não vazio; `password` não vazia, sem `\0` e ≤ 128 chars. |
-| `GET`/`PUT`/`DELETE /users/:id` | • `validateIdParam`: normaliza `:id`.<br>• `PUT /users/:id`: permite apenas `name`, `email`, `address`, `phone`, `password` (bloqueia escalonamento de `role`). | • `:id` deve ser inteiro positivo (`1`..`2147483647`).<br>• `PUT`: valida campos informados e bloqueia troca de `email` para um já existente em outro cliente (`400`). |
-| `POST`/`PUT`/`PATCH /pedidos/` | • Sanitiza textos opcionais (`address`, `addressNumber`, `customerName`, `courierName`, `estimatedTime`, `items`).<br>• Limpa e formata `phone` opcional.<br>• Preenche `order_date` automaticamente quando omitido na criação.<br>• Persiste apenas os campos permitidos do model `Order`. | • `:id`, `customer_id`, `order_items_id`: inteiros positivos válidos.<br>• `OrderController.createData`: verifica existência de `Customer` e `Menu_item` (`400` se inexistentes).<br>• `total_amount`: número finito `> 0` e `<= 100000` (arredondado para 2 casas).<br>• `status`: apenas valores permitidos (`Em preparo`, `Pendente`, `Confirmado`, `Saiu para entrega`, `Entregue`, `Cancelado`).<br>• `deliveryFee >= 0`, `quantity >= 1`, `order_date` válida e `forceResend` booleano. |
+| `POST /register` e `POST /users/` | • Remove chaves `__proto__`/`constructor`/`prototype`.<br>• `name` e `address`: normalização Unicode `NFC`, remoção de `<script>...</script>`, tags HTML, `javascript:`, bytes nulos e espaços extras.<br>• `email`: minúsculas e `trim`.<br>• `phone`: remove máscara e zero inicial de tronco (`(027) 98846-0599` → `27988460599`).<br>• Ignora `role`/`id` enviados no payload (`role` fixado como `'user'`). | • `name`: 2..120 chars com pelo menos uma letra.<br>• `email`: formato válido (≤ 254 chars).<br>• `password`: 8..72 bytes UTF-8 sem `\0` e igual a `repeatPassword`.<br>• `address`: 5..255 chars.<br>• `phone`: 10–11 dígitos (DDD 11–99) ou 12–13 dígitos com `55`.<br>• Rejeita tipos objeto/array/booleano. |
+| `POST /login` | • `email`: minúsculas e `trim`.<br>• Repassa apenas `{ email, password }`. | • Exige tipo `string` (bloqueia operator injection `{ "$ne": null }`).<br>• `email` válido e não vazio; `password` não vazia, sem `\0` e ≤ 72 bytes UTF-8. |
+| `GET`/`PUT`/`DELETE /users/:id` | • `validateIdParam`: normaliza `:id`.<br>• `PUT /users/:id`: permite apenas `name`, `email`, `address`, `phone`, `password` (e `currentPassword` para validação quando não-admin alterar email/senha; bloqueia escalonamento de `role`). | • `:id` deve ser inteiro positivo (`1`..`2147483647`).<br>• `PUT`: valida campos informados, exige `currentPassword` (`400`/`401`) para cliente alterar email/senha e bloqueia troca de `email` para um já existente (`400`). |
+| `POST`/`PUT`/`GET /menu/` | • Remove chaves perigosas, aplica `sanitizeText` em textos e whitelist (`name`, `category`, `ingredients`, `price`, `description`, `quantity`, `stock`, além de `images`/`image_url` opcionais no `POST`). | • `:id` inteiro positivo; `name` obrigatório na criação (`2..120` chars com letra); `price` finito `> 0` e `<= 100000`; `quantity`/`stock` inteiros `>= 0`; no máximo 20 imagens aninhadas e no máximo 1 com `is_primary: true` (se omitido, a primeira vira `is_primary: true`). |
+| `GET`/`POST`/`PUT`/`DELETE /menu-images/` e `/menu/:id/images` | • Remove chaves perigosas e aplica whitelist (`menu_item_id`, `url`/`image_url`, `is_primary`).<br>• `url` / `image_url`: `NFC`, remove caracteres de controle e `trim`. | • `:id`, `menu_item_id`: inteiros positivos.<br>• `url`: `4..2048` chars sem espaços/aspas/`<>`, apenas `http(s)` com hostname ou caminho relativo `/` sem `//` ou traversal (`..`, `%2e%2e`).<br>• `is_primary`: booleano.<br>• Rejeita conflitos entre `url`/`image_url` ou `:id` vs `menu_item_id`. |
+| `POST`/`PUT`/`PATCH /pedidos/` | • Sanitiza textos opcionais.<br>• Sanitiza e normaliza `payment_method` / `paymentMethod` (remove HTML/espaços/acentos e converte para `'Cartão Crédito'`, `'Cartão Débito'`, `'Cartão Crédito e Débito'`, `'Pix'`, `'Voucher'` ou `'Dinheiro'`).<br>• Preenche `order_date` e calcula `total_amount` no servidor a partir de `Menu_item.price * quantity`.<br>• No despacho HTTP (`PATCH`), permite apenas `courierName`, `delivererName`, `forceResend` e `estimatedTime` (proíbe sobrescrever `phone`). | • `:id`, `customer_id`, `order_items_id`: inteiros positivos válidos.<br>• `OrderController.createData`: verifica existência de `Customer` e `Menu_item` (`400` se inexistentes) e bloqueia `customer_id` de terceiro (`403`).<br>• `payment_method` / `paymentMethod`: deve corresponder a uma das 6 opções permitidas e não divergir caso ambos sejam enviados (`400`).<br>• `total_amount` (quando enviado): `> 0` e `<= 100000`; `status`: valores permitidos.<br>• JSON malformado retorna `400` e payload `> 16kb` retorna `413`. |
 
 ---
 

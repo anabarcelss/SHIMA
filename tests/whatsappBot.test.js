@@ -92,11 +92,27 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
         await dataSource.sequelize.authenticate();
         await waitUntilBotReady(5000);
 
+        const cpfDigits = (() => {
+            const num = 400000000 + (Date.now() % 500000000);
+            const digits = String(num).slice(0, 9).split('').map(Number);
+            let s1 = 0;
+            for (let i = 0; i < 9; i++) s1 += digits[i] * (10 - i);
+            let d1 = (s1 * 10) % 11;
+            if (d1 === 10) d1 = 0;
+            const ten = [...digits, d1];
+            let s2 = 0;
+            for (let i = 0; i < 10; i++) s2 += ten[i] * (11 - i);
+            let d2 = (s2 * 10) % 11;
+            if (d2 === 10) d2 = 0;
+            return `${digits.join('')}${d1}${d2}`;
+        })();
+
         const hashedPw = await EncryptPassword('TesteBot123!');
         const customer = await dataSource.Customer.create({
             name: 'Cliente Bot Teste',
             password: hashedPw,
             email: `bot.teste.${uniqueSuffix}@shima.test`,
+            cpf: cpfDigits,
             address: 'Av. Nossa Senhora da Penha, 500 - Praia do Canto',
             phone: '27988460599',
             role: 'user',
@@ -235,6 +251,34 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
             });
             assert.ok(withCourierMsg.includes('🏍️ *Entregador:* Carlos Motoboy'));
             assert.ok(withCourierMsg.includes('⏱️ *Previsão de chegada:* 15 minutos'));
+        });
+
+        it('formatOrderMessage e formatDispatchMessage devem exibir a forma de pagamento do pedido e aceitar override opcional', () => {
+            const sampleOrder = {
+                id: 99,
+                status: 'Em preparo',
+                order_date: new Date('2026-11-25T17:10:00Z'),
+                total_amount: 85.0,
+                payment_method: 'Cartão Crédito',
+                Customer: {
+                    name: 'Lucas Andrade',
+                    phone: '27988460599',
+                    address: 'Av. Beira Mar, 400',
+                },
+                Menu_item: { name: 'Combinado Especial', price: 85.0 },
+            };
+
+            const orderMsg = formatOrderMessage(sampleOrder);
+            assert.ok(orderMsg.includes('💳 *Forma de pagamento:* Cartão Crédito'));
+
+            const orderOverrideMsg = formatOrderMessage(sampleOrder, { payment_method: 'Voucher' });
+            assert.ok(orderOverrideMsg.includes('💳 *Forma de pagamento:* Voucher'));
+
+            const dispatchMsg = formatDispatchMessage(sampleOrder);
+            assert.ok(dispatchMsg.includes('💳 *Forma de pagamento:* Cartão Crédito'));
+
+            const dispatchOverrideMsg = formatDispatchMessage(sampleOrder, { paymentMethod: 'Dinheiro' });
+            assert.ok(dispatchOverrideMsg.includes('💳 *Forma de pagamento:* Dinheiro'));
         });
     });
 

@@ -12,6 +12,11 @@
     "test:random": "node ./tests/sendRandomOrder.js",
     "test:dispatch": "node ./tests/dispatchLastOrder.js",
     "dev": "node --watch ./server.js",
+    "bot": "node --watch ./src/cfg/whatsappWeb.js",
+    "bot:server": "node ./src/botServer.js",
+    "db:migrate": "npx sequelize-cli db:migrate",
+    "db:seed": "npx sequelize-cli db:seed:all",
+    "docker:migrate": "node ./scripts/docker-migrate.js",
     "seed": "node ./scripts/seedUsers.js"
   },
   "repository": {
@@ -30,8 +35,8 @@
     "bcrypt": "^6.0.0",
     "dotenv": "^18.0.3",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.5",
     "jsonwebtoken": "^9.0.3",
-    "mysql": "^2.18.1",
     "mysql2": "^3.24.6",
     "qrcode-terminal": "^0.12.0",
     "sequelize": "^6.37.8",
@@ -42,5 +47,8 @@
     "bcrypt@6.0.0": true,
     "puppeteer@24.38.0": true,
     "whatsapp-web.js@1.34.8": false
+  },
+  "devDependencies": {
+    "swagger-ui-express": "^5.0.1"
   }
 }

@@ -23,6 +23,14 @@ module.exports = {
 
     const orders = [];
     const baseDate = new Date(); // Current date
+    const paymentMethods = [
+      'Pix',
+      'Cartão Crédito',
+      'Cartão Débito',
+      'Cartão Crédito e Débito',
+      'Voucher',
+      'Dinheiro'
+    ];
 
     // Distribute orders across customers simulating real-world sushi delivery frequency:
     // Frequent customers order multiple times; occasional customers order once or twice.
@@ -59,6 +67,7 @@ module.exports = {
           order_date: orderDate,
           order_items_id: menuItem.id,
           total_amount: Number(menuItem.price),
+          payment_method: paymentMethods[(index + i) % paymentMethods.length],
           createdAt: orderDate,
           updatedAt: orderDate
         });

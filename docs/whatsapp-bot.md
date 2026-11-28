@@ -59,7 +59,7 @@ const {
 Busca o pedido no MySQL pelo ID informado (via `OrderServices.getOrderWithDetailsById(orderId)`), combina os dados do banco com os dados extras enviados pelo app e envia a mensagem padronizada de confirmação para o WhatsApp do cliente.
 
 #### Dados carregados automaticamente do banco (MySQL / Sequelize)
-- **`Order`**: `id`, `customer_id`, `order_date`, `order_items_id`, `total_amount`, `createdAt`
+- **`Order`**: `id`, `customer_id`, `order_date`, `order_items_id`, `total_amount`, `status`, `payment_method`, `createdAt`
 - **`Customer`**: `id`, `name`, `email`, `address`, `phone`, `role` (`password` é explicitamente excluído)
 - **`Menu_item`**: `id`, `name`, `category`, `ingredients`, `price`, `description`, `quantity`, `stock`
 
@@ -85,6 +85,7 @@ Busca o pedido no MySQL pelo ID informado (via `OrderServices.getOrderWithDetail
 | `price` / `subtotal` | `number` | `order.total_amount` (ou `0`) | Valor dos itens antes da taxa de entrega. |
 | `deliveryFee` / `delivery_fee` | `number` | `0` | Taxa de entrega. Quando `0`, exibe `Grátis (R$ 0,00)`. |
 | `totalWithDelivery` | `number` | `itemsPrice + deliveryFee` | Total final exibido na mensagem. |
+| `payment_method` / `paymentMethod` | `string` | `order.payment_method` | Forma de pagamento exibida na mensagem (`Cartão Crédito`, `Cartão Débito`, `Cartão Crédito e Débito`, `Pix`, `Voucher` ou `Dinheiro`). |
 
 #### Retorno (`Promise<object>`)
 
@@ -121,6 +122,7 @@ Busca o pedido no MySQL pelo ID informado (via `OrderServices.getOrderWithDetail
 💰 *Preço:* R$ 189,90
 🛵 *Taxa de entrega:* R$ 7,90
 🧾 *Total:* R$ 197,80
+💳 *Forma de pagamento:* Pix
 
 Obrigado pela preferência! Em breve seu pedido sairá para entrega. 🥢
 ```

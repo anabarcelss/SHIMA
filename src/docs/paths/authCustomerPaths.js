@@ -1,0 +1,280 @@
+// Especificação das rotas de autenticação e gerenciamento de clientes
+
+const registerOperation = (summary, description) => ({
+    tags: ['Autenticação'],
+    summary,
+    description,
+    requestBody: {
+        required: true,
+        content: {
+            'application/json': {
+                schema: { $ref: '#/components/schemas/RegisterCustomerRequest' },
+                examples: {
+                    enderecoAninhado: {
+                        summary: 'Cadastro canônico com objeto address',
+                        value: {
+                            name: 'João da Silva',
+                            password: 'SenhaForte123!',
+                            repeatPassword: 'SenhaForte123!',
+                            cpf: '52998224725',
+                            phone: '27988460599',
+                            address: {
+                                CEP: '29010-000',
+                                estado: 'ES',
+                                rua: 'Rua das Flores',
+                                numero_casa: '200',
+                                bairro: 'Centro',
+                                cidade: 'Vitória',
+                                referencia: 'Próximo à praça',
+                            },
+                        },
+                    },
+                    enderecoPlano: {
+                        summary: 'Cadastro alternativo com endereço plano na raiz',
+                        value: {
+                            name: 'Maria Oliveira',
+                            password: 'SenhaForte123!',
+                            repeatPassword: 'SenhaForte123!',
+                            cpf: '52998224725',
+                            phone: '(27) 98846-0599',
+                            cep: '29010000',
+                            estado: 'es',
+                            rua: 'Av. Nossa Senhora da Penha',
+                            numero_casa: 500,
+                            bairro: 'Praia do Canto',
+                            cidade: 'Vitória',
+                            referencia: 'Apto 302',
+                        },
+                    },
+                },
+            },
+        },
+    },
+    responses: {
+        201: {
+            description: 'Cliente cadastrado com `role: "user"`, endereço salvo na tabela `addresses` e `password` omitida.',
+            content: {
+                'application/json': {
+                    schema: { $ref: '#/components/schemas/RegisterCustomerResponse' },
+                },
+            },
+        },
+        400: {
+            description: 'Dados inválidos, senhas divergentes, CPF já cadastrado ou endereço incompleto.',
+            content: {
+                'application/json': {
+                    schema: { $ref: '#/components/schemas/ErrorResponse' },
+                    examples: {
+                        cpfDuplicado: {
+                            summary: 'CPF já cadastrado',
+                            value: { msg: 'CPF já cadastrado', status: 400 },
+                        },
+                        senhasDivergentes: {
+                            summary: 'Senhas não coincidem',
+                            value: { msg: 'As senhas não coincidem', status: 400 },
+                        },
+                    },
+                },
+            },
+        },
+        413: { $ref: '#/components/responses/PayloadTooLarge' },
+        429: { $ref: '#/components/responses/TooManyRequests' },
+        500: { $ref: '#/components/responses/InternalServerError' },
+    },
+});
+
+module.exports = {
+    '/register': {
+        post: registerOperation(
+            'Cadastrar novo cliente',
+            'Cria uma conta de cliente (`role: "user"`), criptografa a senha com bcrypt, cria o registro estruturado na tabela `addresses` e sincroniza o resumo em `customers.address`. Aceita endereço aninhado (`address: { ... }`) ou plano na raiz.'
+        ),
+    },
+    '/login': {
+        post: {
+            tags: ['Autenticação'],
+            summary: 'Autenticar cliente via CPF e senha',
+            description:
+                'Valida CPF e senha com proteção anti-enumeração (tempo equalizado com hash dummy e resposta `401` uniforme). Retorna o token JWT HS256 válido por 15 minutos no corpo e no header `authorization`.',
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/LoginRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Autenticação bem-sucedida.',
+                    headers: {
+                        authorization: {
+                            description: 'Token JWT gerado.',
+                            schema: { type: 'string' },
+                        },
+                    },
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/LoginResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: {
+                    description: 'CPF não encontrado ou senha incorreta (resposta uniforme anti-enumeração).',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/ErrorResponse' },
+                            example: {
+                                msg: 'CPF ou senha inválidos',
+                                status: 401,
+                            },
+                        },
+                    },
+                },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/users/': {
+        post: registerOperation(
+            'Cadastrar novo cliente (alias de /register)',
+            'Rota alternativa (alias) para `POST /register` com o mesmo contrato de cadastro, validações e criação transacional de cliente + endereço.'
+        ),
+        get: {
+            tags: ['Clientes'],
+            summary: 'Listar todos os clientes (Admin)',
+            description:
+                'Retorna todos os clientes cadastrados (sem `password`) acompanhados de seus endereços (`addresses`). Acesso restrito a usuários com `role: "admin"`.',
+            security: [{ bearerAuth: [] }],
+            responses: {
+                200: {
+                    description: 'Lista de clientes retornada com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'array',
+                                items: { $ref: '#/components/schemas/Customer' },
+                            },
+                        },
+                    },
+                },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/users/{id}': {
+        get: {
+            tags: ['Clientes'],
+            summary: 'Buscar cliente por ID',
+            description:
+                'Retorna os dados públicos do cliente (sem `password`) e seus endereços (`addresses`). Permitido apenas ao próprio dono do `:id` ou a um administrador (`requireSelfOrAdmin`).',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: {
+                    description: 'Cliente encontrado.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/Customer' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        put: {
+            tags: ['Clientes'],
+            summary: 'Atualizar dados do cliente',
+            description:
+                'Atualiza dados do próprio cliente ou de qualquer cliente quando autenticado como `admin`. Clientes comuns (`user`) devem informar `currentPassword` para alterar `cpf` ou `password`. Atualizações de endereço (objeto `address` ou campos planos) sincronizam a tabela `addresses` e o resumo `customers.address`.',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/UpdateCustomerRequest' },
+                        examples: {
+                            atualizacaoBasica: {
+                                summary: 'Atualizar nome e telefone',
+                                value: {
+                                    name: 'João da Silva Junior',
+                                    phone: '27999998888',
+                                },
+                            },
+                            trocaSenha: {
+                                summary: 'Alterar senha com confirmação da senha atual',
+                                value: {
+                                    currentPassword: 'SenhaForte123!',
+                                    password: 'NovaSenhaForte456!',
+                                },
+                            },
+                            atualizacaoEndereco: {
+                                summary: 'Atualizar endereço via objeto aninhado',
+                                value: {
+                                    address: {
+                                        rua: 'Rua Atualizada',
+                                        numero_casa: '350',
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Cliente atualizado com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/UpdateSuccessResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        delete: {
+            tags: ['Clientes'],
+            summary: 'Excluir cliente por ID',
+            description:
+                'Remove o cadastro do cliente (apenas próprio usuário ou `admin`). Retorna `409` caso existam pedidos vinculados ao cliente.',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: {
+                    description: 'Cliente excluído com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/DeleteSuccessResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                409: { $ref: '#/components/responses/Conflict' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+};

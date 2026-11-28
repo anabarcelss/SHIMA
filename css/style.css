@@ -42,7 +42,7 @@ section:first-of-type {
 .container__botao {
     background: var(--dourado-buttom);
     border-radius: 4px;
-    padding: 1em;
+    padding: 10px 28px;
     color: var(--cor-de-fundo);
     font-family: Poppins;
     font-size: 12px;
@@ -94,6 +94,7 @@ h2 {
 
 .container__botao_cardapio {
     background: var(--dourado-buttom);
+    border: 1px solid var(--dourado-texto);
     border-radius: 4px;
     padding: 1em;
     color: var(--cor-de-fundo);

@@ -15,7 +15,7 @@
         <a href="index.html">
             <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="logo shima">
         </a>
-        <a href="index.html" class="container__botao">Voltar</a>
+        <a href="login.html" class="container__botao">Voltar</a>
     </header>
     <section>
         <p class="subtitulo"><span>&bull;</span>PRIMEIRO ACESSO</p>
@@ -24,7 +24,7 @@
         <h3>Seus dados ficam salvos para os próximos pedidos e são armazenados com segurança.</h3>
     </section>
     <form>
-        <div class="bloco__claro">
+        <div class="bloco__um">
             <p>1º DADOS PESSOAIS</p>
             <label for="nome">Nome Completo *</label>
             <input type="text" id="nome" required>
@@ -34,12 +34,13 @@
             </div>
             <label for="senha">Crie sua Senha *</label>
             <input type="password" id="senha" placeholder="Mínimo de 8 caracteres" required>
+            <label for="crie__senha">Confirme sua senha *</label>
+            <input type="password" id="crie__senha" required>
         </div>
-        <div class="bloco__escuro">
+        <div class="bloco__dois">
             <p>2º ENDEREÇO DE ENTREGA</p>
-            <div class="cep__es">
+            <div class="cep">
                 <label for="cep">CEP *<input type="text" id="cep" required></label>
-                <label for="es">Estado *<input type="text" id="es" required></label>
             </div>
             <div class="rua__num">
                 <label for="rua">Rua/Avenida *<input type="text" id="rua" required></label>
@@ -51,8 +52,19 @@
             </div>
             <label for="referencia">Ponto de referência *<input type="text" id="referencia" required></label>
         </div>
-        <button type="submit" class="container__botao_cardapio">Criar conta<span>&rarr;</span></button>
+        <button type="submit" class="container__botao_cardapio">Criar conta e acessar o
+            cardápio<span>&rarr;</span></button>
+        <div class="login__cadastro">
+            <p>Já fez pedido no Shima antes?</p>
+            <a href="login.html">Clique para fazer login</a>
+        </div>
     </form>
+    <footer>
+        <div class="footer__login">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="Logo Shima">
+            <p>AMBIENTE SEGURO</p>
+        </div>
+    </footer>
 </body>
 
 </html>

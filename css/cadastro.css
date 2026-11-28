@@ -14,73 +14,81 @@
 }
 
 section:first-of-type {
-    padding: 0 0 1em;
+    padding: 0;
+}
+
+p {
+    font-size: 14px;
+}
+
+h1 {
+    font-size: 18px;
+    line-height: 1.2;
+}
+
+h2 {
+    font-size: 14px;
+    text-align: justify;
 }
 
 h3 {
-    color: var(--dourado-texto);
+    color: var(--branco-destaque);
     font-size: 12px;
     font-family: Montserrat;
     font-weight: normal;
     letter-spacing: 1px;
     max-width: 530px;
-    margin: 4px 0 12px;
-    padding: 1em;
+    margin: 8px 1em 16px;
+    padding: 1em 1em;
+    border: 1px solid var(--dourado-texto);
+    border-left: 4px solid var(--dourado-texto);
+    text-align: justify;
 }
 
-.bloco__claro {
-    background-color: var(--branco-destaque);
-    color: var(--cor-de-fundo-baloes);
-    padding: 1em;
-}
-
-.bloco__claro p {
-    color: var(--dourado-texto);
-    font-size: 12px;
-    font-family: Montserrat;
-    font-weight: 400;
-    letter-spacing: 1px;
-}
-
-.bloco__claro input {
-    display: block;
-    width: 100%;
-    box-sizing: border-box;
-}
-
-.cpf__telefone {
-    gap: 8px;
-    display: flex;
-
-}
-
-.bloco__escuro {
+.bloco__um {
     background-color: var(--cor-de-fundo-baloes);
     color: var(--branco-destaque);
-    padding: 1em;
+    padding: 0.75em 1em;
+    margin-bottom: 0.5em;
 }
 
-.bloco__escuro p {
+.bloco__um label:last-child input,
+.bloco__dois label:last-child input {
+    margin-bottom: 0;
+}
+
+.bloco__um p,
+.bloco__dois p {
     color: var(--dourado-texto);
-    font-size: 12px;
+    font-size: 14px;
     font-family: Montserrat;
     font-weight: 400;
     letter-spacing: 1px;
+    margin-bottom: 16px;
 }
 
-.bloco__escuro input {
+.bloco__um input,
+.bloco__dois input {
     display: block;
     width: 100%;
     box-sizing: border-box;
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    padding: 1em;
+    margin: 6px 0 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(244, 223, 131, 0.16);
 }
 
-.cep__es {
-    gap: 8px;
-    display: flex;
-    width: 100%;
-    box-sizing: border-box;
+.bloco__um label,
+.bloco__dois label {
+    font-family: Montserrat;
+    font-size: 14px;
 }
 
+.cpf__telefone,
+.cep,
+.bairro__cidade,
 .rua__num {
     gap: 8px;
     display: flex;
@@ -88,9 +96,25 @@ h3 {
     box-sizing: border-box;
 }
 
-.bairro__cidade {
-    gap: 8px;
-    display: flex;
-    width: 100%;
-    box-sizing: border-box;
+.cep label,
+.cpf__telefone label,
+.rua__num label,
+.bairro__cidade label {
+    flex: 1;
+    min-width: 0;
+}
+
+.rua__num label:first-child {
+    flex: 3;
+}
+
+.bloco__dois {
+    background-color: var(--cor-de-fundo-baloes);
+    color: var(--branco-destaque);
+    padding: 0.75em 1em;
+}
+
+.container__botao_cardapio {
+    width: calc(100% - 2em);
+    margin: 1.5em auto;
 }

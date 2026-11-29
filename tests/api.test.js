@@ -281,7 +281,10 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     'Address',
                     'MenuItem',
                     'MenuImage',
+                    'Unit',
                     'Order',
+                    'OrderItem',
+                    'PaginationMeta',
                     'ErrorResponse',
                 ]) {
                     assert.ok(
@@ -397,7 +400,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     expressKeys,
                     'As rotas documentadas no OpenAPI devem corresponder exatamente às rotas registradas no Express'
                 );
-                assert.equal(openApiKeys.length, 32);
+                assert.equal(openApiKeys.length, 42);
 
                 for (const [key, expressOp] of expressMap.entries()) {
                     const docOp = openApiMap.get(key);
@@ -1118,6 +1121,309 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
         });
     });
 
+    describe('3.1 Peças Unitárias (/units/)', () => {
+        it('GET /units/ e GET /units/:id devem ser públicos, aceitar filtro por categoria e POST/PUT/DELETE devem exigir admin', async () => {
+            const createdUnitIds = [];
+            try {
+                // Leituras públicas
+                const listRes = await apiRequest('/units/');
+                assert.equal(listRes.status, 200);
+                assert.ok(Array.isArray(listRes.data));
+                assert.ok(listRes.data.length >= 32);
+                const firstUnit = listRes.data.find((u) => u.id === 1);
+                assert.ok(firstUnit);
+                assert.equal(firstUnit.category, 'Sushi');
+                assert.equal(firstUnit.name, 'Sushi Salmão');
+                assert.equal(firstUnit.price, 3);
+
+                const joyRes = await apiRequest('/units/?category=Joy');
+                assert.equal(joyRes.status, 200);
+                assert.equal(joyRes.data.length, 9);
+                assert.ok(joyRes.data.every((u) => u.category === 'Joy' && u.price === 4.2));
+
+                const ptFilterRes = await apiRequest('/units/?categoria=Hot%20Especial');
+                assert.equal(ptFilterRes.status, 200);
+                assert.equal(ptFilterRes.data.length, 5);
+                assert.ok(ptFilterRes.data.every((u) => u.category === 'Hot Especial' && u.price === 4.1));
+
+                const byIdRes = await apiRequest('/units/5');
+                assert.equal(byIdRes.status, 200);
+                assert.equal(byIdRes.data.name, 'Joy Cream Cheese');
+                assert.equal(byIdRes.data.price, 4.2);
+
+                assert.equal((await apiRequest('/units/0')).status, 400);
+                assert.equal((await apiRequest('/units/999999')).status, 404);
+
+                // Bloqueios 401 e 403 na escrita
+                assert.equal(
+                    (await apiRequest('/units/', {
+                        method: 'POST',
+                        body: { category: 'Sushi', name: 'Sushi Atum', price: 4.5 },
+                    })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest('/units/', {
+                        method: 'POST',
+                        token: userToken,
+                        body: { category: 'Sushi', name: 'Sushi Atum', price: 4.5 },
+                    })).status,
+                    403
+                );
+
+                // Criação pelo admin com campos em inglês
+                const createdEn = await apiRequest('/units/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        category: 'Sushi',
+                        name: `Sushi Atum ${uniqueSuffix}`,
+                        price: 4.5,
+                    },
+                });
+                assert.equal(createdEn.status, 201);
+                assert.equal(createdEn.data.category, 'Sushi');
+                assert.equal(createdEn.data.price, 4.5);
+                createdUnitIds.push(createdEn.data.id);
+
+                // Criação pelo admin com aliases em português
+                const createdPt = await apiRequest('/units/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        categoria: 'Sashimi',
+                        nome: `Sashimi Atum ${uniqueSuffix}`,
+                        preco: 5.2,
+                    },
+                });
+                assert.equal(createdPt.status, 201);
+                assert.equal(createdPt.data.category, 'Sashimi');
+                assert.equal(createdPt.data.name, `Sashimi Atum ${uniqueSuffix}`);
+                assert.equal(createdPt.data.price, 5.2);
+                createdUnitIds.push(createdPt.data.id);
+
+                // PUT /units/:id (401/403/404/200)
+                assert.equal(
+                    (await apiRequest(`/units/${createdEn.data.id}`, {
+                        method: 'PUT',
+                        body: { price: 5.0 },
+                    })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest(`/units/${createdEn.data.id}`, {
+                        method: 'PUT',
+                        token: userToken,
+                        body: { price: 5.0 },
+                    })).status,
+                    403
+                );
+                assert.equal(
+                    (await apiRequest('/units/999999', {
+                        method: 'PUT',
+                        token: adminToken,
+                        body: { price: 5.0 },
+                    })).status,
+                    404
+                );
+
+                const updatedUnit = await apiRequest(`/units/${createdEn.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { preco: 4.8, nome: `Sushi Atum Selado ${uniqueSuffix}` },
+                });
+                assert.equal(updatedUnit.status, 200);
+                assert.equal(updatedUnit.data.update, true);
+
+                const recheckedUnit = await apiRequest(`/units/${createdEn.data.id}`);
+                assert.equal(recheckedUnit.status, 200);
+                assert.equal(recheckedUnit.data.price, 4.8);
+                assert.equal(recheckedUnit.data.name, `Sushi Atum Selado ${uniqueSuffix}`);
+
+                // DELETE /units/:id (401/403/404/200)
+                assert.equal(
+                    (await apiRequest(`/units/${createdPt.data.id}`, { method: 'DELETE' })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest(`/units/${createdPt.data.id}`, {
+                        method: 'DELETE',
+                        token: userToken,
+                    })).status,
+                    403
+                );
+                assert.equal(
+                    (await apiRequest('/units/999999', {
+                        method: 'DELETE',
+                        token: adminToken,
+                    })).status,
+                    404
+                );
+
+                for (const unitId of [...createdUnitIds]) {
+                    const delRes = await apiRequest(`/units/${unitId}`, {
+                        method: 'DELETE',
+                        token: adminToken,
+                    });
+                    assert.equal(delRes.status, 200);
+                    createdUnitIds.splice(createdUnitIds.indexOf(unitId), 1);
+                }
+            } finally {
+                if (createdUnitIds.length > 0) {
+                    await dataSource.Unit.destroy({ where: { id: createdUnitIds } }).catch(() => {});
+                }
+            }
+        });
+
+        it('CRUD completo em /menu/pecas e /menu/pecas/:id deve retornar apenas unidades sem colidir com /menu/:id', async () => {
+            const createdUnitIds = [];
+            try {
+                // Leituras públicas (não colide com GET /menu/:id -> validateIdParam)
+                for (const route of ['/menu/pecas', '/menu/pecas/']) {
+                    const listRes = await apiRequest(route);
+                    assert.equal(listRes.status, 200);
+                    assert.ok(Array.isArray(listRes.data));
+                    assert.ok(listRes.data.length >= 32);
+                    assert.ok(listRes.data.every((u) => !Object.prototype.hasOwnProperty.call(u, 'ingredients')));
+                    const first = listRes.data.find((u) => u.id === 1);
+                    assert.ok(first);
+                    assert.equal(first.category, 'Sushi');
+                    assert.equal(first.name, 'Sushi Salmão');
+                    assert.equal(first.price, 3);
+                }
+
+                const joyRes = await apiRequest('/menu/pecas?categoria=Joy');
+                assert.equal(joyRes.status, 200);
+                assert.equal(joyRes.data.length, 9);
+                assert.ok(joyRes.data.every((u) => u.category === 'Joy' && u.price === 4.2));
+
+                const byIdRes = await apiRequest('/menu/pecas/5');
+                assert.equal(byIdRes.status, 200);
+                assert.equal(byIdRes.data.name, 'Joy Cream Cheese');
+                assert.equal(byIdRes.data.price, 4.2);
+
+                assert.equal((await apiRequest('/menu/pecas/0')).status, 400);
+                assert.equal((await apiRequest('/menu/pecas/999999')).status, 404);
+
+                // Bloqueios 401 e 403 em POST /menu/pecas
+                assert.equal(
+                    (await apiRequest('/menu/pecas', {
+                        method: 'POST',
+                        body: { category: 'Sushi', name: 'Sushi Especial Teste', price: 4.5 },
+                    })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest('/menu/pecas', {
+                        method: 'POST',
+                        token: userToken,
+                        body: { category: 'Sushi', name: 'Sushi Especial Teste', price: 4.5 },
+                    })).status,
+                    403
+                );
+
+                // Criação pelo admin com campos em inglês e aliases em português
+                const createdEn = await apiRequest('/menu/pecas', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        category: 'Sushi',
+                        name: `Sushi Peça Avulsa ${uniqueSuffix}`,
+                        price: 4.5,
+                    },
+                });
+                assert.equal(createdEn.status, 201);
+                assert.equal(createdEn.data.price, 4.5);
+                createdUnitIds.push(createdEn.data.id);
+
+                const createdPt = await apiRequest('/menu/pecas', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        categoria: 'Hot Especial',
+                        nome: `Hot Peça Especial ${uniqueSuffix}`,
+                        preco: 5.5,
+                    },
+                });
+                assert.equal(createdPt.status, 201);
+                assert.equal(createdPt.data.category, 'Hot Especial');
+                assert.equal(createdPt.data.price, 5.5);
+                createdUnitIds.push(createdPt.data.id);
+
+                // PUT /menu/pecas/:id (401/403/404/200)
+                assert.equal(
+                    (await apiRequest(`/menu/pecas/${createdEn.data.id}`, {
+                        method: 'PUT',
+                        body: { price: 5.0 },
+                    })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest(`/menu/pecas/${createdEn.data.id}`, {
+                        method: 'PUT',
+                        token: userToken,
+                        body: { price: 5.0 },
+                    })).status,
+                    403
+                );
+                assert.equal(
+                    (await apiRequest('/menu/pecas/999999', {
+                        method: 'PUT',
+                        token: adminToken,
+                        body: { price: 5.0 },
+                    })).status,
+                    404
+                );
+
+                const updated = await apiRequest(`/menu/pecas/${createdEn.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { preco: 4.9, nome: `Sushi Peça Atualizada ${uniqueSuffix}` },
+                });
+                assert.equal(updated.status, 200);
+                assert.equal(updated.data.update, true);
+
+                const rechecked = await apiRequest(`/menu/pecas/${createdEn.data.id}`);
+                assert.equal(rechecked.status, 200);
+                assert.equal(rechecked.data.price, 4.9);
+                assert.equal(rechecked.data.name, `Sushi Peça Atualizada ${uniqueSuffix}`);
+
+                // DELETE /menu/pecas/:id (401/403/404/200)
+                assert.equal(
+                    (await apiRequest(`/menu/pecas/${createdPt.data.id}`, { method: 'DELETE' })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest(`/menu/pecas/${createdPt.data.id}`, {
+                        method: 'DELETE',
+                        token: userToken,
+                    })).status,
+                    403
+                );
+                assert.equal(
+                    (await apiRequest('/menu/pecas/999999', {
+                        method: 'DELETE',
+                        token: adminToken,
+                    })).status,
+                    404
+                );
+
+                for (const unitId of [...createdUnitIds]) {
+                    const delRes = await apiRequest(`/menu/pecas/${unitId}`, {
+                        method: 'DELETE',
+                        token: adminToken,
+                    });
+                    assert.equal(delRes.status, 200);
+                    createdUnitIds.splice(createdUnitIds.indexOf(unitId), 1);
+                }
+            } finally {
+                if (createdUnitIds.length > 0) {
+                    await dataSource.Unit.destroy({ where: { id: createdUnitIds } }).catch(() => {});
+                }
+            }
+        });
+    });
+
     describe('4. Pedidos e Liberação de Entrega pelo Admin (/pedidos/)', () => {
         let firstOrderId;
         let lastOrderId;
@@ -1387,6 +1693,129 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                         token: adminToken,
                     });
                 }
+            }
+        });
+
+        it('GET com ?page= & ?limit= deve paginar listagens (/users/, /addresses/, /menu/, /pedidos/) preservando array sem query', async () => {
+            const paginatedCustomers = await apiRequest('/users/?page=1&limit=2', {
+                token: adminToken,
+            });
+            assert.equal(paginatedCustomers.status, 200);
+            assert.ok(Array.isArray(paginatedCustomers.data.data));
+            assert.ok(paginatedCustomers.data.data.length >= 1 && paginatedCustomers.data.data.length <= 2);
+            assert.equal(paginatedCustomers.data.meta.page, 1);
+            assert.equal(paginatedCustomers.data.meta.limit, 2);
+            assert.ok(Number(paginatedCustomers.headers.get('x-total-count')) >= 2);
+
+            const paginatedAddresses = await apiRequest('/addresses/?page=1&limit=1', {
+                token: userToken,
+            });
+            assert.equal(paginatedAddresses.status, 200);
+            assert.equal(paginatedAddresses.data.data.length, 1);
+            assert.equal(paginatedAddresses.data.meta.limit, 1);
+
+            const paginatedMenu = await apiRequest('/menu/?page=1&limit=5');
+            assert.equal(paginatedMenu.status, 200);
+            assert.equal(paginatedMenu.data.data.length, 5);
+            assert.ok(paginatedMenu.data.meta.total >= 26);
+
+            const paginatedOrders = await apiRequest('/pedidos/?page=1&limit=1', {
+                token: userToken,
+            });
+            assert.equal(paginatedOrders.status, 200);
+            assert.equal(paginatedOrders.data.data.length, 1);
+            assert.equal(paginatedOrders.data.data[0].customer_id, customerId);
+            assert.ok(Array.isArray(paginatedOrders.data.data[0].order_items));
+        });
+
+        it('POST /pedidos/ multi-item deve calcular soma no servidor, decrementar estoque atomicamente e restaurar no cancelamento', async () => {
+            const tempItemA = await dataSource.Menu_item.create({
+                name: `Multi A ${uniqueSuffix}`,
+                category: 'Sushi',
+                ingredients: 'Salmão',
+                price: 25.5,
+                description: 'Item A estoque',
+                quantity: 1,
+                stock: 5,
+            });
+            const tempItemB = await dataSource.Menu_item.create({
+                name: `Multi B ${uniqueSuffix}`,
+                category: 'Joy',
+                ingredients: 'Cream cheese',
+                price: 15.0,
+                description: 'Item B estoque',
+                quantity: 1,
+                stock: 2,
+            });
+            let multiOrderId = null;
+
+            try {
+                // Tentativa acima do estoque no item B deve falhar com 400 sem baixar estoque do item A
+                const overStockRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_items: [
+                            { menu_item_id: tempItemA.id, quantity: 2 },
+                            { menu_item_id: tempItemB.id, quantity: 3 },
+                        ],
+                    },
+                });
+                assert.equal(overStockRes.status, 400);
+                await tempItemA.reload();
+                await tempItemB.reload();
+                assert.equal(tempItemA.stock, 5);
+                assert.equal(tempItemB.stock, 2);
+
+                // Pedido multi-item válido: (2 * 25.5) + (1 * 15.0) = 66.0
+                const okMultiRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_items: [
+                            { menu_item_id: tempItemA.id, quantity: 2 },
+                            { menu_item_id: tempItemB.id, quantity: 1 },
+                        ],
+                        payment_method: 'Pix',
+                    },
+                });
+                assert.equal(okMultiRes.status, 201);
+                multiOrderId = okMultiRes.data.id;
+                assert.equal(okMultiRes.data.total_amount, 66);
+                assert.equal(okMultiRes.data.order_items.length, 2);
+                assert.equal(okMultiRes.data.order_items[0].subtotal, 51);
+                assert.equal(okMultiRes.data.order_items[1].subtotal, 15);
+
+                await tempItemA.reload();
+                await tempItemB.reload();
+                assert.equal(tempItemA.stock, 3);
+                assert.equal(tempItemB.stock, 1);
+
+                // Cancelamento pelo admin restaura estoque dos 2 itens e bloqueia reabertura
+                const cancelRes = await apiRequest(`/pedidos/${multiOrderId}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { status: 'Cancelado' },
+                });
+                assert.equal(cancelRes.status, 200);
+                await tempItemA.reload();
+                await tempItemB.reload();
+                assert.equal(tempItemA.stock, 5);
+                assert.equal(tempItemB.stock, 2);
+
+                const reopenRes = await apiRequest(`/pedidos/${multiOrderId}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { status: 'Em preparo' },
+                });
+                assert.equal(reopenRes.status, 400);
+            } finally {
+                if (multiOrderId) {
+                    await dataSource.Order.destroy({ where: { id: multiOrderId } }).catch(() => {});
+                }
+                await dataSource.Menu_item.destroy({
+                    where: { id: [tempItemA.id, tempItemB.id] },
+                }).catch(() => {});
             }
         });
 

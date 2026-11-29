@@ -11,18 +11,22 @@ class MenuImageServices extends Services {
     }
 
     // Lista todas as imagens ordenadas por item do cardápio, imagem principal e ordem de criação
-    async getAllRegistries() {
-        return dataSource[this.model].findAll({
+    async getAllRegistries({ pagination = null } = {}) {
+        return this.findPaginatedOrBounded(pagination, {
             order: [['menu_item_id', 'ASC'], ['is_primary', 'DESC'], ['id', 'ASC']],
         });
     }
 
-    async getImagesByMenuItemId(menuItemId, extraOptions = {}) {
-        return dataSource[this.model].findAll({
+    async getImagesByMenuItemId(menuItemId, { pagination = null, ...extraOptions } = {}) {
+        const queryOptions = {
             where: { menu_item_id: Number(menuItemId) },
             order: [['is_primary', 'DESC'], ['id', 'ASC']],
             ...extraOptions,
-        });
+        };
+        if (pagination) {
+            return this.findPaginatedOrBounded(pagination, queryOptions);
+        }
+        return dataSource[this.model].findAll(queryOptions);
     }
 
     async hasPrimaryImage(menuItemId, extraOptions = {}) {

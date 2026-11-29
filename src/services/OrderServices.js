@@ -3,6 +3,20 @@ const Services = require("./Services.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const dataSource = require("../models");
 
+const ORDER_ITEMS_INCLUDE = {
+    model: dataSource.Order_item,
+    as: 'order_items',
+    separate: true,
+    order: [['id', 'ASC']],
+    include: [
+        {
+            model: dataSource.Menu_item,
+            as: 'menuItem',
+            attributes: ['id', 'name', 'category', 'price'],
+        },
+    ],
+};
+
 class OrderServices extends Services {
     constructor() {
         super('Order', {
@@ -11,14 +25,28 @@ class OrderServices extends Services {
         });
     }
 
-    async getOrdersByCustomerId(customerId) {
-        return dataSource[this.model].findAll({
-            where: { customer_id: Number(customerId) },
+    async getAllRegistries({ pagination = null } = {}) {
+        return this.findPaginatedOrBounded(pagination, {
+            include: [ORDER_ITEMS_INCLUDE],
             order: [['id', 'ASC']],
         });
     }
 
-    // Busca o pedido pelo ID trazendo os dados do cliente (sem senha) e do item do cardápio
+    async getOrdersByCustomerId(customerId, { pagination = null } = {}) {
+        return this.findPaginatedOrBounded(pagination, {
+            where: { customer_id: Number(customerId) },
+            include: [ORDER_ITEMS_INCLUDE],
+            order: [['id', 'ASC']],
+        });
+    }
+
+    async getRegistryById(id) {
+        return dataSource[this.model].findByPk(id, {
+            include: [ORDER_ITEMS_INCLUDE],
+        });
+    }
+
+    // Busca o pedido pelo ID trazendo os dados do cliente (sem senha), item principal e order_items detalhados
     async getOrderWithDetailsById(orderId) {
         return dataSource[this.model].findByPk(orderId, {
             include: [
@@ -29,6 +57,7 @@ class OrderServices extends Services {
                 {
                     model: dataSource.Menu_item,
                 },
+                ORDER_ITEMS_INCLUDE,
             ],
         });
     }

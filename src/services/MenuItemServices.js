@@ -17,8 +17,8 @@ class MenuItemServices extends Services {
     }
 
     // Inclui as imagens vinculadas ao cardápio ordenadas por imagem principal e id
-    async getAllRegistries() {
-        return dataSource[this.model].findAll({
+    async getAllRegistries({ pagination = null } = {}) {
+        return this.findPaginatedOrBounded(pagination, {
             include: [MENU_IMAGES_INCLUDE],
             order: [['id', 'ASC']],
         });

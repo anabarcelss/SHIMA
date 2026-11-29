@@ -1,5 +1,8 @@
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
 
+const DEFAULT_PAGE_LIMIT = 20;
+const MAX_PAGE_LIMIT = 100;
+const MAX_ORDER_ITEMS_PER_ORDER = 50;
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const ALLOWED_ORDER_STATUSES = [
     'Em preparo',
@@ -573,9 +576,63 @@ function validateCustomerUpdateInput(req, res, next) {
     return next();
 }
 
+// Valida e normaliza a lista de múltiplos itens do pedido (menu_item_id + quantity)
+function extractValidatedOrderItemsList(rawItems) {
+    if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > MAX_ORDER_ITEMS_PER_ORDER) {
+        return { error: `order_items deve ser uma lista com 1 a ${MAX_ORDER_ITEMS_PER_ORDER} itens` };
+    }
+
+    const items = [];
+    for (const entry of rawItems) {
+        if (!isPlainObject(entry)) {
+            return { error: 'Item de order_items inválido' };
+        }
+        const cleanEntry = stripDangerousKeys(entry);
+
+        const idKeys = ['menu_item_id', 'order_items_id'].filter((key) => cleanEntry[key] !== undefined);
+        if (idKeys.length === 0) {
+            return { error: 'menu_item_id do item do pedido deve ser um inteiro positivo' };
+        }
+        const parsedIds = [];
+        for (const key of idKeys) {
+            if (!isValidPositiveInt(cleanEntry[key])) {
+                return { error: 'menu_item_id do item do pedido deve ser um inteiro positivo' };
+            }
+            parsedIds.push(Number(String(cleanEntry[key]).trim()));
+        }
+        if (parsedIds.length > 1 && parsedIds[0] !== parsedIds[1]) {
+            return { error: 'Conflito entre menu_item_id e order_items_id no item do pedido' };
+        }
+
+        const qtyKeys = ['quantity', 'qty'].filter((key) => cleanEntry[key] !== undefined);
+        let parsedQty = 1;
+        if (qtyKeys.length > 0) {
+            const parsedQtys = [];
+            for (const key of qtyKeys) {
+                if (!isValidPositiveInt(cleanEntry[key]) || Number(String(cleanEntry[key]).trim()) > 10000) {
+                    return { error: 'Quantidade do item do pedido inválida' };
+                }
+                parsedQtys.push(Number(String(cleanEntry[key]).trim()));
+            }
+            if (parsedQtys.length > 1 && parsedQtys[0] !== parsedQtys[1]) {
+                return { error: 'Conflito entre quantity e qty no item do pedido' };
+            }
+            parsedQty = parsedQtys[0];
+        }
+
+        items.push({
+            menu_item_id: parsedIds[0],
+            quantity: parsedQty,
+        });
+    }
+
+    return { items };
+}
+
 // Sanitiza e valida os campos base do model Order (usado em criação e atualização)
 function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
     const cleaned = {};
+    let usedItemsAsOrderItems = false;
 
     if (raw.customer_id !== undefined) {
         if (!isValidPositiveInt(raw.customer_id)) {
@@ -584,7 +641,42 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         cleaned.customer_id = Number(String(raw.customer_id).trim());
     }
 
-    if (raw.order_items_id !== undefined || requireAllCoreFields) {
+    if (requireAllCoreFields) {
+        if (raw.order_items !== undefined && raw.order_items_id !== undefined) {
+            return { error: 'Informe apenas order_items ou order_items_id na criação do pedido' };
+        }
+
+        if (raw.order_items !== undefined) {
+            const { items, error } = extractValidatedOrderItemsList(raw.order_items);
+            if (error) {
+                return { error };
+            }
+            cleaned.order_items = items;
+            cleaned.order_items_id = items[0].menu_item_id;
+        } else if (
+            raw.order_items_id === undefined &&
+            Array.isArray(raw.items) &&
+            raw.items.length > 0 &&
+            raw.items.every(
+                (entry) =>
+                    isPlainObject(entry) &&
+                    (entry.menu_item_id !== undefined || entry.order_items_id !== undefined)
+            )
+        ) {
+            const { items, error } = extractValidatedOrderItemsList(raw.items);
+            if (error) {
+                return { error };
+            }
+            cleaned.order_items = items;
+            cleaned.order_items_id = items[0].menu_item_id;
+            usedItemsAsOrderItems = true;
+        } else {
+            if (!isValidPositiveInt(raw.order_items_id)) {
+                return { error: 'order_items_id deve ser um inteiro positivo' };
+            }
+            cleaned.order_items_id = Number(String(raw.order_items_id).trim());
+        }
+    } else if (raw.order_items_id !== undefined) {
         if (!isValidPositiveInt(raw.order_items_id)) {
             return { error: 'order_items_id deve ser um inteiro positivo' };
         }
@@ -642,7 +734,7 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         cleaned.payment_method = 'Pix';
     }
 
-    return { cleaned };
+    return { cleaned, usedItemsAsOrderItems };
 }
 
 function validateAndCleanEstimatedTime(rawEstimatedTime) {
@@ -759,12 +851,15 @@ function validateCreateOrderInput(req, res, next) {
     }
 
     const raw = stripDangerousKeys(req.body);
-    const { cleaned, error } = extractValidatedOrderFields(raw, { requireAllCoreFields: true });
+    const { cleaned, usedItemsAsOrderItems, error } = extractValidatedOrderFields(raw, {
+        requireAllCoreFields: true,
+    });
     if (error) {
         return next(new RequisicaoIncorreta(error));
     }
 
-    const optionalError = sanitizeOptionalAppOrderFields(raw, cleaned);
+    const optionalSource = usedItemsAsOrderItems ? { ...raw, items: undefined } : raw;
+    const optionalError = sanitizeOptionalAppOrderFields(optionalSource, cleaned);
     if (optionalError) {
         return next(new RequisicaoIncorreta(optionalError));
     }
@@ -1215,8 +1310,209 @@ function validateUpdateAddressInput(req, res, next) {
     return next();
 }
 
+function validateUnitCategoryText(category) {
+    if (!category || category.length > 80 || !/[a-zA-ZÀ-ÿ]/.test(category)) {
+        return 'Categoria inválida: informe entre 1 e 80 caracteres com letras';
+    }
+    return null;
+}
+
+// Resolve pares canônico/alias de texto (ex.: category/categoria, name/nome) rejeitando conflitos
+function resolveAliasedTextField(raw, primaryKey, aliasKey, validateFn, formatMessage) {
+    const presentKeys = [primaryKey, aliasKey].filter((key) => raw[key] !== undefined);
+    if (presentKeys.length === 0) {
+        return { present: false };
+    }
+
+    const sanitizedValues = [];
+    for (const key of presentKeys) {
+        if (typeof raw[key] !== 'string') {
+            return { present: true, error: formatMessage(key) };
+        }
+        const sanitized = sanitizeText(raw[key]);
+        const err = validateFn(sanitized);
+        if (err) {
+            return { present: true, error: err };
+        }
+        sanitizedValues.push(sanitized);
+    }
+
+    if (sanitizedValues.length > 1 && sanitizedValues[0] !== sanitizedValues[1]) {
+        return {
+            present: true,
+            error: `Conflito entre campos ${primaryKey} e ${aliasKey} informados`,
+        };
+    }
+
+    return { present: true, value: sanitizedValues[0] };
+}
+
+// Sanitiza e valida campos permitidos de Unit (aceita category/name/price e aliases categoria/nome/preco)
+function extractValidatedUnitFields(rawSource, { requireCoreFields }) {
+    const raw = stripDangerousKeys(rawSource);
+    const cleaned = {};
+
+    const categoryResult = resolveAliasedTextField(
+        raw,
+        'category',
+        'categoria',
+        validateUnitCategoryText,
+        (key) => `Formato inválido para o campo ${key}`
+    );
+    if (categoryResult.error) return { error: categoryResult.error };
+    if (categoryResult.present) cleaned.category = categoryResult.value;
+
+    const nameResult = resolveAliasedTextField(
+        raw,
+        'name',
+        'nome',
+        validateNameField,
+        (key) => `Formato inválido para o campo ${key}`
+    );
+    if (nameResult.error) return { error: nameResult.error };
+    if (nameResult.present) cleaned.name = nameResult.value;
+
+    const priceKeys = ['price', 'preco'].filter((key) => raw[key] !== undefined);
+    if (priceKeys.length > 0) {
+        const parsedPrices = [];
+        for (const key of priceKeys) {
+            const parsed = parseValidNumber(raw[key]);
+            if (Number.isNaN(parsed) || parsed <= 0 || parsed > 100000) {
+                return { error: 'Preço da unidade inválido' };
+            }
+            parsedPrices.push(Number(parsed.toFixed(2)));
+        }
+        if (parsedPrices.length > 1 && parsedPrices[0] !== parsedPrices[1]) {
+            return { error: 'Conflito entre campos price e preco informados' };
+        }
+        cleaned.price = parsedPrices[0];
+    }
+
+    if (requireCoreFields && (!cleaned.category || !cleaned.name || cleaned.price === undefined)) {
+        return { error: 'Todos os campos obrigatórios (category, name, price) devem ser informados' };
+    }
+
+    return { cleaned };
+}
+
+// Valida filtro opcional ?category= ou ?categoria= na listagem de peças unitárias (GET /units/)
+function validateUnitQuery(req, res, next) {
+    const query = req.query || {};
+    const keys = ['category', 'categoria'].filter((key) => query[key] !== undefined);
+    if (keys.length === 0) {
+        return next();
+    }
+
+    const sanitizedValues = [];
+    for (const key of keys) {
+        if (typeof query[key] !== 'string') {
+            return next(new RequisicaoIncorreta(`Formato inválido para o filtro ${key}`));
+        }
+        const sanitized = sanitizeText(query[key]);
+        const err = validateUnitCategoryText(sanitized);
+        if (err) {
+            return next(new RequisicaoIncorreta(err));
+        }
+        sanitizedValues.push(sanitized);
+    }
+
+    if (
+        sanitizedValues.length > 1 &&
+        sanitizedValues[0].toLowerCase() !== sanitizedValues[1].toLowerCase()
+    ) {
+        return next(new RequisicaoIncorreta('Conflito entre filtros category e categoria informados'));
+    }
+
+    req.validatedUnitCategory = sanitizedValues[0];
+    return next();
+}
+
+// Sanitiza e valida criação de peça unitária (POST /units/)
+function validateCreateUnitInput(req, res, next) {
+    if (!isPlainObject(req.body) || Object.keys(req.body).length === 0) {
+        return next(new RequisicaoIncorreta('Dados para criação não fornecidos'));
+    }
+
+    const { cleaned, error } = extractValidatedUnitFields(req.body, { requireCoreFields: true });
+    if (error) {
+        return next(new RequisicaoIncorreta(error));
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Sanitiza e valida atualização de peça unitária (PUT /units/:id)
+function validateUpdateUnitInput(req, res, next) {
+    if (!isPlainObject(req.body) || Object.keys(req.body).length === 0) {
+        return next(new RequisicaoIncorreta());
+    }
+
+    const { cleaned, error } = extractValidatedUnitFields(req.body, { requireCoreFields: false });
+    if (error) {
+        return next(new RequisicaoIncorreta(error));
+    }
+
+    if (Object.keys(cleaned).length === 0) {
+        return next(new RequisicaoIncorreta('Nenhum dado válido informado para atualização da unidade'));
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Valida e normaliza query de paginação (?page=1&limit=20); mantém req.pagination=null quando omitida
+function validatePaginationQuery(req, res, next) {
+    const query = req.query || {};
+    if (query.page === undefined && query.limit === undefined) {
+        req.pagination = null;
+        return next();
+    }
+
+    let page = 1;
+    if (query.page !== undefined) {
+        if (typeof query.page !== 'string' || !/^\d+$/.test(query.page.trim())) {
+            return next(new RequisicaoIncorreta('Parâmetro page inválido: informe um inteiro positivo'));
+        }
+        const parsedPage = Number(query.page.trim());
+        if (!Number.isSafeInteger(parsedPage) || parsedPage < 1 || parsedPage > 100000) {
+            return next(new RequisicaoIncorreta('Parâmetro page inválido: informe um inteiro positivo'));
+        }
+        page = parsedPage;
+    }
+
+    let limit = DEFAULT_PAGE_LIMIT;
+    if (query.limit !== undefined) {
+        if (typeof query.limit !== 'string' || !/^\d+$/.test(query.limit.trim())) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Parâmetro limit inválido: informe um inteiro entre 1 e ${MAX_PAGE_LIMIT}`
+                )
+            );
+        }
+        const parsedLimit = Number(query.limit.trim());
+        if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > MAX_PAGE_LIMIT) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Parâmetro limit inválido: informe um inteiro entre 1 e ${MAX_PAGE_LIMIT}`
+                )
+            );
+        }
+        limit = parsedLimit;
+    }
+
+    req.pagination = {
+        page,
+        limit,
+        offset: (page - 1) * limit,
+    };
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
+    DEFAULT_PAGE_LIMIT,
+    MAX_PAGE_LIMIT,
     stripDangerousKeys,
     sanitizeText,
     sanitizeEmail,
@@ -1230,6 +1526,7 @@ module.exports = {
     formatAddressSummary,
     normalizePaymentMethod,
     validateIdParam,
+    validatePaginationQuery,
     validateRegisterInput,
     validateLoginInput,
     validateCustomerUpdateInput,
@@ -1244,4 +1541,7 @@ module.exports = {
     validateCreateMenuImageInput,
     validateCreateNestedMenuImageInput,
     validateUpdateMenuImageInput,
+    validateUnitQuery,
+    validateCreateUnitInput,
+    validateUpdateUnitInput,
 };

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Script de inicialização do container `migrate`: aguarda o MySQL, aplica migrations e seeders sob demanda
+// Script de inicialização do container `migrate`: aguarda o MySQL, aplica migrations, provisiona usuário de menor privilégio e roda seeders sob demanda
 
 require('dotenv/config');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const dataSource = require('../src/models');
+const { resolveDbAppUser, resolveDbAppPassword } = require('../src/cfg/dbAppAuth.js');
 
 const rootDir = path.resolve(__dirname, '..');
 const MAX_ATTEMPTS = Number(process.env.DB_WAIT_MAX_ATTEMPTS) || 30;
@@ -42,12 +43,59 @@ function runSequelizeCli(args) {
     });
 }
 
+async function ensureLeastPrivilegeAppUser() {
+    const appUser = resolveDbAppUser(process.env);
+    const appPassword = resolveDbAppPassword(process.env);
+
+    const dbNames = Array.from(
+        new Set(
+            [process.env.DB_NAME, process.env.DB_NAME_PROD, process.env.DATABASE]
+                .map((item) => (item !== undefined ? String(item).trim() : ''))
+                .filter(Boolean)
+        )
+    );
+    if (dbNames.length === 0) {
+        dbNames.push('shima_database');
+    }
+
+    for (const dbName of dbNames) {
+        if (!/^[A-Za-z0-9_]{1,64}$/.test(dbName)) {
+            throw new Error(`Nome de banco inválido para concessão de privilégios: ${dbName}`);
+        }
+    }
+
+    const escapedUser = dataSource.sequelize.escape(appUser);
+    const escapedPass = dataSource.sequelize.escape(appPassword);
+
+    await dataSource.sequelize.query(
+        `CREATE USER IF NOT EXISTS ${escapedUser}@'%' IDENTIFIED BY ${escapedPass}`
+    );
+    await dataSource.sequelize.query(
+        `ALTER USER ${escapedUser}@'%' IDENTIFIED BY ${escapedPass}`
+    );
+
+    for (const dbName of dbNames) {
+        await dataSource.sequelize.query(
+            `GRANT SELECT, INSERT, UPDATE, DELETE ON \`${dbName}\`.* TO ${escapedUser}@'%'`
+        );
+    }
+
+    await dataSource.sequelize.query('FLUSH PRIVILEGES');
+    console.log(
+        `[migrate] Usuário dedicado '${appUser}' configurado com menor privilégio (SELECT, INSERT, UPDATE, DELETE).`
+    );
+}
+
 async function main() {
     try {
         await waitForDatabase();
 
         console.log('[migrate] Executando migrations (npx sequelize-cli db:migrate)...');
         runSequelizeCli(['db:migrate']);
+
+        if (process.env.SKIP_DB_USER_PROVISION !== 'true') {
+            await ensureLeastPrivilegeAppUser();
+        }
 
         const shouldRunSeeders = ['true', '1'].includes(
             String(process.env.RUN_SEEDERS || '').trim().toLowerCase()
@@ -64,12 +112,17 @@ async function main() {
                 runSequelizeCli(['db:seed:all']);
             } else {
                 console.log(
-                    `[migrate] Banco já possui ${customerCount} cliente(s); aplicando apenas o seeder idempotente do cardápio oficial...`
+                    `[migrate] Banco já possui ${customerCount} cliente(s); aplicando apenas os seeders idempotentes do cardápio oficial e unidades...`
                 );
                 runSequelizeCli([
                     'db:seed',
                     '--seed',
-                    '20261116223000-demo-menu-items.js',
+                    '20261129120002-seed-menu-items.js',
+                ]);
+                runSequelizeCli([
+                    'db:seed',
+                    '--seed',
+                    '20261129120004-seed-units.js',
                 ]);
             }
         } else {

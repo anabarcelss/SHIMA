@@ -4,6 +4,7 @@ const { tokenValidate } = require("../middlewares/jwToken.js");
 const { requireRole, requireOrderOwnerOrAdmin } = require("../middlewares/authorize.js");
 const {
     validateIdParam,
+    validatePaginationQuery,
     validateCreateOrderInput,
     validateUpdateOrderInput,
     validateDispatchOrderInput,
@@ -13,7 +14,7 @@ const routes = express.Router();
 const orderController = new OrderController();
 
 routes.post("/pedidos/", tokenValidate, validateCreateOrderInput, (req, res, next) => orderController.createData(req, res, next));
-routes.get("/pedidos/", tokenValidate, (req, res, next) => orderController.getAll(req, res, next));
+routes.get("/pedidos/", tokenValidate, validatePaginationQuery, (req, res, next) => orderController.getAll(req, res, next));
 routes.patch('/pedidos/despachar-ultimo', tokenValidate, validateDispatchOrderInput, (req, res, next) => orderController.dispatchLastOrder(req, res, next));
 routes.patch('/pedidos/:id/despachar', tokenValidate, validateIdParam, validateDispatchOrderInput, (req, res, next) => orderController.dispatchOrderById(req, res, next));
 routes.get("/pedidos/:id", tokenValidate, validateIdParam, requireOrderOwnerOrAdmin, (req, res, next) => orderController.getById(req, res, next));

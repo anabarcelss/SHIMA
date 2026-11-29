@@ -32,8 +32,10 @@ class AddressController extends Controller {
             if (authUser.role === 'admin') {
                 return super.getAll(req, res, next);
             }
-            const addresses = await this.entityService.getAddressesByCustomerId(authUser.id);
-            return res.status(200).json(addresses);
+            const addresses = await this.entityService.getAddressesByCustomerId(authUser.id, {
+                pagination: req.pagination || null,
+            });
+            return this.sendListResponse(res, addresses);
         } catch (erro) {
             return next(erro);
         }

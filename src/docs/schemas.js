@@ -35,9 +35,69 @@ const parameters = {
         },
         example: 1,
     },
+    UnitCategoryQuery: {
+        name: 'category',
+        in: 'query',
+        required: false,
+        description: 'Filtra as peças unitárias pela categoria (ex.: Sushi, Joy, Maki, Uramaki, Sashimi, Hot, Hot Especial).',
+        schema: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 80,
+        },
+        example: 'Joy',
+    },
+    UnitCategoriaQuery: {
+        name: 'categoria',
+        in: 'query',
+        required: false,
+        description: 'Alias em português para o filtro `category`.',
+        schema: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 80,
+        },
+        example: 'Joy',
+    },
+    PageQuery: {
+        name: 'page',
+        in: 'query',
+        required: false,
+        description: 'Número da página (1..100000). Quando informado junto ou separado de `limit`, retorna `{ data, meta }`.',
+        schema: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 100000,
+        },
+        example: 1,
+    },
+    LimitQuery: {
+        name: 'limit',
+        in: 'query',
+        required: false,
+        description: 'Quantidade de registros por página (1..100, padrão 20 quando paginado; sem `page`/`limit` retorna array limitado a 100 itens).',
+        schema: {
+            type: 'integer',
+            minimum: 1,
+            maximum: 100,
+        },
+        example: 20,
+    },
 };
 
 const schemas = {
+    PaginationMeta: {
+        type: 'object',
+        required: ['total', 'page', 'limit', 'totalPages', 'hasNextPage', 'hasPrevPage'],
+        properties: {
+            total: { type: 'integer', example: 26 },
+            page: { type: 'integer', example: 1 },
+            limit: { type: 'integer', example: 20 },
+            totalPages: { type: 'integer', example: 2 },
+            hasNextPage: { type: 'boolean', example: true },
+            hasPrevPage: { type: 'boolean', example: false },
+        },
+    },
     ErrorResponse: {
         type: 'object',
         required: ['msg', 'status'],
@@ -574,6 +634,29 @@ const schemas = {
             'Forma de pagamento normalizada. Também aceita variantes sem acento ou abreviações comuns (ex.: "pix", "credito", "cartao de credito", "debito", "cartao credito/debito", "voucher", "dinheiro").',
         example: 'Pix',
     },
+    OrderItemInput: {
+        type: 'object',
+        description: 'Item de pedido multi-item (aceita `menu_item_id` ou alias `order_items_id` e `quantity`/`qty`).',
+        properties: {
+            menu_item_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 1 },
+            order_items_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 1 },
+            quantity: { type: 'integer', minimum: 1, maximum: 10000, default: 1, example: 2 },
+            qty: { type: 'integer', minimum: 1, maximum: 10000, example: 2 },
+        },
+    },
+    OrderItem: {
+        type: 'object',
+        properties: {
+            id: { type: 'integer', example: 1 },
+            order_id: { type: 'integer', example: 1 },
+            menu_item_id: { type: 'integer', example: 1 },
+            quantity: { type: 'integer', example: 2 },
+            unit_price: { type: 'number', format: 'float', example: 70 },
+            subtotal: { type: 'number', format: 'float', example: 140 },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+        },
+    },
     Order: {
         type: 'object',
         properties: {
@@ -584,6 +667,11 @@ const schemas = {
             total_amount: { type: 'number', format: 'float', example: 140 },
             status: { $ref: '#/components/schemas/OrderStatus' },
             payment_method: { $ref: '#/components/schemas/PaymentMethod' },
+            order_items: {
+                type: 'array',
+                description: 'Lista detalhada de itens do pedido gravados em `order_items`.',
+                items: { $ref: '#/components/schemas/OrderItem' },
+            },
             createdAt: { type: 'string', format: 'date-time' },
             updatedAt: { type: 'string', format: 'date-time' },
         },
@@ -606,15 +694,21 @@ const schemas = {
     },
     CreateOrderRequest: {
         type: 'object',
-        required: ['order_items_id'],
         description:
-            'Criação de pedido. `total_amount` e `status` são controlados no servidor (`menuItem.price * quantity` e `"Em preparo"`, respectivamente), e `customer_id` é vinculado ao usuário do JWT (apenas `admin` pode informar `customer_id` de outro cliente).',
+            'Criação de pedido com baixa atômica de estoque (`LOCK.UPDATE`). Aceita `order_items` (lista de `{ menu_item_id, quantity }`) ou o formato legado `{ order_items_id, quantity }`. `total_amount` e `status` são controlados no servidor (`SUM(unit_price * quantity)` e `"Em preparo"`).',
         properties: {
+            order_items: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 50,
+                description: 'Lista de itens do pedido (baixa estoque atomicamente na transação).',
+                items: { $ref: '#/components/schemas/OrderItemInput' },
+            },
             order_items_id: {
                 type: 'integer',
                 minimum: 1,
                 maximum: 2147483647,
-                description: 'ID do item do cardápio desejado.',
+                description: 'ID do item do cardápio desejado (compatível com pedidos de item único).',
                 example: 1,
             },
             quantity: {
@@ -755,6 +849,69 @@ const schemas = {
             orderId: { type: 'integer', example: 12 },
             status: { type: 'string', example: 'Saiu para entrega' },
             chatId: { type: 'string', example: '5527988460599@c.us' },
+        },
+    },
+    Unit: {
+        type: 'object',
+        properties: {
+            id: { type: 'integer', example: 1 },
+            category: { type: 'string', example: 'Sushi' },
+            name: { type: 'string', example: 'Sushi Salmão' },
+            price: { type: 'number', format: 'float', example: 3 },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+        },
+    },
+    CreateUnitRequest: {
+        type: 'object',
+        description:
+            'Criação de peça unitária para seleção individual ou seção Monte seu Combo. Aceita `category`/`name`/`price` ou os aliases em português `categoria`/`nome`/`preco` (rejeita com 400 caso ambos sejam enviados com valores divergentes).',
+        properties: {
+            category: { type: 'string', minLength: 1, maxLength: 80, example: 'Joy' },
+            categoria: { type: 'string', minLength: 1, maxLength: 80, description: 'Alias para `category`.', example: 'Joy' },
+            name: { type: 'string', minLength: 2, maxLength: 120, example: 'Joy Cream Cheese' },
+            nome: { type: 'string', minLength: 2, maxLength: 120, description: 'Alias para `name`.', example: 'Joy Cream Cheese' },
+            price: {
+                type: 'number',
+                minimum: 0,
+                exclusiveMinimum: true,
+                maximum: 100000,
+                example: 4.2,
+            },
+            preco: {
+                type: 'number',
+                minimum: 0,
+                exclusiveMinimum: true,
+                maximum: 100000,
+                description: 'Alias para `price`.',
+                example: 4.2,
+            },
+        },
+    },
+    UpdateUnitRequest: {
+        type: 'object',
+        minProperties: 1,
+        description:
+            'Atualização parcial de peça unitária (ao menos um campo válido deve ser informado em inglês ou alias em português).',
+        properties: {
+            category: { type: 'string', minLength: 1, maxLength: 80, example: 'Hot Especial' },
+            categoria: { type: 'string', minLength: 1, maxLength: 80, example: 'Hot Especial' },
+            name: { type: 'string', minLength: 2, maxLength: 120, example: 'Hot Salmão Alho-Poró' },
+            nome: { type: 'string', minLength: 2, maxLength: 120, example: 'Hot Salmão Alho-Poró' },
+            price: {
+                type: 'number',
+                minimum: 0,
+                exclusiveMinimum: true,
+                maximum: 100000,
+                example: 4.1,
+            },
+            preco: {
+                type: 'number',
+                minimum: 0,
+                exclusiveMinimum: true,
+                maximum: 100000,
+                example: 4.1,
+            },
         },
     },
 };

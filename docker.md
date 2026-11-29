@@ -6,15 +6,16 @@ Documentação completa dos containers, imagens, volumes, rede interna, variáve
 
 ## 1. Visão geral da arquitetura desacoplada
 
-Em vez de empacotar API, navegador Chromium do WhatsApp e MySQL em um único container, a stack segue uma topologia desacoplada em **4 serviços** sobre a rede privada `shima-net`:
+Em vez de empacotar API, navegador Chromium do WhatsApp e MySQL em um único container, a stack segue uma topologia desacoplada em **5 serviços** (4 de aplicação/dados + 1 proxy reverso TLS) sobre a rede privada `shima-net`:
 
 ```mermaid
 flowchart LR
-    Host["Host / Cliente HTTP (:3000)"] -->|"HTTP :3000"| API["api (shima-api)\nExpress 5 + Swagger\nSem Chromium"]
-    API -->|"SQL :3306 (shima-net)"| DB["mysql (mysql-container)\nMySQL + volume mysql-data"]
+    Internet["Clientes / Front-end\nHTTPS :443 / HTTP :80"] -->|"TLS automático (Let's Encrypt)"| PROXY["caddy (shima-proxy)\nReverse Proxy\nPortas :80 / :443"]
+    PROXY -->|"HTTP interno (shima-net)"| API["api (shima-api)\nExpress 5 + Helmet + CORS\n127.0.0.1:3000 (fechada para fora)"]
+    API -->|"SQL :3306 (usuário shima_app)"| DB["mysql (mysql-container)\nMySQL + volume mysql-data"]
     API -->|"HTTP :3001 + X-Bot-Internal-Token"| BOT["bot (shima-bot)\nBot WhatsApp + Chromium\nVolumes wwebjs_auth / wwebjs_cache"]
-    BOT -->|"SQL :3306 (shima-net)"| DB
-    MIG["migrate (shima-migrate)\nJob init (db:migrate / seeders)"] -->|"SQL :3306"| DB
+    BOT -->|"SQL :3306 (usuário shima_app)"| DB
+    MIG["migrate (shima-migrate)\nJob init (db:migrate / shima_app / seeders)"] -->|"SQL :3306 (root)"| DB
     HostTest["Testes / CLI no Host (127.0.0.1:3306)"] -->|"Port bind local"| DB
 ```
 
@@ -23,8 +24,8 @@ flowchart LR
 1. **Isolamento de memória e estabilidade (`api` vs `bot`):** o `bot` executa `whatsapp-web.js` com Chromium headless (`shm_size: 1gb`). Reinícios ou picos de RAM do navegador não derrubam o servidor Express da API (`server.js`).
 2. **Deploy independente sem desconectar o WhatsApp:** atualizações na camada HTTP da `api` não encerram a sessão ativa do WhatsApp Web no container `bot`.
 3. **Imagem da API enxuta:** `Dockerfile.api` define `PUPPETEER_SKIP_DOWNLOAD=true` e não instala o Chromium nem dependências gráficas Linux.
-4. **Banco stateful dedicado:** `mysql` possui ciclo de vida próprio, volume persistente (`mysql-data`), `healthcheck` nativo e exposição restrita a `127.0.0.1:3306` no host.
-5. **Inicialização ordenada de schema (`migrate`):** `shima-migrate` aguarda o MySQL saudável e executa `npx sequelize-cli db:migrate` antes que `bot` e `api` iniciem.
+4. **Banco stateful dedicado e menor privilégio:** `mysql` possui volume persistente (`mysql-data`) restrito a `127.0.0.1:3306`; o job `migrate` usa `root` apenas para DDL e provisiona o usuário dedicado `shima_app` (somente `SELECT, INSERT, UPDATE, DELETE`) para `api` e `bot`.
+5. **Segurança de borda e TLS automático (`caddy`):** `shima-proxy` termina HTTPS/HTTP3 nas portas `80`/`443` com certificados Let's Encrypt automáticos e encaminha o IP real (`X-Forwarded-For` / `X-Real-IP`) para a `api` restrita a `127.0.0.1:3000`.
 
 ---
 
@@ -32,10 +33,13 @@ flowchart LR
 
 | Serviço (`compose`) | Nome do Container | Imagem / Dockerfile | Rede / Exposição | `depends_on` | `restart` | Finalidade |
 |---|---|---|---|---|---|---|
-| `mysql` | `mysql-container` | `mysql:latest` | `shima-net`<br>Host: `127.0.0.1:3306:3306` | — | `unless-stopped` | Banco relacional MySQL com persistência em `mysql-data`. |
-| `migrate` | `shima-migrate` | `shima-api:latest` (`Dockerfile.api`) | `shima-net`<br>(sem portas) | `mysql` (`service_healthy`) | `"no"` | Container efêmero de inicialização: aguarda o MySQL, roda `db:migrate` e, se `RUN_SEEDERS=true`, aplica seeders com segurança. |
-| `bot` | `shima-bot` | `shima-bot:latest` (`Dockerfile.bot`) | `shima-net`<br>`expose: 3001` (somente rede interna) | `mysql` (`service_healthy`),<br>`migrate` (`service_completed_successfully`) | `unless-stopped` | Mantém o cliente `whatsapp-web.js` + Chromium (`/usr/bin/chromium`) e expõe a API HTTP interna (`/internal/*`) na porta `3001`. |
-| `api` | `shima-api` | `shima-api:latest` (`Dockerfile.api`) | `shima-net`<br>Host: `${DOCKER_API_PORT:-${APP_PORT:-3000}}:3000` | `mysql` (`service_healthy`),<br>`migrate` (`service_completed_successfully`),<br>`bot` (`service_healthy`) | `unless-stopped` | API REST Express 5 (`server.js`), autenticação JWT, RBAC/anti-IDOR, Swagger UI (`/api-docs`) e despacho via HTTP interno para `http://bot:3001`. |
+| `mysql` | `mysql-container` | `mysql:latest` | `shima-net`<br>Host: `127.0.0.1:3306:3306` | — | `unless-stopped` | Banco relacional MySQL com persistência em `mysql-data`, `--innodb-buffer-pool-size=256M` e limite de `768M` RAM. |
+| `migrate` | `shima-migrate` | `shima-api:latest` (`Dockerfile.api`) | `shima-net`<br>(sem portas) | `mysql` (`service_healthy`) | `"no"` | Container efêmero de inicialização (`256M` limite): aguarda o MySQL, roda `db:migrate`, provisiona `shima_app` (`SELECT/INSERT/UPDATE/DELETE`) e, se `RUN_SEEDERS=true`, aplica seeders. |
+| `bot` | `shima-bot` | `shima-bot:latest` (`Dockerfile.bot`) | `shima-net`<br>`expose: 3001` (somente rede interna) | `mysql` (`service_healthy`),<br>`migrate` (`service_completed_successfully`) | `unless-stopped` | Mantém `whatsapp-web.js` + Chromium (`/usr/bin/chromium`) conectado como `shima_app` (`1G` limite / `stop_grace_period: 15s`) e expõe `/internal/*` na porta `3001`. |
+| `api` | `shima-api` | `shima-api:latest` (`Dockerfile.api`) | `shima-net`<br>Host: `127.0.0.1:${DOCKER_API_PORT:-3000}:3000` | `mysql` (`service_healthy`),<br>`migrate` (`service_completed_successfully`),<br>`bot` (`service_healthy`) | `unless-stopped` | API Express 5 (`server.js`) com `init: true`, graceful shutdown (`stop_grace_period: 15s`), `GET /health` real, `trust proxy`, `helmet`, `cors`, rate limit (`300`/`100`/`15`), JWT, RBAC e limite `256M`. |
+| `caddy` | `shima-proxy` | `caddy:2-alpine` (`Caddyfile`) | `shima-net`<br>Host: `${HTTP_PORT:-80}:80`, `${HTTPS_PORT:-443}:443` | `api` (`service_healthy`) | `unless-stopped` | Reverse proxy (`128M` limite) com HTTPS automático (Let's Encrypt via `DOMAIN`), healthcheck ativo em `/health`, compressão `zstd`/`gzip` e remoção de `Server`. |
+
+> **Rotação de logs em todos os 5 serviços:** o `docker-compose.yml` configura `driver: "json-file"` com `max-size: "10m"` e `max-file: "3"` (máximo de ~30 MB por container), evitando esgotamento de disco na VPS.
 
 ### Detalhes dos Dockerfiles e build
 
@@ -47,7 +51,7 @@ flowchart LR
 - **Estágio `runtime`:**
   - Copia `node_modules`, `package.json`, `package-lock.json`, `.sequelizerc`, `app.js`, `server.js`, `src/`, `scripts/` e os CLIs `tests/sendRandomOrder.js` e `tests/dispatchLastOrder.js`.
   - Executa como usuário não-privilegiado `USER node` na porta `3000`.
-  - **`HEALTHCHECK`:** `fetch('http://127.0.0.1:' + (process.env.APP_PORT || 3000) + '/')` a cada `30s`.
+  - **`HEALTHCHECK`:** `fetch('http://127.0.0.1:' + (process.env.APP_PORT || 3000) + '/health')` a cada `30s`, validando conectividade real do MySQL (`sequelize.authenticate()`).
 
 #### `Dockerfile.bot` (`deps` + `runtime` em `node:22-bookworm-slim`)
 - **Estágio `deps`:** mesmo mecanismo Git HTTPS e `PUPPETEER_SKIP_DOWNLOAD=true`, porém com `npm ci --omit=dev` (não precisa de `swagger-ui-express`).
@@ -66,10 +70,11 @@ flowchart LR
 
 | Recurso | Nome no Compose | Ponto de Montagem | Política / Observações |
 |---|---|---|---|
-| Rede bridge | `shima-net` | Todos os 4 containers | Isola o tráfego interno (`mysql`, `bot:3001`). Apenas `api:3000` e `mysql` em `127.0.0.1:3306` ficam acessíveis do host. |
-| Volume MySQL | `mysql-data` | `/var/lib/mysql` (`mysql`) | Persiste tabelas, registros e `SequelizeMeta` entre recriações do container. |
+| Rede bridge | `shima-net` | Todos os 5 containers | Isola o tráfego interno (`mysql`, `bot:3001`, `api:3000`). Apenas `caddy` (`80`/`443`), `api` (`127.0.0.1:3000`) e `mysql` (`127.0.0.1:3306`) possuem bind no host. |
+| Volume MySQL | `mysql-data` | `/var/lib/mysql` (`mysql`) | Persiste tabelas, registros, privilégios do usuário `shima_app` e `SequelizeMeta`. |
 | Volume Auth WhatsApp | `wwebjs_auth` | `/app/.wwebjs_auth` (`bot`) | Persiste a sessão `LocalAuth` (`clientId: 'shima'`) para evitar novo QR Code a cada restart. **Nunca** monte o mesmo volume em dois containers `bot` simultaneamente. |
 | Volume Cache WhatsApp | `wwebjs_cache` | `/app/.wwebjs_cache` (`bot`) | Cache local da versão web do WhatsApp (`webVersionCache: local`). |
+| Certificados TLS Caddy | `caddy_data` / `caddy_config` | `/data` e `/config` (`caddy`) | Persiste certificados Let's Encrypt e chaves ACME entre reinícios do proxy para não atingir limites de emissão. |
 
 ### Limpeza automática de `SingletonLock` no boot (`src/cfg/botInternalAuth.js`)
 
@@ -79,32 +84,50 @@ Ao encerrar um container de forma abrupta, o Chromium pode deixar arquivos ou **
 
 ## 4. Variáveis de ambiente
 
-Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado) com fallback explícito no `docker-compose.yml` para chaves legadas (`HOST`, `USERDB`, `PASSWORD`, `DATABASE`, `PORT`).
+Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado; consulte [.env.example](.env.example) e [.env.production.example](.env.production.example)) com fallback explícito no `docker-compose.yml` para chaves legadas (`HOST`, `USERDB`, `PASSWORD`, `DATABASE`, `PORT`).
 
 | Variável | Padrão / Fallback | Usada em | Descrição |
 |---|---|---|---|
+| `APP_ENV` | `local` (no Compose) | `api`, `bot`, `migrate` | Quando `production`, `validateEnv.js` exige `BOT_INTERNAL_TOKEN` explícito e distinto de `JWTSECRET`, `CORS_ORIGINS` preenchido, `DB_APP_PASS` explícito e proíbe conexão `root` fora do `migrate`. |
 | `APP_PORT` | `3000` | `api` | Porta interna da API HTTP (`resolveServerPort` ignora `PORT=3306` legado). |
-| `DOCKER_API_PORT` | `${APP_PORT:-3000}` | `compose` (`api`) | Porta publicada no host para a `api` (`<host>:3000`). Útil para subir instância paralela sem conflito. |
-| `NODE_ENV` | `production` (nos containers) | `api`, `bot`, `migrate` | Define o bloco do `src/config/config.js` e suprime logs detalhados em erros `500` não esperados. |
-| `ENABLE_SWAGGER` | `true` (no container `api`) | `api` | Controla exposição de `/api-docs` e `/api-docs.json` mesmo com `NODE_ENV=production` (`mountSwagger.js`). Defina `false` para ocultar em produção pública. |
+| `DOCKER_API_PORT` | `${APP_PORT:-3000}` | `compose` (`api`) | Porta loopback (`127.0.0.1`) publicada no host para a `api`. |
+| `HTTP_PORT` / `HTTPS_PORT` | `80` / `443` | `compose` (`caddy`) | Portas públicas expostas pelo proxy reverso Caddy. |
+| `DOMAIN` | `:80` | `caddy` | Domínio público (ex.: `api.seudominio.com.br`) para ativar HTTPS automático com Let's Encrypt; omitido usa `:80` local. |
+| `TRUST_PROXY` | `1` | `api` | Número de hops confiáveis de proxy reverso para o `express-rate-limit` (`1` = Caddy direto, `2` = Cloudflare + Caddy). Bloqueia `true` irrestrito. |
+| `CORS_ORIGINS` | Origens locais em `local`; obrigatório em `APP_ENV=production` | `api` | Whitelist separada por vírgula das origens de navegador permitidas (proíbe `*`). Origens fora da lista recebem `403`. |
+| `RATE_LIMIT_MAX` | `300` (`1000` em testes) | `api` | Limite geral de leitura/navegação por IP a cada 15 minutos. |
+| `WRITE_RATE_LIMIT_MAX` | `100` (`1000` em testes) | `api` | Limite de escrita/mutações (`POST`/`PUT`/`PATCH`/`DELETE` fora do auth público) por IP a cada 15 minutos. |
+| `AUTH_RATE_LIMIT_MAX` | `15` (`1000` em testes) | `api` | Limite estrito para `POST /login`, `POST /register` e `POST /users/` por IP a cada 15 minutos. |
+| `NODE_ENV` | `production` (nos containers) | `api`, `bot`, `migrate` | Define o bloco do `src/config/config.js` e suprime detalhes internos em erros `500`. |
+| `ENABLE_SWAGGER` | `false` (no Compose) | `api` | Controla exposição de `/api-docs` e `/api-docs.json` (`false` por padrão para segurança em produção). |
 | `DB_HOST` / `HOST` | `mysql` (no Compose) / `127.0.0.1` (host) | `api`, `bot`, `migrate` | Hostname do MySQL (`mysql` dentro da `shima-net`). |
 | `DB_PORT` | `3306` | `api`, `bot`, `migrate` | Porta TCP do MySQL. |
-| `DB_USER` / `USERDB` | `root` (fallback) | `api`, `bot`, `migrate` | Usuário de conexão do Sequelize ao MySQL. |
-| `DB_PASS` / `PASSWORD` | — | `api`, `bot`, `migrate`, `mysql` | Senha do usuário MySQL. |
-| `MYSQL_ROOT_PASSWORD` | `${PASSWORD:-${DB_PASS}}` | `mysql` | Senha do usuário `root` do container MySQL. |
+| `DB_APP_USER` | `shima_app` | `migrate`, `api`, `bot` | Usuário MySQL dedicado de menor privilégio (`SELECT, INSERT, UPDATE, DELETE`) provisionado automaticamente pelo `migrate`. |
+| `DB_APP_PASS` | Derivado via HMAC em `local`; obrigatório (`>= 16` chars) em `APP_ENV=production` | `migrate`, `api`, `bot` | Senha do usuário `shima_app`. |
+| `USE_DB_APP_USER` | `"true"` em `api` e `bot` | `api`, `bot` | Força o `config.js` a usar `DB_APP_USER`/`DB_APP_PASS` em vez do `root` legado. |
+| `DB_USER` / `USERDB` | `root` (apenas `migrate`/host) | `migrate`, host | Usuário administrativo usado exclusivamente para migrations/testes. |
+| `DB_PASS` / `PASSWORD` | — | `migrate`, `mysql`, host | Senha do usuário MySQL administrativo. |
+| `MYSQL_ROOT_PASSWORD` | `${PASSWORD:-${DB_PASS}}` | `mysql`, `migrate` | Senha do usuário `root` do MySQL. |
 | `DB_NAME` / `DATABASE` | `shima_database` | `api`, `bot`, `migrate`, `mysql` | Banco principal da aplicação. |
 | `DB_NAME_PROD` | `${DB_NAME:-${DATABASE}}` | `api`, `bot`, `migrate` | Banco usado quando `NODE_ENV=production`. |
 | `DB_NAME_TEST` | `${DB_NAME}` | Host (`npm run test`) | Banco utilizado na suíte de testes (`NODE_ENV=test`). |
-| `SALTROUNDS` | `10` (inteiro `4..31`) | `api`, `bot` | Custo do `bcrypt` validado no boot por `validateEnv.js`. |
-| `JWTSECRET` | Obrigatória (`>= 32` chars) | `api`, `bot` | Segredo `HS256` dos tokens JWT (`issuer: 'shima-api'`) e base da derivação HMAC quando `BOT_INTERNAL_TOKEN` não é informado. |
+| `SALTROUNDS` | `10` (inteiro `4..31`; `12` recomendado em VPS) | `api`, `bot` | Custo do `bcrypt` validado no boot por `validateEnv.js`. |
+| `JWTSECRET` | Obrigatória (`>= 32` chars) | `api`, `bot` | Segredo `HS256` dos tokens JWT (`issuer: 'shima-api'`). |
 | `BOT_INTERNAL_URL` | `http://bot:3001` (na `api`) / vazio no host | `api`, CLIs | Quando definida, `src/cfg/botClient.js` usa HTTP remoto em vez de carregar `whatsappWeb.js` no processo da API. |
 | `BOT_INTERNAL_PORT` | `3001` | `bot` | Porta HTTP interna escutada por `src/botServer.js`. |
-| `BOT_INTERNAL_TOKEN` | Derivado via `HMAC-SHA256(JWTSECRET, 'shima-bot-internal-v1')` | `api`, `bot` | Segredo compartilhado no header `X-Bot-Internal-Token`. Se definido explicitamente, deve ter `>= 32` caracteres. |
+| `BOT_INTERNAL_TOKEN` | Obrigatório (`>= 32` chars e `!== JWTSECRET`) em `APP_ENV=production`; derivado em `local` | `api`, `bot` | Segredo compartilhado no header `X-Bot-Internal-Token`. |
 | `BOT_HTTP_TIMEOUT_MS` | `25000` | `api` | Timeout (ms) das requisições HTTP da `api` para o `bot` (`504` ao expirar). |
 | `BOT_SKIP_LOCK_CLEANUP` | `false` | `bot` | Quando `true`, desativa a remoção automática de locks órfãos no boot do `botServer.js`. |
 | `CHROME_EXECUTABLE_PATH` | `/usr/bin/chromium` (no `bot`) | `bot` | Caminho do binário Chrome/Chromium usado pelo Puppeteer. |
-| `RUN_SEEDERS` | `false` | `migrate` | Quando `true`, executa `db:seed:all` se `customers` estiver vazia ou apenas o seeder idempotente do cardápio oficial (`#01`–`#12`) caso já existam clientes. |
-| `SEED_USER_PASSWORD` / `SEED_ADMIN_PASSWORD` | Aleatória em runtime | `migrate` (quando seedar) | Senhas opcionais usadas por `src/seeders/20261110230612-demo-customers.js`. |
+| `RUN_SEEDERS` | `false` | `migrate` | Quando `true`, executa `db:seed:all` se `customers` estiver vazia ou apenas o seeder idempotente do cardápio oficial (`26` itens). |
+| `SEED_USER_PASSWORD` / `SEED_ADMIN_PASSWORD` | Aleatória em runtime | `migrate` (quando seedar) | Senhas opcionais usadas por `src/seeders/20261129120001-seed-customers.js`. |
+| `SHUTDOWN_TIMEOUT_MS` | `10000` | `api` | Timeout máximo (ms) do graceful shutdown (`SIGTERM`/`SIGINT`) para drenar requisições em voo e fechar o Sequelize antes da saída forçada. |
+| `MYSQL_BUFFER_POOL_SIZE` | `256M` | `mysql` | Tamanho do InnoDB Buffer Pool (`--innodb-buffer-pool-size`) para previsibilidade de RAM em VPS de 2–4 GB. |
+| `BACKUP_DIR` / `BACKUP_RETENTION_DAYS` | `./backups` / `14` | Scripts (`backup-mysql.sh`) | Diretório local (ignorado pelo Git/Docker) e dias de retenção dos dumps comprimidos `.sql.gz`. |
+| `BACKUP_S3_BUCKET` / `BACKUP_S3_ENDPOINT` | Vazio (opcional) | `backup-mysql.sh` | Bucket S3 / Cloudflare R2 / Backblaze B2 para upload off-site automático (via `aws s3 cp`). |
+| `BACKUP_RCLONE_DEST` | Vazio (opcional) | `backup-mysql.sh` | Destino alternativo configurado no `rclone` (usado caso `BACKUP_S3_BUCKET` não esteja definido). |
+| `DB_POOL_MAX` / `DB_POOL_MIN` | `15` / `2` | `api`, `bot`, `migrate` | Limites máximo e mínimo de conexões simultâneas do pool Sequelize (`src/config/config.js`). |
+| `DB_POOL_ACQUIRE_MS` / `DB_POOL_IDLE_MS` | `30000` / `10000` | `api`, `bot`, `migrate` | Timeouts (ms) para aquisição e liberação de conexões ociosas no pool do Sequelize. |
 
 ---
 
@@ -165,8 +188,9 @@ docker compose logs -f bot
 # Para rodar seeders na subida quando o banco estiver vazio:
 RUN_SEEDERS=true docker compose up -d --build
 
-# Para popular ou atualizar o cardápio oficial (#01 a #12) sob demanda:
-docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261116223000-demo-menu-items.js
+# Para popular ou atualizar o cardápio oficial (26 itens) e as peças unitárias (32 itens) sob demanda:
+docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261129120002-seed-menu-items.js
+docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261129120004-seed-units.js
 
 # Para rodar todos os seeders manualmente em banco novo:
 docker compose run --rm migrate npm run db:seed
@@ -185,14 +209,61 @@ docker compose exec api npm run test:dispatch -- 27988460599 24
 ### Verificar saúde interna e endpoints públicos
 
 ```bash
-# API e Swagger no host
-curl -i http://127.0.0.1:3000/
-curl -i http://127.0.0.1:3000/api-docs.json
-curl -i http://127.0.0.1:3000/menu/
+# Via Caddy (porta 80/443) ou API loopback (127.0.0.1:3000)
+curl -i http://127.0.0.1/health
+curl -i http://127.0.0.1/menu/
+curl -i http://127.0.0.1:3000/health
+
+# Swagger fica desabilitado por padrão (ENABLE_SWAGGER=false -> 404);
+# para habilitar temporariamente em desenvolvimento local:
+ENABLE_SWAGGER=true docker compose up -d api
 
 # Comunicação interna api -> bot
 docker compose exec -T api node -e "const {createBotClient}=require('./src/cfg/botClient.js');createBotClient().getHealth().then(h=>{console.log(h);process.exit(0)})"
 ```
+
+### Passo a passo rápido de Deploy em VPS (Fase 1)
+
+1. **Aponte o DNS** do domínio (ex.: `api.seudominio.com.br`) para o IP público da VPS (`Registro A`).
+2. **Configure o firewall (UFW)** liberando apenas SSH, HTTP e HTTPS:
+   ```bash
+   sudo ufw default deny incoming
+   sudo ufw default allow outgoing
+   sudo ufw allow 22/tcp
+   sudo ufw allow 80/tcp
+   sudo ufw allow 443/tcp
+   sudo ufw allow 443/udp
+   sudo ufw enable
+   ```
+3. **Gere o `.env` de produção** com segredos fortes e independentes:
+   ```bash
+   npm run env:generate -- --output .env
+   # Edite DOMAIN, CORS_ORIGINS e ajuste TRUST_PROXY (1 para Caddy direto; 2 se usar Cloudflare na frente)
+   ```
+4. **Suba a stack e autentique o WhatsApp:**
+   ```bash
+   docker compose up -d --build
+   docker compose logs -f bot
+   ```
+   O Caddy emitirá e renovará automaticamente o certificado TLS Let's Encrypt assim que o domínio responder na porta `80`/`443`.
+
+### Backup diário automatizado, restauração e Graceful Shutdown (Fase 2)
+
+- **Healthcheck real (`GET /health`) e Graceful Shutdown:**
+  - `GET /health` roda fora do `express-rate-limit` (com `Cache-Control: no-store`), valida `db.sequelize.authenticate()` (timeout de `5s`) e retorna `200 { "status": "ok", "database": "up", "uptime": ... }` ou `503` quando o MySQL estiver indisponível (`"down"`) ou a API estiver encerrando (`"closing"`).
+  - Ao receber `SIGTERM` ou `SIGINT`, `src/cfg/gracefulShutdown.js` marca `app.locals.isShuttingDown = true`, derruba conexões keep-alive ociosas (`server.closeIdleConnections()`), drena requisições em voo via `server.close(...)` e fecha o pool Sequelize antes de encerrar o processo (`SHUTDOWN_TIMEOUT_MS`, padrão `10000ms`), evitando `502 Bad Gateway` no Caddy durante atualizações do container `api`.
+- **Backup, verificação automática de restore e Cron na VPS:**
+  ```bash
+  # Gerar backup consistente (.sql.gz + .sha256)
+  npm run db:backup
+
+  # Testar restore ponta a ponta em banco temporário isolado (limpa tudo ao terminar)
+  npm run db:backup:verify
+
+  # Restaurar manualmente um arquivo específico (valida SHA-256 e gzip antes de aplicar)
+  npm run db:restore -- ./backups/shima_database_YYYYMMDD_HHMMSS.sql.gz
+  ```
+  - Para agendar backup diário às 03:00 na VPS, copie e ajuste o caminho do projeto em [`scripts/shima-backup.cron`](scripts/shima-backup.cron) para `/etc/cron.d/shima-backup`.
 
 ### Rodar bateria completa de testes (`npm run test`)
 

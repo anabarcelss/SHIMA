@@ -1,23 +1,44 @@
-// Especificação das rotas do cardápio e rotas aninhadas de imagens do item
+// Especificação das rotas do cardápio e rotas aninhadas de imagens e peças unitárias
+const { createUnitCrudPaths } = require('./unitPaths.js');
 
 module.exports = {
     '/menu/': {
         get: {
             tags: ['Cardápio'],
             summary: 'Listar itens do cardápio',
-            description: 'Lista publicamente todos os itens do cardápio ordenados por ID, incluindo o array `images` ordenado por `is_primary DESC, id ASC`.',
+            description: 'Lista publicamente os itens do cardápio ordenados por ID, incluindo `images`. Aceita `?page=` e `?limit=`.',
+            parameters: [
+                { $ref: '#/components/parameters/PageQuery' },
+                { $ref: '#/components/parameters/LimitQuery' },
+            ],
             responses: {
                 200: {
                     description: 'Lista de itens do cardápio.',
                     content: {
                         'application/json': {
                             schema: {
-                                type: 'array',
-                                items: { $ref: '#/components/schemas/MenuItem' },
+                                oneOf: [
+                                    {
+                                        type: 'array',
+                                        items: { $ref: '#/components/schemas/MenuItem' },
+                                    },
+                                    {
+                                        type: 'object',
+                                        required: ['data', 'meta'],
+                                        properties: {
+                                            data: {
+                                                type: 'array',
+                                                items: { $ref: '#/components/schemas/MenuItem' },
+                                            },
+                                            meta: { $ref: '#/components/schemas/PaginationMeta' },
+                                        },
+                                    },
+                                ],
                             },
                         },
                     },
                 },
+                400: { $ref: '#/components/responses/BadRequest' },
                 429: { $ref: '#/components/responses/TooManyRequests' },
                 500: { $ref: '#/components/responses/InternalServerError' },
             },
@@ -225,4 +246,5 @@ module.exports = {
             },
         },
     },
+    ...createUnitCrudPaths('/menu/pecas', '/menu/pecas/{id}', ['Cardápio', 'Unidades']),
 };

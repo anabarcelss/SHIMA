@@ -17,6 +17,10 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'menu_item_id',
         as: 'images'
       });
+      Menu_item.hasMany(models.Order_item, {
+        foreignKey: 'menu_item_id',
+        as: 'orderItems'
+      });
     }
   }
   Menu_item.init({

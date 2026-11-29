@@ -6,20 +6,40 @@ module.exports = {
             tags: ['Endereços'],
             summary: 'Listar endereços',
             description:
-                'Usuários comuns (`user`) listam apenas os próprios endereços em ordem crescente de ID; administradores (`admin`) listam todos os endereços cadastrados.',
+                'Usuários comuns (`user`) listam apenas os próprios endereços em ordem crescente de ID; administradores (`admin`) listam todos os endereços cadastrados. Aceita `?page=` e `?limit=`.',
             security: [{ bearerAuth: [] }],
+            parameters: [
+                { $ref: '#/components/parameters/PageQuery' },
+                { $ref: '#/components/parameters/LimitQuery' },
+            ],
             responses: {
                 200: {
                     description: 'Lista de endereços retornada com sucesso.',
                     content: {
                         'application/json': {
                             schema: {
-                                type: 'array',
-                                items: { $ref: '#/components/schemas/Address' },
+                                oneOf: [
+                                    {
+                                        type: 'array',
+                                        items: { $ref: '#/components/schemas/Address' },
+                                    },
+                                    {
+                                        type: 'object',
+                                        required: ['data', 'meta'],
+                                        properties: {
+                                            data: {
+                                                type: 'array',
+                                                items: { $ref: '#/components/schemas/Address' },
+                                            },
+                                            meta: { $ref: '#/components/schemas/PaginationMeta' },
+                                        },
+                                    },
+                                ],
                             },
                         },
                     },
                 },
+                400: { $ref: '#/components/responses/BadRequest' },
                 401: { $ref: '#/components/responses/Unauthorized' },
                 429: { $ref: '#/components/responses/TooManyRequests' },
                 500: { $ref: '#/components/responses/InternalServerError' },

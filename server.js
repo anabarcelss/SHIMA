@@ -4,10 +4,12 @@ const { validateEnv, resolveServerPort } = require("./src/cfg/validateEnv.js");
 validateEnv();
 
 const app = require("./app.js");
+const dataSource = require("./src/models");
+const { setupGracefulShutdown } = require("./src/cfg/gracefulShutdown.js");
 
 const PORT = resolveServerPort();
 
-app.listen(PORT, "0.0.0.0", (err) => {
+const server = app.listen(PORT, "0.0.0.0", (err) => {
   if (err) {
     if (err.code === "EADDRINUSE") {
       console.error(
@@ -20,4 +22,19 @@ app.listen(PORT, "0.0.0.0", (err) => {
   }
 
   console.log(`Servidor rodando na porta ${PORT}`);
+});
+
+const shutdown = setupGracefulShutdown({
+  server,
+  app,
+  db: dataSource,
+});
+
+// Garante drenagem de requisições em voo e fechamento limpo do Sequelize em SIGTERM/SIGINT
+process.once("SIGTERM", () => {
+  shutdown("SIGTERM");
+});
+
+process.once("SIGINT", () => {
+  shutdown("SIGINT");
 });

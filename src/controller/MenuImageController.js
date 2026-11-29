@@ -40,8 +40,10 @@ class MenuImageController extends Controller {
     async getAll(req, res, next) {
         try {
             if (req.query?.menu_item_id !== undefined) {
-                const images = await this.entityService.getImagesByMenuItemId(req.query.menu_item_id);
-                return res.status(200).json(images);
+                const images = await this.entityService.getImagesByMenuItemId(req.query.menu_item_id, {
+                    pagination: req.pagination || null,
+                });
+                return this.sendListResponse(res, images);
             }
             return super.getAll(req, res, next);
         } catch (erro) {

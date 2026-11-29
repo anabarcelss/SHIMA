@@ -26,8 +26,14 @@ class AddressServices extends Services {
         });
     }
 
-    async getAddressesByCustomerId(customerId) {
-        return dataSource[this.model].findAll({
+    async getAllRegistries({ pagination = null } = {}) {
+        return this.findPaginatedOrBounded(pagination, {
+            order: [['id', 'ASC']],
+        });
+    }
+
+    async getAddressesByCustomerId(customerId, { pagination = null } = {}) {
+        return this.findPaginatedOrBounded(pagination, {
             where: { customer_id: Number(customerId) },
             order: [['id', 'ASC']],
         });

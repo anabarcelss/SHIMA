@@ -59,20 +59,40 @@ module.exports = {
             tags: ['Pedidos'],
             summary: 'Listar pedidos',
             description:
-                'Usuários comuns (`user`) listam apenas os próprios pedidos; administradores (`admin`) visualizam todos os pedidos cadastrados.',
+                'Usuários comuns (`user`) listam apenas os próprios pedidos; administradores (`admin`) visualizam todos os pedidos cadastrados, incluindo `order_items`. Aceita `?page=` e `?limit=`.',
             security: [{ bearerAuth: [] }],
+            parameters: [
+                { $ref: '#/components/parameters/PageQuery' },
+                { $ref: '#/components/parameters/LimitQuery' },
+            ],
             responses: {
                 200: {
                     description: 'Lista de pedidos retornada com sucesso.',
                     content: {
                         'application/json': {
                             schema: {
-                                type: 'array',
-                                items: { $ref: '#/components/schemas/Order' },
+                                oneOf: [
+                                    {
+                                        type: 'array',
+                                        items: { $ref: '#/components/schemas/Order' },
+                                    },
+                                    {
+                                        type: 'object',
+                                        required: ['data', 'meta'],
+                                        properties: {
+                                            data: {
+                                                type: 'array',
+                                                items: { $ref: '#/components/schemas/Order' },
+                                            },
+                                            meta: { $ref: '#/components/schemas/PaginationMeta' },
+                                        },
+                                    },
+                                ],
                             },
                         },
                     },
                 },
+                400: { $ref: '#/components/responses/BadRequest' },
                 401: { $ref: '#/components/responses/Unauthorized' },
                 429: { $ref: '#/components/responses/TooManyRequests' },
                 500: { $ref: '#/components/responses/InternalServerError' },

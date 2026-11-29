@@ -182,6 +182,22 @@ function formatOrderItems(order, appOrderData = {}) {
         return `• ${appOrderData.items.trim()}`;
     }
 
+    if (Array.isArray(order.order_items) && order.order_items.length > 0) {
+        return order.order_items
+            .map((item) => {
+                const menu = item.menuItem || item.Menu_item || {};
+                const qty =
+                    order.order_items.length === 1 && appOrderData.quantity !== undefined
+                        ? appOrderData.quantity
+                        : (item.quantity ?? 1);
+                const name = item.name || menu.name || 'Item';
+                const unitPrice = item.unit_price ?? menu.price;
+                const priceSuffix = unitPrice != null ? ` (${formatCurrency(unitPrice)})` : '';
+                return `• ${qty}x ${name}${priceSuffix}`;
+            })
+            .join('\n');
+    }
+
     if (order.Menu_item) {
         const unitPrice = Number(order.Menu_item.price);
         const total = Number(order.total_amount);

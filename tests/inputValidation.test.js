@@ -787,5 +787,121 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
             });
             assert.equal(largeRes.status, 413);
         });
+
+        it('deve validar, sanitizar e rejeitar conflitos ou mass assignment em /units/ e /menu/pecas', async () => {
+            // Query inválida em GET /units/ e GET /menu/pecas
+            assert.equal((await apiRequest('/units/?category=')).status, 400);
+            assert.equal((await apiRequest('/units/?categoria=%20')).status, 400);
+            assert.equal((await apiRequest('/units/?category=Joy&categoria=Hot')).status, 400);
+            assert.equal((await apiRequest('/menu/pecas?category=')).status, 400);
+            assert.equal((await apiRequest('/menu/pecas?categoria=%20')).status, 400);
+            assert.equal((await apiRequest('/menu/pecas?category=Joy&categoria=Hot')).status, 400);
+
+            const invalidUnitPayloads = [
+                {},
+                { category: 'Joy', name: 'Joy Salmão' },
+                { name: 'Joy Salmão', price: 4.2 },
+                { category: 'Joy', price: 4.2 },
+                { category: 'Joy', name: 'Joy Salmão', price: 0 },
+                { category: 'Joy', name: 'Joy Salmão', price: -3.5 },
+                { category: 'Joy', name: 'Joy Salmão', price: 'caro' },
+                { category: '1234', name: 'Joy Salmão', price: 4.2 },
+                { category: 'Joy', name: '1', price: 4.2 },
+                { category: 'Joy', categoria: 'Hot', name: 'Joy Salmão', price: 4.2 },
+                { category: 'Joy', name: 'Joy Salmão', nome: 'Joy Cream Cheese', price: 4.2 },
+                { category: 'Joy', name: 'Joy Salmão', price: 4.2, preco: 4.5 },
+            ];
+
+            for (const body of invalidUnitPayloads) {
+                const res = await apiRequest('/units/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para unidade em /units/: ${JSON.stringify(body)}`);
+
+                const resPecas = await apiRequest('/menu/pecas', {
+                    method: 'POST',
+                    token: adminToken,
+                    body,
+                });
+                assert.equal(resPecas.status, 400, `Esperava 400 para unidade em /menu/pecas: ${JSON.stringify(body)}`);
+            }
+
+            let createdUnitId = null;
+            try {
+                // Sanitiza HTML/XSS e ignora mass assignment de id em /menu/pecas
+                const createdRes = await apiRequest('/menu/pecas', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        id: 99999,
+                        categoria: '<b>Hot</b> Especial',
+                        nome: 'Hot Salmão <script>alert(1)</script>Especial',
+                        preco: '4.10',
+                    },
+                });
+                assert.equal(createdRes.status, 201);
+                createdUnitId = createdRes.data.id;
+                assert.notEqual(createdUnitId, 99999);
+                assert.equal(createdRes.data.category, 'Hot Especial');
+                assert.equal(createdRes.data.name, 'Hot Salmão Especial');
+                assert.equal(createdRes.data.price, 4.1);
+
+                // PUT sem nenhum campo válido permitido na whitelist -> 400
+                const emptyUpdate = await apiRequest(`/units/${createdUnitId}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { id: 1, stock: 99, role: 'admin' },
+                });
+                assert.equal(emptyUpdate.status, 400);
+
+                const emptyUpdatePecas = await apiRequest(`/menu/pecas/${createdUnitId}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { id: 1, stock: 99, role: 'admin' },
+                });
+                assert.equal(emptyUpdatePecas.status, 400);
+            } finally {
+                if (createdUnitId) {
+                    await dataSource.Unit.destroy({ where: { id: createdUnitId } }).catch(() => {});
+                }
+            }
+        });
+
+        it('deve validar query de paginação (?page/?limit) e entradas inválidas de order_items no POST /pedidos/', async () => {
+            for (const badPagination of [
+                '/menu/?page=0',
+                '/menu/?page=-1',
+                '/menu/?page=abc',
+                '/menu/?limit=0',
+                '/menu/?limit=101',
+                '/menu/?limit=10&limit=20',
+                '/pedidos/?page=0',
+                '/users/?limit=abc',
+            ]) {
+                const token = badPagination.startsWith('/menu') ? undefined : adminToken;
+                assert.equal((await apiRequest(badPagination, { token })).status, 400, badPagination);
+            }
+
+            const badOrderItemsPayloads = [
+                { order_items: [] },
+                { order_items: 'invalido' },
+                { order_items: [{ quantity: 1 }] },
+                { order_items: [{ menu_item_id: 0, quantity: 1 }] },
+                { order_items: [{ menu_item_id: menuItemId, quantity: 0 }] },
+                { order_items: [{ menu_item_id: menuItemId, quantity: -2 }] },
+                { order_items: [{ menu_item_id: menuItemId, order_items_id: menuItemId + 1 }] },
+                { order_items: [{ menu_item_id: menuItemId }], order_items_id: menuItemId },
+            ];
+            for (const body of badOrderItemsPayloads) {
+                const res = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para order_items: ${JSON.stringify(body)}`);
+            }
+        });
     });
 });

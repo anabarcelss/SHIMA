@@ -147,20 +147,40 @@ module.exports = {
             tags: ['Clientes'],
             summary: 'Listar todos os clientes (Admin)',
             description:
-                'Retorna todos os clientes cadastrados (sem `password`) acompanhados de seus endereços (`addresses`). Acesso restrito a usuários com `role: "admin"`.',
+                'Retorna os clientes cadastrados (sem `password`) acompanhados de seus endereços (`addresses`). Aceita `?page=` e `?limit=` para paginação `{ data, meta }` (sem query retorna array limitado a 100 itens). Acesso restrito a `admin`.',
             security: [{ bearerAuth: [] }],
+            parameters: [
+                { $ref: '#/components/parameters/PageQuery' },
+                { $ref: '#/components/parameters/LimitQuery' },
+            ],
             responses: {
                 200: {
                     description: 'Lista de clientes retornada com sucesso.',
                     content: {
                         'application/json': {
                             schema: {
-                                type: 'array',
-                                items: { $ref: '#/components/schemas/Customer' },
+                                oneOf: [
+                                    {
+                                        type: 'array',
+                                        items: { $ref: '#/components/schemas/Customer' },
+                                    },
+                                    {
+                                        type: 'object',
+                                        required: ['data', 'meta'],
+                                        properties: {
+                                            data: {
+                                                type: 'array',
+                                                items: { $ref: '#/components/schemas/Customer' },
+                                            },
+                                            meta: { $ref: '#/components/schemas/PaginationMeta' },
+                                        },
+                                    },
+                                ],
                             },
                         },
                     },
                 },
+                400: { $ref: '#/components/responses/BadRequest' },
                 401: { $ref: '#/components/responses/Unauthorized' },
                 403: { $ref: '#/components/responses/Forbidden' },
                 429: { $ref: '#/components/responses/TooManyRequests' },

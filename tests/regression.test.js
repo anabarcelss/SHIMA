@@ -401,12 +401,33 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         assert.ok(compose.includes('127.0.0.1:3306:3306'));
         assert.ok(!compose.includes('guigui123'));
 
-        const seeder = fs.readFileSync(
-            path.join(rootDir, 'src/seeders/20261110230612-demo-customers.js'),
+        for (const legacySeeder of [
+            'src/seeders/20261110230612-demo-customers.js',
+            'src/seeders/20261116223000-demo-menu-items.js',
+            'src/seeders/20261116223001-demo-orders.js',
+        ]) {
+            assert.equal(
+                fs.existsSync(path.join(rootDir, legacySeeder)),
+                false,
+                `Seeder antigo ${legacySeeder} não deve existir no repositório`
+            );
+        }
+
+        const seederFiles = fs
+            .readdirSync(path.join(rootDir, 'src/seeders'))
+            .filter((file) => file.endsWith('.js'));
+        assert.ok(seederFiles.length >= 3);
+        for (const file of seederFiles) {
+            const content = fs.readFileSync(path.join(rootDir, 'src/seeders', file), 'utf8');
+            assert.ok(!content.includes("'123456'") && !content.includes("'guigui123'"));
+        }
+
+        const customerSeeder = fs.readFileSync(
+            path.join(rootDir, 'src/seeders/20261129120001-seed-customers.js'),
             'utf8'
         );
-        assert.ok(!seeder.includes("'123456'") && !seeder.includes("'guigui123'"));
-        assert.ok(seeder.includes('SEED_ADMIN_PASSWORD'));
+        assert.ok(customerSeeder.includes('SEED_ADMIN_PASSWORD'));
+        assert.ok(customerSeeder.includes('SEED_USER_PASSWORD'));
     });
 
     async function withEphemeralServer(runFn) {
@@ -1082,18 +1103,34 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         }
     });
 
-    it('REG-018: seeder oficial do cardápio SHIMA (#01 a #12) deve ser idempotente, respeitar limites de validação e responder no GET /menu/', async () => {
-        const menuSeeder = require('../src/seeders/20261116223000-demo-menu-items.js');
+    it('REG-018: seeder oficial do cardápio SHIMA (26 itens em 5 categorias) deve ser idempotente, respeitar limites de validação e responder no GET /menu/', async () => {
+        const menuSeeder = require('../src/seeders/20261129120002-seed-menu-items.js');
         const { MENU_ITEMS } = menuSeeder;
 
-        assert.equal(MENU_ITEMS.length, 12);
+        assert.equal(MENU_ITEMS.length, 26);
         assert.deepEqual(
             MENU_ITEMS.map((item) => item.price),
-            [45, 48, 52, 52, 70, 70, 75, 92, 82, 110, 130, 150]
+            [
+                45, 48, 52, 52,
+                70, 70, 75, 92,
+                82, 110, 130, 150,
+                31, 33, 35, 49,
+                41, 43, 45, 61,
+                65, 65, 65, 83,
+                47, 42,
+            ]
         );
         assert.deepEqual(
             MENU_ITEMS.map((item) => item.quantity),
-            [20, 20, 20, 20, 30, 30, 40, 40, 30, 50, 70, 60]
+            [
+                20, 20, 20, 20,
+                30, 30, 40, 40,
+                30, 50, 70, 70,
+                1, 1, 1, 1,
+                1, 1, 1, 1,
+                1, 1, 1, 1,
+                1, 1,
+            ]
         );
 
         const categoryCounts = MENU_ITEMS.reduce((acc, item) => {
@@ -1103,16 +1140,18 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         assert.deepEqual(categoryCounts, {
             'Combos Simples': 4,
             'Combos Classic': 4,
-            'Combo Premium': 4,
+            'Combos Premium': 4,
+            Yakisoba: 12,
+            Temaki: 2,
         });
 
         for (const item of MENU_ITEMS) {
-            assert.ok(item.name.length >= 2 && item.name.length <= 120);
-            assert.ok(item.category.length >= 1 && item.category.length <= 80);
-            assert.ok(item.ingredients.length >= 1 && item.ingredients.length <= 255);
-            assert.ok(item.description.length >= 1 && item.description.length <= 255);
-            assert.ok(Number.isInteger(item.quantity) && item.quantity > 0);
-            assert.ok(Number.isInteger(item.stock) && item.stock >= 0);
+            assert.ok(item.name.length >= 2 && item.name.length <= 120, `name inválido: ${item.name}`);
+            assert.ok(item.category.length >= 1 && item.category.length <= 80, `category inválida: ${item.name}`);
+            assert.ok(item.ingredients.length >= 1 && item.ingredients.length <= 255, `ingredients > 255: ${item.name}`);
+            assert.ok(item.description.length >= 1 && item.description.length <= 255, `description > 255: ${item.name}`);
+            assert.ok(Number.isInteger(item.quantity) && item.quantity > 0, `quantity inválida: ${item.name}`);
+            assert.ok(Number.isInteger(item.stock) && item.stock >= 0, `stock inválido: ${item.name}`);
         }
 
         const expectedNames = MENU_ITEMS.map((item) => item.name);
@@ -1132,7 +1171,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 where: { name: expectedNames },
                 order: [['id', 'ASC']],
             });
-            assert.equal(dbItems.length, 12, 'Execuções repetidas do seeder não devem duplicar itens');
+            assert.equal(dbItems.length, 26, 'Execuções repetidas do seeder não devem duplicar itens');
 
             await withEphemeralServer(async (url) => {
                 const res = await fetch(`${url}/menu/`);
@@ -1584,6 +1623,909 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 await dataSource.Customer.destroy({ where: { id: regAdminId } }).catch(() => {});
             }
             await new Promise((resolve) => botServer.close(resolve));
+        }
+    });
+
+    it('REG-021: Fase 1 (Caddy HTTPS, trust proxy, helmet, cors whitelist, 3 perfis de rate limit, usuário MySQL shima_app e hardening APP_ENV=production)', async () => {
+        const express = require('express');
+        const http = require('node:http');
+        const { spawnSync } = require('node:child_process');
+        const errorHandler = require('../src/middlewares/errorHandler.js');
+        const { validateEnv } = require('../src/cfg/validateEnv.js');
+        const { resolveDbAppUser, resolveDbAppPassword } = require('../src/cfg/dbAppAuth.js');
+        const {
+            resolveTrustProxy,
+            parseCorsOrigins,
+            resolveRateLimits,
+            createAuthLimiter,
+            createWriteLimiter,
+        } = require('../src/middlewares/security.js');
+
+        // 1) trust proxy: hops explícitos (1) e bloqueio de true irrestrito
+        const app = require('../app.js');
+        assert.equal(app.get('trust proxy'), 1);
+        assert.throws(() => resolveTrustProxy({ TRUST_PROXY: 'true' }));
+        assert.throws(() => resolveTrustProxy({ TRUST_PROXY: true }));
+        assert.equal(resolveTrustProxy({ TRUST_PROXY: '2' }), 2);
+        assert.equal(resolveTrustProxy({ TRUST_PROXY: '0' }), false);
+
+        const proxyApp = express();
+        proxyApp.set('trust proxy', 1);
+        proxyApp.use(app.createLimiter({ windowMs: 60000, limit: 1 }));
+        proxyApp.get('/ip', (req, res) => res.status(200).json({ ip: req.ip }));
+        proxyApp.use(errorHandler);
+
+        const proxySrv = http.createServer(proxyApp);
+        await new Promise((resolve) => proxySrv.listen(0, '127.0.0.1', resolve));
+        try {
+            const proxyUrl = `http://127.0.0.1:${proxySrv.address().port}/ip`;
+            const ip1First = await fetch(proxyUrl, { headers: { 'X-Forwarded-For': '203.0.113.10' } });
+            assert.equal(ip1First.status, 200);
+            const ip2First = await fetch(proxyUrl, { headers: { 'X-Forwarded-For': '203.0.113.20' } });
+            assert.equal(ip2First.status, 200);
+            const ip1Second = await fetch(proxyUrl, { headers: { 'X-Forwarded-For': '203.0.113.10' } });
+            assert.equal(ip1Second.status, 429);
+        } finally {
+            await new Promise((resolve) => proxySrv.close(resolve));
+        }
+
+        // 2) Helmet + CORS por whitelist no app real
+        assert.throws(() => parseCorsOrigins({ CORS_ORIGINS: '*' }));
+        assert.throws(() => parseCorsOrigins({ CORS_ORIGINS: 'https://app.com/rota' }));
+        assert.deepEqual(parseCorsOrigins({ APP_ENV: 'production' }), []);
+
+        await withEphemeralServer(async (url) => {
+            const rootRes = await fetch(`${url}/`);
+            assert.equal(rootRes.status, 200);
+            assert.equal(rootRes.headers.get('x-content-type-options'), 'nosniff');
+            assert.equal(rootRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+            assert.ok(
+                (rootRes.headers.get('strict-transport-security') || '').includes('max-age=31536000')
+            );
+            assert.ok(
+                (rootRes.headers.get('content-security-policy') || '').includes("default-src 'self'")
+            );
+            assert.equal(rootRes.headers.get('referrer-policy'), 'no-referrer');
+            assert.equal(rootRes.headers.get('cross-origin-resource-policy'), 'cross-origin');
+            assert.equal(rootRes.headers.get('x-powered-by'), null);
+
+            // CORS preflight e GET de origem permitida
+            const preflightRes = await fetch(`${url}/menu/`, {
+                method: 'OPTIONS',
+                headers: {
+                    Origin: 'http://localhost:5173',
+                    'Access-Control-Request-Method': 'GET',
+                },
+            });
+            assert.equal(preflightRes.status, 204);
+            assert.equal(
+                preflightRes.headers.get('access-control-allow-origin'),
+                'http://localhost:5173'
+            );
+
+            const allowedOriginRes = await fetch(`${url}/`, {
+                headers: { Origin: 'http://localhost:5173' },
+            });
+            assert.equal(allowedOriginRes.status, 200);
+            assert.equal(
+                allowedOriginRes.headers.get('access-control-allow-origin'),
+                'http://localhost:5173'
+            );
+            assert.ok(
+                (allowedOriginRes.headers.get('access-control-expose-headers') || '').includes(
+                    'Authorization'
+                )
+            );
+
+            // Origem não autorizada -> 403 padronizado
+            const blockedOriginRes = await fetch(`${url}/`, {
+                headers: { Origin: 'https://malicioso.exemplo.com' },
+            });
+            assert.equal(blockedOriginRes.status, 403);
+            assert.deepEqual(await blockedOriginRes.json(), {
+                msg: 'Origem não permitida pela política de CORS.',
+                status: 403,
+            });
+        });
+
+        // 3) Rate Limiting em 3 perfis independentes (leitura 300 / escrita 100 / auth 15)
+        assert.deepEqual(resolveRateLimits({}, { isTest: false }), {
+            general: 300,
+            write: 100,
+            auth: 15,
+        });
+        assert.throws(() => resolveRateLimits({ AUTH_RATE_LIMIT_MAX: '0' }, { isTest: false }));
+
+        const rlApp = express();
+        rlApp.use(app.createLimiter({ windowMs: 60000, limit: 6 }));
+        rlApp.use(createWriteLimiter({ windowMs: 60000, limit: 2 }));
+        const authLimiter = createAuthLimiter({ windowMs: 60000, limit: 1 });
+        rlApp.post('/login', authLimiter, (req, res) => res.status(200).json({ ok: true }));
+        rlApp.post('/pedidos/', (req, res) => res.status(201).json({ ok: true }));
+        rlApp.get('/menu/', (req, res) => res.status(200).json({ ok: true }));
+        rlApp.use(errorHandler);
+
+        const rlSrv = http.createServer(rlApp);
+        await new Promise((resolve) => rlSrv.listen(0, '127.0.0.1', resolve));
+        try {
+            const rlUrl = `http://127.0.0.1:${rlSrv.address().port}`;
+            assert.equal((await fetch(`${rlUrl}/login`, { method: 'POST' })).status, 200);
+            const authBlocked = await fetch(`${rlUrl}/login`, { method: 'POST' });
+            assert.equal(authBlocked.status, 429);
+            assert.ok((await authBlocked.json()).msg.includes('autenticação'));
+
+            assert.equal((await fetch(`${rlUrl}/pedidos/`, { method: 'POST' })).status, 201);
+            assert.equal((await fetch(`${rlUrl}/pedidos/`, { method: 'POST' })).status, 201);
+            const writeBlocked = await fetch(`${rlUrl}/pedidos/`, { method: 'POST' });
+            assert.equal(writeBlocked.status, 429);
+            assert.ok((await writeBlocked.json()).msg.includes('escrita'));
+
+            // Leituras continuam passando após bloqueio de auth e escrita
+            assert.equal((await fetch(`${rlUrl}/menu/`)).status, 200);
+        } finally {
+            await new Promise((resolve) => rlSrv.close(resolve));
+        }
+
+        // 4) Hardening de produção, usuário MySQL shima_app, Caddyfile, compose e env:generate
+        for (const phase1File of [
+            'Caddyfile',
+            '.env.production.example',
+            'scripts/generateEnvSecrets.js',
+            'src/cfg/dbAppAuth.js',
+            'src/middlewares/security.js',
+        ]) {
+            assert.equal(
+                fs.existsSync(path.join(rootDir, phase1File)),
+                true,
+                `Arquivo da Fase 1 ausente: ${phase1File}`
+            );
+        }
+
+        const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+        for (const expectedCompose of [
+            '127.0.0.1:${DOCKER_API_PORT:-${APP_PORT:-3000}}:3000',
+            'ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}',
+            'USE_DB_APP_USER: "true"',
+            'IS_MIGRATE_JOB: "true"',
+            'caddy:',
+            'caddy:2-alpine',
+            'Caddyfile:/etc/caddy/Caddyfile:ro',
+        ]) {
+            assert.ok(
+                compose.includes(expectedCompose),
+                `docker-compose.yml deve conter ${expectedCompose}`
+            );
+        }
+
+        const caddyfile = fs.readFileSync(path.join(rootDir, 'Caddyfile'), 'utf8');
+        assert.ok(caddyfile.includes('reverse_proxy api:3000'));
+        assert.ok(caddyfile.includes('{$DOMAIN::80}'));
+
+        assert.equal(resolveDbAppUser({}), 'shima_app');
+        assert.throws(() => resolveDbAppUser({ DB_APP_USER: 'root' }));
+        assert.throws(() => resolveDbAppPassword({ DB_APP_PASS: 'curta' }));
+        assert.throws(() => resolveDbAppPassword({ APP_ENV: 'production' }));
+        assert.equal(
+            resolveDbAppPassword({ JWTSECRET: 'segredo-local-com-mais-de-32-caracteres-ok' }).length,
+            48
+        );
+
+        const validProdEnv = {
+            APP_ENV: 'production',
+            JWTSECRET: 'a'.repeat(64),
+            SALTROUNDS: '12',
+            BOT_INTERNAL_TOKEN: 'b'.repeat(64),
+            CORS_ORIGINS: 'https://shima.com.br',
+            TRUST_PROXY: '1',
+            USE_DB_APP_USER: 'true',
+            DB_APP_USER: 'shima_app',
+            DB_APP_PASS: 'c'.repeat(48),
+        };
+        assert.doesNotThrow(() => validateEnv(validProdEnv));
+        assert.throws(() => validateEnv({ ...validProdEnv, BOT_INTERNAL_TOKEN: '' }));
+        assert.throws(() => validateEnv({ ...validProdEnv, BOT_INTERNAL_TOKEN: validProdEnv.JWTSECRET }));
+        assert.throws(() => validateEnv({ ...validProdEnv, CORS_ORIGINS: '' }));
+        assert.throws(() => validateEnv({ ...validProdEnv, DB_APP_PASS: '' }));
+        assert.throws(() =>
+            validateEnv({
+                ...validProdEnv,
+                USE_DB_APP_USER: 'false',
+                DB_USER: 'root',
+                DB_PASS: 'd'.repeat(32),
+            })
+        );
+        assert.doesNotThrow(() =>
+            validateEnv({
+                ...validProdEnv,
+                IS_MIGRATE_JOB: 'true',
+                USE_DB_APP_USER: 'false',
+                DB_USER: 'root',
+            })
+        );
+
+        const genRes = spawnSync(
+            process.execPath,
+            [path.join(rootDir, 'scripts/generateEnvSecrets.js')],
+            { cwd: rootDir, encoding: 'utf8' }
+        );
+        assert.equal(genRes.status, 0);
+        const generated = Object.fromEntries(
+            genRes.stdout
+                .split('\n')
+                .filter((line) => line && !line.startsWith('#') && line.includes('='))
+                .map((line) => {
+                    const idx = line.indexOf('=');
+                    return [line.slice(0, idx), line.slice(idx + 1)];
+                })
+        );
+        assert.equal(generated.APP_ENV, 'production');
+        assert.equal(generated.ENABLE_SWAGGER, 'false');
+        assert.equal(generated.JWTSECRET.length, 64);
+        assert.equal(generated.BOT_INTERNAL_TOKEN.length, 64);
+        assert.notEqual(generated.JWTSECRET, generated.BOT_INTERNAL_TOKEN);
+        assert.equal(generated.DB_APP_PASS.length, 48);
+        assert.equal(generated.MYSQL_ROOT_PASSWORD.length, 48);
+        assert.notEqual(generated.DB_APP_PASS, generated.MYSQL_ROOT_PASSWORD);
+    });
+
+    it('REG-022: integridade e idempotência dos novos seeders (customers + addresses, 26 itens do cardápio e orders) sem resíduos antigos', async () => {
+        const customerSeeder = require('../src/seeders/20261129120001-seed-customers.js');
+        const menuSeeder = require('../src/seeders/20261129120002-seed-menu-items.js');
+        const orderSeeder = require('../src/seeders/20261129120003-seed-orders.js');
+        const { isValidCpf } = require('../src/middlewares/inputValidator.js');
+
+        // 1) Validação estrutural dos clientes e endereços seedados
+        assert.equal(customerSeeder.CUSTOMERS.length, 10);
+        assert.equal(
+            customerSeeder.CUSTOMERS.filter((c) => c.role === 'admin').length,
+            1,
+            'Deve existir exatamente 1 administrador no seed de clientes'
+        );
+        for (const c of customerSeeder.CUSTOMERS) {
+            assert.equal(isValidCpf(c.cpf), true, `CPF inválido no seeder: ${c.cpf}`);
+            assert.ok(/^\d{8}$/.test(c.structuredAddress.CEP), `CEP inválido no seeder: ${c.cpf}`);
+            assert.ok(/^\d{10,11}$/.test(c.phone), `Telefone inválido no seeder: ${c.phone}`);
+        }
+
+        // 2) Nenhum item legado (#01..#12) presente no banco
+        const legacyItems = await dataSource.Menu_item.findAll({
+            where: {
+                name: [
+                    '#01 Combo Simples (20 peças)',
+                    '#02 Combo Simples (20 peças)',
+                    '#12 Combo Premium SHIMA (60 peças)',
+                ],
+            },
+            attributes: ['id', 'name'],
+        });
+        assert.equal(legacyItems.length, 0, 'Itens legados do cardápio antigo não devem permanecer no banco');
+
+        const queryInterface = dataSource.sequelize.getQueryInterface();
+        const seededCpfs = customerSeeder.CUSTOMERS.map((c) => c.cpf);
+        const [preCustomers] = await dataSource.sequelize.query(
+            'SELECT cpf FROM customers WHERE cpf IN (:cpfs)',
+            { replacements: { cpfs: seededCpfs } }
+        );
+        const [preOrderCount] = await dataSource.sequelize.query(
+            'SELECT COUNT(*) AS total FROM orders'
+        );
+        const ordersWereEmpty = Number(preOrderCount[0]?.total || 0) === 0;
+        const preCpfSet = new Set(preCustomers.map((r) => r.cpf));
+        const cpfsAddedByTest = seededCpfs.filter((cpf) => !preCpfSet.has(cpf));
+
+        try {
+            // Executa duas vezes seguidas para comprovar idempotência dos 3 seeders
+            await customerSeeder.up(queryInterface, dataSource.Sequelize);
+            await customerSeeder.up(queryInterface, dataSource.Sequelize);
+            await menuSeeder.up(queryInterface, dataSource.Sequelize);
+            await orderSeeder.up(queryInterface, dataSource.Sequelize);
+            await orderSeeder.up(queryInterface, dataSource.Sequelize);
+
+            const dbSeededCustomers = await dataSource.Customer.findAll({
+                where: { cpf: seededCpfs },
+                include: [{ model: dataSource.Address, as: 'addresses' }],
+            });
+            assert.equal(dbSeededCustomers.length, 10);
+            for (const cust of dbSeededCustomers) {
+                assert.ok(cust.addresses.length >= 1, `Cliente ${cust.cpf} deve possuir endereço estruturado em addresses`);
+            }
+
+            const [orderIntegrity] = await dataSource.sequelize.query(`
+                SELECT o.id, o.total_amount, c.id AS cid, m.id AS mid
+                FROM orders o
+                INNER JOIN customers c ON c.id = o.customer_id
+                INNER JOIN menu_items m ON m.id = o.order_items_id
+            `);
+            assert.ok(orderIntegrity.length >= 26, 'Pedidos seedados devem cobrir o novo cardápio com FKs íntegras');
+            for (const row of orderIntegrity) {
+                assert.ok(Number(row.total_amount) > 0);
+            }
+        } finally {
+            if (ordersWereEmpty) {
+                await dataSource.Order.destroy({ where: {} }).catch(() => {});
+            }
+            if (cpfsAddedByTest.length > 0) {
+                await dataSource.Customer.destroy({ where: { cpf: cpfsAddedByTest } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-023: Fase 2 garante /health real fora do rate limit, graceful shutdown, limites Docker e verificação backup/restore', async () => {
+        const http = require('node:http');
+        const os = require('node:os');
+        const { spawnSync } = require('node:child_process');
+        const express = require('express');
+        const routes = require('../src/routes/index.js');
+        const handler404 = require('../src/middlewares/handler404.js');
+        const errorHandler = require('../src/middlewares/errorHandler.js');
+        const { createLimiter } = require('../src/middlewares/security.js');
+        const { setupGracefulShutdown } = require('../src/cfg/gracefulShutdown.js');
+
+        // 1) /health real fora do rate limiter, sem cache e sensível ao estado do banco e shutdown
+        let dbMode = 'ok';
+        const mockDb = {
+            sequelize: {
+                authenticate: async () => {
+                    if (dbMode === 'down') {
+                        throw new Error('ECONNREFUSED');
+                    }
+                    if (dbMode === 'timeout') {
+                        await new Promise((resolve) => setTimeout(resolve, 250));
+                    }
+                },
+            },
+        };
+
+        const healthApp = express();
+        routes.mountHealthRoute(healthApp, { db: mockDb, timeoutMs: 80 });
+        healthApp.use(createLimiter({ limit: 3, windowMs: 60000 }));
+        healthApp.get('/ping', (req, res) => res.status(200).json({ ok: true }));
+        healthApp.use(handler404);
+        healthApp.use(errorHandler);
+
+        const healthServer = await new Promise((resolve) => {
+            const srv = healthApp.listen(0, '127.0.0.1', () => resolve(srv));
+        });
+
+        try {
+            const { port } = healthServer.address();
+            const baseUrl = `http://127.0.0.1:${port}`;
+
+            // Mesmo acima do limite (3), /health responde 200 sem cabeçalho de rate limit
+            for (let i = 0; i < 5; i += 1) {
+                const res = await fetch(`${baseUrl}/health`);
+                assert.equal(res.status, 200);
+                assert.equal(res.headers.get('cache-control'), 'no-store');
+                assert.equal(res.headers.get('ratelimit-limit'), null);
+                assert.equal(res.headers.get('x-ratelimit-limit'), null);
+                const body = await res.json();
+                assert.equal(body.status, 'ok');
+                assert.equal(body.database, 'up');
+                assert.equal(typeof body.uptime, 'number');
+            }
+
+            // Apenas GET/HEAD em /health exato são aceitos
+            assert.equal((await fetch(`${baseUrl}/health`, { method: 'POST' })).status, 404);
+            assert.equal((await fetch(`${baseUrl}/health/extra`)).status, 404);
+
+            // Rota normal respeita o limiter (com /health/extra = 1 + 2 /ping = 3 passam, próximo bloqueia com 429)
+            assert.equal((await fetch(`${baseUrl}/ping`)).status, 200);
+            assert.equal((await fetch(`${baseUrl}/ping`)).status, 200);
+            assert.equal((await fetch(`${baseUrl}/ping`)).status, 429);
+
+            // Mesmo com IP bloqueado por 429 no restante da API, GET /health continua 200
+            assert.equal((await fetch(`${baseUrl}/health`)).status, 200);
+
+            // Banco fora do ar -> 503 database: 'down'
+            dbMode = 'down';
+            const downRes = await fetch(`${baseUrl}/health`);
+            assert.equal(downRes.status, 503);
+            assert.equal(downRes.headers.get('cache-control'), 'no-store');
+            const downBody = await downRes.json();
+            assert.equal(downBody.database, 'down');
+            assert.equal(downBody.status, 503);
+
+            // Timeout do authenticate() -> 503 database: 'down'
+            dbMode = 'timeout';
+            const timeoutRes = await fetch(`${baseUrl}/health`);
+            assert.equal(timeoutRes.status, 503);
+            assert.equal((await timeoutRes.json()).database, 'down');
+
+            // Encerramento em curso -> 503 database: 'closing'
+            dbMode = 'ok';
+            healthApp.locals.isShuttingDown = true;
+            const closingRes = await fetch(`${baseUrl}/health`);
+            assert.equal(closingRes.status, 503);
+            assert.equal(closingRes.headers.get('cache-control'), 'no-store');
+            assert.equal((await closingRes.json()).database, 'closing');
+            healthApp.locals.isShuttingDown = false;
+        } finally {
+            await new Promise((resolve) => healthServer.close(resolve));
+        }
+
+        // 2) Graceful shutdown drena requisição em voo (80ms) antes de fechar DB e sair com 0
+        const drainApp = express();
+        drainApp.get('/slow', (req, res) => {
+            setTimeout(() => res.status(200).json({ finished: true }), 80);
+        });
+        const drainServer = http.createServer(drainApp);
+        await new Promise((resolve) => drainServer.listen(0, '127.0.0.1', resolve));
+
+        let dbClosed = false;
+        let exitCode = null;
+        const silentLogger = { log: () => {}, error: () => {} };
+        const shutdown = setupGracefulShutdown({
+            server: drainServer,
+            app: drainApp,
+            db: {
+                sequelize: {
+                    close: async () => {
+                        dbClosed = true;
+                    },
+                },
+            },
+            timeoutMs: 3000,
+            logger: silentLogger,
+            exit: (code) => {
+                exitCode = code;
+            },
+        });
+
+        const drainPort = drainServer.address().port;
+        const slowRequestPromise = fetch(`http://127.0.0.1:${drainPort}/slow`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const shutdownPromise = shutdown('SIGTERM');
+        assert.equal(drainApp.locals.isShuttingDown, true);
+
+        const slowResponse = await slowRequestPromise;
+        assert.equal(slowResponse.status, 200);
+        assert.deepEqual(await slowResponse.json(), { finished: true });
+
+        await shutdownPromise;
+        assert.equal(dbClosed, true);
+        assert.equal(exitCode, 0);
+        assert.equal(drainServer.listening, false);
+
+        // 3) Graceful shutdown força saída (código 1) se timeout expirar
+        let forcedAllClosed = false;
+        let forcedExitCode = null;
+        const stuckServer = {
+            listening: true,
+            closeIdleConnections: () => {},
+            closeAllConnections: () => {
+                forcedAllClosed = true;
+            },
+            close: () => {
+                // Simula conexão travada que nunca invoca o callback
+            },
+        };
+        const stuckShutdown = setupGracefulShutdown({
+            server: stuckServer,
+            app: { locals: {} },
+            db: { sequelize: { close: async () => {} } },
+            timeoutMs: 40,
+            logger: silentLogger,
+            exit: (code) => {
+                forcedExitCode = code;
+            },
+        });
+        stuckShutdown('SIGTERM');
+        await new Promise((resolve) => setTimeout(resolve, 90));
+        assert.equal(forcedAllClosed, true);
+        assert.equal(forcedExitCode, 1);
+
+        // 4) Hardening operacional em docker-compose.yml, Dockerfile.api, Caddyfile, ignore e package.json
+        const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+        const dockerfileApi = fs.readFileSync(path.join(rootDir, 'Dockerfile.api'), 'utf8');
+        const caddyfile = fs.readFileSync(path.join(rootDir, 'Caddyfile'), 'utf8');
+        const gitignore = fs.readFileSync(path.join(rootDir, '.gitignore'), 'utf8');
+        const dockerignore = fs.readFileSync(path.join(rootDir, '.dockerignore'), 'utf8');
+        const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+
+        assert.match(compose, /--innodb-buffer-pool-size=\$\{MYSQL_BUFFER_POOL_SIZE:-256M\}/);
+        assert.match(compose, /init:\s*true/);
+        assert.match(compose, /stop_grace_period:\s*15s/);
+        assert.ok(compose.includes('http://127.0.0.1:3000/health'));
+        for (const limitMem of ['768M', '256M', '1G', '128M']) {
+            assert.ok(compose.includes(`memory: ${limitMem}`), `Limite de RAM ${limitMem} esperado no docker-compose.yml`);
+        }
+        assert.equal((compose.match(/max-size:\s*"10m"/g) || []).length, 5);
+        assert.equal((compose.match(/max-file:\s*"3"/g) || []).length, 5);
+        assert.ok(dockerfileApi.includes('/health'));
+        assert.match(caddyfile, /health_uri\s+\/health/);
+        assert.ok(gitignore.includes('backups/'));
+        assert.ok(dockerignore.includes('backups'));
+        assert.ok(pkg.scripts['db:backup']);
+        assert.ok(pkg.scripts['db:restore']);
+        assert.ok(pkg.scripts['db:backup:verify']);
+
+        // 5) Scripts de backup/restore rejeitam checksum adulterado e passam na verificação ponta a ponta
+        const tmpVerifyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shima-sha-check-'));
+        try {
+            const fakeGz = path.join(tmpVerifyDir, 'corrupt.sql.gz');
+            fs.writeFileSync(fakeGz, 'not-a-valid-gzip');
+            fs.writeFileSync(`${fakeGz}.sha256`, `${'0'.repeat(64)}  corrupt.sql.gz\n`);
+            const badRestore = spawnSync('bash', ['scripts/restore-mysql.sh', fakeGz], {
+                cwd: rootDir,
+                encoding: 'utf8',
+            });
+            assert.notEqual(badRestore.status, 0);
+        } finally {
+            fs.rmSync(tmpVerifyDir, { recursive: true, force: true });
+        }
+
+        const verifyRes = spawnSync('bash', ['scripts/verify-backup-restore.sh'], {
+            cwd: rootDir,
+            encoding: 'utf8',
+            timeout: 60000,
+        });
+        assert.equal(
+            verifyRes.status,
+            0,
+            `verify-backup-restore.sh falhou (${verifyRes.status}):\n${verifyRes.stdout}\n${verifyRes.stderr}`
+        );
+        assert.ok(
+            (verifyRes.stdout || '').includes('Integridade de backup e restauração confirmada com sucesso.')
+        );
+    });
+
+    it('REG-024: tabela units (Monte seu Combo), 32 peças seedadas, idempotência do seeder e endpoints /units/ com RBAC', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const unitSeeder = require('../src/seeders/20261129120004-seed-units.js');
+
+        // 1) Model, schema no MySQL e registro em SequelizeMeta
+        assert.ok(dataSource.Unit, 'Model Unit deve estar registrado em dataSource');
+
+        const [cols] = await dataSource.sequelize.query('SHOW COLUMNS FROM units');
+        assert.deepEqual(
+            cols.map((c) => c.Field),
+            ['id', 'category', 'name', 'price', 'createdAt', 'updatedAt']
+        );
+
+        const [migrations] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name = '20261129150000-create-units.js'"
+        );
+        assert.equal(migrations.length, 1);
+
+        // 2) Garante estado populado e valida idempotência ao executar o seeder duas vezes seguidas
+        const qi = dataSource.sequelize.getQueryInterface();
+        await unitSeeder.up(qi);
+        await unitSeeder.up(qi);
+
+        assert.equal(unitSeeder.UNIT_ITEMS.length, 32);
+        const rows = await dataSource.Unit.findAll({
+            where: { id: unitSeeder.UNIT_ITEMS.map((item) => item.id) },
+            order: [['id', 'ASC']],
+        });
+        assert.equal(rows.length, 32);
+
+        const expectedCategories = new Set([
+            'Sushi',
+            'Joy',
+            'Maki',
+            'Uramaki',
+            'Sashimi',
+            'Hot',
+            'Hot Especial',
+        ]);
+        const foundCategories = new Set(rows.map((r) => r.category));
+        assert.deepEqual(foundCategories, expectedCategories);
+
+        for (let idx = 0; idx < unitSeeder.UNIT_ITEMS.length; idx += 1) {
+            const expected = unitSeeder.UNIT_ITEMS[idx];
+            const actual = rows[idx];
+            assert.equal(actual.id, expected.id);
+            assert.equal(actual.category, expected.category);
+            assert.equal(actual.name, expected.name);
+            assert.equal(typeof actual.price, 'number');
+            assert.equal(actual.price, expected.price);
+        }
+
+        // 3) Verifica endpoints públicos GET /units/ e bloqueio 401/403 para não-admin
+        const userJwt = await generateToken({ id: tempCustomerId, cpf: tempCustomerCpf, role: 'user' });
+        await withEphemeralServer(async (url) => {
+            const listRes = await fetch(`${url}/units/`);
+            assert.equal(listRes.status, 200);
+            const listBody = await listRes.json();
+            assert.ok(listBody.length >= 32);
+            assert.equal(typeof listBody[0].price, 'number');
+
+            const joyRes = await fetch(`${url}/units/?categoria=Joy`);
+            assert.equal(joyRes.status, 200);
+            const joyBody = await joyRes.json();
+            assert.equal(joyBody.length, 9);
+
+            const anonPost = await fetch(`${url}/units/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ category: 'Sushi', name: 'Teste Sem Auth', price: 3.0 }),
+            });
+            assert.equal(anonPost.status, 401);
+
+            const userPost = await fetch(`${url}/units/`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    authorization: `Bearer ${userJwt}`,
+                },
+                body: JSON.stringify({ category: 'Sushi', name: 'Teste User Comum', price: 3.0 }),
+            });
+            assert.equal(userPost.status, 403);
+        });
+    });
+
+    it('REG-025: /menu/pecas e /menu/pecas/:id registrados antes de /menu/:id em menuItemRoutes.js com CRUD completo de unidades e isolamento de menu_items', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+
+        // 1) Precedência explícita em menuItemRoutes.js (rotas /menu/pecas registradas antes de /menu/:id)
+        const routeSource = fs.readFileSync(
+            path.join(rootDir, 'src', 'routes', 'menuItemRoutes.js'),
+            'utf8'
+        );
+        const pecasIndex = routeSource.indexOf('routes.get("/menu/pecas"');
+        const menuIdIndex = routeSource.indexOf('routes.get("/menu/:id"');
+        assert.ok(pecasIndex !== -1, 'menuItemRoutes.js deve registrar GET /menu/pecas');
+        assert.ok(menuIdIndex !== -1, 'menuItemRoutes.js deve registrar GET /menu/:id');
+        assert.ok(pecasIndex < menuIdIndex, '/menu/pecas deve ser registrado antes de /menu/:id');
+
+        const regAdminCpf = buildValidCpf(25);
+        const hashedPw = await EncryptPassword('RegMenuPecas123!');
+        let regAdminId = null;
+        let createdUnitId = null;
+
+        try {
+            const adminUser = await dataSource.Customer.create({
+                name: 'Admin Reg Menu Pecas',
+                password: hashedPw,
+                cpf: regAdminCpf,
+                address: 'Rua Regressão, 250',
+                phone: '27988460599',
+                role: 'admin',
+            });
+            regAdminId = adminUser.id;
+
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+            const userJwt = await generateToken({ id: tempCustomerId, cpf: tempCustomerCpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // Isolamento: GET /menu/pecas retorna apenas unidades e GET /menu/ apenas menu_items
+                const pecasRes = await fetch(`${url}/menu/pecas`);
+                assert.equal(pecasRes.status, 200);
+                const pecasBody = await pecasRes.json();
+                assert.ok(pecasBody.length >= 32);
+                assert.ok(pecasBody.every((item) => !Object.prototype.hasOwnProperty.call(item, 'ingredients')));
+
+                const menuRes = await fetch(`${url}/menu/`);
+                assert.equal(menuRes.status, 200);
+                const menuBody = await menuRes.json();
+                assert.ok(menuBody.length >= 26);
+
+                // Bloqueios 401/403
+                assert.equal(
+                    (await fetch(`${url}/menu/pecas`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ category: 'Sushi', name: 'Teste Sem Auth', price: 3.0 }),
+                    })).status,
+                    401
+                );
+                assert.equal(
+                    (await fetch(`${url}/menu/pecas`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            authorization: `Bearer ${userJwt}`,
+                        },
+                        body: JSON.stringify({ category: 'Sushi', name: 'Teste User Comum', price: 3.0 }),
+                    })).status,
+                    403
+                );
+
+                // Ciclo CRUD completo POST -> GET /:id -> PUT /:id -> DELETE /:id
+                const createRes = await fetch(`${url}/menu/pecas`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({
+                        categoria: 'Joy',
+                        nome: `Joy Regressao ${uniqueSuffix}`,
+                        preco: 4.9,
+                    }),
+                });
+                assert.equal(createRes.status, 201);
+                const createdData = await createRes.json();
+                createdUnitId = createdData.id;
+                assert.equal(createdData.category, 'Joy');
+                assert.equal(createdData.price, 4.9);
+
+                const getOneRes = await fetch(`${url}/menu/pecas/${createdUnitId}`);
+                assert.equal(getOneRes.status, 200);
+                assert.equal((await getOneRes.json()).name, `Joy Regressao ${uniqueSuffix}`);
+
+                const putRes = await fetch(`${url}/menu/pecas/${createdUnitId}`, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({ preco: 5.1 }),
+                });
+                assert.equal(putRes.status, 200);
+                assert.equal((await putRes.json()).update, true);
+
+                const delRes = await fetch(`${url}/menu/pecas/${createdUnitId}`, {
+                    method: 'DELETE',
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(delRes.status, 200);
+                createdUnitId = null;
+
+                assert.equal((await fetch(`${url}/menu/pecas/${createdData.id}`)).status, 404);
+            });
+        } finally {
+            if (createdUnitId) {
+                await dataSource.Unit.destroy({ where: { id: createdUnitId } }).catch(() => {});
+            }
+            if (regAdminId) {
+                await dataSource.Customer.destroy({ where: { id: regAdminId } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-026: Fase 3 garante pool Sequelize (max:15, min:2), índices compostos, paginação e baixa atômica multi-item (LOCK.UPDATE) sem overselling', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+
+        // 1) Pool Sequelize configurado conforme Fase 3
+        const poolCfg = dataSource.sequelize.config.pool;
+        assert.ok(poolCfg);
+        assert.equal(poolCfg.max, 15);
+        assert.equal(poolCfg.min, 2);
+        assert.equal(poolCfg.acquire, 30000);
+        assert.equal(poolCfg.idle, 10000);
+
+        // 2) Migrations, tabela order_items e índices no MySQL
+        const [migrations] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name IN ('20261129160000-add-performance-indexes.js', '20261129160500-create-order-items.js') ORDER BY name ASC"
+        );
+        assert.equal(migrations.length, 2);
+
+        const [orderItemCols] = await dataSource.sequelize.query('SHOW COLUMNS FROM order_items');
+        assert.deepEqual(
+            orderItemCols.map((c) => c.Field),
+            ['id', 'order_id', 'menu_item_id', 'quantity', 'unit_price', 'subtotal', 'createdAt', 'updatedAt']
+        );
+
+        const expectedIndexes = [
+            { table: 'orders', name: 'orders_status_id_idx' },
+            { table: 'orders', name: 'orders_customer_id_id_idx' },
+            { table: 'menu_items', name: 'menu_items_category_idx' },
+            { table: 'addresses', name: 'addresses_customer_id_id_idx' },
+            { table: 'order_items', name: 'order_items_order_id_idx' },
+            { table: 'order_items', name: 'order_items_menu_item_id_idx' },
+        ];
+        for (const spec of expectedIndexes) {
+            const [idxRows] = await dataSource.sequelize.query(`SHOW INDEX FROM \`${spec.table}\``);
+            assert.ok(
+                idxRows.some((row) => row.Key_name === spec.name),
+                `Índice '${spec.name}' esperado na tabela '${spec.table}'`
+            );
+        }
+
+        // 3) Paginação com distinct + concorrência transacional LOCK.UPDATE (anti-overselling)
+        const regAdminCpf = buildValidCpf(26);
+        const hashedPw = await EncryptPassword('RegFase3Pass123!');
+        let regAdminId = null;
+        let itemA = null;
+        let itemB = null;
+        const createdIds = [];
+
+        try {
+            const adminUser = await dataSource.Customer.create({
+                name: 'Admin Reg Fase 3',
+                password: hashedPw,
+                cpf: regAdminCpf,
+                address: 'Rua Regressão, 300',
+                phone: '27988460599',
+                role: 'admin',
+            });
+            regAdminId = adminUser.id;
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+            const userJwt = await generateToken({ id: tempCustomerId, cpf: tempCustomerCpf, role: 'user' });
+
+            itemA = await dataSource.Menu_item.create({
+                name: `Item Conc A ${uniqueSuffix}`,
+                category: 'Sushi',
+                ingredients: 'Salmão',
+                price: 20.0,
+                description: 'Controle concorrência A',
+                quantity: 1,
+                stock: 3,
+            });
+            itemB = await dataSource.Menu_item.create({
+                name: `Item Conc B ${uniqueSuffix}`,
+                category: 'Joy',
+                ingredients: 'Cream cheese',
+                price: 10.0,
+                description: 'Controle concorrência B',
+                quantity: 1,
+                stock: 5,
+            });
+
+            await withEphemeralServer(async (url) => {
+                // Paginação sem inflação do count (distinct) e retrocompatibilidade sem query params
+                const usersPage = await fetch(`${url}/users/?page=1&limit=2`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(usersPage.status, 200);
+                const usersBody = await usersPage.json();
+                assert.equal(usersBody.data.length, 2);
+                assert.equal(usersBody.meta.total, await dataSource.Customer.count());
+
+                const ordersArray = await fetch(`${url}/pedidos/`, {
+                    headers: { authorization: `Bearer ${userJwt}` },
+                });
+                assert.equal(ordersArray.status, 200);
+                assert.ok(Array.isArray(await ordersArray.json()));
+
+                // Dispara 2 compras simultâneas pedindo 2 unidades do itemA (estoque 3) + 2 do itemB (estoque 5)
+                const makeConcurrentOrder = () =>
+                    fetch(`${url}/pedidos/`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            authorization: `Bearer ${userJwt}`,
+                        },
+                        body: JSON.stringify({
+                            order_items: [
+                                { menu_item_id: itemA.id, quantity: 2 },
+                                { menu_item_id: itemB.id, quantity: 2 },
+                            ],
+                        }),
+                    });
+
+                const [res1, res2] = await Promise.all([makeConcurrentOrder(), makeConcurrentOrder()]);
+                const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+                assert.deepEqual(statuses, [201, 400], 'Apenas 1 pedido concorrente pode concluir e 1 deve falhar por estoque');
+
+                const winnerRes = res1.status === 201 ? res1 : res2;
+                const winnerData = await winnerRes.json();
+                createdIds.push(winnerData.id);
+                assert.equal(winnerData.total_amount, 60);
+                assert.equal(winnerData.order_items.length, 2);
+
+                await itemA.reload();
+                await itemB.reload();
+                assert.equal(itemA.stock, 1);
+                assert.equal(itemB.stock, 3);
+
+                // Cancelamento devolve estoque dos dois itens
+                const cancelRes = await fetch(`${url}/pedidos/${winnerData.id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({ status: 'Cancelado' }),
+                });
+                assert.equal(cancelRes.status, 200);
+                await itemA.reload();
+                await itemB.reload();
+                assert.equal(itemA.stock, 3);
+                assert.equal(itemB.stock, 5);
+            });
+        } finally {
+            if (createdIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdIds } }).catch(() => {});
+            }
+            const itemIds = [itemA?.id, itemB?.id].filter(Boolean);
+            if (itemIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: itemIds } }).catch(() => {});
+            }
+            if (regAdminId) {
+                await dataSource.Customer.destroy({ where: { id: regAdminId } }).catch(() => {});
+            }
         }
     });
 });

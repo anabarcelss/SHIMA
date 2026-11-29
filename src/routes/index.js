@@ -1,11 +1,64 @@
 const express = require("express");
+const dataSource = require("../models");
 const customerRoutes = require("./customerRoutes.js");
-// Importadas as rotas de Order, Menu_item, Menu_image e Address para anexá-las ao roteador principal
+// Importadas as rotas de Order, Menu_item, Menu_image, Unit e Address para anexá-las ao roteador principal
 const orderRoutes = require("./orderRoutes.js");
 const menuItemRoutes = require("./menuItemRoutes.js");
 const menuImageRoutes = require("./menuImageRoutes.js");
+const unitRoutes = require("./unitRoutes.js");
 const addressRoutes = require("./addressRoutes.js");
 const { mountSwagger } = require("../docs/mountSwagger.js");
+
+/**
+ * Monta o endpoint de healthcheck GET /health fora do rate limit,
+ * verificando estado de encerramento e conectividade real com o MySQL.
+ */
+const mountHealthRoute = (app, { db = dataSource, timeoutMs = 5000 } = {}) => {
+  app.use("/health", async (req, res, next) => {
+    const normalizedPath = req.path || "/";
+    if ((req.method !== "GET" && req.method !== "HEAD") || (normalizedPath !== "/" && normalizedPath !== "")) {
+      return next();
+    }
+
+    res.set("Cache-Control", "no-store");
+
+    if (app.locals && app.locals.isShuttingDown) {
+      return res.status(503).json({
+        msg: "Servidor em encerramento.",
+        status: 503,
+        database: "closing",
+      });
+    }
+
+    let timer;
+    try {
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Healthcheck timeout")), timeoutMs);
+        if (typeof timer.unref === "function") {
+          timer.unref();
+        }
+      });
+
+      await Promise.race([db.sequelize.authenticate(), timeoutPromise]);
+
+      return res.status(200).json({
+        status: "ok",
+        database: "up",
+        uptime: Math.floor(process.uptime()),
+      });
+    } catch (_error) {
+      return res.status(503).json({
+        msg: "Banco de dados indisponível.",
+        status: 503,
+        database: "down",
+      });
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  });
+};
 
 const routes = (app) => {
   app.disable("x-powered-by");
@@ -13,8 +66,10 @@ const routes = (app) => {
     res.status(200).send("Shimã Sushi API");
   });
   mountSwagger(app);
-  // Anexadas orderRoutes, menuItemRoutes, menuImageRoutes e addressRoutes junto de customerRoutes com limite explícito de JSON (16kb)
-  app.use(express.json({ limit: "16kb" }), customerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, addressRoutes);
+  // Anexadas orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes e addressRoutes junto de customerRoutes com limite explícito de JSON (16kb)
+  app.use(express.json({ limit: "16kb" }), customerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes);
 };
+
+routes.mountHealthRoute = mountHealthRoute;
 
 module.exports = routes;

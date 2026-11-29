@@ -1,4 +1,10 @@
 const { resolveBotInternalUrl } = require('./botInternalAuth.js');
+const { resolveDbAppUser, resolveDbAppPassword } = require('./dbAppAuth.js');
+const {
+    resolveTrustProxy,
+    parseCorsOrigins,
+    resolveRateLimits,
+} = require('../middlewares/security.js');
 
 // Valida variáveis de ambiente essenciais no boot para falhar rápido caso estejam ausentes ou fracas
 function validateEnv(env = process.env) {
@@ -16,17 +22,67 @@ function validateEnv(env = process.env) {
         );
     }
 
-    if (env.BOT_INTERNAL_TOKEN !== undefined) {
-        const rawBotToken = String(env.BOT_INTERNAL_TOKEN).trim();
-        if (rawBotToken !== '' && rawBotToken.length < 32) {
-            throw new Error(
-                'Configuração inválida: BOT_INTERNAL_TOKEN deve ter pelo menos 32 caracteres.'
-            );
-        }
+    const rawBotToken =
+        env.BOT_INTERNAL_TOKEN !== undefined ? String(env.BOT_INTERNAL_TOKEN).trim() : '';
+    if (rawBotToken !== '' && rawBotToken.length < 32) {
+        throw new Error(
+            'Configuração inválida: BOT_INTERNAL_TOKEN deve ter pelo menos 32 caracteres.'
+        );
     }
 
     if (env.BOT_INTERNAL_URL !== undefined && String(env.BOT_INTERNAL_URL).trim() !== '') {
         resolveBotInternalUrl(env);
+    }
+
+    resolveTrustProxy(env);
+    const corsOrigins = parseCorsOrigins(env);
+    resolveRateLimits(env);
+
+    const useDbAppUser = String(env.USE_DB_APP_USER || '').trim().toLowerCase() === 'true';
+    if (useDbAppUser) {
+        resolveDbAppUser(env);
+        resolveDbAppPassword(env);
+    }
+
+    const appEnv = String(env.APP_ENV || '').trim().toLowerCase();
+    if (appEnv === 'production') {
+        if (rawBotToken.length < 32) {
+            throw new Error(
+                'Configuração inválida de produção: BOT_INTERNAL_TOKEN explícito (>= 32 caracteres) é obrigatório quando APP_ENV=production.'
+            );
+        }
+        if (rawBotToken === jwtSecret) {
+            throw new Error(
+                'Configuração insegura de produção: BOT_INTERNAL_TOKEN deve ser distinto de JWTSECRET.'
+            );
+        }
+        if (corsOrigins.length === 0) {
+            throw new Error(
+                'Configuração inválida de produção: CORS_ORIGINS deve listar ao menos uma origem explícita quando APP_ENV=production.'
+            );
+        }
+
+        const isMigrateJob = String(env.IS_MIGRATE_JOB || '').trim().toLowerCase() === 'true';
+        if (!isMigrateJob) {
+            const effectiveDbUser = useDbAppUser
+                ? resolveDbAppUser(env)
+                : String(env.DB_USER || env.USERDB || 'root').trim();
+            if (!effectiveDbUser || effectiveDbUser.toLowerCase() === 'root') {
+                throw new Error(
+                    'Configuração insegura de produção: a aplicação não pode conectar ao MySQL como root quando APP_ENV=production.'
+                );
+            }
+            if (useDbAppUser) {
+                resolveDbAppPassword(env);
+            } else {
+                const rawDbPass = String(env.DB_PASS ?? env.PASSWORD ?? '').trim();
+                if (rawDbPass.length < 16 || rawDbPass.toLowerCase() === 'troque_esta_senha') {
+                    throw new Error(
+                        'Configuração inválida de produção: senha do usuário MySQL deve ter pelo menos 16 caracteres.'
+                    );
+                }
+            }
+        }
     }
 }
 

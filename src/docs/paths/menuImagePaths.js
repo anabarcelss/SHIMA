@@ -7,15 +7,34 @@ module.exports = {
             summary: 'Listar imagens do cardápio',
             description:
                 'Lista publicamente todas as imagens ou filtra por `?menu_item_id=<id>`, ordenando por `menu_item_id ASC, is_primary DESC, id ASC` (ou `is_primary DESC, id ASC` quando filtrado).',
-            parameters: [{ $ref: '#/components/parameters/MenuItemIdQuery' }],
+            parameters: [
+                { $ref: '#/components/parameters/MenuItemIdQuery' },
+                { $ref: '#/components/parameters/PageQuery' },
+                { $ref: '#/components/parameters/LimitQuery' },
+            ],
             responses: {
                 200: {
                     description: 'Lista de imagens retornada com sucesso.',
                     content: {
                         'application/json': {
                             schema: {
-                                type: 'array',
-                                items: { $ref: '#/components/schemas/MenuImage' },
+                                oneOf: [
+                                    {
+                                        type: 'array',
+                                        items: { $ref: '#/components/schemas/MenuImage' },
+                                    },
+                                    {
+                                        type: 'object',
+                                        required: ['data', 'meta'],
+                                        properties: {
+                                            data: {
+                                                type: 'array',
+                                                items: { $ref: '#/components/schemas/MenuImage' },
+                                            },
+                                            meta: { $ref: '#/components/schemas/PaginationMeta' },
+                                        },
+                                    },
+                                ],
                             },
                         },
                     },

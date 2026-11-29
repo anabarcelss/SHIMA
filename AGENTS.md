@@ -48,6 +48,7 @@ API REST para um restaurante de sushi ("Shimã Sushi"), com CRUD de **clientes**
 | Desfazer migrations | `npx sequelize-cli db:migrate:undo:all` |
 | Popular dados demo | `npx sequelize-cli db:seed:all` |
 | Gerar migration | `npx sequelize-cli migration:generate --name <nome>` |
+| Backup e teste de restore do MySQL | `npm run db:backup`, `npm run db:restore -- <arquivo>`, `npm run db:backup:verify` |
 | Seed via HTTP (script) | `npm run seed` (ver "Pendências conhecidas") |
 
 > Valide **sempre** qualquer alteração executando `npm run test` (documentado em `tests.md`).
@@ -61,10 +62,12 @@ server.js                 # Valida env no boot e sobe o app na porta 3000 (ou PO
 app.js                    # Monta Express: rotas → handler404 → errorHandler
 Dockerfile.api            # Imagem enxuta da API e do job migrate (sem Chromium)
 Dockerfile.bot            # Imagem isolada do Bot WhatsApp (Chromium + tini + gosu)
-docker-compose.yml        # Orquestra mysql, migrate, bot e api na rede shima-net
+docker-compose.yml        # Orquestra mysql, migrate, bot, api e caddy na rede shima-net
+Caddyfile                 # Reverse proxy Caddy com HTTPS automático para api:3000
 docker.md                 # Documentação completa dos containers, volumes, rede e operação Docker
 .dockerignore             # Exclusões do contexto de build Docker
 .env.example              # Modelo das variáveis de ambiente necessárias (sem segredos reais)
+.env.production.example   # Modelo endurecido de variáveis de ambiente para deploy em VPS
 tests.md                  # Documentação completa da bateria de testes e resultados possíveis
 docs/
   whatsapp-bot.md         # Documentação das funções e fluxo do bot de WhatsApp
@@ -77,21 +80,27 @@ tests/
   sendRandomOrder.js      # CLI executável para sortear e enviar pedido real do DB no WhatsApp
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp
 src/
-  routes/                 # index.js agrega customer/order/menuItem/menuImage/address routes e monta Swagger
+  routes/                 # index.js agrega customer/order/menuItem/menuImage/unit/address routes e monta Swagger
   docs/                   # Especificação OpenAPI 3.0.3 (swaggerSpec.js, schemas.js, paths/) e mountSwagger.js
   controller/             # Controller.js (base genérica) + subclasses por entidade
   services/               # Services.js (base genérica com whitelist de campos) + subclasses
   models/                 # Modelos Sequelize; index.js carrega todos automaticamente
   migrations/             # Migrations do sequelize-cli (ordem por timestamp)
-  seeders/                # Dados demo (customers, menu_items, orders)
+  seeders/                # Dados demo (customers, menu_items, units, orders)
   errors/                 # BaseError, NotFound (404), RequisicaoIncorreta (400)
-  middlewares/            # errorHandler, handler404, jwToken (JWT HS256/issuer), authorize (RBAC/IDOR), inputValidator
-  cfg/                    # bcryptHash.js, validateEnv.js, botInternalAuth.js, botClient.js, whatsappWeb.js; dbConnect.js (legado, mysql2 cru)
+  middlewares/            # errorHandler, handler404, jwToken (JWT HS256/issuer), authorize (RBAC/IDOR), inputValidator, security (helmet/cors/trust proxy/rate limit)
+  cfg/                    # bcryptHash.js, validateEnv.js, dbAppAuth.js, botInternalAuth.js, botClient.js, gracefulShutdown.js, whatsappWeb.js; dbConnect.js (legado, mysql2 cru)
   botApp.js               # Servidor Express interno do container Bot (/internal/*)
   botServer.js            # Bootstrap HTTP + limpeza de locks Chromium do container Bot
   config/config.js        # Config do Sequelize lendo variáveis de ambiente (.env)
 scripts/
-  docker-migrate.js       # Aguarda MySQL, roda db:migrate e seeders sob demanda no container migrate
+  docker-migrate.js       # Aguarda MySQL, roda db:migrate, provisiona shima_app e roda seeders sob demanda
+  generateEnvSecrets.js   # Gera segredos criptográficos independentes para produção (.env VPS)
+  backup-common.sh        # Helpers compartilhados de .env e execução segura via MYSQL_PWD para scripts de backup
+  backup-mysql.sh         # Dump consistente gzip + SHA-256 + upload opcional S3/rclone + retenção
+  restore-mysql.sh        # Validação SHA-256/gzip e restauração controlada do MySQL
+  verify-backup-restore.sh# Teste automatizado ponta a ponta de backup e restore em banco temporário
+  shima-backup.cron       # Template cron diário com flock para backup na VPS
   bot-entrypoint.sh       # Ajusta permissões dos volumes .wwebjs_auth/.wwebjs_cache e executa como node
   seedUsers.js            # Gera usuários fake via HTTP
 ```
@@ -113,20 +122,24 @@ scripts/
 | Recurso | Base / Rotas | Proteção & Regras | Modelo / Tabela |
 |---|---|---|---|
 | Raiz | `GET /` | Pública | — |
+| Healthcheck | `GET /health` | Pública fora do rate limit (`Cache-Control: no-store`); valida `sequelize.authenticate()` (`200` / `503`) | — |
 | Documentação | `GET /api-docs`, `GET /api-docs.json` | Habilitada fora de `NODE_ENV=production` ou quando `ENABLE_SWAGGER=true`; ignorada com segurança quando `swagger-ui-express` (`devDependency`) não estiver instalada | — |
 | Auth | `/register`, `/login` | Públicas com `inputValidator`; `/login` responde `401` uniforme (anti-enumeração) | `Customer` / `customers` |
 | Clientes | `POST /users/`, `GET /users/`, `GET/PUT/DELETE /users/:id` | `POST /users/` é alias público de `/register`; demais exigem `tokenValidate`; `GET /users/` apenas `admin`; `/:id` exige dono ou `admin` (`requireSelfOrAdmin`); alterar CPF/senha exige `currentPassword` (exceto `admin`) | `Customer` / `Admin` / `customers` |
 | Endereços | `GET/POST /addresses/`, `GET/PUT/DELETE /addresses/:id` | `tokenValidate` em todas; `GET /addresses/` filtra pelo usuário autenticado (exceto `admin`); `/:id` exige dono ou `admin` (`requireAddressOwnerOrAdmin`) e sincroniza resumo em `customers.address` | `Address` / `addresses` |
 | Itens do cardápio | `GET /menu/`, `GET /menu/:id`, `GET /menu/:id/images`, `POST /menu/`, `POST /menu/:id/images`, `PUT/DELETE /menu/:id` | `GET` público (`/:id` com `validateIdParam`; `GET /menu/` e `GET /menu/:id` incluem `images` ordenadas por `is_primary DESC, id ASC`); `POST /menu/` aceita `images` ou `image_url` opcionais (auto-define a primeira imagem como `is_primary: true`); escrita exclusiva para `admin` (`requireRole('admin')`) + validação de input | `Menu_item` / `menu_items` |
 | Imagens do cardápio | `GET /menu-images/` (`?menu_item_id=`), `GET /menu-images/:id`, `POST /menu-images/`, `PUT/DELETE /menu-images/:id` | `GET` público (`/:id` com `validateIdParam`); escrita exclusiva para `admin` (`requireRole('admin')`) + validação estrita de URL (`http(s)` ou `/` sem traversal); define primeira imagem como `is_primary: true` e promove a mais antiga restante ao remover/desmarcar a principal | `Menu_image` / `menu_images` |
-| Pedidos | `POST/GET /pedidos/`, `GET/PUT/DELETE /pedidos/:id`, `PATCH /pedidos/despachar-ultimo`, `PATCH /pedidos/:id/despachar` | `tokenValidate` em todas; `POST` vincula `customer_id` ao JWT, calcula `total_amount` no servidor e valida `payment_method` enviado no `req.body` (`'Cartão Crédito'`, `'Cartão Débito'`, `'Cartão Crédito e Débito'`, `'Pix'`, `'Voucher'`, `'Dinheiro'`; padrão `'Pix'`); `GET /pedidos/` filtra por dono (exceto `admin`); `GET /:id` exige dono ou `admin`; `PUT/DELETE/PATCH despacho` exclusivos `admin` (`GET /teste` removido) | `Order` / `orders` |
+| Peças unitárias | `GET /menu/pecas` e `GET /units/` (`?category=` / `?categoria=`), `GET /menu/pecas/:id` e `GET /units/:id`, `POST /menu/pecas` e `POST /units/`, `PUT/DELETE /menu/pecas/:id` e `PUT/DELETE /units/:id` | `/menu/pecas*` registradas antes de `/menu/:id` em `menuItemRoutes.js`; `GET` público (`/:id` com `validateIdParam`); escrita exclusiva para `admin` (`requireRole('admin')`); aceita `category`/`name`/`price` e aliases `categoria`/`nome`/`preco` com `inputValidator` | `Unit` / `units` |
+| Pedidos | `POST/GET /pedidos/`, `GET/PUT/DELETE /pedidos/:id`, `PATCH /pedidos/despachar-ultimo`, `PATCH /pedidos/:id/despachar` | `tokenValidate` em todas; `POST` vincula `customer_id` ao JWT, aceita `order_items` (multi-item) ou `order_items_id`, calcula `total_amount` no servidor e baixa `menu_items.stock` atomicamente (`LOCK.UPDATE`); `PUT` com `status: 'Cancelado'` restaura o estoque; `GET /pedidos/` filtra por dono (exceto `admin`); listagens aceitam `?page=` e `?limit=`; `PUT/DELETE/PATCH despacho` exclusivos `admin` (`GET /teste` removido) | `Order` / `orders`, `Order_item` / `order_items` |
 
 ### Modelos e relações
 
 - `Customer` (e subclasse `Admin` com `role: 'admin'`): name, password, email, address, phone, role — `hasMany Order` (`customer_id`, alias `customerOrders`)
-- `Menu_item`: name, category, ingredients, price, description, quantity, stock — `hasMany Order` (`order_items_id`) e `hasMany Menu_image` (`menu_item_id`, alias `images`)
+- `Menu_item`: name, category, ingredients, price, description, quantity, stock — `hasMany Order` (`order_items_id`), `hasMany Order_item` (`menu_item_id`, alias `orderItems`) e `hasMany Menu_image` (`menu_item_id`, alias `images`)
 - `Menu_image`: menu_item_id (`ON DELETE CASCADE`), url, is_primary — `belongsTo Menu_item` (`menu_item_id`, alias `menuItem`)
-- `Order`: customer_id, order_date, order_items_id, total_amount, status (`defaultValue: 'Em preparo'`), payment_method (`defaultValue: 'Pix'`) — `belongsTo Customer` e `Menu_item`
+- `Unit`: category, name, price — peças avulsas para seleção individual e seção "Monte seu Combo"
+- `Order`: customer_id, order_date, order_items_id, total_amount, status (`defaultValue: 'Em preparo'`), payment_method (`defaultValue: 'Pix'`) — `belongsTo Customer`, `Menu_item` e `hasMany Order_item` (`order_id`, alias `order_items`)
+- `Order_item`: order_id (`ON DELETE CASCADE`), menu_item_id (`ON DELETE RESTRICT`), quantity, unit_price, subtotal — `belongsTo Order` e `Menu_item`
 
 ## Convenções
 
@@ -156,8 +169,8 @@ scripts/
 
 ## Variáveis de ambiente (`.env`, não versionado)
 
-Consulte `.env.example` e `docker.md` para referência. Chaves suportadas:
-`PORT`, `APP_PORT`, `DOCKER_API_PORT`, `DB_HOST` (ou `HOST`), `DB_PORT`, `DB_USER` (ou `USERDB`), `DB_PASS` (ou `PASSWORD`), `DB_NAME` (ou `DATABASE`), `DB_NAME_TEST`, `DB_NAME_PROD`, `MYSQL_ROOT_PASSWORD`, `SALTROUNDS` (inteiro 4..31), `JWTSECRET` (mínimo 32 caracteres), `BOT_INTERNAL_URL`, `BOT_INTERNAL_PORT`, `BOT_INTERNAL_TOKEN`, `BOT_HTTP_TIMEOUT_MS`, `BOT_SKIP_LOCK_CLEANUP`, `RUN_SEEDERS`, `SEED_USER_PASSWORD`, `SEED_ADMIN_PASSWORD`, `CHROME_EXECUTABLE_PATH`, `ENABLE_SWAGGER` (opcional; controla exposição de `/api-docs` e `/api-docs.json`). Carregadas com `require("dotenv/config")` e validadas no boot por `src/cfg/validateEnv.js`.
+Consulte `.env.example`, `.env.production.example` e `docker.md` para referência. Chaves suportadas:
+`APP_ENV`, `PORT`, `APP_PORT`, `DOCKER_API_PORT`, `HTTP_PORT`, `HTTPS_PORT`, `DOMAIN`, `TRUST_PROXY`, `CORS_ORIGINS`, `RATE_LIMIT_MAX`, `WRITE_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_MAX`, `DB_HOST` (ou `HOST`), `DB_PORT`, `DB_USER` (ou `USERDB`), `DB_PASS` (ou `PASSWORD`), `DB_APP_USER`, `DB_APP_PASS`, `USE_DB_APP_USER`, `IS_MIGRATE_JOB`, `DB_NAME` (ou `DATABASE`), `DB_NAME_TEST`, `DB_NAME_PROD`, `MYSQL_ROOT_PASSWORD`, `SALTROUNDS` (inteiro 4..31), `JWTSECRET` (mínimo 32 caracteres), `BOT_INTERNAL_URL`, `BOT_INTERNAL_PORT`, `BOT_INTERNAL_TOKEN`, `BOT_HTTP_TIMEOUT_MS`, `BOT_SKIP_LOCK_CLEANUP`, `RUN_SEEDERS`, `SEED_USER_PASSWORD`, `SEED_ADMIN_PASSWORD`, `CHROME_EXECUTABLE_PATH`, `ENABLE_SWAGGER` (padrão `false` no Compose; controla exposição de `/api-docs` e `/api-docs.json`), `SHUTDOWN_TIMEOUT_MS`, `MYSQL_BUFFER_POOL_SIZE`, `BACKUP_DIR`, `BACKUP_RETENTION_DAYS`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_RCLONE_DEST`, `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_ACQUIRE_MS`, `DB_POOL_IDLE_MS`. Carregadas com `require("dotenv/config")` e validadas no boot por `src/cfg/validateEnv.js`.
 
 > O Sequelize lê o `.env` dinamicamente através de `src/config/config.js` (nunca versione `src/config/config.json` com credenciais).
 
@@ -173,4 +186,3 @@ Consulte `.env.example` e `docker.md` para referência. Chaves suportadas:
 
 - `scripts/seedUsers.js` ainda aponta para `POST /register` com campos legados (`age`, `number`).
 - `src/cfg/dbConnect.js` é legado e não é importado por ninguém.
-- Implementação de `express-rate-limit`, `cors` e `helmet` fica reservada para etapa futura quando a instalação de novas dependências for autorizada.

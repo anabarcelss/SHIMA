@@ -7,10 +7,25 @@ class Controller{
         this.entityService = entityService
     }
 
+    sendListResponse(res, result){
+        if (result && !Array.isArray(result) && result.meta && Array.isArray(result.data)) {
+            res.set({
+                'X-Total-Count': String(result.meta.total),
+                'X-Page': String(result.meta.page),
+                'X-Limit': String(result.meta.limit),
+                'X-Total-Pages': String(result.meta.totalPages),
+            });
+            return res.status(200).json(result);
+        }
+        return res.status(200).json(result);
+    }
+
     async getAll(req, res, next){
         try{
-            const regList = await this.entityService.getAllRegistries()
-            return res.status(200).json(regList)
+            const regList = await this.entityService.getAllRegistries({
+                pagination: req.pagination || null,
+            })
+            return this.sendListResponse(res, regList)
         } catch(erro){
             // Encaminha erros inesperados para o middleware errorHandler
             next(erro)

@@ -10,10 +10,11 @@ class CustomerServices extends Services {
     }
 
     // Exclui o campo password nas consultas públicas de clientes e inclui endereços vinculados
-    async getAllRegistries() {
-        return dataSource[this.model].findAll({
+    async getAllRegistries({ pagination = null } = {}) {
+        return this.findPaginatedOrBounded(pagination, {
             attributes: { exclude: ['password'] },
             include: [{ model: dataSource.Address, as: 'addresses' }],
+            order: [['id', 'ASC']],
         });
     }
 

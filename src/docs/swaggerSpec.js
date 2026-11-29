@@ -5,6 +5,7 @@ const authCustomerPaths = require('./paths/authCustomerPaths.js');
 const addressPaths = require('./paths/addressPaths.js');
 const menuPaths = require('./paths/menuPaths.js');
 const menuImagePaths = require('./paths/menuImagePaths.js');
+const unitPaths = require('./paths/unitPaths.js');
 const orderPaths = require('./paths/orderPaths.js');
 
 const swaggerSpec = {
@@ -39,6 +40,7 @@ const swaggerSpec = {
         { name: 'Endereços', description: 'Gerenciamento dos endereços estruturados vinculados aos clientes' },
         { name: 'Cardápio', description: 'Consulta pública e administração dos itens do cardápio' },
         { name: 'Imagens do Cardápio', description: 'Gerenciamento de imagens e definição automática de imagem principal' },
+        { name: 'Unidades', description: 'Consulta pública e administração das peças unitárias (Monte seu Combo)' },
         { name: 'Pedidos', description: 'Criação, consulta, manutenção e despacho de pedidos com notificação no WhatsApp' },
     ],
     paths: {
@@ -47,6 +49,7 @@ const swaggerSpec = {
         ...addressPaths,
         ...menuPaths,
         ...menuImagePaths,
+        ...unitPaths,
         ...orderPaths,
     },
     components: {

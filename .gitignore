@@ -148,3 +148,6 @@ vite.config.ts.timestamp-*
 
 # Configuração local legada com credenciais
 src/config/config.json
+
+# Backups locais do MySQL
+backups/

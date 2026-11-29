@@ -1866,6 +1866,28 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         assert.equal(generated.DB_APP_PASS.length, 48);
         assert.equal(generated.MYSQL_ROOT_PASSWORD.length, 48);
         assert.notEqual(generated.DB_APP_PASS, generated.MYSQL_ROOT_PASSWORD);
+        assert.equal(generated.DOMAIN, 'api.shimaoriental.tech');
+        assert.equal(
+            generated.CORS_ORIGINS,
+            'https://shimaoriental.tech,https://www.shimaoriental.tech'
+        );
+        assert.equal(generated.TRUST_PROXY, '1');
+        assert.deepEqual(parseCorsOrigins({ CORS_ORIGINS: generated.CORS_ORIGINS }), [
+            'https://shimaoriental.tech',
+            'https://www.shimaoriental.tech',
+        ]);
+
+        const prodExample = fs.readFileSync(path.join(rootDir, '.env.production.example'), 'utf8');
+        assert.ok(prodExample.includes('DOMAIN=api.shimaoriental.tech'));
+        assert.ok(
+            prodExample.includes('CORS_ORIGINS=https://shimaoriental.tech,https://www.shimaoriental.tech')
+        );
+
+        const swaggerSpec = require('../src/docs/swaggerSpec.js');
+        assert.ok(
+            Array.isArray(swaggerSpec.servers) &&
+                swaggerSpec.servers.some((srv) => srv && srv.url === 'https://api.shimaoriental.tech')
+        );
     });
 
     it('REG-022: integridade e idempotência dos novos seeders (customers + addresses, 26 itens do cardápio e orders) sem resíduos antigos', async () => {

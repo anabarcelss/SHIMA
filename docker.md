@@ -92,7 +92,7 @@ Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado; cons
 | `APP_PORT` | `3000` | `api` | Porta interna da API HTTP (`resolveServerPort` ignora `PORT=3306` legado). |
 | `DOCKER_API_PORT` | `${APP_PORT:-3000}` | `compose` (`api`) | Porta loopback (`127.0.0.1`) publicada no host para a `api`. |
 | `HTTP_PORT` / `HTTPS_PORT` | `80` / `443` | `compose` (`caddy`) | Portas públicas expostas pelo proxy reverso Caddy. |
-| `DOMAIN` | `:80` | `caddy` | Domínio público (ex.: `api.seudominio.com.br`) para ativar HTTPS automático com Let's Encrypt; omitido usa `:80` local. |
+| `DOMAIN` | `:80` | `caddy` | Domínio público (ex.: `api.shimaoriental.tech`) para ativar HTTPS automático com Let's Encrypt; omitido usa `:80` local. |
 | `TRUST_PROXY` | `1` | `api` | Número de hops confiáveis de proxy reverso para o `express-rate-limit` (`1` = Caddy direto, `2` = Cloudflare + Caddy). Bloqueia `true` irrestrito. |
 | `CORS_ORIGINS` | Origens locais em `local`; obrigatório em `APP_ENV=production` | `api` | Whitelist separada por vírgula das origens de navegador permitidas (proíbe `*`). Origens fora da lista recebem `403`. |
 | `RATE_LIMIT_MAX` | `300` (`1000` em testes) | `api` | Limite geral de leitura/navegação por IP a cada 15 minutos. |
@@ -224,7 +224,7 @@ docker compose exec -T api node -e "const {createBotClient}=require('./src/cfg/b
 
 ### Passo a passo rápido de Deploy em VPS (Fase 1)
 
-1. **Aponte o DNS** do domínio (ex.: `api.seudominio.com.br`) para o IP público da VPS (`Registro A`).
+1. **Aponte o DNS** do domínio (ex.: `api.shimaoriental.tech`) para o IP público da VPS (`Registro A`).
 2. **Configure o firewall (UFW)** liberando apenas SSH, HTTP e HTTPS:
    ```bash
    sudo ufw default deny incoming
@@ -238,7 +238,7 @@ docker compose exec -T api node -e "const {createBotClient}=require('./src/cfg/b
 3. **Gere o `.env` de produção** com segredos fortes e independentes:
    ```bash
    npm run env:generate -- --output .env
-   # Edite DOMAIN, CORS_ORIGINS e ajuste TRUST_PROXY (1 para Caddy direto; 2 se usar Cloudflare na frente)
+   # Confira DOMAIN (api.shimaoriental.tech), CORS_ORIGINS (https://shimaoriental.tech,https://www.shimaoriental.tech) e TRUST_PROXY (1 para Caddy direto; 2 se usar Cloudflare na frente)
    ```
 4. **Suba a stack e autentique o WhatsApp:**
    ```bash

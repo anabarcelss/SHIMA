@@ -97,7 +97,7 @@ function parseCorsOrigins(env = process.env) {
         }
         if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.origin !== item) {
             throw new Error(
-                `Configuração inválida: origem CORS "${item}" deve conter apenas esquema, host e porta opcional (ex.: https://app.seudominio.com.br).`
+                `Configuração inválida: origem CORS "${item}" deve conter apenas esquema, host e porta opcional (ex.: https://shimaoriental.tech).`
             );
         }
         if (!normalized.includes(item)) {

@@ -29,6 +29,10 @@ const swaggerSpec = {
             description: 'Servidor atual (relativo)',
         },
         {
+            url: 'https://api.shimaoriental.tech',
+            description: 'Produção (VPS)',
+        },
+        {
             url: 'http://localhost:3000',
             description: 'Desenvolvimento local (padrão)',
         },

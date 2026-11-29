@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Meu Carrinho — Shima Culinária Oriental</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/login.css">
+    <link rel="stylesheet" href="../css/carrinho.css">
+</head>
+
+<body>
+    <header>
+        <a href="index.html">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="logo shima">
+        </a>
+        <a href="cardapio.html" class="container__botao">Cardápio</a>
+    </header>
+
+    <main class="carrinho__main">
+        <div class="carrinho__topo">
+            <p class="subtitulo"><span>&bull;</span>SEU PEDIDO</p>
+            <h1>Meu Carrinho</h1>
+            <h2>Confira os itens, quantidades e adicionais escolhidos antes de ir para o pagamento.</h2>
+        </div>
+
+        <div id="lista_carrinho" class="carrinho__lista"></div>
+
+        <div id="carrinho_vazio" class="carrinho__vazio" hidden>
+            <p>Seu carrinho ainda está vazio.</p>
+            <a href="cardapio.html" class="container__botao_cardapio">Voltar para o cardápio<span>&rarr;</span></a>
+        </div>
+
+        <div id="resumo_carrinho" class="carrinho__resumo" hidden>
+            <div class="resumo__linha">
+                <span>Itens no pedido</span>
+                <strong id="resumo_qtd">0</strong>
+            </div>
+            <div class="resumo__linha resumo__linha--total">
+                <span>Total</span>
+                <strong id="resumo_total">R$ 0,00</strong>
+            </div>
+
+            <div class="carrinho__acoes">
+                <button type="button" id="btn_limpar_carrinho" class="btn__secundario">Limpar carrinho</button>
+                <a href="pagamento.html" class="container__botao_cardapio">Ir para o pagamento<span>&rarr;</span></a>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        <div class="footer__login">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="Logo Shima">
+            <p>AMBIENTE SEGURO</p>
+        </div>
+    </footer>
+
+    <script src="../js/carrinho.js"></script>
+</body>
+
+</html>

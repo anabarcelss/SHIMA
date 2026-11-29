@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Pagamento — Shima Culinária Oriental</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/login.css">
+    <link rel="stylesheet" href="../css/pagamento.css">
+</head>
+
+<body>
+    <header>
+        <a href="index.html">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="logo shima">
+        </a>
+        <a href="carrinho.html" class="container__botao">Voltar</a>
+    </header>
+
+    <main class="pagamento__main">
+        <div class="pagamento__topo">
+            <p class="subtitulo"><span>&bull;</span>FINALIZAR PEDIDO</p>
+            <h1>Forma de Pagamento</h1>
+            <h2>Escolha como prefere pagar o seu pedido e confirme para enviar à cozinha.</h2>
+        </div>
+
+        <section class="pagamento__bloco">
+            <h3>Resumo do Pedido</h3>
+            <div id="pagamento_itens" class="pagamento__itens"></div>
+            <div class="pagamento__total">
+                <span>Total a pagar</span>
+                <strong id="pagamento_valor_total">R$ 0,00</strong>
+            </div>
+        </section>
+
+        <form id="form_pagamento" class="pagamento__bloco">
+            <h3>Selecione o método de pagamento</h3>
+
+            <label class="opcao__pagamento">
+                <input type="radio" name="metodo_pagamento" value="Pix" checked>
+                <div>
+                    <strong>Pix</strong>
+                    <span>Pagamento instantâneo</span>
+                </div>
+            </label>
+
+            <label class="opcao__pagamento">
+                <input type="radio" name="metodo_pagamento" value="Cartão Crédito">
+                <div>
+                    <strong>Cartão de Crédito</strong>
+                    <span>Pagamento na entrega (maquininha)</span>
+                </div>
+            </label>
+
+            <label class="opcao__pagamento">
+                <input type="radio" name="metodo_pagamento" value="Cartão Débito">
+                <div>
+                    <strong>Cartão de Débito</strong>
+                    <span>Pagamento na entrega (maquininha)</span>
+                </div>
+            </label>
+
+            <label class="opcao__pagamento">
+                <input type="radio" name="metodo_pagamento" value="Dinheiro">
+                <div>
+                    <strong>Dinheiro</strong>
+                    <span>Pagamento em espécie na entrega</span>
+                </div>
+            </label>
+
+            <div id="bloco_troco" class="bloco__extra" hidden>
+                <label for="valor_troco">Precisa de troco para quanto?</label>
+                <input type="text" id="valor_troco" placeholder="Ex: R$ 100,00 (deixe vazio se não precisar)">
+            </div>
+
+            <button type="submit" id="btn_finalizar_pedido" class="container__botao_cardapio">
+                Confirmar e Enviar Pedido<span>&rarr;</span>
+            </button>
+        </form>
+    </main>
+
+    <!-- ABA / MODAL DE CARREGAMENTO E CONFIRMAÇÃO DO PEDIDO -->
+    <dialog id="modal_carregamento" class="modal__carregamento">
+        <div id="estado_carregando" class="carregamento__conteudo">
+            <div class="loading__spinner"></div>
+            <h3>Processando seu pedido...</h3>
+            <p>Aguarde um instante enquanto enviamos seu pedido para a cozinha do Shima.</p>
+        </div>
+
+        <div id="estado_concluido" class="carregamento__conteudo" hidden>
+            <div class="icone__sucesso">&check;</div>
+            <h3>Pedido Confirmado!</h3>
+            <p id="mensagem_confirmacao">Redirecionando para o WhatsApp do restaurante...</p>
+            <a href="https://wa.me/5527996458193" id="btn_ir_whatsapp" class="container__botao_cardapio">
+                Abrir conversa no WhatsApp<span>&rarr;</span>
+            </a>
+        </div>
+    </dialog>
+
+    <footer>
+        <div class="footer__login">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="Logo Shima">
+            <p>AMBIENTE SEGURO</p>
+        </div>
+    </footer>
+
+    <script src="../js/pagamento.js"></script>
+</body>
+
+</html>

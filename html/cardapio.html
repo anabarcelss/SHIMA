@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Shima Culinaria Oriental</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/cardapio.css">
+</head>
+
+<body>
+    <header>
+        <a href="index.html">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="logo shima">
+        </a>
+        <div class="header__acoes">
+            <a href="carrinho.html" class="container__botao" id="btn_topo_carrinho">Carrinho (0)</a>
+            <a href="login.html" class="container__botao container__botao--secundario">Voltar</a>
+        </div>
+    </header>
+    <nav class="categorias">
+        <a href="#combos_individuais">Combos Individuais</a>
+        <a href="#combos_classic">Combos Classic</a>
+        <a href="#combos_premium">Combos Premium</a>
+        <a href="#monte_seu_combo">Monte seu Combo</a>
+        <a href="#temaki">Temaki</a>
+        <a href="#bolinha_de_salmao">Bolinha de Salmão</a>
+        <a href="#yakisoba">Yakisoba</a>
+        <a href="#bebidas">Bebidas</a>
+    </nav>
+
+    <main>
+        <div id="loading_cardapio" class="loading__container">
+            <div class="loading__spinner"></div>
+            <p>Carregando cardápio...</p>
+        </div>
+
+        <section id="combos_individuais">
+            <h2>Combos Individuais</h2>
+        </section>
+
+        <section id="combos_classic">
+            <h2>Combos Classic</h2>
+        </section>
+
+        <section id="combos_premium">
+            <h2>Combos Premium</h2>
+        </section>
+
+        <section id="monte_seu_combo">
+            <h2>Monte seu Combo</h2>
+            <div id="lista_pecas_unitarias"></div>
+            <div class="monte__resumo">
+                <span>Total: R$ 0,00</span>
+                <button type="button">Adicionar combo ao pedido</button>
+            </div>
+        </section>
+
+        <section id="temaki">
+            <h2>Temaki</h2>
+        </section>
+
+        <section id="bolinha_de_salmao">
+            <h2>Bolinha de Salmão</h2>
+        </section>
+
+        <section id="yakisoba">
+            <h2>Yakisoba</h2>
+        </section>
+
+        <section id="bebidas">
+            <h2>Bebidas</h2>
+        </section>
+    </main>
+
+    <a href="carrinho.html" id="barra_carrinho" class="barra__carrinho" hidden>
+        <span id="barra_carrinho_qtd">0 itens no carrinho</span>
+        <strong id="barra_carrinho_total">Ver carrinho • R$ 0,00 &rarr;</strong>
+    </a>
+
+    <dialog id="modal_adicionais">
+        <h3>Deseja adicionar algo em seu pedido?</h3>
+
+        <h4>Molhos e acompanhamentos</h4>
+        <div class="adicional__item" data-nome="Molho tarê" data-preco="3.00">
+            <span class="adicional__nome">Molho tarê <strong>+ R$ 3,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+        <div class="adicional__item" data-nome="Molho shoyo" data-preco="3.00">
+            <span class="adicional__nome">Molho shoyo <strong>+ R$ 3,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+        <div class="adicional__item" data-nome="Gengibre" data-preco="4.00">
+            <span class="adicional__nome">Gengibre <strong>+ R$ 4,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+        <div class="adicional__item" data-nome="Wasabi" data-preco="4.00">
+            <span class="adicional__nome">Wasabi <strong>+ R$ 4,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+
+        <h4>Adicionais por peça (R$ 1,00)</h4>
+        <div class="adicional__item" data-nome="Cream cheese" data-preco="1.00">
+            <span class="adicional__nome">Cream cheese <strong>+ R$ 1,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+        <div class="adicional__item" data-nome="Açúcar mascavo" data-preco="1.00">
+            <span class="adicional__nome">Açúcar mascavo <strong>+ R$ 1,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+        <div class="adicional__item" data-nome="Alho-poró" data-preco="1.00">
+            <span class="adicional__nome">Alho-poró <strong>+ R$ 1,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+        <div class="adicional__item" data-nome="Cenoura frita" data-preco="1.00">
+            <span class="adicional__nome">Cenoura frita <strong>+ R$ 1,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+        <div class="adicional__item" data-nome="Gambei" data-preco="1.00">
+            <span class="adicional__nome">Gambei <strong>+ R$ 1,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+        <div class="adicional__item" data-nome="Geleia de morango" data-preco="1.00">
+            <span class="adicional__nome">Geleia de morango <strong>+ R$ 1,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+        <div class="adicional__item" data-nome="Geleia de pimenta" data-preco="1.00">
+            <span class="adicional__nome">Geleia de pimenta <strong>+ R$ 1,00</strong></span>
+            <div class="contador">
+                <button type="button" class="btn-menos">-</button>
+                <span>0</span>
+                <button type="button" class="btn-mais">+</button>
+            </div>
+        </div>
+
+        <h4>Observações</h4>
+        <textarea id="observacao_pedido" rows="3" placeholder="Ex: retirar cebolinha, colocar cream cheese no hot..."></textarea>
+
+        <div class="modal__botoes">
+            <button type="button" id="fechar_modal">Cancelar</button>
+            <button type="button" id="confirmar_adicionais">Confirmar</button>
+        </div>
+    </dialog>
+
+    <footer>
+        <div class="footer__login">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="Logo Shima">
+            <p>AMBIENTE SEGURO</p>
+        </div>
+    </footer>
+
+    <script src="../js/cardapio.js"></script>
+</body>
+
+</html>

@@ -35,7 +35,7 @@ module.exports = {
       'Dinheiro',
     ];
 
-    // Gera pedidos cobrindo todos os itens do cardápio (combos, yakisobas e temakis)
+    // Gera pedidos cobrindo todos os itens do cardápio (combos, yakisobas, temakis, entradas e bebidas)
     const totalOrders = Math.max(menuItems.length, customers.length * 2);
     const baseDate = new Date();
     const orders = [];

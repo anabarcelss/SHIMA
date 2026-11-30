@@ -9,6 +9,13 @@ const { createBotClient } = require("../cfg/botClient.js");
 const dataSource = require("../models");
 
 const orderServices = new OrderServices();
+const AUTO_ACCEPTED_PAYMENT_METHODS = new Set([
+    'Dinheiro',
+    'Cartão Crédito',
+    'Cartão Débito',
+    'Cartão Crédito e Débito',
+    'Voucher',
+]);
 
 class OrderController extends Controller {
     constructor(options = {}) {
@@ -153,14 +160,22 @@ class OrderController extends Controller {
                     });
                 }
 
+                let initialStatus = AUTO_ACCEPTED_PAYMENT_METHODS.has(resolvedPaymentMethod)
+                    ? 'Confirmado'
+                    : 'Pendente';
+                if (authUser.role === 'admin' && req.body.status) {
+                    initialStatus = req.body.status;
+                }
+
                 const newOrder = await this.entityService.createRegistry(
                     {
                         customer_id: targetCustomerId,
                         order_date: new Date(),
                         order_items_id: Number(requestedItems[0].menu_item_id),
                         total_amount: serverTotalAmount,
-                        status: 'Em preparo',
+                        status: initialStatus,
                         payment_method: resolvedPaymentMethod,
+                        notes: req.body.notes ?? null,
                     },
                     { transaction }
                 );
@@ -199,6 +214,7 @@ class OrderController extends Controller {
         }
 
         try {
+            let previousStatus = null;
             await dataSource.sequelize.transaction(async (transaction) => {
                 const existing = await dataSource.Order.findByPk(id, {
                     lock: transaction.LOCK.UPDATE,
@@ -207,6 +223,7 @@ class OrderController extends Controller {
                 if (!existing) {
                     throw new NotFound("Registro não encontrado");
                 }
+                previousStatus = existing.status;
 
                 if (
                     existing.status === 'Cancelado' &&
@@ -263,6 +280,41 @@ class OrderController extends Controller {
                 await this.entityService.updateRegistry(updatePayload, id, { transaction });
             });
 
+            const nextStatus = updatePayload.status;
+            const shouldNotifyConfirmed = nextStatus === 'Confirmado' && previousStatus !== 'Confirmado';
+            const shouldNotifyDispatched =
+                nextStatus === 'Saiu para entrega' &&
+                previousStatus !== 'Saiu para entrega' &&
+                previousStatus !== 'Entregue';
+
+            if (shouldNotifyConfirmed || shouldNotifyDispatched) {
+                try {
+                    const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 300;
+                    const botClient = this.botClient || createBotClient({ waitReadyMs: defaultWait });
+                    if (shouldNotifyConfirmed) {
+                        await botClient.sendCustomerOrder(id, {});
+                    } else {
+                        await botClient.dispatchOrderForDelivery(id, {
+                            adminRole: 'admin',
+                            forceResend: true,
+                        });
+                    }
+                    return res.status(200).json({
+                        msg: "Alterado com sucesso",
+                        update: true,
+                        whatsappNotified: true,
+                    });
+                } catch (_botErro) {
+                    return res.status(200).json({
+                        msg: "Alterado com sucesso",
+                        update: true,
+                        whatsappNotified: false,
+                        whatsappWarning:
+                            "Status atualizado, mas não foi possível notificar o cliente no WhatsApp no momento.",
+                    });
+                }
+            }
+
             return res.status(200).json({ msg: "Alterado com sucesso", update: true });
         } catch (erro) {
             return next(erro);
@@ -289,6 +341,30 @@ class OrderController extends Controller {
                 msg: `Pedido #${result.orderId} liberado para entrega e cliente notificado.`,
                 orderId: result.orderId,
                 status: result.status,
+                chatId: result.chatId,
+            });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Aciona o bot do WhatsApp para enviar os detalhes não-sensíveis do pedido ao cliente dono
+    async trackOrderViaWhatsApp(req, res, next) {
+        try {
+            const orderId = Number(req.params.id);
+            const existing = await this.entityService.getOrderWithDetailsById(orderId);
+            if (!existing) {
+                return next(new NotFound("Registro não encontrado"));
+            }
+            if (existing.status === 'Cancelado') {
+                return next(new RequisicaoIncorreta(`O pedido #${orderId} está cancelado.`));
+            }
+            const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 1500;
+            const botClient = this.botClient || createBotClient({ waitReadyMs: defaultWait });
+            const result = await botClient.sendCustomerOrder(orderId, {});
+            return res.status(200).json({
+                msg: `Resumo do pedido #${result.orderId} enviado para o seu WhatsApp!`,
+                orderId: result.orderId,
                 chatId: result.chatId,
             });
         } catch (erro) {

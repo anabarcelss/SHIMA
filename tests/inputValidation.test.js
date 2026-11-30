@@ -259,7 +259,7 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
     });
 
     describe('2. Login (/login) — Sanitização e Proteção contra Injeção de Tipo', () => {
-        it('deve autenticar corretamente quando o CPF vem com máscara e espaços', async () => {
+        it('deve autenticar corretamente quando o CPF ou telefone vêm com máscara, espaços ou DDI 55', async () => {
             const res = await apiRequest('/login', {
                 method: 'POST',
                 body: {
@@ -269,12 +269,29 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
             });
             assert.equal(res.status, 200);
             assert.ok(res.data.token);
+            assert.equal(res.data.user.password, undefined);
             userToken = res.data.token;
+
+            const phoneRes = await apiRequest('/login', {
+                method: 'POST',
+                body: {
+                    phone: '+55 (27) 98846-0599',
+                    password: passwordValid,
+                },
+            });
+            assert.equal(phoneRes.status, 200);
+            assert.ok(phoneRes.data.token);
+            assert.equal(phoneRes.data.user.phone, '27988460599');
         });
 
-        it('deve bloquear operator injection, CPF inválido e senha acima do limite com 400', async () => {
+        it('deve bloquear operator injection, CPF/telefone inválido, ambos juntos e senha acima do limite com 400', async () => {
             const badCases = [
                 { cpf: { $ne: null }, password: passwordValid },
+                { phone: { $ne: null }, password: passwordValid },
+                { phone: ['27988460599'], password: passwordValid },
+                { cpf: userCpfClean, phone: '27988460599', password: passwordValid },
+                { phone: '00988460599', password: passwordValid },
+                { phone: '12345', password: passwordValid },
                 { cpf: userCpfClean, password: ['123456'] },
                 { cpf: '111.111.111-11', password: passwordValid },
                 { cpf: '12345', password: passwordValid },
@@ -339,6 +356,15 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
             });
             assert.equal(dupCpf.status, 400);
             assert.equal(dupCpf.data.msg, 'CPF já cadastrado');
+
+            // Telefone já pertencente a outro usuário -> 400
+            const dupPhone = await apiRequest(`/users/${sanitizedUserId}`, {
+                method: 'PUT',
+                token: userToken,
+                body: { phone: '+55 (27) 98846-0598' },
+            });
+            assert.equal(dupPhone.status, 400);
+            assert.equal(dupPhone.data.msg, 'Telefone já cadastrado');
 
             // Dados válidos acompanhados de role: 'admin' -> atualiza dados limpos, mas mantém role: 'user'
             const cleanUpdate = await apiRequest(`/users/${sanitizedUserId}`, {
@@ -492,7 +518,7 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
             assert.equal(res.status, 201);
             assert.equal(res.data.customer_id, sanitizedUserId);
             assert.equal(res.data.total_amount, 85);
-            assert.equal(res.data.status, 'Em preparo');
+            assert.equal(res.data.status, 'Pendente');
             assert.ok(res.data.order_date);
             validOrderId = res.data.id;
             createdOrderIds.push(validOrderId);
@@ -512,6 +538,29 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
                 body: { campoDesconhecido: 123 },
             });
             assert.equal(noAllowedFields.status, 400);
+
+            const badNotesType = await apiRequest(`/pedidos/${validOrderId}`, {
+                method: 'PUT',
+                token: adminToken,
+                body: { notes: ['invalido'] },
+            });
+            assert.equal(badNotesType.status, 400);
+
+            const tooLongNotes = await apiRequest(`/pedidos/${validOrderId}`, {
+                method: 'PUT',
+                token: adminToken,
+                body: { notes: 'a'.repeat(1001) },
+            });
+            assert.equal(tooLongNotes.status, 400);
+
+            const sanitizedNotesPut = await apiRequest(`/pedidos/${validOrderId}`, {
+                method: 'PUT',
+                token: adminToken,
+                body: { notes: '<script>x</script>Sem cebolinha' },
+            });
+            assert.equal(sanitizedNotesPut.status, 200);
+            const checkedOrder = await apiRequest(`/pedidos/${validOrderId}`, { token: adminToken });
+            assert.equal(checkedOrder.data.notes, 'Sem cebolinha');
 
             const badDispatchPhone = await apiRequest(`/pedidos/${validOrderId}/despachar`, {
                 method: 'PATCH',

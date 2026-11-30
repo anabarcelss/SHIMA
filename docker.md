@@ -119,7 +119,7 @@ Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado; cons
 | `BOT_HTTP_TIMEOUT_MS` | `25000` | `api` | Timeout (ms) das requisições HTTP da `api` para o `bot` (`504` ao expirar). |
 | `BOT_SKIP_LOCK_CLEANUP` | `false` | `bot` | Quando `true`, desativa a remoção automática de locks órfãos no boot do `botServer.js`. |
 | `CHROME_EXECUTABLE_PATH` | `/usr/bin/chromium` (no `bot`) | `bot` | Caminho do binário Chrome/Chromium usado pelo Puppeteer. |
-| `RUN_SEEDERS` | `false` | `migrate` | Quando `true`, executa `db:seed:all` se `customers` estiver vazia ou apenas o seeder idempotente do cardápio oficial (`26` itens). |
+| `RUN_SEEDERS` | `false` | `migrate` | Quando `true`, executa `db:seed:all` se `customers` estiver vazia ou apenas o seeder idempotente do cardápio oficial (`42` itens). |
 | `SEED_USER_PASSWORD` / `SEED_ADMIN_PASSWORD` | Aleatória em runtime | `migrate` (quando seedar) | Senhas opcionais usadas por `src/seeders/20261129120001-seed-customers.js`. |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | `api` | Timeout máximo (ms) do graceful shutdown (`SIGTERM`/`SIGINT`) para drenar requisições em voo e fechar o Sequelize antes da saída forçada. |
 | `MYSQL_BUFFER_POOL_SIZE` | `256M` | `mysql` | Tamanho do InnoDB Buffer Pool (`--innodb-buffer-pool-size`) para previsibilidade de RAM em VPS de 2–4 GB. |
@@ -188,9 +188,8 @@ docker compose logs -f bot
 # Para rodar seeders na subida quando o banco estiver vazio:
 RUN_SEEDERS=true docker compose up -d --build
 
-# Para popular ou atualizar o cardápio oficial (26 itens) e as peças unitárias (32 itens) sob demanda:
-docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261129120002-seed-menu-items.js
-docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261129120004-seed-units.js
+# Para popular ou atualizar o cardápio oficial (42 itens) e as peças unitárias (32 itens) sob demanda:
+docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261129120002-seed-menu-items.js && docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261129120004-seed-units.js
 
 # Para rodar todos os seeders manualmente em banco novo:
 docker compose run --rm migrate npm run db:seed

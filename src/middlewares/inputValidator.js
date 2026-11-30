@@ -105,6 +105,11 @@ function sanitizeCep(value) {
 function sanitizePhone(value) {
     if (typeof value !== 'string' && typeof value !== 'number') return '';
     let digits = String(value).replace(/\D/g, '');
+    if ((digits.length === 13 || digits.length === 14) && digits.startsWith('550')) {
+        digits = digits.slice(3);
+    } else if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) {
+        digits = digits.slice(2);
+    }
     if (digits.length > 10 && digits.startsWith('0')) {
         digits = digits.replace(/^0+/, '');
     }
@@ -433,10 +438,10 @@ function validateRegisterInput(req, res, next) {
     return next();
 }
 
-// Sanitiza e valida credenciais de login (POST /login) usando CPF e senha (email comentado por hora)
+// Sanitiza e valida credenciais de login (POST /login) usando CPF ou telefone/WhatsApp e senha (email comentado por hora)
 function validateLoginInput(req, res, next) {
     if (req.body === undefined) {
-        return next(new RequisicaoIncorreta('CPF e senha são obrigatórios'));
+        return next(new RequisicaoIncorreta('CPF ou telefone e senha são obrigatórios'));
     }
     if (!isPlainObject(req.body)) {
         return next(new RequisicaoIncorreta('Formato de credenciais inválido'));
@@ -446,29 +451,46 @@ function validateLoginInput(req, res, next) {
     if (
         /* (raw.email !== undefined && typeof raw.email !== 'string') || */
         (raw.cpf !== undefined && typeof raw.cpf !== 'string') ||
-        (raw.password !== undefined && typeof raw.password !== 'string')
+        (raw.phone !== undefined && typeof raw.phone !== 'string' && typeof raw.phone !== 'number') ||
+        (raw.password !== undefined && typeof raw.password !== 'string') ||
+        (raw.rememberMe !== undefined && typeof raw.rememberMe !== 'boolean')
     ) {
         return next(new RequisicaoIncorreta('Formato de credenciais inválido'));
     }
 
+    const rememberMe = Boolean(raw.rememberMe);
     // const email = raw.email ? sanitizeEmail(raw.email) : '';
-    const cpf = raw.cpf ? sanitizeCpf(raw.cpf) : '';
-    const password = raw.password || '';
-
-    if (!cpf || !password) {
-        return next(new RequisicaoIncorreta('CPF e senha são obrigatórios'));
+    const hasCpf = raw.cpf !== undefined && String(raw.cpf).trim() !== '';
+    const hasPhone = raw.phone !== undefined && String(raw.phone).trim() !== '';
+    if (hasCpf && hasPhone) {
+        return next(new RequisicaoIncorreta('Informe apenas CPF ou telefone para login'));
     }
-    /* if (!isValidEmail(email)) {
-        return next(new RequisicaoIncorreta('Formato de email inválido'));
-    } */
-    if (!isValidCpf(cpf)) {
-        return next(new RequisicaoIncorreta('CPF inválido'));
+
+    const password = raw.password || '';
+    if ((!hasCpf && !hasPhone) || !password) {
+        return next(new RequisicaoIncorreta('CPF ou telefone e senha são obrigatórios'));
     }
     if (password.includes('\0') || Buffer.byteLength(password, 'utf8') > 72) {
         return next(new RequisicaoIncorreta('Senha inválida'));
     }
 
-    req.body = { /* email, */ cpf, password };
+    if (hasCpf) {
+        const cpf = sanitizeCpf(raw.cpf);
+        /* if (!isValidEmail(email)) {
+            return next(new RequisicaoIncorreta('Formato de email inválido'));
+        } */
+        if (!isValidCpf(cpf)) {
+            return next(new RequisicaoIncorreta('CPF inválido'));
+        }
+        req.body = { /* email, */ cpf, password, rememberMe };
+        return next();
+    }
+
+    const phone = sanitizePhone(raw.phone);
+    if (!isValidBrazilPhone(phone)) {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+    req.body = { /* email, */ phone, password, rememberMe };
     return next();
 }
 
@@ -710,8 +732,20 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
             return { error: 'Status do pedido inválido' };
         }
         cleaned.status = status;
-    } else if (requireAllCoreFields) {
-        cleaned.status = 'Em preparo';
+    }
+
+    if (raw.notes !== undefined) {
+        if (raw.notes === null) {
+            cleaned.notes = null;
+        } else if (typeof raw.notes !== 'string') {
+            return { error: 'Formato inválido para o campo notes' };
+        } else {
+            const notesSanitized = sanitizeText(raw.notes);
+            if (notesSanitized.length > 1000) {
+                return { error: 'Observações inválidas: máximo de 1000 caracteres' };
+            }
+            cleaned.notes = notesSanitized || null;
+        }
     }
 
     const paymentKeys = ['payment_method', 'paymentMethod'].filter((key) => raw[key] !== undefined);

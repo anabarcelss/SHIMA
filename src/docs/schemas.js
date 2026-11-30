@@ -90,10 +90,10 @@ const schemas = {
         type: 'object',
         required: ['total', 'page', 'limit', 'totalPages', 'hasNextPage', 'hasPrevPage'],
         properties: {
-            total: { type: 'integer', example: 26 },
+            total: { type: 'integer', example: 42 },
             page: { type: 'integer', example: 1 },
             limit: { type: 'integer', example: 20 },
-            totalPages: { type: 'integer', example: 2 },
+            totalPages: { type: 'integer', example: 3 },
             hasNextPage: { type: 'boolean', example: true },
             hasPrevPage: { type: 'boolean', example: false },
         },
@@ -126,6 +126,16 @@ const schemas = {
                 type: 'boolean',
                 description: 'Indica se houve alteração efetiva no banco de dados.',
                 example: true,
+            },
+            whatsappNotified: {
+                type: 'boolean',
+                description: 'Presente quando a atualização dispara notificação via WhatsApp (Confirmado / Saiu para entrega).',
+                example: true,
+            },
+            whatsappWarning: {
+                type: 'string',
+                description: 'Aviso amigável caso o status tenha sido atualizado mas o bot estivesse indisponível.',
+                example: 'Status atualizado, mas não foi possível notificar o cliente no WhatsApp no momento.',
             },
         },
     },
@@ -290,7 +300,7 @@ const schemas = {
                 description: 'Resumo textual sincronizado automaticamente a partir do endereço principal na tabela `addresses`.',
                 example: 'Rua das Flores, 200 - Centro, Vitória/ES - CEP 29010000 (Próximo à praça)',
             },
-            phone: { type: 'string', description: 'Telefone brasileiro sanitizado (apenas dígitos).', example: '27988460599' },
+            phone: { type: 'string', description: 'Telefone brasileiro único sanitizado (apenas dígitos, DDI 55 normalizado).', example: '27988460599' },
             role: { type: 'string', enum: ['user', 'admin'], example: 'user' },
             addresses: {
                 type: 'array',
@@ -385,7 +395,7 @@ const schemas = {
             user: { $ref: '#/components/schemas/Customer' },
         },
     },
-    LoginRequest: {
+    LoginCpfRequest: {
         type: 'object',
         required: ['cpf', 'password'],
         properties: {
@@ -400,11 +410,61 @@ const schemas = {
                 description: 'Senha cadastrada (até 72 bytes UTF-8).',
                 example: 'SenhaForte123!',
             },
+            rememberMe: {
+                type: 'boolean',
+                default: false,
+                description: 'Quando `true`, estende a validade do cookie HttpOnly de refresh token para 30 dias (padrão: 7 dias).',
+                example: true,
+            },
+        },
+    },
+    LoginPhoneRequest: {
+        type: 'object',
+        required: ['phone', 'password'],
+        properties: {
+            phone: {
+                oneOf: [
+                    { type: 'string' },
+                    { type: 'integer' },
+                ],
+                description: 'Telefone/WhatsApp cadastrado (aceita máscara e DDI 55).',
+                example: '(27) 98846-0599',
+            },
+            password: {
+                type: 'string',
+                maxLength: 72,
+                description: 'Senha cadastrada (até 72 bytes UTF-8).',
+                example: 'SenhaForte123!',
+            },
+            rememberMe: {
+                type: 'boolean',
+                default: false,
+                description: 'Quando `true`, estende a validade do cookie HttpOnly de refresh token para 30 dias (padrão: 7 dias).',
+                example: true,
+            },
+        },
+    },
+    LoginRequest: {
+        oneOf: [
+            { $ref: '#/components/schemas/LoginCpfRequest' },
+            { $ref: '#/components/schemas/LoginPhoneRequest' },
+        ],
+        description: 'Aceita autenticação via CPF + senha ou telefone/WhatsApp + senha (não enviar ambos juntos).',
+    },
+    LoginUserSummary: {
+        type: 'object',
+        required: ['id', 'name', 'cpf', 'phone', 'role'],
+        properties: {
+            id: { type: 'integer', example: 1 },
+            name: { type: 'string', example: 'João da Silva' },
+            cpf: { type: 'string', example: '52998224725' },
+            phone: { type: 'string', example: '27988460599' },
+            role: { type: 'string', enum: ['user', 'admin'], example: 'user' },
         },
     },
     LoginResponse: {
         type: 'object',
-        required: ['msg', 'token'],
+        required: ['msg', 'token', 'user'],
         properties: {
             msg: { type: 'string', example: 'Tudo correto, Logando' },
             token: {
@@ -412,6 +472,27 @@ const schemas = {
                 description: 'Token JWT HS256 assinado com issuer "shima-api" e validade de 15 minutos.',
                 example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
             },
+            user: { $ref: '#/components/schemas/LoginUserSummary' },
+        },
+    },
+    RefreshResponse: {
+        type: 'object',
+        required: ['msg', 'token', 'user'],
+        properties: {
+            msg: { type: 'string', example: 'Token renovado com sucesso' },
+            token: {
+                type: 'string',
+                description: 'Novo token JWT HS256 válido por 15 minutos após rotação do cookie HttpOnly.',
+                example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+            },
+            user: { $ref: '#/components/schemas/LoginUserSummary' },
+        },
+    },
+    LogoutResponse: {
+        type: 'object',
+        required: ['msg'],
+        properties: {
+            msg: { type: 'string', example: 'Logout realizado com sucesso' },
         },
     },
     UpdateCustomerRequest: {
@@ -667,6 +748,13 @@ const schemas = {
             total_amount: { type: 'number', format: 'float', example: 140 },
             status: { $ref: '#/components/schemas/OrderStatus' },
             payment_method: { $ref: '#/components/schemas/PaymentMethod' },
+            notes: {
+                type: 'string',
+                nullable: true,
+                maxLength: 1000,
+                description: 'Adicionais, peças personalizadas, observações e troco.',
+                example: 'Sem cebolinha; Troco para R$ 100,00',
+            },
             order_items: {
                 type: 'array',
                 description: 'Lista detalhada de itens do pedido gravados em `order_items`.',
@@ -695,7 +783,7 @@ const schemas = {
     CreateOrderRequest: {
         type: 'object',
         description:
-            'Criação de pedido com baixa atômica de estoque (`LOCK.UPDATE`). Aceita `order_items` (lista de `{ menu_item_id, quantity }`) ou o formato legado `{ order_items_id, quantity }`. `total_amount` e `status` são controlados no servidor (`SUM(unit_price * quantity)` e `"Em preparo"`).',
+            'Criação de pedido com baixa atômica de estoque (`LOCK.UPDATE`). Aceita `order_items` (lista de `{ menu_item_id, quantity }`) ou o formato legado `{ order_items_id, quantity }`. `total_amount` é calculado no servidor e o `status` inicial é definido conforme pagamento: `"Confirmado"` para Dinheiro/Cartão/Voucher e `"Pendente"` para Pix.',
         properties: {
             order_items: {
                 type: 'array',
@@ -726,6 +814,13 @@ const schemas = {
                 allOf: [{ $ref: '#/components/schemas/PaymentMethod' }],
                 description: 'Alias opcional para `payment_method` (não pode divergir se ambos forem enviados).',
             },
+            notes: {
+                type: 'string',
+                nullable: true,
+                maxLength: 1000,
+                description: 'Observações do pedido (adicionais, peças de Monte seu Combo, observação, troco).',
+                example: 'Sem gergelim; Troco para R$ 100,00',
+            },
             customer_id: {
                 type: 'integer',
                 minimum: 1,
@@ -740,7 +835,7 @@ const schemas = {
             },
             status: {
                 allOf: [{ $ref: '#/components/schemas/OrderStatus' }],
-                description: 'Opcional na entrada; na criação o servidor sempre define `"Em preparo"`.',
+                description: 'Opcional para admin na criação; clientes recebem status automático conforme forma de pagamento.',
             },
             total_amount: {
                 type: 'number',
@@ -805,6 +900,21 @@ const schemas = {
                 allOf: [{ $ref: '#/components/schemas/PaymentMethod' }],
                 description: 'Alias opcional para `payment_method`.',
             },
+            notes: {
+                type: 'string',
+                nullable: true,
+                maxLength: 1000,
+                description: 'Observações/detalhes do pedido.',
+            },
+        },
+    },
+    TrackOrderWhatsappResponse: {
+        type: 'object',
+        required: ['msg', 'orderId', 'chatId'],
+        properties: {
+            msg: { type: 'string', example: 'Resumo do pedido #12 enviado para o seu WhatsApp!' },
+            orderId: { type: 'integer', example: 12 },
+            chatId: { type: 'string', example: '5527988460599@c.us' },
         },
     },
     DispatchOrderRequest: {

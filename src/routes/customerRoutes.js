@@ -18,6 +18,8 @@ const authLimiter = createAuthLimiter();
 // Rotas de autenticação e cadastro de clientes com rate limit estrito, sanitização, validação, RBAC, anti-IDOR, bcrypt e JWT
 routes.post("/register", authLimiter, validateRegisterInput, (req, res, next) => customerController.registerCustomer(req, res, next));
 routes.post('/login', authLimiter, validateLoginInput, (req, res, next) => customerController.customerLogin(req, res, next));
+routes.post('/refresh', authLimiter, (req, res, next) => customerController.refreshSession(req, res, next));
+routes.post('/logout', authLimiter, (req, res, next) => customerController.customerLogout(req, res, next));
 routes.post("/users/", authLimiter, validateRegisterInput, (req, res, next) => customerController.registerCustomer(req, res, next));
 routes.get("/users/", tokenValidate, requireRole('admin'), validatePaginationQuery, (req, res, next) => customerController.getAll(req, res, next));
 routes.get("/users/:id", tokenValidate, validateIdParam, requireSelfOrAdmin, (req, res, next) => customerController.getById(req, res, next));

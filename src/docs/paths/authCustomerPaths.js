@@ -60,7 +60,7 @@ const registerOperation = (summary, description) => ({
             },
         },
         400: {
-            description: 'Dados inválidos, senhas divergentes, CPF já cadastrado ou endereço incompleto.',
+            description: 'Dados inválidos, senhas divergentes, CPF ou telefone já cadastrado ou endereço incompleto.',
             content: {
                 'application/json': {
                     schema: { $ref: '#/components/schemas/ErrorResponse' },
@@ -68,6 +68,10 @@ const registerOperation = (summary, description) => ({
                         cpfDuplicado: {
                             summary: 'CPF já cadastrado',
                             value: { msg: 'CPF já cadastrado', status: 400 },
+                        },
+                        telefoneDuplicado: {
+                            summary: 'Telefone já cadastrado',
+                            value: { msg: 'Telefone já cadastrado', status: 400 },
                         },
                         senhasDivergentes: {
                             summary: 'Senhas não coincidem',
@@ -87,15 +91,15 @@ module.exports = {
     '/register': {
         post: registerOperation(
             'Cadastrar novo cliente',
-            'Cria uma conta de cliente (`role: "user"`), criptografa a senha com bcrypt, cria o registro estruturado na tabela `addresses` e sincroniza o resumo em `customers.address`. Aceita endereço aninhado (`address: { ... }`) ou plano na raiz.'
+            'Cria uma conta de cliente (`role: "user"`) garantindo unicidade de CPF e telefone (com DDI 55 normalizado), criptografa a senha com bcrypt, cria o registro estruturado na tabela `addresses` e sincroniza o resumo em `customers.address`. Aceita endereço aninhado (`address: { ... }`) ou plano na raiz.'
         ),
     },
     '/login': {
         post: {
             tags: ['Autenticação'],
-            summary: 'Autenticar cliente via CPF e senha',
+            summary: 'Autenticar cliente via CPF ou telefone/WhatsApp e senha',
             description:
-                'Valida CPF e senha com proteção anti-enumeração (tempo equalizado com hash dummy e resposta `401` uniforme). Retorna o token JWT HS256 válido por 15 minutos no corpo e no header `authorization`.',
+                'Valida CPF ou telefone/WhatsApp (normalizando DDI 55) e senha com proteção anti-enumeração (tempo equalizado com hash dummy e resposta `401` uniforme). Retorna o token JWT HS256 válido por 15 minutos no corpo e no header `authorization`, emite o cookie `HttpOnly` `shima_refresh_token` (7 dias por padrão ou 30 dias quando `rememberMe: true`) e retorna os dados públicos do cliente (`user`).',
             requestBody: {
                 required: true,
                 content: {
@@ -133,6 +137,53 @@ module.exports = {
                     },
                 },
                 413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/refresh': {
+        post: {
+            tags: ['Autenticação'],
+            summary: 'Renovar access token JWT via cookie HttpOnly de refresh',
+            description:
+                'Lê o cookie `HttpOnly` `shima_refresh_token`, valida sua integridade/expiração/revogação em transação com bloqueio, rotaciona o refresh token com detecção de reuso (revogando todas as sessões ativas do cliente em caso de replay) e retorna um novo JWT HS256 válido por 15 minutos.',
+            responses: {
+                200: {
+                    description: 'Access token renovado e cookie de refresh rotacionado.',
+                    headers: {
+                        authorization: {
+                            description: 'Novo token JWT gerado.',
+                            schema: { type: 'string' },
+                        },
+                    },
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/RefreshResponse' },
+                        },
+                    },
+                },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/logout': {
+        post: {
+            tags: ['Autenticação'],
+            summary: 'Encerrar sessão revogando o cookie HttpOnly de refresh',
+            description:
+                'Revoga o registro correspondente ao cookie `HttpOnly` `shima_refresh_token` no banco de dados (quando presente) e limpa o cookie no navegador.',
+            responses: {
+                200: {
+                    description: 'Sessão encerrada com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/LogoutResponse' },
+                        },
+                    },
+                },
                 429: { $ref: '#/components/responses/TooManyRequests' },
                 500: { $ref: '#/components/responses/InternalServerError' },
             },

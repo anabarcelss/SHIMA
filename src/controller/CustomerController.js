@@ -1,8 +1,14 @@
 const Controller = require('./Controller.js');
 const CustomerServices = require("../services/CustomerServices.js");
 const AddressServices = require("../services/AddressServices.js");
+const RefreshTokenServices = require("../services/RefreshTokenServices.js");
 const { EncryptPassword, ComparePassword } = require("../cfg/bcryptHash.js");
 const { generateToken } = require("../middlewares/jwToken.js");
+const {
+    getRefreshTokenFromRequest,
+    setRefreshCookie,
+    clearRefreshCookie,
+} = require("../middlewares/refreshToken.js");
 const { formatAddressSummary } = require("../middlewares/inputValidator.js");
 const BaseError = require("../errors/BaseError.js");
 const NotFound = require("../errors/NotFound.js");
@@ -11,6 +17,7 @@ const dataSource = require("../models");
 
 const customerServices = new CustomerServices();
 const addressServices = new AddressServices();
+const refreshTokenServices = new RefreshTokenServices();
 let dummyHashPromise = null;
 
 function getDummyHash() {
@@ -45,6 +52,11 @@ class CustomerController extends Controller {
             const existingCustomer = await this.entityService.getCustomerByCpf(cpf);
             if (existingCustomer) {
                 return next(new RequisicaoIncorreta("CPF já cadastrado"));
+            }
+
+            const existingByPhone = await this.entityService.getCustomerByPhone(phone);
+            if (existingByPhone) {
+                return next(new RequisicaoIncorreta("Telefone já cadastrado"));
             }
 
             const hashedPassword = await EncryptPassword(password);
@@ -92,25 +104,29 @@ class CustomerController extends Controller {
         }
     }
 
-    // Autentica o cliente comparando CPF e senha com bcrypt e retornando o token JWT (email comentado por hora)
+    // Autentica o cliente comparando CPF ou telefone/WhatsApp e senha com bcrypt e retornando JWT + cookie HttpOnly de refresh
     async customerLogin(req, res, next) {
-        const { /* email, */ cpf, password } = req.body || {};
+        const { /* email, */ cpf, phone, password, rememberMe } = req.body || {};
 
-        if (!cpf || !password) {
-            return next(new RequisicaoIncorreta("CPF e senha são obrigatórios"));
+        if ((!cpf && !phone) || !password) {
+            return next(new RequisicaoIncorreta("CPF ou telefone e senha são obrigatórios"));
         }
 
+        const invalidCredentialsMsg = phone ? "Telefone ou senha inválidos" : "CPF ou senha inválidos";
+
         try {
-            const customer = await this.entityService.getCustomerByCpf(cpf);
+            const customer = cpf
+                ? await this.entityService.getCustomerByCpf(cpf)
+                : await this.entityService.getCustomerByPhone(phone);
             if (!customer || !customer.password) {
                 // Executa comparação dummy para equalizar tempo de resposta e evitar enumeração de contas
                 await ComparePassword(password, await getDummyHash());
-                return next(new BaseError("CPF ou senha inválidos", 401));
+                return next(new BaseError(invalidCredentialsMsg, 401));
             }
 
             const isMatchPassword = await ComparePassword(password, customer.password);
             if (!isMatchPassword) {
-                return next(new BaseError("CPF ou senha inválidos", 401));
+                return next(new BaseError(invalidCredentialsMsg, 401));
             }
 
             const token = await generateToken({
@@ -119,8 +135,87 @@ class CustomerController extends Controller {
                 cpf: customer.cpf,
                 role: customer.role,
             });
+            const refreshCreated = await refreshTokenServices.createToken({
+                customerId: customer.id,
+                rememberMe: Boolean(rememberMe),
+            });
+
+            setRefreshCookie(req, res, refreshCreated.rawToken, refreshCreated.ttlMs);
+            res.set("Cache-Control", "no-store");
             res.set("authorization", token);
-            return res.status(200).json({ msg: "Tudo correto, Logando", token });
+            return res.status(200).json({
+                msg: "Tudo correto, Logando",
+                token,
+                user: {
+                    id: customer.id,
+                    name: customer.name,
+                    cpf: customer.cpf,
+                    phone: customer.phone,
+                    role: customer.role,
+                },
+            });
+        } catch (erro) {
+            next(erro);
+        }
+    }
+
+    // Renova o access token JWT (15 min) rotacionando o cookie HttpOnly de refresh token com detecção de reuso
+    async refreshSession(req, res, next) {
+        res.set("Cache-Control", "no-store");
+        const rawToken = getRefreshTokenFromRequest(req);
+        if (!rawToken) {
+            clearRefreshCookie(req, res);
+            return next(new BaseError("Refresh token ausente ou inválido.", 401));
+        }
+
+        try {
+            const rotated = await refreshTokenServices.rotateToken(rawToken);
+            if (!rotated.ok) {
+                clearRefreshCookie(req, res);
+                return next(new BaseError("Sessão expirada. Faça login novamente.", 401));
+            }
+
+            const customer = await this.entityService.getRegistryById(rotated.customerId);
+            if (!customer) {
+                await refreshTokenServices.revokeAllForCustomer(rotated.customerId);
+                clearRefreshCookie(req, res);
+                return next(new BaseError("Sessão expirada. Faça login novamente.", 401));
+            }
+
+            const token = await generateToken({
+                id: customer.id,
+                cpf: customer.cpf,
+                role: customer.role,
+            });
+
+            setRefreshCookie(req, res, rotated.rawToken, rotated.ttlMs);
+            res.set("authorization", token);
+            return res.status(200).json({
+                msg: "Token renovado com sucesso",
+                token,
+                user: {
+                    id: customer.id,
+                    name: customer.name,
+                    cpf: customer.cpf,
+                    phone: customer.phone,
+                    role: customer.role,
+                },
+            });
+        } catch (erro) {
+            next(erro);
+        }
+    }
+
+    // Revoga o refresh token do cliente no banco e remove o cookie HttpOnly
+    async customerLogout(req, res, next) {
+        res.set("Cache-Control", "no-store");
+        try {
+            const rawToken = getRefreshTokenFromRequest(req);
+            if (rawToken) {
+                await refreshTokenServices.revokeByRawToken(rawToken);
+            }
+            clearRefreshCookie(req, res);
+            return res.status(200).json({ msg: "Logout realizado com sucesso" });
         } catch (erro) {
             next(erro);
         }
@@ -166,7 +261,14 @@ class CustomerController extends Controller {
                     return next(new RequisicaoIncorreta("CPF já cadastrado"));
                 }
             }
-            if (req.body && req.body.password) {
+            if (req.body && req.body.phone) {
+                const existingByPhone = await this.entityService.getCustomerByPhone(req.body.phone);
+                if (existingByPhone && existingByPhone.id !== Number(req.params.id)) {
+                    return next(new RequisicaoIncorreta("Telefone já cadastrado"));
+                }
+            }
+            const passwordChanged = Boolean(req.body && req.body.password);
+            if (passwordChanged) {
                 req.body.password = await EncryptPassword(req.body.password);
             }
 
@@ -218,9 +320,26 @@ class CustomerController extends Controller {
                         );
                     }
                     await this.entityService.updateRegistry(updateCustomerPayload, customerId, { transaction });
+                    if (passwordChanged) {
+                        await refreshTokenServices.revokeAllForCustomer(customerId, { transaction });
+                    }
                 });
 
                 return res.status(200).json({ msg: "Alterado com sucesso", update: true });
+            }
+
+            if (passwordChanged) {
+                const customerId = Number(req.params.id);
+                const existing = await this.entityService.getRegistryById(customerId);
+                if (!existing) {
+                    return next(new NotFound("Registro não encontrado"));
+                }
+                const updated = await dataSource.sequelize.transaction(async (transaction) => {
+                    const ok = await this.entityService.updateRegistry(req.body, customerId, { transaction });
+                    await refreshTokenServices.revokeAllForCustomer(customerId, { transaction });
+                    return ok;
+                });
+                return res.status(200).json({ msg: "Alterado com sucesso", update: updated });
             }
 
             return super.updateData(req, res, next);

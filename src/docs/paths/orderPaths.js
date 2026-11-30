@@ -6,7 +6,7 @@ module.exports = {
             tags: ['Pedidos'],
             summary: 'Criar novo pedido',
             description:
-                'Cria um pedido vinculado ao cliente autenticado (apenas `admin` pode informar `customer_id` de outro cliente). O `total_amount` é sempre calculado no servidor (`Menu_item.price * quantity`), o `status` inicial é fixado em `"Em preparo"` e `payment_method` (ou `paymentMethod`) é normalizado para uma das opções permitidas (padrão `"Pix"`).',
+                'Cria um pedido vinculado ao cliente autenticado (apenas `admin` pode informar `customer_id` de outro cliente). O `total_amount` é sempre calculado no servidor (`Menu_item.price * quantity`); o `status` inicial é definido em `"Confirmado"` para Dinheiro/Cartão/Voucher e `"Pendente"` para `"Pix"`.',
             security: [{ bearerAuth: [] }],
             requestBody: {
                 required: true,
@@ -170,6 +170,33 @@ module.exports = {
             },
         },
     },
+    '/pedidos/{id}/acompanhar-whatsapp': {
+        post: {
+            tags: ['Pedidos'],
+            summary: 'Acompanhar pedido pelo WhatsApp',
+            description:
+                'Aciona o bot do WhatsApp para enviar os detalhes não-sensíveis do pedido `{id}` para o telefone do próprio cliente dono do pedido (ou acessado pelo admin).',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: {
+                    description: 'Resumo do pedido enviado via WhatsApp.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/TrackOrderWhatsappResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                503: { $ref: '#/components/responses/ServiceUnavailable' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
     '/pedidos/{id}': {
         get: {
             tags: ['Pedidos'],
@@ -197,7 +224,8 @@ module.exports = {
         put: {
             tags: ['Pedidos'],
             summary: 'Atualizar pedido por ID (Admin)',
-            description: 'Atualiza campos de um pedido existente (exclusivo `admin`).',
+            description:
+                'Atualiza campos de um pedido existente (exclusivo `admin`). Quando o status transiciona para `"Confirmado"` ou `"Saiu para entrega"`, tenta notificar o cliente no WhatsApp automaticamente via bot.',
             security: [{ bearerAuth: [] }],
             parameters: [{ $ref: '#/components/parameters/IdParam' }],
             requestBody: {

@@ -23,6 +23,10 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'customer_id',
         as: 'addresses'
       });
+      Customer.hasMany(models.Refresh_token, {
+        foreignKey: 'customer_id',
+        as: 'refreshTokens'
+      });
     }
   }
   Customer.init({
@@ -36,7 +40,11 @@ module.exports = (sequelize, DataTypes) => {
       unique: true
     },
     address: DataTypes.STRING,
-    phone: DataTypes.STRING,
+    phone: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      unique: true
+    },
     // Define o papel padrão 'user' para novos clientes
     role: {
       type: DataTypes.STRING,

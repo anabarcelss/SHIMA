@@ -270,6 +270,8 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         typeof rawPaymentMethod === 'string' && rawPaymentMethod.trim()
             ? rawPaymentMethod.trim()
             : null;
+    const orderStatus = String(extraData.status || order.status || 'Confirmado').trim();
+    const notes = String(extraData.notes ?? order.notes ?? '').trim();
 
     return {
         customerName,
@@ -281,6 +283,8 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         deliveryFee,
         totalAmount,
         paymentMethod,
+        orderStatus,
+        notes,
     };
 }
 
@@ -301,22 +305,26 @@ function formatOrderMessage(order, appOrderData = {}) {
         deliveryFee,
         totalAmount,
         paymentMethod,
+        orderStatus,
+        notes,
     } = extractOrderSummary(order, appOrderData, '40 a 50 minutos');
     const orderTime = formatOrderDate(
         appOrderData.orderDate || appOrderData.order_date || order.order_date || order.createdAt
     );
     const paymentLine = paymentMethod ? `\n💳 *Forma de pagamento:* ${paymentMethod}` : '';
+    const notesSection = notes ? `\n\n📝 *Observações / Detalhes:*\n${notes}` : '';
 
     return [
         ORDER_HEADER,
         '',
         `📋 *Número do pedido:* #${order.id}`,
+        `📌 *Status:* ${orderStatus}`,
         `👤 *Cliente:* ${customerName}`,
         `📞 *Número do cliente:* ${formattedPhone}`,
         `📍 *Endereço:* ${fullAddress}`,
         '',
         '🍱 *Itens do pedido:*',
-        itemsText,
+        itemsText + notesSection,
         '',
         `🕒 *Hora do pedido:* ${orderTime}`,
         `⏱️ *Tempo estimado:* ${estimatedTime}`,
@@ -346,11 +354,13 @@ function formatDispatchMessage(order, dispatchData = {}) {
         deliveryFee,
         totalAmount,
         paymentMethod,
+        notes,
     } = extractOrderSummary(order, dispatchData, '20 a 30 minutos');
     const dispatchTime = formatOrderDate(dispatchData.dispatchedAt || new Date());
     const courierName = (dispatchData.courierName || dispatchData.delivererName || '').trim();
     const courierLine = courierName ? `\n🏍️ *Entregador:* ${courierName}` : '';
     const paymentLine = paymentMethod ? `\n💳 *Forma de pagamento:* ${paymentMethod}` : '';
+    const notesSection = notes ? `\n\n📝 *Observações / Detalhes:*\n${notes}` : '';
 
     return [
         DISPATCH_HEADER,
@@ -363,7 +373,7 @@ function formatDispatchMessage(order, dispatchData = {}) {
         `📞 *Número do cliente:* ${formattedPhone}`,
         '',
         '🍱 *Itens enviados:*',
-        itemsText,
+        itemsText + notesSection,
         '',
         `🕒 *Saída para entrega:* ${dispatchTime}`,
         `⏱️ *Previsão de chegada:* ${estimatedArrival}`,

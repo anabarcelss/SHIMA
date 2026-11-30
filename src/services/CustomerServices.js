@@ -33,6 +33,18 @@ class CustomerServices extends Services {
         });
     }
 
+    // Busca cliente por telefone normalizado (contempla também eventual registro com prefixo DDI 55)
+    async getCustomerByPhone(phone) {
+        const { Op } = dataSource.Sequelize;
+        const candidates = [phone];
+        if (typeof phone === 'string' && (phone.length === 10 || phone.length === 11)) {
+            candidates.push(`55${phone}`);
+        }
+        return dataSource[this.model].findOne({
+            where: { phone: { [Op.in]: candidates } }
+        });
+    }
+
     /* Comentado por hora: busca por email substituída por CPF no fluxo de autenticação/cadastro
     async getCustomerByEmail(email) {
         return dataSource[this.model].findOne({

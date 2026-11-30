@@ -53,6 +53,10 @@ module.exports = (sequelize, DataTypes) => {
           msg: 'Forma de pagamento inválida'
         }
       }
+    },
+    notes: {
+      type: DataTypes.TEXT,
+      allowNull: true
     }
   }, {
     sequelize,

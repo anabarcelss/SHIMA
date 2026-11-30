@@ -12,6 +12,7 @@ const RequisicaoIncorreta = require('../src/errors/RequisicaoIncorreta.js');
 const whatsappStubState = {
     botReady: true,
     sentDispatches: [],
+    sentOrders: [],
 };
 
 // Injeta dublê controlado de whatsappWeb.js antes de carregar app.js para evitar abrir o navegador real
@@ -90,6 +91,34 @@ async function stubDispatchLastCustomerOrder(options = {}) {
     return stubDispatchOrderForDelivery(lastPendingId, options);
 }
 
+async function stubSendCustomerOrder(orderInput, appOrderData = {}) {
+    const isObj = typeof orderInput === 'object' && orderInput !== null;
+    const orderId = isObj ? orderInput.orderId ?? orderInput.order_id ?? orderInput.id : orderInput;
+    if (!orderId) {
+        throw new RequisicaoIncorreta('ID do pedido não informado.');
+    }
+    if (!whatsappStubState.botReady) {
+        throw new BaseError('Cliente do WhatsApp ainda não está pronto para enviar mensagens.', 503);
+    }
+    const existing = await orderServices.getOrderWithDetailsById(orderId);
+    if (!existing) {
+        throw new NotFound(`Pedido #${orderId} não encontrado.`);
+    }
+    const digits = String(appOrderData.phone || existing.Customer?.phone || '5527988460599').replace(/\D/g, '');
+    const chatId = `${digits.startsWith('55') ? digits : `55${digits}`}@c.us`;
+    whatsappStubState.sentOrders.push({
+        orderId: existing.id,
+        chatId,
+        notes: existing.notes || null,
+    });
+    return {
+        orderId: existing.id,
+        chatId,
+        message: `Pedido #${existing.id} (${existing.status})`,
+        sentMessage: { id: { _serialized: `mock-order-${existing.id}` } },
+    };
+}
+
 require.cache[whatsappModulePath] = {
     id: whatsappModulePath,
     filename: whatsappModulePath,
@@ -98,6 +127,7 @@ require.cache[whatsappModulePath] = {
         bot: {},
         waitUntilBotReady: async () => {},
         disconnectBot: async () => {},
+        sendCustomerOrder: stubSendCustomerOrder,
         dispatchOrderForDelivery: stubDispatchOrderForDelivery,
         dispatchLastCustomerOrder: stubDispatchLastCustomerOrder,
     },
@@ -197,20 +227,26 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
     });
 
     after(async () => {
-        if (createdOrderIds.length > 0) {
-            await dataSource.Order.destroy({ where: { id: createdOrderIds } });
+        try {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdMenuItemId) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuItemId } }).catch(() => {});
+            }
+            const idsToDelete = [customerId, extraCustomerId, adminId].filter(Boolean);
+            if (idsToDelete.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: idsToDelete } }).catch(() => {});
+            }
+        } finally {
+            if (server) {
+                if (typeof server.closeAllConnections === 'function') {
+                    server.closeAllConnections();
+                }
+                await new Promise((resolve) => server.close(resolve));
+            }
+            await dataSource.sequelize.close().catch(() => {});
         }
-        if (createdMenuItemId) {
-            await dataSource.Menu_item.destroy({ where: { id: createdMenuItemId } });
-        }
-        const idsToDelete = [customerId, extraCustomerId, adminId].filter(Boolean);
-        if (idsToDelete.length > 0) {
-            await dataSource.Customer.destroy({ where: { id: idsToDelete } });
-        }
-        if (server) {
-            await new Promise((resolve) => server.close(resolve));
-        }
-        await dataSource.sequelize.close();
     });
 
     describe('1. Rotas gerais e middleware 404', () => {
@@ -400,7 +436,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     expressKeys,
                     'As rotas documentadas no OpenAPI devem corresponder exatamente às rotas registradas no Express'
                 );
-                assert.equal(openApiKeys.length, 42);
+                assert.equal(openApiKeys.length, 45);
 
                 for (const [key, expressOp] of expressMap.entries()) {
                     const docOp = openApiMap.get(key);
@@ -491,11 +527,27 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     repeatPassword: customerPassword,
                     cpf: customerCpf,
                     address: customerAddress,
-                    phone: '27988460599',
+                    phone: '27988460591',
                 },
             });
             assert.equal(res.status, 400);
             assert.equal(res.data.msg, 'CPF já cadastrado');
+        });
+
+        it('POST /register com telefone duplicado (inclusive com DDI 55/máscara) deve retornar 400', async () => {
+            const res = await apiRequest('/register', {
+                method: 'POST',
+                body: {
+                    name: 'Telefone Duplicado',
+                    password: customerPassword,
+                    repeatPassword: customerPassword,
+                    cpf: buildValidCpf(99),
+                    address: customerAddress,
+                    phone: '+55 (27) 98846-0599',
+                },
+            });
+            assert.equal(res.status, 400);
+            assert.equal(res.data.msg, 'Telefone já cadastrado');
         });
 
         it('POST /users/ deve registrar um segundo cliente via alias de cadastro com endereço plano', async () => {
@@ -528,7 +580,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(res.status, 400);
         });
 
-        it('POST /login com CPF inexistente ou senha incorreta deve retornar 401 uniforme (anti-enumeração)', async () => {
+        it('POST /login com CPF/telefone inexistente ou senha incorreta deve retornar 401 uniforme (anti-enumeração)', async () => {
             const noUserRes = await apiRequest('/login', {
                 method: 'POST',
                 body: { cpf: unknownCpf, password: 'SenhaQualquer123' },
@@ -542,9 +594,23 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             });
             assert.equal(wrongPwRes.status, 401);
             assert.equal(wrongPwRes.data.msg, 'CPF ou senha inválidos');
+
+            const noPhoneRes = await apiRequest('/login', {
+                method: 'POST',
+                body: { phone: '(27) 91111-2222', password: 'SenhaQualquer123' },
+            });
+            assert.equal(noPhoneRes.status, 401);
+            assert.equal(noPhoneRes.data.msg, 'Telefone ou senha inválidos');
+
+            const wrongPhonePwRes = await apiRequest('/login', {
+                method: 'POST',
+                body: { phone: '+55 (27) 98846-0599', password: 'SenhaErrada123' },
+            });
+            assert.equal(wrongPhonePwRes.status, 401);
+            assert.equal(wrongPhonePwRes.data.msg, 'Telefone ou senha inválidos');
         });
 
-        it('POST /login válido deve autenticar cliente e admin retornando tokens JWT', async () => {
+        it('POST /login válido deve autenticar cliente (CPF e telefone) e admin retornando tokens JWT e user público', async () => {
             const userLogin = await apiRequest('/login', {
                 method: 'POST',
                 body: { cpf: customerCpf, password: customerPassword },
@@ -552,7 +618,20 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(userLogin.status, 200);
             assert.ok(userLogin.data.token);
             assert.ok(userLogin.headers.get('authorization'));
+            assert.equal(userLogin.data.user.id, customerId);
+            assert.equal(userLogin.data.user.password, undefined);
             userToken = userLogin.data.token;
+
+            const phoneLogin = await apiRequest('/login', {
+                method: 'POST',
+                body: { phone: '+55 (27) 98846-0599', password: customerPassword },
+            });
+            assert.equal(phoneLogin.status, 200);
+            assert.ok(phoneLogin.data.token);
+            assert.ok(phoneLogin.headers.get('authorization'));
+            assert.equal(phoneLogin.data.user.id, customerId);
+            assert.equal(phoneLogin.data.user.phone, '27988460599');
+            assert.equal(phoneLogin.data.user.password, undefined);
 
             const adminLogin = await apiRequest('/login', {
                 method: 'POST',
@@ -560,7 +639,55 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             });
             assert.equal(adminLogin.status, 200);
             assert.ok(adminLogin.data.token);
+            assert.equal(adminLogin.data.user.role, 'admin');
             adminToken = adminLogin.data.token;
+        });
+
+        it('POST /refresh deve exigir cookie HttpOnly válido, rotacionar refresh token e emitir novo JWT (200); POST /logout deve revogar (200)', async () => {
+            const semCookie = await apiRequest('/refresh', { method: 'POST' });
+            assert.equal(semCookie.status, 401);
+
+            const loginRes = await fetch(`${baseUrl}/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ cpf: customerCpf, password: customerPassword, rememberMe: true }),
+            });
+            assert.equal(loginRes.status, 200);
+            const setCookies = loginRes.headers.getSetCookie ? loginRes.headers.getSetCookie() : [];
+            const refreshCookieLine = setCookies.find((c) => c.startsWith('shima_refresh_token='));
+            assert.ok(refreshCookieLine, 'POST /login deve definir cookie shima_refresh_token');
+            assert.ok(/httponly/i.test(refreshCookieLine));
+            assert.ok(/samesite=lax/i.test(refreshCookieLine));
+            const cookiePair = refreshCookieLine.split(';')[0];
+
+            const refreshRes = await fetch(`${baseUrl}/refresh`, {
+                method: 'POST',
+                headers: { Cookie: cookiePair },
+            });
+            assert.equal(refreshRes.status, 200);
+            assert.ok(refreshRes.headers.get('authorization'));
+            const refreshJson = await refreshRes.json();
+            assert.ok(refreshJson.token);
+            assert.equal(refreshJson.user.id, customerId);
+            assert.equal(refreshJson.user.password, undefined);
+
+            const rotatedSetCookies = refreshRes.headers.getSetCookie ? refreshRes.headers.getSetCookie() : [];
+            const rotatedCookieLine = rotatedSetCookies.find((c) => c.startsWith('shima_refresh_token='));
+            assert.ok(rotatedCookieLine, 'POST /refresh deve rotacionar cookie shima_refresh_token');
+            const rotatedCookiePair = rotatedCookieLine.split(';')[0];
+            assert.notEqual(rotatedCookiePair, cookiePair);
+
+            const logoutRes = await fetch(`${baseUrl}/logout`, {
+                method: 'POST',
+                headers: { Cookie: rotatedCookiePair },
+            });
+            assert.equal(logoutRes.status, 200);
+
+            const afterLogoutRefresh = await fetch(`${baseUrl}/refresh`, {
+                method: 'POST',
+                headers: { Cookie: rotatedCookiePair },
+            });
+            assert.equal(afterLogoutRefresh.status, 401);
         });
 
         it('GET /users/ deve exigir admin (401/403) e retornar lista sem password para admin (200)', async () => {
@@ -1473,7 +1600,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(okRes.status, 201);
             assert.equal(okRes.data.customer_id, customerId);
             assert.equal(okRes.data.total_amount, 64.9);
-            assert.equal(okRes.data.status, 'Em preparo');
+            assert.equal(okRes.data.status, 'Pendente');
             firstOrderId = okRes.data.id;
             createdOrderIds.push(firstOrderId);
         });
@@ -1628,6 +1755,113 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(okRes.status, 200);
             assert.equal(okRes.data.orderId, lastOrderId);
             assert.equal(okRes.data.status, 'Saiu para entrega');
+        });
+
+        it('Dinheiro/Cartão devem criar como "Confirmado", Pix como "Pendente", acompanhar-whatsapp deve respeitar anti-IDOR e PUT /pedidos/:id deve notificar no WhatsApp', async () => {
+            whatsappStubState.sentOrders.length = 0;
+            whatsappStubState.sentDispatches.length = 0;
+            const tempOrderIds = [];
+
+            try {
+                const cashRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_items_id: createdMenuItemId,
+                        payment_method: 'Dinheiro',
+                        notes: 'Troco para R$ 100,00; Sem cebolinha',
+                    },
+                });
+                assert.equal(cashRes.status, 201);
+                assert.equal(cashRes.data.status, 'Confirmado');
+                assert.equal(cashRes.data.notes, 'Troco para R$ 100,00; Sem cebolinha');
+                tempOrderIds.push(cashRes.data.id);
+
+                const pixRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_items_id: createdMenuItemId,
+                        payment_method: 'Pix',
+                    },
+                });
+                assert.equal(pixRes.status, 201);
+                assert.equal(pixRes.data.status, 'Pendente');
+                tempOrderIds.push(pixRes.data.id);
+
+                // Acompanhar pedido pelo WhatsApp: bloqueia anônimo (401), outro cliente (403 IDOR), bot offline (503) e envia ao dono (200)
+                assert.equal((await apiRequest(`/pedidos/${cashRes.data.id}/acompanhar-whatsapp`, { method: 'POST' })).status, 401);
+
+                const adminOwnOrder = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { order_items_id: createdMenuItemId, payment_method: 'Dinheiro' },
+                });
+                assert.equal(adminOwnOrder.status, 201);
+                tempOrderIds.push(adminOwnOrder.data.id);
+
+                const idorTrack = await apiRequest(`/pedidos/${adminOwnOrder.data.id}/acompanhar-whatsapp`, {
+                    method: 'POST',
+                    token: userToken,
+                });
+                assert.equal(idorTrack.status, 403);
+
+                whatsappStubState.botReady = false;
+                const offlineTrack = await apiRequest(`/pedidos/${cashRes.data.id}/acompanhar-whatsapp`, {
+                    method: 'POST',
+                    token: userToken,
+                });
+                assert.equal(offlineTrack.status, 503);
+                whatsappStubState.botReady = true;
+
+                const trackOk = await apiRequest(`/pedidos/${cashRes.data.id}/acompanhar-whatsapp`, {
+                    method: 'POST',
+                    token: userToken,
+                });
+                assert.equal(trackOk.status, 200);
+                assert.equal(trackOk.data.orderId, cashRes.data.id);
+                assert.ok(whatsappStubState.sentOrders.some((entry) => entry.orderId === cashRes.data.id));
+
+                // Admin confirma Pix (Pendente -> Confirmado): aciona bot automaticamente
+                const confirmPix = await apiRequest(`/pedidos/${pixRes.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { status: 'Confirmado' },
+                });
+                assert.equal(confirmPix.status, 200);
+                assert.equal(confirmPix.data.whatsappNotified, true);
+                assert.ok(whatsappStubState.sentOrders.some((entry) => entry.orderId === pixRes.data.id));
+
+                // Admin altera para 'Saiu para entrega' com bot offline: salva no banco com aviso amigável
+                whatsappStubState.botReady = false;
+                const putDispatchOffline = await apiRequest(`/pedidos/${pixRes.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { status: 'Saiu para entrega' },
+                });
+                assert.equal(putDispatchOffline.status, 200);
+                assert.equal(putDispatchOffline.data.update, true);
+                assert.equal(putDispatchOffline.data.whatsappNotified, false);
+                assert.ok(putDispatchOffline.data.whatsappWarning);
+                whatsappStubState.botReady = true;
+
+                // Admin altera cashRes para 'Saiu para entrega' com bot online: notifica envio
+                const putDispatchOnline = await apiRequest(`/pedidos/${cashRes.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { status: 'Saiu para entrega' },
+                });
+                assert.equal(putDispatchOnline.status, 200);
+                assert.equal(putDispatchOnline.data.whatsappNotified, true);
+                assert.ok(whatsappStubState.sentDispatches.some((entry) => entry.orderId === cashRes.data.id));
+            } finally {
+                for (const oid of tempOrderIds) {
+                    await apiRequest(`/pedidos/${oid}`, {
+                        method: 'DELETE',
+                        token: adminToken,
+                    });
+                }
+            }
         });
 
         it('POST /pedidos/ e PUT /pedidos/:id devem aceitar as formas de pagamento permitidas no req.body e rejeitar opção inválida (400)', async () => {

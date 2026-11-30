@@ -3,6 +3,11 @@ const Services = require("./Services.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const dataSource = require("../models");
 
+const CUSTOMER_PUBLIC_INCLUDE = {
+    model: dataSource.Customer,
+    attributes: ['id', 'name', 'phone', 'address'],
+};
+
 const ORDER_ITEMS_INCLUDE = {
     model: dataSource.Order_item,
     as: 'order_items',
@@ -20,14 +25,14 @@ const ORDER_ITEMS_INCLUDE = {
 class OrderServices extends Services {
     constructor() {
         super('Order', {
-            createFields: ['customer_id', 'order_date', 'order_items_id', 'total_amount', 'status', 'payment_method'],
-            updateFields: ['customer_id', 'order_date', 'order_items_id', 'total_amount', 'status', 'payment_method'],
+            createFields: ['customer_id', 'order_date', 'order_items_id', 'total_amount', 'status', 'payment_method', 'notes'],
+            updateFields: ['customer_id', 'order_date', 'order_items_id', 'total_amount', 'status', 'payment_method', 'notes'],
         });
     }
 
     async getAllRegistries({ pagination = null } = {}) {
         return this.findPaginatedOrBounded(pagination, {
-            include: [ORDER_ITEMS_INCLUDE],
+            include: [CUSTOMER_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
             order: [['id', 'ASC']],
         });
     }
@@ -35,14 +40,14 @@ class OrderServices extends Services {
     async getOrdersByCustomerId(customerId, { pagination = null } = {}) {
         return this.findPaginatedOrBounded(pagination, {
             where: { customer_id: Number(customerId) },
-            include: [ORDER_ITEMS_INCLUDE],
+            include: [CUSTOMER_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
             order: [['id', 'ASC']],
         });
     }
 
     async getRegistryById(id) {
         return dataSource[this.model].findByPk(id, {
-            include: [ORDER_ITEMS_INCLUDE],
+            include: [CUSTOMER_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
         });
     }
 
@@ -52,7 +57,7 @@ class OrderServices extends Services {
             include: [
                 {
                     model: dataSource.Customer,
-                    attributes: { exclude: ['password'] },
+                    attributes: { exclude: ['password', 'cpf'] },
                 },
                 {
                     model: dataSource.Menu_item,

@@ -542,7 +542,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 createdOrderId = createdData.id;
                 assert.equal(createdData.customer_id, tempCustomerId);
                 assert.equal(createdData.total_amount, 99.8);
-                assert.equal(createdData.status, 'Em preparo');
+                assert.equal(createdData.status, 'Pendente');
             });
 
             const canceledOrder = await dataSource.Order.create({
@@ -927,7 +927,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                         password: 'SenhaSegura123!',
                         repeatPassword: 'SenhaSegura123!',
                         cpf: `${regCpf.slice(0, 3)}.${regCpf.slice(3, 6)}.${regCpf.slice(6, 9)}-${regCpf.slice(9)}`,
-                        phone: '27988460599',
+                        phone: '27988460516',
                         address: {
                             CEP: '29010-000',
                             estado: 'ES',
@@ -989,7 +989,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 password: hashedPw,
                 cpf: regAdminCpf,
                 address: 'Rua Regressão, 200',
-                phone: '27988460599',
+                phone: '27988460517',
                 role: 'admin',
             });
             regAdminId = adminUser.id;
@@ -1103,11 +1103,12 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         }
     });
 
-    it('REG-018: seeder oficial do cardápio SHIMA (26 itens em 5 categorias) deve ser idempotente, respeitar limites de validação e responder no GET /menu/', async () => {
+    it('REG-018: seeder oficial do cardápio SHIMA (42 itens em 7 categorias) deve ser idempotente, respeitar limites de validação e responder no GET /menu/', async () => {
         const menuSeeder = require('../src/seeders/20261129120002-seed-menu-items.js');
         const { MENU_ITEMS } = menuSeeder;
 
-        assert.equal(MENU_ITEMS.length, 26);
+        assert.equal(MENU_ITEMS.length, 42);
+        assert.equal(new Set(MENU_ITEMS.map((item) => item.name)).size, 42, 'Nomes do cardápio devem ser únicos');
         assert.deepEqual(
             MENU_ITEMS.map((item) => item.price),
             [
@@ -1118,6 +1119,10 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 41, 43, 45, 61,
                 65, 65, 65, 83,
                 47, 42,
+                33,
+                12, 12, 7, 7,
+                12, 7, 7, 7, 7,
+                4, 3, 10, 10, 8, 12,
             ]
         );
         assert.deepEqual(
@@ -1130,6 +1135,10 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 1, 1, 1, 1,
                 1, 1, 1, 1,
                 1, 1,
+                10,
+                1, 1, 1, 1,
+                1, 1, 1, 1, 1,
+                1, 1, 1, 1, 1, 1,
             ]
         );
 
@@ -1143,6 +1152,8 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             'Combos Premium': 4,
             Yakisoba: 12,
             Temaki: 2,
+            Entradas: 1,
+            Bebidas: 15,
         });
 
         for (const item of MENU_ITEMS) {
@@ -1171,7 +1182,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 where: { name: expectedNames },
                 order: [['id', 'ASC']],
             });
-            assert.equal(dbItems.length, 26, 'Execuções repetidas do seeder não devem duplicar itens');
+            assert.equal(dbItems.length, 42, 'Execuções repetidas do seeder não devem duplicar itens');
 
             await withEphemeralServer(async (url) => {
                 const res = await fetch(`${url}/menu/`);
@@ -1500,7 +1511,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 password: hashedPw,
                 cpf: regAdminCpf,
                 address: 'Rua Docker, 10',
-                phone: '27988460599',
+                phone: '27988460520',
                 role: 'admin',
             });
             regAdminId = adminUser.id;
@@ -1673,6 +1684,49 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         assert.throws(() => parseCorsOrigins({ CORS_ORIGINS: '*' }));
         assert.throws(() => parseCorsOrigins({ CORS_ORIGINS: 'https://app.com/rota' }));
         assert.deepEqual(parseCorsOrigins({ APP_ENV: 'production' }), []);
+
+        const localDefaultOrigins = parseCorsOrigins({ APP_ENV: 'local' });
+        assert.ok(localDefaultOrigins.includes('http://localhost:5500'));
+        assert.ok(localDefaultOrigins.includes('http://127.0.0.1:5500'));
+
+        const localCorsApp = express();
+        localCorsApp.use(app.createCorsMiddleware({ env: { APP_ENV: 'local' } }));
+        localCorsApp.post('/register/', (req, res) => res.status(201).json({ ok: true }));
+        localCorsApp.use(errorHandler);
+
+        const localCorsSrv = http.createServer(localCorsApp);
+        await new Promise((resolve) => localCorsSrv.listen(0, '127.0.0.1', resolve));
+        try {
+            const localCorsUrl = `http://127.0.0.1:${localCorsSrv.address().port}`;
+            const liveServerPreflight = await fetch(`${localCorsUrl}/register/`, {
+                method: 'OPTIONS',
+                headers: {
+                    Origin: 'http://127.0.0.1:5500',
+                    'Access-Control-Request-Method': 'POST',
+                    'Access-Control-Request-Headers': 'content-type',
+                },
+            });
+            assert.equal(liveServerPreflight.status, 204);
+            assert.equal(
+                liveServerPreflight.headers.get('access-control-allow-origin'),
+                'http://127.0.0.1:5500'
+            );
+
+            const blockedLocalPreflight = await fetch(`${localCorsUrl}/register/`, {
+                method: 'OPTIONS',
+                headers: {
+                    Origin: 'https://malicioso.exemplo.com',
+                    'Access-Control-Request-Method': 'POST',
+                },
+            });
+            assert.equal(blockedLocalPreflight.status, 403);
+            assert.equal(blockedLocalPreflight.headers.get('access-control-allow-origin'), null);
+        } finally {
+            if (typeof localCorsSrv.closeAllConnections === 'function') {
+                localCorsSrv.closeAllConnections();
+            }
+            await new Promise((resolve) => localCorsSrv.close(resolve));
+        }
 
         await withEphemeralServer(async (url) => {
             const rootRes = await fetch(`${url}/`);
@@ -1890,7 +1944,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         );
     });
 
-    it('REG-022: integridade e idempotência dos novos seeders (customers + addresses, 26 itens do cardápio e orders) sem resíduos antigos', async () => {
+    it('REG-022: integridade e idempotência dos novos seeders (customers + addresses, 42 itens do cardápio e orders) sem resíduos antigos', async () => {
         const customerSeeder = require('../src/seeders/20261129120001-seed-customers.js');
         const menuSeeder = require('../src/seeders/20261129120002-seed-menu-items.js');
         const orderSeeder = require('../src/seeders/20261129120003-seed-orders.js');
@@ -2301,7 +2355,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 password: hashedPw,
                 cpf: regAdminCpf,
                 address: 'Rua Regressão, 250',
-                phone: '27988460599',
+                phone: '27988460525',
                 role: 'admin',
             });
             regAdminId = adminUser.id;
@@ -2449,7 +2503,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 password: hashedPw,
                 cpf: regAdminCpf,
                 address: 'Rua Regressão, 300',
-                phone: '27988460599',
+                phone: '27988460526',
                 role: 'admin',
             });
             regAdminId = adminUser.id;
@@ -2548,6 +2602,502 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             if (regAdminId) {
                 await dataSource.Customer.destroy({ where: { id: regAdminId } }).catch(() => {});
             }
+        }
+    });
+
+    it('REG-027: phone UNIQUE (model/MySQL/SequelizeMeta), normalização DDI 55 sem afetar DDD 55 e login por CPF ou telefone', async () => {
+        const { sanitizePhone } = require('../src/middlewares/inputValidator.js');
+
+        // 1) Model, coluna NOT NULL, índice UNIQUE e migration registrada em SequelizeMeta
+        const phoneAttr = dataSource.Customer.rawAttributes.phone;
+        assert.ok(phoneAttr, 'Model Customer deve declarar o atributo phone');
+        assert.equal(phoneAttr.allowNull, false);
+        assert.equal(phoneAttr.unique, true);
+
+        const [cols] = await dataSource.sequelize.query('SHOW COLUMNS FROM customers');
+        const phoneCol = cols.find((c) => c.Field === 'phone');
+        assert.ok(phoneCol, 'Coluna phone deve existir em customers');
+        assert.equal(phoneCol.Null, 'NO');
+
+        const [indexes] = await dataSource.sequelize.query('SHOW INDEX FROM customers');
+        const phoneUniqueIdx = indexes.find(
+            (idx) => idx.Key_name === 'customers_phone_unique' && Number(idx.Non_unique) === 0
+        );
+        assert.ok(phoneUniqueIdx, 'Índice UNIQUE customers_phone_unique deve existir em customers');
+
+        const [migrations] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name = '20261130160000-add-unique-phone-to-customers.js'"
+        );
+        assert.equal(migrations.length, 1);
+
+        // 2) Normalização de DDI 55 sem corromper DDD 55 ou zeros à esquerda
+        assert.equal(sanitizePhone('+55 (27) 98846-0527'), '27988460527');
+        assert.equal(sanitizePhone('+55 027 98846-0527'), '27988460527');
+        assert.equal(sanitizePhone('552733334444'), '2733334444');
+        assert.equal(sanitizePhone('55988776655'), '55988776655');
+        assert.equal(sanitizePhone('5555988776655'), '55988776655');
+        assert.equal(sanitizePhone('(027) 98846-0527'), '27988460527');
+
+        // 3) Fluxo HTTP: unicidade de telefone, bloqueio de CPF+phone simultâneos, anti-enumeração e login por telefone/CPF
+        const regCpfA = buildValidCpf(27);
+        const regCpfB = buildValidCpf(28);
+        const phoneA = '27988460527';
+        const phoneDdd55 = '55988776655';
+        const createdIds = [];
+
+        try {
+            await withEphemeralServer(async (url) => {
+                const createA = await fetch(`${url}/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: 'Reg Phone A',
+                        password: 'SenhaPhone123!',
+                        repeatPassword: 'SenhaPhone123!',
+                        cpf: regCpfA,
+                        phone: '+55 (27) 98846-0527',
+                        address: {
+                            CEP: '29010-000',
+                            estado: 'ES',
+                            rua: 'Rua Regressão Phone',
+                            numero_casa: '10',
+                            bairro: 'Centro',
+                            cidade: 'Vitória',
+                        },
+                    }),
+                });
+                assert.equal(createA.status, 201);
+                const dataA = await createA.json();
+                createdIds.push(dataA.user.id);
+                assert.equal(dataA.user.phone, phoneA);
+
+                // Tentativa de cadastrar outro CPF com o mesmo telefone (com DDI 55 e máscara) -> 400
+                const dupPhoneReg = await fetch(`${url}/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: 'Reg Phone Duplicado',
+                        password: 'SenhaPhone123!',
+                        repeatPassword: 'SenhaPhone123!',
+                        cpf: regCpfB,
+                        phone: '(027) 98846-0527',
+                        address: {
+                            CEP: '29010-000',
+                            estado: 'ES',
+                            rua: 'Rua Regressão Phone',
+                            numero_casa: '20',
+                            bairro: 'Centro',
+                            cidade: 'Vitória',
+                        },
+                    }),
+                });
+                assert.equal(dupPhoneReg.status, 400);
+                assert.equal((await dupPhoneReg.json()).msg, 'Telefone já cadastrado');
+
+                // Cadastro com DDD 55 preservado
+                const createB = await fetch(`${url}/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: 'Reg Phone DDD55',
+                        password: 'SenhaPhone123!',
+                        repeatPassword: 'SenhaPhone123!',
+                        cpf: regCpfB,
+                        phone: '(55) 98877-6655',
+                        address: {
+                            CEP: '97010-000',
+                            estado: 'RS',
+                            rua: 'Rua Santa Maria',
+                            numero_casa: '55',
+                            bairro: 'Centro',
+                            cidade: 'Santa Maria',
+                        },
+                    }),
+                });
+                assert.equal(createB.status, 201);
+                const dataB = await createB.json();
+                createdIds.push(dataB.user.id);
+                assert.equal(dataB.user.phone, phoneDdd55);
+
+                // Login por telefone (dígitos puros, máscara e +55) -> 200 com token e user sem password
+                for (const phoneInput of [phoneA, '(27) 98846-0527', '+55 (27) 98846-0527']) {
+                    const loginPhoneRes = await fetch(`${url}/login`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ phone: phoneInput, password: 'SenhaPhone123!' }),
+                    });
+                    assert.equal(loginPhoneRes.status, 200);
+                    assert.ok(loginPhoneRes.headers.get('authorization'));
+                    const loginPhoneJson = await loginPhoneRes.json();
+                    assert.ok(loginPhoneJson.token);
+                    assert.equal(loginPhoneJson.user.id, dataA.user.id);
+                    assert.equal(loginPhoneJson.user.name, 'Reg Phone A');
+                    assert.equal(loginPhoneJson.user.password, undefined);
+                }
+
+                // Login com DDD 55 e DDI +55 -> 200
+                const loginDdd55 = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ phone: '+55 (55) 98877-6655', password: 'SenhaPhone123!' }),
+                });
+                assert.equal(loginDdd55.status, 200);
+                const loginDdd55Json = await loginDdd55.json();
+                assert.equal(loginDdd55Json.user.id, dataB.user.id);
+
+                // Login por CPF mantém user público e token
+                const loginCpfRes = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cpf: regCpfA, password: 'SenhaPhone123!' }),
+                });
+                assert.equal(loginCpfRes.status, 200);
+                const loginCpfJson = await loginCpfRes.json();
+                assert.equal(loginCpfJson.user.id, dataA.user.id);
+                assert.equal(loginCpfJson.user.password, undefined);
+
+                // PUT /users/:id não permite trocar para telefone de outro cliente
+                const dupPhonePut = await fetch(`${url}/users/${dataB.user.id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        authorization: `Bearer ${loginDdd55Json.token}`,
+                    },
+                    body: JSON.stringify({ phone: phoneA }),
+                });
+                assert.equal(dupPhonePut.status, 400);
+                assert.equal((await dupPhonePut.json()).msg, 'Telefone já cadastrado');
+
+                // Anti-enumeração uniforme em /login por telefone
+                const unknownPhone = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ phone: '(27) 91234-5678', password: 'SenhaPhone123!' }),
+                });
+                assert.equal(unknownPhone.status, 401);
+
+                const wrongPhonePw = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ phone: phoneA, password: 'SenhaErrada123!' }),
+                });
+                assert.equal(wrongPhonePw.status, 401);
+                assert.equal((await unknownPhone.json()).msg, (await wrongPhonePw.json()).msg);
+
+                // Enviar cpf e phone juntos no /login deve retornar 400
+                const bothFields = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cpf: regCpfA, phone: phoneA, password: 'SenhaPhone123!' }),
+                });
+                assert.equal(bothFields.status, 400);
+            });
+        } finally {
+            if (createdIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-028: refresh token em cookie HttpOnly (SHA-256 no MySQL, 7d vs 30d, rotação, detecção de reuso e revogação em /logout)', async () => {
+        const crypto = require('node:crypto');
+        const { REFRESH_COOKIE_NAME } = require('../src/middlewares/refreshToken.js');
+
+        // 1) Migration registrada e tabela refresh_tokens estruturada
+        const [migrations] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name = '20261130170000-create-refresh-tokens.js'"
+        );
+        assert.equal(migrations.length, 1);
+
+        const [cols] = await dataSource.sequelize.query('SHOW COLUMNS FROM refresh_tokens');
+        const colNames = cols.map((c) => c.Field);
+        for (const expectedCol of ['id', 'customer_id', 'token_hash', 'remember_me', 'expires_at', 'revoked_at', 'replaced_by_hash']) {
+            assert.ok(colNames.includes(expectedCol), `Coluna ${expectedCol} deve existir em refresh_tokens`);
+        }
+
+        const regCpf = buildValidCpf(29);
+        const regPhone = `2798${String(Date.now()).slice(-7)}`;
+        const createdIds = [];
+
+        try {
+            await withEphemeralServer(async (url) => {
+                const createRes = await fetch(`${url}/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: 'Reg Refresh',
+                        password: 'SenhaRefresh123!',
+                        repeatPassword: 'SenhaRefresh123!',
+                        cpf: regCpf,
+                        phone: regPhone,
+                        address: {
+                            CEP: '29010-000',
+                            estado: 'ES',
+                            rua: 'Rua Refresh',
+                            numero_casa: '28',
+                            bairro: 'Centro',
+                            cidade: 'Vitória',
+                        },
+                    }),
+                });
+                assert.equal(createRes.status, 201);
+                const createdData = await createRes.json();
+                const userId = createdData.user.id;
+                createdIds.push(userId);
+
+                // 2) rememberMe: false -> Max-Age 7 dias (604800s) e cookie HttpOnly; SameSite=Lax
+                const loginShort = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cpf: regCpf, password: 'SenhaRefresh123!', rememberMe: false }),
+                });
+                assert.equal(loginShort.status, 200);
+                const shortCookieLine = (loginShort.headers.getSetCookie() || []).find((c) =>
+                    c.startsWith(`${REFRESH_COOKIE_NAME}=`)
+                );
+                assert.ok(shortCookieLine);
+                assert.ok(/httponly/i.test(shortCookieLine));
+                assert.ok(/samesite=lax/i.test(shortCookieLine));
+                assert.ok(/max-age=604800\b/i.test(shortCookieLine), `Esperava Max-Age=604800, veio: ${shortCookieLine}`);
+
+                // 3) rememberMe: true -> Max-Age 30 dias (2592000s) e hash SHA-256 salvo no MySQL (nunca o token bruto)
+                const loginLong = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ phone: regPhone, password: 'SenhaRefresh123!', rememberMe: true }),
+                });
+                assert.equal(loginLong.status, 200);
+                const longCookieLine = (loginLong.headers.getSetCookie() || []).find((c) =>
+                    c.startsWith(`${REFRESH_COOKIE_NAME}=`)
+                );
+                assert.ok(longCookieLine);
+                assert.ok(/max-age=2592000\b/i.test(longCookieLine), `Esperava Max-Age=2592000, veio: ${longCookieLine}`);
+                const longPair = longCookieLine.split(';')[0];
+                const rawTokenA = longPair.slice(`${REFRESH_COOKIE_NAME}=`.length);
+                const expectedHashA = crypto.createHash('sha256').update(rawTokenA).digest('hex');
+
+                const savedRecordA = await dataSource.Refresh_token.findOne({
+                    where: { customer_id: userId, token_hash: expectedHashA },
+                });
+                assert.ok(savedRecordA, 'Banco deve armazenar o hash SHA-256 do refresh token');
+                assert.equal(savedRecordA.remember_me, true);
+                assert.notEqual(savedRecordA.token_hash, rawTokenA);
+                assert.equal(await dataSource.Refresh_token.findOne({ where: { token_hash: rawTokenA } }), null);
+
+                // 4) Rotação em POST /refresh gera token B e revoga token A com replaced_by_hash
+                const refreshRes = await fetch(`${url}/refresh`, {
+                    method: 'POST',
+                    headers: { Cookie: longPair },
+                });
+                assert.equal(refreshRes.status, 200);
+                const refreshCookieB = (refreshRes.headers.getSetCookie() || []).find((c) =>
+                    c.startsWith(`${REFRESH_COOKIE_NAME}=`)
+                );
+                assert.ok(refreshCookieB);
+                const pairB = refreshCookieB.split(';')[0];
+                const rawTokenB = pairB.slice(`${REFRESH_COOKIE_NAME}=`.length);
+                assert.notEqual(rawTokenB, rawTokenA);
+                const expectedHashB = crypto.createHash('sha256').update(rawTokenB).digest('hex');
+
+                await savedRecordA.reload();
+                assert.ok(savedRecordA.revoked_at !== null);
+                assert.equal(savedRecordA.replaced_by_hash, expectedHashB);
+
+                // 5) Replay do token A revogado dispara detecção de reuso e revoga também token B (401 em ambos)
+                const replayRes = await fetch(`${url}/refresh`, {
+                    method: 'POST',
+                    headers: { Cookie: longPair },
+                });
+                assert.equal(replayRes.status, 401);
+
+                const blockedBRes = await fetch(`${url}/refresh`, {
+                    method: 'POST',
+                    headers: { Cookie: pairB },
+                });
+                assert.equal(blockedBRes.status, 401);
+
+                // 6) Novo login + POST /logout revoga o token no MySQL e limpa o cookie
+                const login3 = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cpf: regCpf, password: 'SenhaRefresh123!' }),
+                });
+                const cookie3 = (login3.headers.getSetCookie() || []).find((c) =>
+                    c.startsWith(`${REFRESH_COOKIE_NAME}=`)
+                );
+                const pair3 = cookie3.split(';')[0];
+
+                const logoutRes = await fetch(`${url}/logout`, {
+                    method: 'POST',
+                    headers: { Cookie: pair3 },
+                });
+                assert.equal(logoutRes.status, 200);
+                const clearedCookie = (logoutRes.headers.getSetCookie() || []).find((c) =>
+                    c.startsWith(`${REFRESH_COOKIE_NAME}=`)
+                );
+                assert.ok(clearedCookie && /expires=Thu, 01 Jan 1970|max-age=0/i.test(clearedCookie));
+
+                const afterLogout = await fetch(`${url}/refresh`, {
+                    method: 'POST',
+                    headers: { Cookie: pair3 },
+                });
+                assert.equal(afterLogout.status, 401);
+            });
+        } finally {
+            if (createdIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-029: orders.notes (migration/model), status Dinheiro/Cartão vs Pix, acompanhar-whatsapp sem dados sensíveis e notificação automática em PUT /pedidos/:id', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+
+        // 1) Migration registrada e coluna orders.notes no MySQL
+        const [migrations] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name = '20261130180000-add-notes-to-orders.js'"
+        );
+        assert.equal(migrations.length, 1);
+
+        const [cols] = await dataSource.sequelize.query('SHOW COLUMNS FROM orders');
+        assert.ok(cols.some((c) => c.Field === 'notes'), 'Coluna notes deve existir em orders');
+
+        const adminCpf = buildValidCpf(30);
+        const hashedAdmin = await EncryptPassword('SenhaAdminReg29!');
+        const adminUser = await dataSource.Customer.create({
+            name: 'Admin Reg 29',
+            password: hashedAdmin,
+            cpf: adminCpf,
+            address: 'Rua Admin, 10 - Centro',
+            phone: '27988460501',
+            role: 'admin',
+        });
+
+        const clientCpf = buildValidCpf(31);
+        const hashedClient = await EncryptPassword('SenhaClientReg29!');
+        const clientUser = await dataSource.Customer.create({
+            name: 'Cliente Reg 29',
+            password: hashedClient,
+            cpf: clientCpf,
+            address: 'Av. Teste, 55 - Praia do Canto',
+            phone: '27988460502',
+            role: 'user',
+        });
+
+        const createdOrderIds = [];
+        const userJwt = await generateToken({ id: clientUser.id, cpf: clientUser.cpf, role: 'user' });
+        const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+
+        try {
+            await withEphemeralServer(async (url) => {
+                // 2) Dinheiro cria Confirmado com notes; Pix cria Pendente
+                const cashRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items_id: tempMenuItemId,
+                        payment_method: 'Dinheiro',
+                        notes: '2x Molho tarê; Troco para R$ 100,00',
+                    }),
+                });
+                assert.equal(cashRes.status, 201);
+                const cashOrder = await cashRes.json();
+                createdOrderIds.push(cashOrder.id);
+                assert.equal(cashOrder.status, 'Confirmado');
+                assert.equal(cashOrder.notes, '2x Molho tarê; Troco para R$ 100,00');
+
+                const pixRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items_id: tempMenuItemId,
+                        payment_method: 'Pix',
+                        notes: 'Sem cebolinha',
+                    }),
+                });
+                assert.equal(pixRes.status, 201);
+                const pixOrder = await pixRes.json();
+                createdOrderIds.push(pixOrder.id);
+                assert.equal(pixOrder.status, 'Pendente');
+
+                // 3) Acompanhar pelo WhatsApp bloqueia outro usuário comum (403 anti-IDOR) e envia dados não-sensíveis ao dono
+                const adminOwnRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ order_items_id: tempMenuItemId, payment_method: 'Dinheiro' }),
+                });
+                const adminOwnOrder = await adminOwnRes.json();
+                createdOrderIds.push(adminOwnOrder.id);
+
+                const idorTrack = await fetch(`${url}/pedidos/${adminOwnOrder.id}/acompanhar-whatsapp`, {
+                    method: 'POST',
+                    headers: { authorization: `Bearer ${userJwt}` },
+                });
+                assert.equal(idorTrack.status, 403);
+
+                mockState.sendMessageCalls.length = 0;
+                const trackRes = await fetch(`${url}/pedidos/${cashOrder.id}/acompanhar-whatsapp`, {
+                    method: 'POST',
+                    headers: { authorization: `Bearer ${userJwt}` },
+                });
+                assert.equal(trackRes.status, 200);
+                assert.equal(mockState.sendMessageCalls.length, 1);
+                const msgAcompanhamento = mockState.sendMessageCalls[0].text;
+                assert.ok(msgAcompanhamento.includes(`#${cashOrder.id}`));
+                assert.ok(msgAcompanhamento.includes('Confirmado'));
+                assert.ok(msgAcompanhamento.includes('2x Molho tarê; Troco para R$ 100,00'));
+                assert.equal(msgAcompanhamento.includes(clientCpf), false, 'Mensagem nunca deve expor CPF');
+                assert.equal(msgAcompanhamento.includes('SenhaClientReg29'), false);
+
+                // 4) Admin confirma Pix e depois marca como 'Saiu para entrega': bot notifica em ambas as transições
+                mockState.sendMessageCalls.length = 0;
+                const confirmPut = await fetch(`${url}/pedidos/${pixOrder.id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ status: 'Confirmado' }),
+                });
+                assert.equal(confirmPut.status, 200);
+                const confirmJson = await confirmPut.json();
+                assert.equal(confirmJson.whatsappNotified, true);
+                assert.equal(mockState.sendMessageCalls.length, 1);
+                assert.ok(mockState.sendMessageCalls[0].text.includes('Confirmado'));
+                assert.ok(mockState.sendMessageCalls[0].text.includes('Sem cebolinha'));
+
+                mockState.sendMessageCalls.length = 0;
+                const dispatchPut = await fetch(`${url}/pedidos/${pixOrder.id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ status: 'Saiu para entrega' }),
+                });
+                assert.equal(dispatchPut.status, 200);
+                const dispatchJson = await dispatchPut.json();
+                assert.equal(dispatchJson.whatsappNotified, true);
+                assert.equal(mockState.sendMessageCalls.length, 1);
+                assert.ok(mockState.sendMessageCalls[0].text.includes('Pedido Saiu para Entrega!'));
+                assert.ok(mockState.sendMessageCalls[0].text.includes('Sem cebolinha'));
+                assert.equal(mockState.sendMessageCalls[0].text.includes(clientCpf), false);
+
+                // 5) Se o bot ficar offline, PUT mantém o status atualizado no MySQL e retorna whatsappWarning
+                bot.info = null;
+                bot.pupPage = null;
+                const offlinePut = await fetch(`${url}/pedidos/${cashOrder.id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ status: 'Saiu para entrega' }),
+                });
+                assert.equal(offlinePut.status, 200);
+                const offlineJson = await offlinePut.json();
+                assert.equal(offlineJson.update, true);
+                assert.equal(offlineJson.whatsappNotified, false);
+                assert.ok(offlineJson.whatsappWarning);
+            });
+        } finally {
+            bot.info = { wid: { _serialized: '5527999999999@c.us' } };
+            bot.pupPage = {};
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            await dataSource.Customer.destroy({ where: { id: [adminUser.id, clientUser.id] } }).catch(() => {});
         }
     });
 });

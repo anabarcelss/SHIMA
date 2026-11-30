@@ -12,7 +12,7 @@ const { resolveBotInternalToken, resolveBotInternalUrl } = require('./botInterna
  * @param {number} [options.timeoutMs] Timeout das chamadas HTTP em ms
  * @returns {object}
  */
-function createBotClient({ env = process.env, fetchImpl = global.fetch, timeoutMs } = {}) {
+function createBotClient({ env = process.env, fetchImpl = global.fetch, timeoutMs, waitReadyMs } = {}) {
     const baseUrl = resolveBotInternalUrl(env);
     const effectiveTimeoutMs = timeoutMs ?? (Number(env.BOT_HTTP_TIMEOUT_MS) || 25000);
 
@@ -100,6 +100,17 @@ function createBotClient({ env = process.env, fetchImpl = global.fetch, timeoutM
 
     // Modo local em processo único: mantém compatibilidade com dublês em tests/ e scripts locais
     const getLocalWhatsapp = () => require('./whatsappWeb.js');
+    const waitLocalReady = async (whatsapp, overrideMs, defaultMs) => {
+        const effectiveMs = overrideMs ?? waitReadyMs ?? defaultMs;
+        if (effectiveMs > 0) {
+            await whatsapp.waitUntilBotReady(effectiveMs);
+        } else if (!whatsapp.bot || !whatsapp.bot.info || !whatsapp.bot.pupPage) {
+            throw new BaseError(
+                'Cliente do WhatsApp ainda não está pronto para enviar mensagens.',
+                503
+            );
+        }
+    };
 
     return {
         isRemote: false,
@@ -117,27 +128,31 @@ function createBotClient({ env = process.env, fetchImpl = global.fetch, timeoutM
         },
         dispatchOrderForDelivery: async (orderId, dispatchData = {}) => {
             const whatsapp = getLocalWhatsapp();
-            await whatsapp.waitUntilBotReady(15000);
+            await waitLocalReady(whatsapp, dispatchData.waitReadyMs, 15000);
             return whatsapp.dispatchOrderForDelivery(orderId, dispatchData);
         },
         dispatchLastCustomerOrder: async (phoneOrOptions = {}, extraOptions = {}) => {
             const whatsapp = getLocalWhatsapp();
-            await whatsapp.waitUntilBotReady(15000);
+            const overrideMs =
+                typeof phoneOrOptions === 'object' && phoneOrOptions !== null
+                    ? phoneOrOptions.waitReadyMs
+                    : extraOptions.waitReadyMs;
+            await waitLocalReady(whatsapp, overrideMs, 15000);
             return whatsapp.dispatchLastCustomerOrder(phoneOrOptions, extraOptions);
         },
         sendCustomerOrder: async (orderId, appOrderData = {}) => {
             const whatsapp = getLocalWhatsapp();
-            await whatsapp.waitUntilBotReady(60000);
+            await waitLocalReady(whatsapp, appOrderData.waitReadyMs, 60000);
             return whatsapp.sendCustomerOrder(orderId, appOrderData);
         },
         sendRandomCustomerOrder: async (phone, appOrderData = {}) => {
             const whatsapp = getLocalWhatsapp();
-            await whatsapp.waitUntilBotReady(60000);
+            await waitLocalReady(whatsapp, appOrderData.waitReadyMs, 60000);
             return whatsapp.sendRandomCustomerOrder(phone, appOrderData);
         },
         sendTextMessage: async (phone, text) => {
             const whatsapp = getLocalWhatsapp();
-            await whatsapp.waitUntilBotReady(15000);
+            await waitLocalReady(whatsapp, undefined, 15000);
             return whatsapp.sendTextMessage(phone, text);
         },
         disconnect: async () => {

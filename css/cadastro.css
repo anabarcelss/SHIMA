@@ -74,10 +74,17 @@ h3 {
     box-sizing: border-box;
     background-color: var(--cor-de-fundo);
     color: var(--branco-destaque);
+    font-family: Poppins;
     padding: 1em;
     margin: 6px 0 12px;
     border-radius: 6px;
     border: 1px solid rgba(244, 223, 131, 0.16);
+}
+
+.bloco__um input:focus,
+.bloco__dois input:focus {
+    outline: none;
+    border-color: var(--dourado-texto);
 }
 
 .bloco__um label,
@@ -108,13 +115,63 @@ h3 {
     flex: 3;
 }
 
+.rua__numero__grupo {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin: 6px 0 12px;
+}
+
+.rua__numero__grupo input {
+    margin: 0;
+    min-width: 0;
+}
+
+.btnSN {
+    background-color: var(--cor-de-fundo);
+    color: var(--dourado-texto);
+    border: 1px solid rgba(244, 223, 131, 0.25);
+    border-radius: 6px;
+    padding: 12px 10px;
+    font-family: Poppins;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.btnSN.ativo {
+    background: var(--dourado-buttom);
+    color: var(--cor-de-fundo);
+    border-color: transparent;
+    font-weight: 500;
+}
+
+#numero[readonly] {
+    opacity: 0.75;
+}
+
 .bloco__dois {
     background-color: var(--cor-de-fundo-baloes);
     color: var(--branco-destaque);
     padding: 0.75em 1em;
 }
 
+#mensagemCadastro {
+    margin: 10px 1em;
+}
+
 .container__botao_cardapio {
     width: calc(100% - 2em);
     margin: 1.5em auto;
+    cursor: pointer;
+}
+
+@media (max-width: 480px) {
+    .rua__num {
+        flex-wrap: wrap;
+    }
+
+    .rua__num label:first-child {
+        flex-basis: 100%;
+    }
 }

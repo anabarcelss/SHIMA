@@ -215,3 +215,14 @@ main section.pagamento__bloco:nth-of-type(n) {
     font-size: 1.5rem;
     font-weight: 700;
 }
+
+#btn_acompanhar_whatsapp[hidden],
+#btn_ir_whatsapp[hidden],
+#mensagem_whatsapp_bot[hidden] {
+    display: none;
+}
+
+#btn_voltar_cardapio {
+    margin-top: 4px;
+    text-decoration: none;
+}

@@ -1,2 +1,4 @@
 Backend
-/Backend    
+/Backend
+node_modules
+AGENTS.MD

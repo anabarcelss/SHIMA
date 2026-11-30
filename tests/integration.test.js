@@ -1,0 +1,742 @@
+"use strict"
+
+const { describe, it, before, after } = require('node:test')
+const assert = require('node:assert/strict')
+const { loadHtmlPage } = require('./helpers/domSandbox.js')
+const { createMockBackendServer } = require('./helpers/mockBackendServer.js')
+
+function gerarCpfValido(semente = 1) {
+    const base = String(100000000 + ((Date.now() + semente * 313) % 800000000)).slice(0, 9).split('').map(Number)
+    if (base.every((d) => d === base[0])) base[8] = (base[8] + 1) % 10
+    let soma1 = 0
+    for (let i = 0; i < 9; i++) soma1 += base[i] * (10 - i)
+    let d1 = (soma1 * 10) % 11
+    if (d1 === 10) d1 = 0
+    const dez = [...base, d1]
+    let soma2 = 0
+    for (let i = 0; i < 10; i++) soma2 += dez[i] * (11 - i)
+    let d2 = (soma2 * 10) % 11
+    if (d2 === 10) d2 = 0
+    return `${base.join('')}${d1}${d2}`
+}
+
+function viaCepSucesso(cepEsperado = '01001000') {
+    return async (url) => {
+        if (url.includes(cepEsperado)) {
+            return new Response(
+                JSON.stringify({
+                    cep: '01001-000',
+                    logradouro: 'Praça da Sé',
+                    bairro: 'Sé',
+                    localidade: 'São Paulo',
+                    uf: 'SP',
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } }
+            )
+        }
+        return new Response(JSON.stringify({ erro: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+        })
+    }
+}
+
+describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () => {
+    let mockServer
+
+    before(async () => {
+        mockServer = await createMockBackendServer()
+    })
+
+    after(async () => {
+        if (mockServer) await mockServer.close()
+    })
+
+    it('deve validar preflight CORS com origem do Live Server (http://127.0.0.1:5500) e headers do backend', async () => {
+        const preflight = await fetch(`${mockServer.url}/register`, {
+            method: 'OPTIONS',
+            headers: {
+                Origin: 'http://127.0.0.1:5500',
+                'Access-Control-Request-Method': 'POST',
+                'Access-Control-Request-Headers': 'content-type, authorization',
+            },
+        })
+        assert.equal(preflight.status, 204)
+        assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://127.0.0.1:5500')
+        assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true')
+
+        const badHeader = await fetch(`${mockServer.url}/login`, {
+            method: 'OPTIONS',
+            headers: {
+                Origin: 'http://127.0.0.1:5500',
+                'Access-Control-Request-Method': 'POST',
+                'Access-Control-Request-Headers': 'x-custom-hack',
+            },
+        })
+        assert.equal(badHeader.status, 403)
+    })
+
+    it('deve cadastrar cliente com máscaras, ViaCEP, Sem número?, auto-login e salvar token no localStorage', async () => {
+        const cpfValido = gerarCpfValido(1)
+        const page = loadHtmlPage('html/cadastro.html', {
+            apiUrl: mockServer.url,
+            viaCepHandler: viaCepSucesso('01001000'),
+        })
+
+        await page.setInput('#nome', 'Ana Barcelos')
+        await page.setInput('#telefone', '27996458193')
+        assert.equal(page.document.querySelector('#telefone').value, '(27) 99645-8193')
+
+        await page.setInput('#cpf', cpfValido)
+        assert.equal(
+            page.document.querySelector('#cpf').value,
+            `${cpfValido.slice(0, 3)}.${cpfValido.slice(3, 6)}.${cpfValido.slice(6, 9)}-${cpfValido.slice(9)}`
+        )
+
+        await page.setInput('#senha', 'SenhaForte123!')
+        await page.setInput('#crie__senha', 'SenhaForte123!')
+
+        await page.setInput('#cep', '01001000')
+        assert.equal(page.document.querySelector('#cep').value, '01001-000')
+        await page.flushAsync(30)
+
+        assert.equal(page.document.querySelector('#es').value, 'SP')
+        assert.equal(page.document.querySelector('#rua').value, 'Praça da Sé')
+        assert.equal(page.document.querySelector('#bairro').value, 'Sé')
+        assert.equal(page.document.querySelector('#cidade').value, 'São Paulo')
+
+        await page.document.querySelector('#btnSemNumero').click()
+        assert.equal(page.document.querySelector('#numero').value, 'S/N')
+        assert.equal(page.document.querySelector('#numero').readOnly, true)
+
+        await page.setInput('#referencia', 'Em frente ao metrô')
+        await page.submitForm('#formCadastro')
+        await page.flushAsync(30)
+
+        const reqs = mockServer.state.requests
+        const regReq = reqs.find((r) => r.method === 'POST' && r.path === '/register')
+        const loginReq = reqs.find((r) => r.method === 'POST' && r.path === '/login')
+        assert.ok(regReq, 'Deve enviar POST /register')
+        assert.ok(loginReq, 'Deve fazer auto-login POST /login após 201')
+
+        assert.equal(regReq.body.cpf, cpfValido)
+        assert.equal(regReq.body.phone, '27996458193')
+        assert.equal(regReq.body.address.CEP, '01001000')
+        assert.equal(regReq.body.address.estado, 'SP')
+        assert.equal(regReq.body.address.numero_casa, 'S/N')
+
+        const tokenSalvo = page.localStorage.getItem('shima_token')
+        const usuarioSalvo = JSON.parse(page.localStorage.getItem('shima_usuario'))
+        assert.ok(tokenSalvo)
+        assert.ok(page.localStorage.getItem('shima_token_exp'))
+        assert.ok(page.cookieJar.get('shima_refresh_token'))
+        assert.equal(usuarioSalvo.name, 'Ana Barcelos')
+        assert.equal(usuarioSalvo.password, undefined)
+        assert.equal(usuarioSalvo.cpf, undefined)
+        assert.equal(usuarioSalvo.phone, undefined)
+        assert.equal(usuarioSalvo.role, undefined)
+        assert.deepEqual(page.redirects, ['cardapio.html'])
+    })
+
+    it('deve autenticar via WhatsApp (com máscara e DDI 55) e via CPF em login.html salvando token no localStorage', async () => {
+        const cpfCliente = gerarCpfValido(2)
+        const telCliente = '55988776655'
+        mockServer.state.users.push({
+            id: mockServer.state.nextId++,
+            name: 'Cliente Login',
+            password: 'SenhaLogin123!',
+            cpf: cpfCliente,
+            phone: telCliente,
+            role: 'user',
+        })
+
+        // 1) Login por WhatsApp com DDD 55 + DDI +55
+        const loginWpp = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        await loginWpp.setInput('#identificador', '+55 (55) 98877-6655')
+        assert.equal(loginWpp.document.querySelector('#identificador').value, '(55) 98877-6655')
+        await loginWpp.setInput('#senha', 'SenhaLogin123!')
+        loginWpp.document.querySelector('#manter').checked = true
+        await loginWpp.submitForm('#formLogin')
+        await loginWpp.flushAsync(30)
+
+        const wppReq = mockServer.state.requests[mockServer.state.requests.length - 1]
+        assert.equal(wppReq.path, '/login')
+        assert.deepEqual(wppReq.body, { phone: '55988776655', password: 'SenhaLogin123!', rememberMe: true })
+        assert.ok(loginWpp.localStorage.getItem('shima_token'))
+        assert.equal(loginWpp.localStorage.getItem('shima_manter_conectado'), 'true')
+        assert.ok(loginWpp.cookieJar.get('shima_refresh_token'))
+        assert.deepEqual(loginWpp.redirects, ['cardapio.html'])
+
+        // 2) Alternar para CPF e autenticar com CPF mascarado
+        const loginCpf = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        await loginCpf.document.querySelector('#btnTipoCpf').click()
+        assert.equal(loginCpf.document.querySelector('#labelIdentificador').textContent, 'CPF *')
+        assert.equal(loginCpf.document.querySelector('#identificador').placeholder, '000.000.000-00')
+
+        await loginCpf.setInput('#identificador', cpfCliente)
+        assert.equal(
+            loginCpf.document.querySelector('#identificador').value,
+            `${cpfCliente.slice(0, 3)}.${cpfCliente.slice(3, 6)}.${cpfCliente.slice(6, 9)}-${cpfCliente.slice(9)}`
+        )
+        await loginCpf.setInput('#senha', 'SenhaLogin123!')
+        await loginCpf.submitForm('#formLogin')
+        await loginCpf.flushAsync(30)
+
+        const cpfReq = mockServer.state.requests[mockServer.state.requests.length - 1]
+        assert.deepEqual(cpfReq.body, { cpf: cpfCliente, password: 'SenhaLogin123!', rememberMe: false })
+        assert.ok(loginCpf.localStorage.getItem('shima_token'))
+        assert.equal(loginCpf.localStorage.getItem('shima_manter_conectado'), 'false')
+        assert.ok(loginCpf.cookieJar.get('shima_refresh_token'))
+        assert.deepEqual(loginCpf.redirects, ['cardapio.html'])
+    })
+
+    it('deve exibir botão com nome do usuário em index.html, abrir menu Perfil/Pedidos/Sair e limpar sessão ao sair', async () => {
+        const cpf = gerarCpfValido(3)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Lucas Shima',
+            password: 'SenhaUser123!',
+            cpf,
+            phone: '27988112233',
+            role: 'user',
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        const page = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: {
+                shima_token: token,
+                shima_manter_conectado: 'true',
+            },
+        })
+        await page.flushAsync(40)
+
+        const authReq = mockServer.state.requests.find(
+            (r) => r.method === 'GET' && r.path === `/users/${userId}`
+        )
+        assert.ok(authReq, 'Deve consultar GET /users/:id com token do localStorage')
+        assert.equal(authReq.headers.authorization, `Bearer ${token}`)
+
+        const btnPedirAgora = page.document.querySelector('#btnPedirAgora')
+        const menuUsuario = page.document.querySelector('#menuUsuario')
+        const nomeUsuario = page.document.querySelector('#nomeUsuario')
+        const dropdown = page.document.querySelector('#dropdownUsuario')
+        const aviso = page.document.querySelector('#avisoMenuUsuario')
+
+        assert.equal(btnPedirAgora.hidden, true)
+        assert.equal(menuUsuario.hidden, false)
+        assert.equal(nomeUsuario.textContent, 'Lucas Shima')
+
+        await page.document.querySelector('#btnUsuario').click()
+        assert.equal(dropdown.hidden, false)
+
+        await page.document.querySelector('#btnMenuPerfil').click()
+        assert.equal(aviso.hidden, false)
+        assert.equal(aviso.textContent, 'Perfil em breve.')
+
+        await page.document.querySelector('#btnMenuPedidos').click()
+        assert.equal(aviso.hidden, false)
+        assert.equal(aviso.textContent, 'Pedidos em breve.')
+
+        await page.document.querySelector('#btnMenuSair').click()
+        await page.flushAsync(30)
+        assert.equal(page.localStorage.getItem('shima_token'), null)
+        assert.equal(page.localStorage.getItem('shima_token_exp'), null)
+        assert.equal(page.localStorage.getItem('shima_usuario'), null)
+        assert.equal(page.localStorage.getItem('shima_manter_conectado'), null)
+        assert.equal(menuUsuario.hidden, true)
+        assert.equal(btnPedirAgora.hidden, false)
+    })
+
+    it('deve tratar erros 400 (duplicidade), 401 (login inválido), 413, 429 (RateLimit) e API offline', async () => {
+        const cpfExistente = gerarCpfValido(4)
+        mockServer.state.users.push({
+            id: mockServer.state.nextId++,
+            name: 'Existente',
+            password: 'SenhaValida123!',
+            cpf: cpfExistente,
+            phone: '27988440011',
+            role: 'user',
+        })
+
+        // 400 - Telefone já cadastrado no /register
+        const cadDup = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        await cadDup.setInput('#nome', 'Outro Cliente')
+        await cadDup.setInput('#telefone', '27988440011')
+        await cadDup.setInput('#cpf', gerarCpfValido(5))
+        await cadDup.setInput('#senha', 'SenhaValida123!')
+        await cadDup.setInput('#crie__senha', 'SenhaValida123!')
+        await cadDup.setInput('#cep', '29010000')
+        await cadDup.setInput('#rua', 'Rua Teste')
+        await cadDup.setInput('#numero', '10')
+        await cadDup.setInput('#bairro', 'Centro')
+        await cadDup.setInput('#cidade', 'Vitória')
+        await cadDup.setInput('#referencia', 'Casa')
+        await cadDup.submitForm('#formCadastro')
+        await cadDup.flushAsync(30)
+        assert.equal(cadDup.document.querySelector('#mensagemCadastro').textContent, 'Telefone já cadastrado.')
+
+        // 401 - Credenciais incorretas no /login (mensagem genérica segura sem detalhar API/servidor)
+        const loginErr = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        await loginErr.setInput('#identificador', '27988440011')
+        await loginErr.setInput('#senha', 'SenhaErrada123!')
+        await loginErr.submitForm('#formLogin')
+        await loginErr.flushAsync(30)
+        assert.equal(
+            loginErr.document.querySelector('#mensagemLogin').textContent,
+            'Dados de acesso inválidos. Confira suas informações e tente novamente.'
+        )
+
+        // 413 - Payload longo bloqueado sem expor termos técnicos (16kb/API/servidor)
+        const cadGrande = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        await cadGrande.setInput('#nome', 'A'.repeat(17000))
+        await cadGrande.setInput('#telefone', '27988440022')
+        await cadGrande.setInput('#cpf', gerarCpfValido(6))
+        await cadGrande.setInput('#senha', 'SenhaValida123!')
+        await cadGrande.setInput('#crie__senha', 'SenhaValida123!')
+        await cadGrande.setInput('#cep', '29010000')
+        await cadGrande.setInput('#rua', 'Rua Teste')
+        await cadGrande.setInput('#numero', '10')
+        await cadGrande.setInput('#bairro', 'Centro')
+        await cadGrande.setInput('#cidade', 'Vitória')
+        await cadGrande.setInput('#referencia', 'Casa')
+        await cadGrande.submitForm('#formCadastro')
+        await cadGrande.flushAsync(20)
+        const msg413 = cadGrande.document.querySelector('#mensagemCadastro').textContent
+        assert.equal(msg413, 'Os dados informados são muito longos. Revise os campos e tente novamente.')
+        assert.equal(msg413.includes('16kb'), false)
+
+        // 429 - Rate limit usando RateLimit-Reset
+        mockServer.state.forceRateLimitRemaining = 0
+        mockServer.state.rateLimitResetSeconds = 120
+        try {
+            const login429 = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+            await login429.setInput('#identificador', '27988440011')
+            await login429.setInput('#senha', 'SenhaValida123!')
+            await login429.submitForm('#formLogin')
+            await login429.flushAsync(30)
+            const msg429 = login429.document.querySelector('#mensagemLogin').textContent
+            assert.ok(msg429.includes('Muitas tentativas'))
+            assert.ok(msg429.includes('2 min'))
+        } finally {
+            mockServer.state.forceRateLimitRemaining = null
+        }
+
+        // Falha de conexão sem vazar termos de API/servidor/CORS
+        const loginOffline = loadHtmlPage('html/login.html', { apiUrl: 'http://127.0.0.1:1' })
+        await loginOffline.setInput('#identificador', '27988440011')
+        await loginOffline.setInput('#senha', 'SenhaValida123!')
+        await loginOffline.submitForm('#formLogin')
+        await loginOffline.flushAsync(40)
+        const msgOffline = loginOffline.document.querySelector('#mensagemLogin').textContent
+        assert.equal(msgOffline, 'Não foi possível conectar no momento. Verifique sua internet e tente novamente.')
+        assert.equal(/api|servidor|cors/i.test(msgOffline), false)
+    })
+
+    it('deve renovar sessão após expiração de 15 min via cookie HttpOnly, repetir 401 automaticamente e revogar em POST /logout', async () => {
+        const cpf = gerarCpfValido(7)
+        const phone = '27988990011'
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Refresh',
+            password: 'SenhaRefresh123!',
+            cpf,
+            phone,
+            role: 'user',
+        })
+
+        // 1) Login grava JWT de 15 min e cookie HttpOnly no cookieJar
+        const cookieJar = new Map()
+        const loginPage = loadHtmlPage('html/login.html', {
+            apiUrl: mockServer.url,
+            cookieJar,
+        })
+        await loginPage.setInput('#identificador', phone)
+        await loginPage.setInput('#senha', 'SenhaRefresh123!')
+        loginPage.document.querySelector('#manter').checked = true
+        await loginPage.submitForm('#formLogin')
+        await loginPage.flushAsync(30)
+
+        const cookieInicial = cookieJar.get('shima_refresh_token')
+        assert.ok(cookieInicial)
+
+        // 2) Passados 15 minutos, JWT expira; ao abrir index.html, sessao.js renova pelo cookie HttpOnly
+        const expiredToken = mockServer.signJwt({ id: userId, cpf, role: 'user' }, -60)
+        const indexPage = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            cookieJar,
+            initialStorage: {
+                shima_token: expiredToken,
+                shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Refresh' }),
+                shima_manter_conectado: 'true',
+            },
+        })
+        await indexPage.flushAsync(50)
+
+        const novoToken = indexPage.localStorage.getItem('shima_token')
+        assert.ok(novoToken && novoToken !== expiredToken)
+        assert.notEqual(cookieJar.get('shima_refresh_token'), cookieInicial, 'Refresh token deve rotacionar')
+        assert.equal(indexPage.document.querySelector('#menuUsuario').hidden, false)
+        assert.equal(indexPage.document.querySelector('#nomeUsuario').textContent, 'Cliente Refresh')
+
+        // 3) Requisição protegida com JWT inválido em cache dispara retry automático após POST /refresh
+        indexPage.localStorage.setItem('shima_token', `${novoToken.slice(0, -4)}ZZZZ`)
+        const resComRetry = await indexPage.context.window.SHIMA_API.requisicaoApi(`/users/${userId}`, {
+            method: 'GET',
+            comAuth: true,
+        })
+        assert.equal(resComRetry.ok, true)
+        assert.equal(resComRetry.dados.name, 'Cliente Refresh')
+
+        // 4) Sair chama POST /logout, revoga cookie e limpa localStorage
+        await indexPage.document.querySelector('#btnMenuSair').click()
+        await indexPage.flushAsync(30)
+        assert.equal(cookieJar.get('shima_refresh_token'), undefined)
+        assert.equal(indexPage.localStorage.getItem('shima_token'), null)
+        assert.equal(indexPage.document.querySelector('#btnPedirAgora').hidden, false)
+    })
+
+    it('deve ajustar links do cardápio em index.html (deslogado vs logado) e voltar ao destino exato após login', async () => {
+        // 1) Deslogado sem cookie: links apontam para login.html?redirect=...
+        const pageDeslogado = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
+        await pageDeslogado.flushAsync(40)
+
+        assert.equal(
+            pageDeslogado.document.querySelector('#btnAcessarCardapio').getAttribute('href'),
+            'login.html?redirect=cardapio.html'
+        )
+        assert.equal(
+            pageDeslogado.document.querySelector('#cardCombinados').getAttribute('href'),
+            'login.html?redirect=cardapio.html%23combos_individuais'
+        )
+        assert.equal(
+            pageDeslogado.document.querySelector('#cardMonteSeuCombo').getAttribute('href'),
+            'login.html?redirect=cardapio.html%23monte_seu_combo'
+        )
+        assert.equal(
+            pageDeslogado.document.querySelector('#cardYakisoba').getAttribute('href'),
+            'login.html?redirect=cardapio.html%23yakisoba'
+        )
+
+        // 2) Ao entrar com ?redirect=cardapio.html%23yakisoba, linkCadastro preserva destino e login segue para lá
+        const cpf = gerarCpfValido(8)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Navegação',
+            password: 'SenhaNav123!',
+            cpf,
+            phone: '27988776655',
+            role: 'user',
+        })
+        const loginDestino = loadHtmlPage('html/login.html', {
+            apiUrl: mockServer.url,
+            search: '?redirect=cardapio.html%23yakisoba',
+        })
+        assert.equal(
+            loginDestino.document.querySelector('#linkCadastro').getAttribute('href'),
+            'cadastro.html?redirect=cardapio.html%23yakisoba'
+        )
+        await loginDestino.setInput('#identificador', '27988776655')
+        await loginDestino.setInput('#senha', 'SenhaNav123!')
+        await loginDestino.submitForm('#formLogin')
+        await loginDestino.flushAsync(30)
+        assert.deepEqual(loginDestino.redirects, ['cardapio.html#yakisoba'])
+
+        // 3) Logado em index.html: links apontam direto para cardapio.html e seções
+        const pageLogado = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_token: loginDestino.localStorage.getItem('shima_token') },
+        })
+        await pageLogado.flushAsync(40)
+
+        assert.equal(pageLogado.document.querySelector('#btnAcessarCardapio').getAttribute('href'), 'cardapio.html')
+        assert.equal(
+            pageLogado.document.querySelector('#cardCombinados').getAttribute('href'),
+            'cardapio.html#combos_individuais'
+        )
+        assert.equal(
+            pageLogado.document.querySelector('#cardMonteSeuCombo').getAttribute('href'),
+            'cardapio.html#monte_seu_combo'
+        )
+        assert.equal(
+            pageLogado.document.querySelector('#cardYakisoba').getAttribute('href'),
+            'cardapio.html#yakisoba'
+        )
+    })
+
+    it('deve abrir seção do hash em cardapio.html, montar combo e renderizar carrinho/pagamento sem innerHTML', async () => {
+        const cardapioPage = loadHtmlPage('html/cardapio.html', {
+            apiUrl: mockServer.url,
+            hash: '#monte_seu_combo',
+        })
+        await cardapioPage.flushAsync(50)
+
+        assert.equal(cardapioPage.document.querySelector('#monte_seu_combo').classList.contains('ativa'), true)
+        assert.equal(cardapioPage.document.querySelector('#combos_individuais').classList.contains('ativa'), false)
+
+        const cardsYakisoba = cardapioPage.document.querySelectorAll('#yakisoba article')
+        assert.equal(cardsYakisoba.length, 1)
+        assert.equal(cardsYakisoba[0].querySelector('h3').textContent, 'Yakisoba Clássico')
+        assert.equal(cardsYakisoba[0]._innerHTMLWrites, 0)
+
+        const pecas = cardapioPage.document.querySelectorAll('#lista_pecas_unitarias .peca__item')
+        assert.equal(pecas.length, 2)
+        await pecas[0].querySelector('.btn-mais').click()
+        assert.ok(cardapioPage.document.querySelector('.monte__resumo span').textContent.includes('7,50'))
+
+        await cardapioPage.document.querySelector('.monte__resumo button').click()
+        assert.equal(cardapioPage.document.querySelector('#modal_adicionais').open, true)
+        await cardapioPage.document.querySelector('#confirmar_adicionais').click()
+
+        const carrinhoSalvo = JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho'))
+        assert.equal(carrinhoSalvo.length, 1)
+        assert.equal(carrinhoSalvo[0].nome, 'Combo Personalizado')
+
+        const carrinhoPage = loadHtmlPage('html/carrinho.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: JSON.stringify(carrinhoSalvo) },
+        })
+        const itensCarrinho = carrinhoPage.document.querySelectorAll('#lista_carrinho .carrinho__item')
+        assert.equal(itensCarrinho.length, 1)
+        assert.equal(itensCarrinho[0].querySelector('h3').textContent, 'Combo Personalizado')
+        assert.equal(itensCarrinho[0]._innerHTMLWrites, 0)
+
+        const pagamentoPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: JSON.stringify(carrinhoSalvo) },
+        })
+        const linhasPag = pagamentoPage.document.querySelectorAll('#pagamento_itens .pagamento__item__linha')
+        assert.equal(linhasPag.length, 1)
+        assert.equal(linhasPag[0]._innerHTMLWrites, 0)
+    })
+
+    it('deve concluir checkout Dinheiro com acompanhar WhatsApp (bot) vs Pix pendente e exibir link Painel Admin apenas para admin', async () => {
+        const cpfCliente = gerarCpfValido(9)
+        const clienteId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: clienteId,
+            name: 'Cliente Checkout',
+            password: 'SenhaCheckout123!',
+            cpf: cpfCliente,
+            phone: '27988110022',
+            address: 'Rua Teste, 100',
+            role: 'user',
+        })
+        const tokenCliente = mockServer.signJwt({ id: clienteId, cpf: cpfCliente, role: 'user' })
+
+        // Usuário comum não vê Painel Admin em index.html
+        const indexComum = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_token: tokenCliente },
+        })
+        await indexComum.flushAsync(40)
+        assert.equal(indexComum.document.querySelector('#linkMenuAdmin').hidden, true)
+
+        // 1) Dinheiro: auto-aceito Confirmado + botão acompanhar WhatsApp aciona POST /pedidos/:id/acompanhar-whatsapp
+        const carrinhoDinheiro = [
+            {
+                id: 1,
+                menu_item_id: 1,
+                nome: 'Combo Salmão Individual',
+                quantidade: 2,
+                precoUnitario: 49.9,
+                adicionais: ['1x Wasabi extra'],
+                observacao: 'Caprichar no shoyu',
+            },
+        ]
+        const pagDinheiro = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: {
+                shima_token: tokenCliente,
+                shima_carrinho: JSON.stringify(carrinhoDinheiro),
+            },
+        })
+        for (const r of pagDinheiro.document.querySelectorAll('input[name="metodo_pagamento"]')) {
+            r.checked = r.value === 'Dinheiro'
+        }
+        await pagDinheiro.setInput('#valor_troco', 'R$ 150,00')
+        await pagDinheiro.submitForm('#form_pagamento')
+        await pagDinheiro.flushAsync(40)
+
+        assert.equal(pagDinheiro.document.querySelector('#titulo_confirmacao').textContent, 'Pedido aceito e confirmado!')
+        const btnAcompanhar = pagDinheiro.document.querySelector('#btn_acompanhar_whatsapp')
+        assert.equal(btnAcompanhar.hidden, false)
+        assert.equal(pagDinheiro.document.querySelector('#btn_ir_whatsapp').hidden, true)
+
+        await btnAcompanhar.click()
+        await pagDinheiro.flushAsync(40)
+        assert.equal(
+            pagDinheiro.document.querySelector('#mensagem_whatsapp_bot').textContent,
+            'Resumo do pedido enviado para o seu WhatsApp pelo nosso bot!'
+        )
+        const ultimoEnvioBot = mockServer.state.sentOrders[mockServer.state.sentOrders.length - 1]
+        assert.equal(ultimoEnvioBot.status, 'Confirmado')
+        assert.ok(ultimoEnvioBot.notes.includes('Troco para: R$ 150,00'))
+        assert.ok(ultimoEnvioBot.notes.includes('Caprichar no shoyu'))
+
+        // 2) Pix: status Pendente + botão #btn_ir_whatsapp com resumo sem dados sensíveis
+        const pagPix = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: {
+                shima_token: tokenCliente,
+                shima_carrinho: JSON.stringify(carrinhoDinheiro),
+            },
+        })
+        await pagPix.submitForm('#form_pagamento')
+        await pagPix.flushAsync(40)
+        assert.equal(pagPix.document.querySelector('#titulo_confirmacao').textContent, 'Pedido registrado! Aguardando Pix')
+        assert.equal(pagPix.document.querySelector('#btn_acompanhar_whatsapp').hidden, true)
+        const btnPixWpp = pagPix.document.querySelector('#btn_ir_whatsapp')
+        assert.equal(btnPixWpp.hidden, false)
+        const hrefPix = decodeURIComponent(btnPixWpp.getAttribute('href'))
+        assert.ok(hrefPix.includes('Combo Salmão Individual'))
+        assert.equal(hrefPix.includes(cpfCliente), false)
+        assert.equal(hrefPix.includes('SenhaCheckout123!'), false)
+
+        // 3) Admin vê #linkMenuAdmin em memória (sem role no localStorage) e some ao Sair
+        const cpfAdmin = gerarCpfValido(10)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Shima',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27988220033',
+            address: 'Av Principal, 1',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const indexAdmin = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_token: tokenAdmin },
+        })
+        await indexAdmin.flushAsync(40)
+        assert.equal(indexAdmin.document.querySelector('#linkMenuAdmin').hidden, false)
+        const usuarioSalvo = JSON.parse(indexAdmin.localStorage.getItem('shima_usuario'))
+        assert.equal(usuarioSalvo.role, undefined)
+
+        await indexAdmin.document.querySelector('#btnMenuSair').click()
+        await indexAdmin.flushAsync(30)
+        assert.equal(indexAdmin.document.querySelector('#linkMenuAdmin').hidden, true)
+    })
+
+    it('deve gerenciar os 5 módulos de CRUD no painel admin.html e acionar bot no despacho/confirmação', async () => {
+        const cpfAdmin = gerarCpfValido(11)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin CRUD',
+            password: 'SenhaAdminCrud123!',
+            cpf: cpfAdmin,
+            phone: '27988330044',
+            address: 'Rua Admin, 10',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const dispatchesAntes = mockServer.state.sentDispatches.length
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_token: tokenAdmin },
+        })
+        await adminPage.flushAsync(50)
+        assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
+
+        // 1) Pedidos: cria pedido Pix, confirma, despacha (bot) e exclui
+        await adminPage.setInput('#pedidoCustomerId', String(adminId))
+        await adminPage.setInput('#pedidoMenuItemId', '1')
+        await adminPage.setInput('#pedidoQuantity', '1')
+        await adminPage.setInput('#pedidoPaymentMethod', 'Pix')
+        await adminPage.setInput('#pedidoStatus', 'Pendente')
+        await adminPage.setInput('#pedidoNotes', 'Sem tarê')
+        await adminPage.submitForm('#formPedido')
+        await adminPage.flushAsync(40)
+
+        const novoPedido = mockServer.state.orders[mockServer.state.orders.length - 1]
+        assert.equal(novoPedido.status, 'Pendente')
+        assert.equal(novoPedido.notes, 'Sem tarê')
+
+        const cardNovo = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${novoPedido.id}`))
+        const btnDespachar = cardNovo.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Despachar (WhatsApp)')
+        await btnDespachar.click()
+        await adminPage.flushAsync(40)
+        assert.equal(mockServer.state.orders.find((o) => o.id === novoPedido.id).status, 'Saiu para entrega')
+        assert.equal(mockServer.state.sentDispatches.length, dispatchesAntes + 1)
+
+        // 2) Cardápio + Imagens
+        await adminPage.setInput('#menuName', 'Sushi Especial Admin')
+        await adminPage.setInput('#menuCategory', 'Combos Premium')
+        await adminPage.setInput('#menuPrice', '79.90')
+        await adminPage.setInput('#menuQuantity', '18')
+        await adminPage.setInput('#menuStock', '15')
+        await adminPage.setInput('#menuIngredients', 'Salmão e atum')
+        await adminPage.setInput('#menuDescription', 'Combinado premium especial')
+        await adminPage.submitForm('#formMenuItem')
+        await adminPage.flushAsync(40)
+        const novoPrato = mockServer.state.menuItems.find((m) => m.name === 'Sushi Especial Admin')
+        assert.ok(novoPrato)
+
+        await adminPage.setInput('#menuImageItemId', String(novoPrato.id))
+        await adminPage.setInput('#menuImageUrlInput', '/img/sushi-admin.png')
+        adminPage.document.querySelector('#menuImagePrimary').checked = true
+        await adminPage.submitForm('#formMenuImage')
+        await adminPage.flushAsync(40)
+        assert.ok(mockServer.state.menuImages.some((img) => img.menu_item_id === novoPrato.id && img.is_primary))
+
+        // 3) Peças Unitárias
+        await adminPage.setInput('#unidadeName', 'Joy Salmão Admin')
+        await adminPage.setInput('#unidadeCategory', 'Sushi')
+        await adminPage.setInput('#unidadePrice', '8.50')
+        await adminPage.submitForm('#formUnidade')
+        await adminPage.flushAsync(40)
+        const novaUnidade = mockServer.state.units.find((u) => u.name === 'Joy Salmão Admin')
+        assert.ok(novaUnidade)
+
+        // 4) Clientes e Endereços
+        const cpfClienteNovo = gerarCpfValido(12)
+        await adminPage.setInput('#clienteName', 'Cliente Criado Admin')
+        await adminPage.setInput('#clienteCpf', cpfClienteNovo)
+        await adminPage.setInput('#clientePhone', '27988449900')
+        await adminPage.setInput('#clientePassword', 'SenhaCriada123!')
+        await adminPage.setInput('#clienteRepeatPassword', 'SenhaCriada123!')
+        await adminPage.setInput('#clienteCep', '29010000')
+        await adminPage.setInput('#clienteEstado', 'ES')
+        await adminPage.setInput('#clienteRua', 'Rua Nova')
+        await adminPage.setInput('#clienteNumero', '22')
+        await adminPage.setInput('#clienteBairro', 'Centro')
+        await adminPage.setInput('#clienteCidade', 'Vitória')
+        await adminPage.setInput('#clienteReferencia', 'Apto 2')
+        await adminPage.submitForm('#formCliente')
+        await adminPage.flushAsync(40)
+
+        const clienteCriado = mockServer.state.users.find((u) => u.cpf === cpfClienteNovo)
+        assert.ok(clienteCriado)
+        assert.ok(
+            adminPage.document
+                .querySelector('#listaClientes')
+                .textContent.includes('Cliente Criado Admin')
+        )
+        assert.equal(
+            adminPage.document
+                .querySelector('#listaClientes')
+                .textContent.includes('SenhaCriada123!'),
+            false
+        )
+
+        await adminPage.setInput('#enderecoCustomerId', String(clienteCriado.id))
+        await adminPage.setInput('#enderecoCep', '29010010')
+        await adminPage.setInput('#enderecoEstado', 'ES')
+        await adminPage.setInput('#enderecoRua', 'Rua Secundária')
+        await adminPage.setInput('#enderecoNumero', '99')
+        await adminPage.setInput('#enderecoBairro', 'Praia do Canto')
+        await adminPage.setInput('#enderecoCidade', 'Vitória')
+        await adminPage.submitForm('#formEndereco')
+        await adminPage.flushAsync(40)
+        assert.ok(mockServer.state.addresses.some((a) => a.rua === 'Rua Secundária' && a.customer_id === clienteCriado.id))
+    })
+})

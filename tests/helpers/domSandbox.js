@@ -1,0 +1,719 @@
+"use strict"
+
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+
+const ROOT_DIR = path.resolve(__dirname, '../..')
+
+function decodeEntities(text) {
+    return String(text || '')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+}
+
+function parseAttributes(attrString) {
+    const attrs = {}
+    const regex = /([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
+    let match
+    while ((match = regex.exec(attrString)) !== null) {
+        const name = match[1].toLowerCase()
+        const rawVal = match[2] ?? match[3] ?? match[4]
+        attrs[name] = rawVal === undefined ? '' : decodeEntities(rawVal)
+    }
+    return attrs
+}
+
+class MockClassList {
+    constructor(el) {
+        this.el = el
+        this.set = new Set(String(el._attrs.class || '').split(/\s+/).filter(Boolean))
+    }
+
+    _sync() {
+        this.el._attrs.class = Array.from(this.set).join(' ')
+    }
+
+    add(...names) {
+        for (const name of names) {
+            if (name) this.set.add(name)
+        }
+        this._sync()
+    }
+
+    remove(...names) {
+        for (const name of names) {
+            this.set.delete(name)
+        }
+        this._sync()
+    }
+
+    toggle(name, force) {
+        if (force === true) {
+            this.set.add(name)
+            this._sync()
+            return true
+        }
+        if (force === false) {
+            this.set.delete(name)
+            this._sync()
+            return false
+        }
+        if (this.set.has(name)) {
+            this.set.delete(name)
+            this._sync()
+            return false
+        }
+        this.set.add(name)
+        this._sync()
+        return true
+    }
+
+    contains(name) {
+        return this.set.has(name)
+    }
+}
+
+class MockElement {
+    constructor(tagName, attrs = {}, parent = null) {
+        this.tagName = tagName.toUpperCase()
+        this._attrs = { ...attrs }
+        this.parentNode = parent
+        this.children = []
+        this.listeners = new Map()
+        this.value = attrs.value !== undefined ? String(attrs.value) : ''
+        this.checked = Object.prototype.hasOwnProperty.call(attrs, 'checked')
+        this.disabled = Object.prototype.hasOwnProperty.call(attrs, 'disabled')
+        this.readOnly = Object.prototype.hasOwnProperty.call(attrs, 'readonly')
+        this.hidden = Object.prototype.hasOwnProperty.call(attrs, 'hidden')
+        this.open = false
+        this.inputMode = attrs.inputmode || ''
+        this.placeholder = attrs.placeholder || ''
+        this.required = Object.prototype.hasOwnProperty.call(attrs, 'required')
+        this.maxLength = attrs.maxlength !== undefined ? Number(attrs.maxlength) : -1
+        this.minLength = attrs.minlength !== undefined ? Number(attrs.minlength) : -1
+        this.focused = false
+        this._textContent = ''
+        this._innerHTMLWrites = 0
+        this._innerHTML = ''
+        this.classList = new MockClassList(this)
+        this.dataset = {}
+
+        for (const [key, val] of Object.entries(attrs)) {
+            if (key.startsWith('data-')) {
+                const camel = key.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())
+                this.dataset[camel] = val
+            }
+        }
+    }
+
+    get id() {
+        return this._attrs.id || ''
+    }
+
+    get type() {
+        if (this._attrs.type) return this._attrs.type.toLowerCase()
+        if (this.tagName === 'BUTTON') return this._findForm() ? 'submit' : 'button'
+        if (this.tagName === 'INPUT') return 'text'
+        return ''
+    }
+
+    set type(val) {
+        this._attrs.type = String(val)
+    }
+
+    get className() {
+        return this._attrs.class || ''
+    }
+
+    set className(val) {
+        this._attrs.class = String(val)
+        this.classList = new MockClassList(this)
+    }
+
+    get textContent() {
+        if (this._textContent) return this._textContent
+        let acc = ''
+        for (const child of this.children) {
+            if (child && typeof child.textContent === 'string') {
+                acc += child.textContent
+            }
+        }
+        return acc
+    }
+
+    set textContent(val) {
+        this._textContent = val === null || val === undefined ? '' : String(val)
+    }
+
+    get innerHTML() {
+        return this._innerHTML
+    }
+
+    set innerHTML(val) {
+        this._innerHTMLWrites += 1
+        this._innerHTML = String(val || '')
+    }
+
+    appendChild(child) {
+        if (!child) return child
+        child.parentNode = this
+        this.children.push(child)
+        return child
+    }
+
+    replaceChildren(...nodes) {
+        this.children = []
+        for (const node of nodes) {
+            if (node) this.appendChild(node)
+        }
+    }
+
+    showModal() {
+        this.open = true
+    }
+
+    close() {
+        this.open = false
+    }
+
+    getAttribute(name) {
+        const key = String(name).toLowerCase()
+        if (key === 'hidden') return this.hidden ? '' : null
+        return Object.prototype.hasOwnProperty.call(this._attrs, key) ? this._attrs[key] : null
+    }
+
+    setAttribute(name, val) {
+        const key = String(name).toLowerCase()
+        this._attrs[key] = String(val)
+        if (key === 'hidden') this.hidden = true
+        if (key === 'class') this.classList = new MockClassList(this)
+    }
+
+    removeAttribute(name) {
+        const key = String(name).toLowerCase()
+        delete this._attrs[key]
+        if (key === 'hidden') this.hidden = false
+        if (key === 'class') this.classList = new MockClassList(this)
+    }
+
+    hasAttribute(name) {
+        const key = String(name).toLowerCase()
+        if (key === 'hidden') return this.hidden
+        return Object.prototype.hasOwnProperty.call(this._attrs, key)
+    }
+
+    focus() {
+        this.focused = true
+    }
+
+    reset() {
+        const limpar = (node) => {
+            for (const child of node.children) {
+                if (child.tagName === 'INPUT') {
+                    if (child.type === 'checkbox' || child.type === 'radio') {
+                        child.checked = Object.prototype.hasOwnProperty.call(child._attrs, 'checked')
+                    } else {
+                        child.value = child._attrs.value !== undefined ? String(child._attrs.value) : ''
+                    }
+                } else if (child.tagName === 'TEXTAREA') {
+                    child.value = ''
+                } else if (child.tagName === 'SELECT') {
+                    const opts = child.children.filter((c) => c.tagName === 'OPTION')
+                    const selectedOpt = opts.find((o) => o.hasAttribute('selected')) || opts[0]
+                    child.value = selectedOpt
+                        ? (selectedOpt._attrs.value !== undefined ? selectedOpt._attrs.value : selectedOpt.textContent)
+                        : ''
+                }
+                limpar(child)
+            }
+        }
+        limpar(this)
+    }
+
+    contains(other) {
+        let cur = other
+        while (cur) {
+            if (cur === this) return true
+            cur = cur.parentNode
+        }
+        return false
+    }
+
+    addEventListener(type, fn) {
+        if (typeof fn !== 'function') return
+        if (!this.listeners.has(type)) {
+            this.listeners.set(type, [])
+        }
+        this.listeners.get(type).push(fn)
+    }
+
+    _findForm() {
+        let cur = this.parentNode
+        while (cur) {
+            if (cur.tagName === 'FORM') return cur
+            cur = cur.parentNode
+        }
+        return null
+    }
+
+    _matchesCompoundToken(token) {
+        let resto = token.trim()
+        if (!resto) return false
+
+        let esperaChecked = false
+        if (resto.endsWith(':checked')) {
+            esperaChecked = true
+            resto = resto.slice(0, -8)
+        }
+        if (esperaChecked && !this.checked) {
+            return false
+        }
+
+        const attrMatch = resto.match(/\[([a-zA-Z0-9_-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/)
+        if (attrMatch) {
+            const [, attr, q1, q2, q3] = attrMatch
+            const expectedVal = q1 ?? q2 ?? q3
+            if (!this.hasAttribute(attr)) return false
+            if (expectedVal !== undefined && this.getAttribute(attr) !== expectedVal) {
+                return false
+            }
+            resto = resto.replace(attrMatch[0], '')
+        }
+
+        const idMatch = resto.match(/#([a-zA-Z0-9_-]+)/)
+        if (idMatch) {
+            if (this.id !== idMatch[1]) return false
+            resto = resto.replace(idMatch[0], '')
+        }
+
+        const classMatches = resto.match(/\.([a-zA-Z0-9_-]+)/g) || []
+        for (const clsToken of classMatches) {
+            if (!this.classList.contains(clsToken.slice(1))) return false
+            resto = resto.replace(clsToken, '')
+        }
+
+        if (resto) {
+            if (this.tagName !== resto.toUpperCase()) return false
+        }
+        return true
+    }
+
+    _matchesChain(tokens) {
+        const last = tokens[tokens.length - 1]
+        if (!this._matchesCompoundToken(last)) return false
+        if (tokens.length === 1) return true
+
+        let idx = tokens.length - 2
+        let ancestral = this.parentNode
+        while (ancestral && idx >= 0) {
+            if (typeof ancestral._matchesCompoundToken === 'function' && ancestral._matchesCompoundToken(tokens[idx])) {
+                idx -= 1
+            }
+            ancestral = ancestral.parentNode
+        }
+        return idx < 0
+    }
+
+    querySelector(selector) {
+        return this.querySelectorAll(selector)[0] || null
+    }
+
+    querySelectorAll(selector) {
+        const selectors = String(selector || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        const chains = selectors.map((s) => s.split(/\s+/).filter(Boolean))
+
+        const found = []
+        const walk = (node) => {
+            for (const child of node.children) {
+                if (!child || typeof child._matchesChain !== 'function') continue
+                if (chains.some((chain) => child._matchesChain(chain))) {
+                    found.push(child)
+                }
+                walk(child)
+            }
+        }
+        walk(this)
+        return found
+    }
+
+    async dispatchEvent(eventObj, doc) {
+        const event = {
+            type: eventObj.type,
+            key: eventObj.key,
+            target: eventObj.target || this,
+            defaultPrevented: false,
+            propagationStopped: false,
+            preventDefault() {
+                this.defaultPrevented = true
+            },
+            stopPropagation() {
+                this.propagationStopped = true
+            },
+        }
+
+        const pending = []
+        const handlers = this.listeners.get(event.type) || []
+        for (const fn of handlers) {
+            pending.push(Promise.resolve(fn(event)))
+        }
+
+        if (!event.propagationStopped && doc) {
+            const docHandlers = doc.listeners.get(event.type) || []
+            for (const fn of docHandlers) {
+                pending.push(Promise.resolve(fn(event)))
+            }
+        }
+
+        await Promise.all(pending)
+        return event
+    }
+
+    async click(doc) {
+        if (this.disabled) return null
+        const ev = await this.dispatchEvent({ type: 'click', target: this }, doc)
+        if (this.tagName === 'BUTTON' && this.type === 'submit' && !ev.defaultPrevented) {
+            const form = this._findForm()
+            if (form) {
+                await form.dispatchEvent({ type: 'submit', target: form }, doc)
+            }
+        }
+        return ev
+    }
+}
+
+const VOID_TAGS = new Set(['meta', 'link', 'img', 'input', 'br', 'hr'])
+
+function parseHtmlTree(html) {
+    const root = new MockElement('HTML', {})
+    const stack = [root]
+    const scripts = []
+    const metas = []
+
+    const tokenRegex = /<!--[\s\S]*?-->|<\/([a-zA-Z0-9]+)\s*>|<([a-zA-Z0-9]+)((?:\s+[^>]*)?)\s*(\/?)>/g
+    let lastIndex = 0
+    let match
+
+    while ((match = tokenRegex.exec(html)) !== null) {
+        const textChunk = html.slice(lastIndex, match.index)
+        if (textChunk && stack.length > 0) {
+            const current = stack[stack.length - 1]
+            if (current && !current._textContent) {
+                const cleaned = decodeEntities(textChunk.replace(/\s+/g, ' ').trim())
+                if (cleaned) current._textContent = cleaned
+            }
+        }
+        lastIndex = tokenRegex.lastIndex
+
+        if (match[0].startsWith('<!--')) continue
+
+        if (match[1]) {
+            const closeTag = match[1].toUpperCase()
+            for (let i = stack.length - 1; i > 0; i -= 1) {
+                if (stack[i].tagName === closeTag) {
+                    const closedEl = stack[i]
+                    if (closeTag === 'SELECT' && !closedEl.value) {
+                        const opts = closedEl.children.filter((c) => c.tagName === 'OPTION')
+                        const selectedOpt = opts.find((o) => o.hasAttribute('selected')) || opts[0]
+                        if (selectedOpt) {
+                            closedEl.value =
+                                selectedOpt._attrs.value !== undefined
+                                    ? selectedOpt._attrs.value
+                                    : selectedOpt.textContent
+                        }
+                    }
+                    stack.length = i
+                    break
+                }
+            }
+            continue
+        }
+
+        const tag = match[2].toLowerCase()
+        const attrs = parseAttributes(match[3] || '')
+        const selfClosing = Boolean(match[4]) || VOID_TAGS.has(tag)
+        const parent = stack[stack.length - 1]
+        const el = new MockElement(tag, attrs, parent)
+        parent.children.push(el)
+
+        if (tag === 'meta') metas.push(el)
+        if (tag === 'script') scripts.push({ src: attrs.src || null, attrs })
+
+        if (!selfClosing) {
+            stack.push(el)
+        }
+    }
+
+    return { root, scripts, metas }
+}
+
+function createMemoryStorage(initial = {}) {
+    const store = new Map(Object.entries(initial).map(([k, v]) => [k, String(v)]))
+    return {
+        get length() {
+            return store.size
+        },
+        key(idx) {
+            return Array.from(store.keys())[idx] ?? null
+        },
+        getItem(k) {
+            return store.has(k) ? store.get(k) : null
+        },
+        setItem(k, v) {
+            store.set(String(k), String(v))
+        },
+        removeItem(k) {
+            store.delete(String(k))
+        },
+        clear() {
+            store.clear()
+        },
+    }
+}
+
+function atualizarCookieJar(cookieJar, setCookies) {
+    if (!Array.isArray(setCookies)) return
+    for (const rawLine of setCookies) {
+        const partes = String(rawLine || '').split(';')
+        const parPrincipal = partes[0] || ''
+        const eqIdx = parPrincipal.indexOf('=')
+        if (eqIdx <= 0) continue
+        const nome = parPrincipal.slice(0, eqIdx).trim()
+        const valor = parPrincipal.slice(eqIdx + 1).trim()
+        const atributos = partes.slice(1).join(';').toLowerCase()
+        const expirado =
+            atributos.includes('max-age=0') ||
+            atributos.includes('expires=thu, 01 jan 1970') ||
+            valor === ''
+        if (expirado) {
+            cookieJar.delete(nome)
+        } else {
+            cookieJar.set(nome, valor)
+        }
+    }
+}
+
+function loadHtmlPage(relativeHtmlPath, options = {}) {
+    const htmlPath = path.resolve(ROOT_DIR, relativeHtmlPath)
+    const htmlDir = path.dirname(htmlPath)
+    const htmlSource = fs.readFileSync(htmlPath, 'utf8')
+    const { root, scripts, metas } = parseHtmlTree(htmlSource)
+
+    const localStorage = createMemoryStorage(options.initialStorage || {})
+    const cookieJar = options.cookieJar instanceof Map ? options.cookieJar : new Map()
+    const redirects = []
+    const fetchCalls = []
+    const alerts = []
+    const windowListeners = new Map()
+    const hostname = options.hostname || 'localhost'
+    const initialSearch = options.search ? String(options.search) : ''
+    const initialHash = options.hash ? String(options.hash) : ''
+
+    let attachNodeMethods = null
+
+    const document = {
+        listeners: new Map(),
+        querySelector(selector) {
+            return root.querySelector(selector)
+        },
+        querySelectorAll(selector) {
+            return root.querySelectorAll(selector)
+        },
+        getElementById(id) {
+            if (!id) return null
+            return root.querySelector(`#${id}`)
+        },
+        createElement(tagName) {
+            const el = new MockElement(tagName, {})
+            if (attachNodeMethods) attachNodeMethods(el)
+            return el
+        },
+        createTextNode(text) {
+            return {
+                nodeType: 3,
+                textContent: text === null || text === undefined ? '' : String(text),
+                parentNode: null,
+                children: [],
+            }
+        },
+        addEventListener(type, fn) {
+            if (typeof fn !== 'function') {
+                throw new TypeError(`Listener inválido para evento '${type}'`)
+            }
+            if (!this.listeners.has(type)) {
+                this.listeners.set(type, [])
+            }
+            this.listeners.get(type).push(fn)
+        },
+        async dispatchEvent(eventObj) {
+            return root.dispatchEvent(eventObj, this)
+        },
+    }
+
+    attachNodeMethods = (node) => {
+        const origClick = node.click.bind(node)
+        node.click = () => origClick(document)
+        const origDispatch = node.dispatchEvent.bind(node)
+        node.dispatchEvent = (ev) => origDispatch(ev, document)
+        for (const child of node.children) {
+            if (child && typeof child.click === 'function') {
+                attachNodeMethods(child)
+            }
+        }
+    }
+    attachNodeMethods(root)
+
+    let currentHref = `http://${hostname}:5500/${relativeHtmlPath}${initialSearch}${initialHash}`
+
+    const locationObj = {
+        hostname,
+        origin: `http://${hostname}:5500`,
+        search: initialSearch,
+        hash: initialHash,
+        get href() {
+            return currentHref
+        },
+        set href(dest) {
+            redirects.push(String(dest))
+            currentHref = String(dest)
+        },
+        assign(dest) {
+            redirects.push(String(dest))
+            currentHref = String(dest)
+        },
+    }
+
+    const windowObj = {
+        SHIMA_API_URL: options.apiUrl !== undefined ? options.apiUrl : 'http://localhost:3000',
+        location: locationObj,
+        addEventListener(type, fn) {
+            if (typeof fn !== 'function') return
+            if (!windowListeners.has(type)) {
+                windowListeners.set(type, [])
+            }
+            windowListeners.get(type).push(fn)
+        },
+        async dispatchEvent(eventObj) {
+            const list = windowListeners.get(eventObj.type) || []
+            for (const fn of list) {
+                await Promise.resolve(fn(eventObj))
+            }
+        },
+    }
+
+    const realFetch = globalThis.fetch
+    async function wrappedFetch(url, init = {}) {
+        const urlStr = String(url)
+        const headers = { ...(init.headers || {}) }
+
+        if (!urlStr.startsWith('https://viacep.com.br/') && init.credentials === 'include' && cookieJar.size > 0) {
+            const cookiePairs = Array.from(cookieJar.entries()).map(([k, v]) => `${k}=${v}`)
+            headers.Cookie = cookiePairs.join('; ')
+        }
+
+        const fetchInit = { ...init, headers }
+        fetchCalls.push({ url: urlStr, init: fetchInit })
+
+        if (options.viaCepHandler && urlStr.startsWith('https://viacep.com.br/')) {
+            return options.viaCepHandler(urlStr, fetchInit)
+        }
+
+        const response = await realFetch(urlStr, fetchInit)
+        if (response && response.headers && typeof response.headers.getSetCookie === 'function') {
+            atualizarCookieJar(cookieJar, response.headers.getSetCookie())
+        }
+        return response
+    }
+
+    const safeSetTimeout = (fn, ms, ...args) => {
+        const timer = setTimeout(fn, ms, ...args)
+        if (timer && typeof timer.unref === 'function') {
+            timer.unref()
+        }
+        return timer
+    }
+
+    const context = vm.createContext({
+        window: windowObj,
+        document,
+        localStorage,
+        fetch: wrappedFetch,
+        alert: (msg) => alerts.push(String(msg)),
+        console: options.console || { log() {}, warn() {}, error() {} },
+        TextEncoder,
+        TextDecoder,
+        Uint8Array,
+        atob,
+        btoa,
+        URL,
+        URLSearchParams,
+        setTimeout: safeSetTimeout,
+        clearTimeout,
+        Promise,
+        Number,
+        String,
+        Boolean,
+        Array,
+        Object,
+        JSON,
+        Math,
+        Date,
+        Error,
+        TypeError,
+    })
+
+    const loadedScripts = []
+    for (const script of scripts) {
+        if (!script.src) continue
+        const scriptFile = path.resolve(htmlDir, script.src)
+        const code = fs.readFileSync(scriptFile, 'utf8')
+        vm.runInContext(code, context, { filename: scriptFile })
+        loadedScripts.push(path.relative(ROOT_DIR, scriptFile))
+    }
+
+    async function flushAsync(delayMs = 25) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+    }
+
+    return {
+        htmlSource,
+        root,
+        metas,
+        scripts,
+        loadedScripts,
+        document,
+        window: windowObj,
+        localStorage,
+        cookieJar,
+        redirects,
+        fetchCalls,
+        alerts,
+        context,
+        flushAsync,
+        async setInput(selector, valor) {
+            const el = document.querySelector(selector)
+            if (!el) throw new Error(`Elemento não encontrado: ${selector}`)
+            el.value = valor
+            await el.dispatchEvent({ type: 'input', target: el })
+            if (el.tagName === 'SELECT') {
+                await el.dispatchEvent({ type: 'change', target: el })
+            }
+        },
+        submitForm(selector = 'form') {
+            const form = document.querySelector(selector)
+            if (!form) throw new Error(`Formulário não encontrado: ${selector}`)
+            return form.dispatchEvent({ type: 'submit', target: form })
+        },
+    }
+}
+
+module.exports = {
+    ROOT_DIR,
+    loadHtmlPage,
+}

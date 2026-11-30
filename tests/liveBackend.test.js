@@ -1,0 +1,320 @@
+"use strict"
+
+const { describe, it, before, after } = require('node:test')
+const assert = require('node:assert/strict')
+const http = require('node:http')
+const path = require('node:path')
+const { loadHtmlPage } = require('./helpers/domSandbox.js')
+
+const BACKEND_DIR = path.resolve(__dirname, '../../shima')
+
+const { EncryptPassword } = require(path.join(BACKEND_DIR, 'src/cfg/bcryptHash.js'))
+
+function gerarCpfValido(semente = 1) {
+    const base = String(300000000 + ((Date.now() + semente * 521) % 600000000)).slice(0, 9).split('').map(Number)
+    if (base.every((d) => d === base[0])) base[8] = (base[8] + 1) % 10
+    let soma1 = 0
+    for (let i = 0; i < 9; i++) soma1 += base[i] * (10 - i)
+    let d1 = (soma1 * 10) % 11
+    if (d1 === 10) d1 = 0
+    const dez = [...base, d1]
+    let soma2 = 0
+    for (let i = 0; i < 10; i++) soma2 += dez[i] * (11 - i)
+    let d2 = (soma2 * 10) % 11
+    if (d2 === 10) d2 = 0
+    return `${base.join('')}${d1}${d2}`
+}
+
+describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + MySQL)', () => {
+    let liveUrl = process.env.SHIMA_LIVE_API_URL || ''
+    let server = null
+    let dataSource = null
+    const createdCustomerIds = []
+    const createdOrderIds = []
+    const createdUnitIds = []
+
+    before(async () => {
+        if (!liveUrl && !process.env.BOT_INTERNAL_URL) {
+            process.env.BOT_INTERNAL_URL = 'http://127.0.0.1:1'
+        }
+        dataSource = require(path.join(BACKEND_DIR, 'src/models'))
+        await dataSource.sequelize.authenticate()
+
+        if (!liveUrl) {
+            const backendApp = require(path.join(BACKEND_DIR, 'app.js'))
+            server = http.createServer(backendApp)
+            await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+            liveUrl = `http://127.0.0.1:${server.address().port}`
+        }
+    })
+
+    after(async () => {
+        if (dataSource && createdOrderIds.length > 0) {
+            await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {})
+        }
+        if (dataSource && createdUnitIds.length > 0) {
+            await dataSource.Unit.destroy({ where: { id: createdUnitIds } }).catch(() => {})
+        }
+        if (dataSource && createdCustomerIds.length > 0) {
+            await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {})
+        }
+        if (server) {
+            if (typeof server.closeAllConnections === 'function') {
+                server.closeAllConnections()
+            }
+            await new Promise((resolve) => server.close(resolve))
+        }
+        if (dataSource) {
+            await dataSource.sequelize.close().catch(() => {})
+        }
+    })
+
+    it('deve cadastrar via app.js, fazer auto-login, autenticar com cookie HttpOnly, renovar após 15 min via /refresh e revogar em /logout no MySQL', async () => {
+        const cpfReal = gerarCpfValido(77)
+        const sufixo = String(Date.now()).slice(-7)
+        const telReal = `2798${sufixo}`
+        const senhaReal = 'SenhaLive123!'
+
+        // 1) Cadastro + auto-login no backend real
+        const cadPage = loadHtmlPage('html/cadastro.html', { apiUrl: liveUrl })
+        await cadPage.setInput('#nome', 'Cliente Live Shima')
+        await cadPage.setInput('#telefone', `+55 ${telReal}`)
+        await cadPage.setInput('#cpf', cpfReal)
+        await cadPage.setInput('#senha', senhaReal)
+        await cadPage.setInput('#crie__senha', senhaReal)
+        await cadPage.setInput('#cep', '29010000')
+        await cadPage.setInput('#rua', 'Rua das Flores')
+        await cadPage.document.querySelector('#btnSemNumero').click()
+        await cadPage.setInput('#bairro', 'Centro')
+        await cadPage.setInput('#cidade', 'Vitória')
+        await cadPage.setInput('#referencia', 'Teste ao vivo')
+        await cadPage.submitForm('#formCadastro')
+        await cadPage.flushAsync(400)
+
+        const tokenCadastro = cadPage.localStorage.getItem('shima_token')
+        const userCadastro = JSON.parse(cadPage.localStorage.getItem('shima_usuario'))
+        assert.ok(tokenCadastro, `Esperava token salvo; erro exibido: ${cadPage.document.querySelector('#mensagemCadastro').textContent}`)
+        assert.ok(userCadastro.id)
+        createdCustomerIds.push(userCadastro.id)
+        assert.deepEqual(cadPage.redirects, ['cardapio.html'])
+
+        // 2) Login por WhatsApp contra o backend real recebendo cookie HttpOnly de refresh
+        const cookieJar = new Map()
+        const loginPage = loadHtmlPage('html/login.html', { apiUrl: liveUrl, cookieJar })
+        await loginPage.setInput('#identificador', telReal)
+        await loginPage.setInput('#senha', senhaReal)
+        loginPage.document.querySelector('#manter').checked = true
+        await loginPage.submitForm('#formLogin')
+        await loginPage.flushAsync(400)
+
+        const tokenLogin = loginPage.localStorage.getItem('shima_token')
+        assert.ok(tokenLogin, `Esperava token de login; erro exibido: ${loginPage.document.querySelector('#mensagemLogin').textContent}`)
+        assert.ok(cookieJar.get('shima_refresh_token'), 'Backend real deve definir cookie shima_refresh_token')
+        assert.deepEqual(loginPage.redirects, ['cardapio.html'])
+
+        // 3) Simula expiração de 15 min sem remover cookie HttpOnly: index.html renova pelo POST /refresh real
+        const headerJwt = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')
+        const bodyExpirado = Buffer.from(
+            JSON.stringify({ user: { id: userCadastro.id }, exp: Math.floor(Date.now() / 1000) - 30 })
+        ).toString('base64url')
+        const tokenExpirado = `${headerJwt}.${bodyExpirado}.assinatura`
+        const cookieAntesRefresh = cookieJar.get('shima_refresh_token')
+
+        const indexPage = loadHtmlPage('html/index.html', {
+            apiUrl: liveUrl,
+            cookieJar,
+            initialStorage: { shima_token: tokenExpirado },
+        })
+        await indexPage.flushAsync(250)
+
+        const tokenRenovado = indexPage.localStorage.getItem('shima_token')
+        assert.ok(tokenRenovado && tokenRenovado !== tokenExpirado)
+        assert.notEqual(cookieJar.get('shima_refresh_token'), cookieAntesRefresh)
+        assert.equal(indexPage.document.querySelector('#menuUsuario').hidden, false)
+        assert.equal(indexPage.document.querySelector('#nomeUsuario').textContent, 'Cliente Live Shima')
+        assert.equal(indexPage.document.querySelector('#btnAcessarCardapio').getAttribute('href'), 'cardapio.html')
+        assert.equal(indexPage.document.querySelector('#cardYakisoba').getAttribute('href'), 'cardapio.html#yakisoba')
+
+        // 3.1) cardapio.html aberto com #yakisoba carrega menu e peças reais do MySQL e mostra sessão no topo
+        const cardapioPage = loadHtmlPage('html/cardapio.html', {
+            apiUrl: liveUrl,
+            cookieJar,
+            hash: '#yakisoba',
+            initialStorage: { shima_token: tokenRenovado },
+        })
+        await cardapioPage.flushAsync(250)
+
+        assert.equal(cardapioPage.document.querySelector('#menuUsuario').hidden, false)
+        assert.equal(cardapioPage.document.querySelector('#nomeUsuario').textContent, 'Cliente Live Shima')
+        assert.equal(cardapioPage.document.querySelector('#yakisoba').classList.contains('ativa'), true)
+        assert.ok(cardapioPage.document.querySelectorAll('#yakisoba article').length > 0)
+        assert.ok(cardapioPage.document.querySelectorAll('#combos_individuais article').length > 0)
+        assert.ok(cardapioPage.document.querySelectorAll('#lista_pecas_unitarias .peca__item').length > 0)
+
+        // 4) Sair revoga no backend/MySQL e bloqueia reuso do refresh token antigo
+        const cookieAtivoAntesLogout = cookieJar.get('shima_refresh_token')
+        await indexPage.document.querySelector('#btnMenuSair').click()
+        await indexPage.flushAsync(150)
+
+        assert.equal(indexPage.localStorage.getItem('shima_token'), null)
+        assert.equal(cookieJar.get('shima_refresh_token'), undefined)
+        assert.equal(indexPage.document.querySelector('#btnPedirAgora').hidden, false)
+        assert.equal(
+            indexPage.document.querySelector('#btnAcessarCardapio').getAttribute('href'),
+            'login.html?redirect=cardapio.html'
+        )
+
+        const checkRevogado = await fetch(`${liveUrl}/refresh`, {
+            method: 'POST',
+            headers: { Cookie: `shima_refresh_token=${cookieAtivoAntesLogout}` },
+        })
+        assert.equal(checkRevogado.status, 401)
+    })
+
+    it('deve concluir pedidos Dinheiro (Confirmado + notes) e Pix (Pendente) no MySQL e operar painel admin real', async () => {
+        const sufixo = String(Date.now()).slice(-7)
+        const cpfCliente = gerarCpfValido(88)
+        const telCliente = `2797${sufixo}`
+        const senhaComum = 'SenhaLiveOrder123!'
+
+        // 1) Registra cliente comum via cadastro.html para testar pagamento.html contra a API real
+        const cadPage = loadHtmlPage('html/cadastro.html', { apiUrl: liveUrl })
+        await cadPage.setInput('#nome', 'Cliente Pedido Live')
+        await cadPage.setInput('#telefone', telCliente)
+        await cadPage.setInput('#cpf', cpfCliente)
+        await cadPage.setInput('#senha', senhaComum)
+        await cadPage.setInput('#crie__senha', senhaComum)
+        await cadPage.setInput('#cep', '29010000')
+        await cadPage.setInput('#rua', 'Rua Pedido')
+        await cadPage.setInput('#numero', '55')
+        await cadPage.setInput('#bairro', 'Centro')
+        await cadPage.setInput('#cidade', 'Vitória')
+        await cadPage.setInput('#referencia', 'Casa')
+        await cadPage.submitForm('#formCadastro')
+        await cadPage.flushAsync(400)
+
+        const tokenCliente = cadPage.localStorage.getItem('shima_token')
+        const userCliente = JSON.parse(cadPage.localStorage.getItem('shima_usuario'))
+        assert.ok(tokenCliente)
+        createdCustomerIds.push(userCliente.id)
+
+        const menuRes = await fetch(`${liveUrl}/menu`)
+        const menuList = await menuRes.json()
+        const primeiroPrato = Array.isArray(menuList) ? menuList[0] : menuList.data[0]
+        assert.ok(primeiroPrato && primeiroPrato.id)
+
+        const carrinhoLive = [
+            {
+                id: primeiroPrato.id,
+                menu_item_id: primeiroPrato.id,
+                nome: primeiroPrato.name,
+                quantidade: 1,
+                precoUnitario: Number(primeiroPrato.price),
+                adicionais: ['1x Hashi extra'],
+                observacao: 'Teste ao vivo notes',
+            },
+        ]
+
+        // 2) Pedido em Dinheiro -> Confirmado no MySQL com notes salvas
+        const pagDinheiro = loadHtmlPage('html/pagamento.html', {
+            apiUrl: liveUrl,
+            initialStorage: { shima_token: tokenCliente, shima_carrinho: JSON.stringify(carrinhoLive) },
+        })
+        for (const r of pagDinheiro.document.querySelectorAll('input[name="metodo_pagamento"]')) {
+            r.checked = r.value === 'Dinheiro'
+        }
+        await pagDinheiro.setInput('#valor_troco', 'R$ 100,00')
+        await pagDinheiro.submitForm('#form_pagamento')
+        await pagDinheiro.flushAsync(350)
+
+        assert.equal(pagDinheiro.document.querySelector('#titulo_confirmacao').textContent, 'Pedido aceito e confirmado!')
+        assert.equal(pagDinheiro.document.querySelector('#btn_acompanhar_whatsapp').hidden, false)
+        assert.equal(pagDinheiro.document.querySelector('#btn_ir_whatsapp').hidden, true)
+
+        const pedidosClienteRes = await fetch(`${liveUrl}/pedidos`, {
+            headers: { Authorization: `Bearer ${tokenCliente}` },
+        })
+        const pedidosCliente = await pedidosClienteRes.json()
+        const pedidoDinheiro = pedidosCliente.find((p) => p.payment_method === 'Dinheiro')
+        assert.ok(pedidoDinheiro)
+        createdOrderIds.push(pedidoDinheiro.id)
+        assert.equal(pedidoDinheiro.status, 'Confirmado')
+        assert.ok(pedidoDinheiro.notes.includes('Troco para: R$ 100,00'))
+
+        // 3) Pedido Pix -> Pendente no MySQL + botão #btn_ir_whatsapp
+        const pagPix = loadHtmlPage('html/pagamento.html', {
+            apiUrl: liveUrl,
+            initialStorage: { shima_token: tokenCliente, shima_carrinho: JSON.stringify(carrinhoLive) },
+        })
+        await pagPix.submitForm('#form_pagamento')
+        await pagPix.flushAsync(350)
+        assert.equal(pagPix.document.querySelector('#titulo_confirmacao').textContent, 'Pedido registrado! Aguardando Pix')
+        assert.equal(pagPix.document.querySelector('#btn_ir_whatsapp').hidden, false)
+
+        const pedidosAposPix = await (
+            await fetch(`${liveUrl}/pedidos`, { headers: { Authorization: `Bearer ${tokenCliente}` } })
+        ).json()
+        const pedidoPix = pedidosAposPix.find((p) => p.payment_method === 'Pix')
+        assert.ok(pedidoPix)
+        createdOrderIds.push(pedidoPix.id)
+        assert.equal(pedidoPix.status, 'Pendente')
+
+        // 4) Admin real no MySQL acessa index.html (#linkMenuAdmin visível, role ausente do localStorage) e admin.html
+        const cpfAdmin = gerarCpfValido(89)
+        const telAdmin = `2796${sufixo}`
+        const senhaAdmin = 'SenhaAdminLive123!'
+        const adminRow = await dataSource.Customer.create({
+            name: 'Admin Live Test',
+            password: await EncryptPassword(senhaAdmin),
+            cpf: cpfAdmin,
+            address: 'Rua Admin, 1 - Vitória/ES',
+            phone: telAdmin,
+            role: 'admin',
+        })
+        createdCustomerIds.push(adminRow.id)
+
+        const cookieJarAdmin = new Map()
+        const loginAdminPage = loadHtmlPage('html/login.html', { apiUrl: liveUrl, cookieJar: cookieJarAdmin })
+        await loginAdminPage.setInput('#identificador', telAdmin)
+        await loginAdminPage.setInput('#senha', senhaAdmin)
+        await loginAdminPage.submitForm('#formLogin')
+        await loginAdminPage.flushAsync(400)
+        const tokenAdmin = loginAdminPage.localStorage.getItem('shima_token')
+        assert.ok(tokenAdmin)
+
+        const indexAdmin = loadHtmlPage('html/index.html', { apiUrl: liveUrl, initialStorage: { shima_token: tokenAdmin } })
+        await indexAdmin.flushAsync(250)
+        assert.equal(indexAdmin.document.querySelector('#linkMenuAdmin').hidden, false)
+        assert.equal(JSON.parse(indexAdmin.localStorage.getItem('shima_usuario')).role, undefined)
+
+        const adminPage = loadHtmlPage('html/admin.html', { apiUrl: liveUrl, initialStorage: { shima_token: tokenAdmin } })
+        await adminPage.flushAsync(350)
+        assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
+
+        const cardPix = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedidoPix.id}`))
+        assert.ok(cardPix)
+        const btnConfirmar = cardPix.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Confirmar Pix')
+        assert.ok(btnConfirmar)
+        await btnConfirmar.click()
+        await adminPage.flushAsync(350)
+
+        const pedidoPixAtualizado = await dataSource.Order.findByPk(pedidoPix.id)
+        assert.equal(pedidoPixAtualizado.status, 'Confirmado')
+        assert.equal(
+            adminPage.document.querySelector('#mensagemAdmin').textContent,
+            'Status atualizado, mas não foi possível notificar o cliente no WhatsApp no momento.'
+        )
+
+        // Cria unidade via painel admin no MySQL e guarda para limpeza
+        await adminPage.setInput('#unidadeName', `Unit Live ${sufixo}`)
+        await adminPage.setInput('#unidadeCategory', 'Sushi')
+        await adminPage.setInput('#unidadePrice', '9.50')
+        await adminPage.submitForm('#formUnidade')
+        await adminPage.flushAsync(300)
+        const unitCriada = await dataSource.Unit.findOne({ where: { name: `Unit Live ${sufixo}` } })
+        assert.ok(unitCriada)
+        createdUnitIds.push(unitCriada.id)
+    })
+})

@@ -148,8 +148,16 @@ section:nth-of-type(2) span {
     margin: 0 6px;
 }
 
-section:nth-of-type(2) article:first-of-type {
+section:nth-of-type(2) article:first-of-type,
+.card__atalho--destaque {
     grid-column: 1 / -1;
+}
+
+.card__atalho {
+    display: block;
+    text-decoration: none;
+    color: inherit;
+    cursor: pointer;
 }
 
 section:nth-of-type(2) article {
@@ -307,4 +315,93 @@ footer a img {
     font-size: 11px;
     color: var(--branco-destaque);
     opacity: 0.6;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+.usuario__menu {
+    position: relative;
+}
+
+.usuario__botao {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: none;
+    cursor: pointer;
+}
+
+.usuario__seta {
+    font-size: 11px;
+    line-height: 1;
+}
+
+.usuario__dropdown {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    min-width: 180px;
+    background-color: var(--cor-de-fundo);
+    border: 1px solid rgba(168, 130, 66, 0.35);
+    border-radius: 6px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    z-index: 20;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.usuario__item {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    text-decoration: none;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    color: var(--branco-destaque);
+    font-family: Poppins;
+    font-size: 13px;
+    text-align: left;
+    padding: 10px 12px;
+    cursor: pointer;
+}
+
+.usuario__item[hidden] {
+    display: none;
+}
+
+.usuario__admin {
+    color: var(--dourado-texto);
+    font-weight: 600;
+}
+
+.usuario__item:hover {
+    background-color: rgba(168, 130, 66, 0.15);
+}
+
+.usuario__sair {
+    color: #f28b82;
+    border-top: 1px solid rgba(247, 245, 236, 0.12);
+    border-radius: 0 0 4px 4px;
+    margin-top: 2px;
+    padding-top: 12px;
+}
+
+.usuario__aviso {
+    margin: 4px 4px 2px;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background-color: rgba(168, 130, 66, 0.14);
+    color: var(--dourado-texto);
+    font-family: Montserrat;
+    font-size: 12px;
+}
+
+button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
 }

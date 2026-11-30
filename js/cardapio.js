@@ -1,45 +1,24 @@
-const API_URL = 'https://api.shimaoriental.tech';
-const CHAVE_CARRINHO = 'shima_carrinho';
+"use strict";
 
-// Carrega o carrinho salvo no navegador ou inicia vazio
-const carrinho = JSON.parse(localStorage.getItem(CHAVE_CARRINHO) || '[]');
-let itemEmSelecao = null;
+// Isola o escopo da página de cardápio para não colidir com js/sessao.js
+(function () {
+const { API_URL, requisicaoApi } = window.SHIMA_API
 
-const btnTopoCarrinho = document.getElementById('btn_topo_carrinho');
-const barraCarrinho = document.getElementById('barra_carrinho');
-const barraCarrinhoQtd = document.getElementById('barra_carrinho_qtd');
-const barraCarrinhoTotal = document.getElementById('barra_carrinho_total');
-const loadingCardapio = document.getElementById('loading_cardapio');
+const CHAVE_CARRINHO = 'shima_carrinho'
+const IMAGEM_PADRAO = '../img/image_combinado_tela_inicial.png'
 
-function salvarCarrinho() {
-    localStorage.setItem(CHAVE_CARRINHO, JSON.stringify(carrinho));
-    atualizarBarraCarrinho();
-}
+const SECOES_VALIDAS = [
+    'combos_individuais',
+    'combos_classic',
+    'combos_premium',
+    'monte_seu_combo',
+    'temaki',
+    'bolinha_de_salmao',
+    'yakisoba',
+    'bebidas',
+]
 
-function atualizarBarraCarrinho() {
-    const totalItens = carrinho.reduce((acc, item) => acc + Number(item.quantidade || 1), 0);
-    const valorTotal = carrinho.reduce((acc, item) => acc + Number(item.precoTotal || 0), 0);
-
-    if (btnTopoCarrinho) {
-        btnTopoCarrinho.textContent = `Carrinho (${totalItens})`;
-    }
-
-    if (barraCarrinho) {
-        barraCarrinho.hidden = totalItens === 0;
-        barraCarrinhoQtd.textContent = `${totalItens} ${totalItens === 1 ? 'item' : 'itens'} no carrinho`;
-        barraCarrinhoTotal.innerHTML = `Ver carrinho &bull; ${formatarMoeda(valorTotal)} &rarr;`;
-    }
-}
-
-function normalizarTexto(texto) {
-    return String(texto || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim();
-}
-
-const mapaCategorias = {
+const MAPA_CATEGORIAS = {
     'combos simples': 'combos_individuais',
     'combo simples': 'combos_individuais',
     'combos individuais': 'combos_individuais',
@@ -48,335 +27,491 @@ const mapaCategorias = {
     'combo classic': 'combos_classic',
     'combos premium': 'combos_premium',
     'combo premium': 'combos_premium',
-    'temaki': 'temaki',
-    'temakis': 'temaki',
+    temaki: 'temaki',
+    temakis: 'temaki',
     'bolinha de salmao': 'bolinha_de_salmao',
     'bolinhas de salmao': 'bolinha_de_salmao',
-    'yakisoba': 'yakisoba',
-    'yakisobas': 'yakisoba',
-    'bebidas': 'bebidas',
-    'bebida': 'bebidas'
-};
+    yakisoba: 'yakisoba',
+    yakisobas: 'yakisoba',
+    bebidas: 'bebidas',
+    bebida: 'bebidas',
+}
 
-// Formata valores numéricos para Real (ex: 48 -> "R$ 48,00")
+const BTN_TOPO_CARRINHO = document.querySelector('#btn_topo_carrinho')
+const BARRA_CARRINHO = document.querySelector('#barra_carrinho')
+const BARRA_CARRINHO_QTD = document.querySelector('#barra_carrinho_qtd')
+const BARRA_CARRINHO_TOTAL = document.querySelector('#barra_carrinho_total')
+const LOADING_CARDAPIO = document.querySelector('#loading_cardapio')
+const MENSAGEM_CARDAPIO = document.querySelector('#mensagemCardapio')
+
+const MODAL_ADICIONAIS = document.querySelector('#modal_adicionais')
+const BTN_FECHAR_MODAL = document.querySelector('#fechar_modal')
+const BTN_CONFIRMAR_ADICIONAIS = document.querySelector('#confirmar_adicionais')
+const CAMPO_OBSERVACAO = document.querySelector('#observacao_pedido')
+const ITENS_ADICIONAIS_MODAL = MODAL_ADICIONAIS ? MODAL_ADICIONAIS.querySelectorAll('.adicional__item') : []
+
+const CONTAINER_UNIDADES = document.querySelector('#lista_pecas_unitarias')
+const SPAN_TOTAL_COMBO = document.querySelector('.monte__resumo span')
+const BTN_ADICIONAR_COMBO = document.querySelector('.monte__resumo button')
+const MENSAGEM_MONTE_COMBO = document.querySelector('#mensagemMonteCombo')
+
+const LINKS_CATEGORIAS = document.querySelectorAll('.categorias a')
+const SECOES_CARDAPIO = document.querySelectorAll('main section')
+
+function carregarCarrinhoSalvo() {
+    try {
+        const bruto = localStorage.getItem(CHAVE_CARRINHO) || '[]'
+        const parsed = JSON.parse(bruto)
+        if (Array.isArray(parsed)) {
+            return parsed
+        }
+        return []
+    } catch (_erro) {
+        return []
+    }
+}
+
+const carrinho = carregarCarrinhoSalvo()
+const itensMonteCombo = []
+let itemEmSelecao = null
+
+function mostrarAvisoCardapio(elemento, texto) {
+    if (!elemento) return
+    if (!texto) {
+        elemento.textContent = ''
+        elemento.hidden = true
+        return
+    }
+    elemento.textContent = texto
+    elemento.hidden = false
+}
+
 function formatarMoeda(valor) {
-    return Number(valor).toLocaleString('pt-BR', {
+    const numero = Number(valor)
+    const seguro = Number.isFinite(numero) ? numero : 0
+    return seguro.toLocaleString('pt-BR', {
         style: 'currency',
-        currency: 'BRL'
-    });
+        currency: 'BRL',
+    })
 }
 
-// ==========================================
-// 1. CONTROLE DO MODAL DE ADICIONAIS
-// ==========================================
-const modalAdicionais = document.getElementById('modal_adicionais');
-const btnFecharModal = document.getElementById('fechar_modal');
-const btnConfirmarAdicionais = document.getElementById('confirmar_adicionais');
-const campoObservacao = document.getElementById('observacao_pedido');
-const itensAdicionaisModal = modalAdicionais.querySelectorAll('.adicional__item');
-
-// Conecta os botões de - e + de cada adicional do modal
-itensAdicionaisModal.forEach((linha) => {
-    const btnMenos = linha.querySelector('.btn-menos');
-    const btnMais = linha.querySelector('.btn-mais');
-    const spanQtd = linha.querySelector('.contador span');
-
-    btnMais.addEventListener('click', () => {
-        spanQtd.textContent = Number(spanQtd.textContent) + 1;
-    });
-
-    btnMenos.addEventListener('click', () => {
-        const atual = Number(spanQtd.textContent);
-        if (atual > 0) {
-            spanQtd.textContent = atual - 1;
-        }
-    });
-});
-
-function abrirModalAdicionais(item) {
-    itemEmSelecao = item;
-
-    // Zera os contadores e limpa a observação antes de abrir
-    itensAdicionaisModal.forEach((linha) => {
-        linha.querySelector('.contador span').textContent = '0';
-    });
-    if (campoObservacao) {
-        campoObservacao.value = '';
-    }
-
-    modalAdicionais.showModal();
+function normalizarTexto(texto) {
+    return String(texto || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
 }
 
-btnFecharModal.addEventListener('click', () => {
-    modalAdicionais.close();
-});
+function atualizarBarraCarrinho() {
+    let totalItens = 0
+    let valorTotal = 0
 
-btnConfirmarAdicionais.addEventListener('click', () => {
-    if (!itemEmSelecao) return;
-
-    let totalAdicionais = 0;
-    const adicionaisEscolhidos = [];
-
-    itensAdicionaisModal.forEach((linha) => {
-        const qtd = Number(linha.querySelector('.contador span').textContent);
-        if (qtd > 0) {
-            const precoUnitario = Number(linha.dataset.preco);
-            const nomeAdicional = linha.dataset.nome;
-            totalAdicionais += precoUnitario * qtd;
-            adicionaisEscolhidos.push(`${qtd}x ${nomeAdicional}`);
-        }
-    });
-
-    const precoUnitarioFinal = itemEmSelecao.precoBase + totalAdicionais;
-    const pedidoFinal = {
-        id: Date.now(),
-        menu_item_id: itemEmSelecao.id || null,
-        nome: itemEmSelecao.nome,
-        quantidade: 1,
-        precoUnitario: precoUnitarioFinal,
-        precoTotal: precoUnitarioFinal,
-        adicionais: adicionaisEscolhidos,
-        pecasCombo: itemEmSelecao.pecasCombo || [],
-        observacao: campoObservacao ? campoObservacao.value.trim() : ''
-    };
-
-    carrinho.push(pedidoFinal);
-    salvarCarrinho();
-
-    if (typeof itemEmSelecao.aoConfirmar === 'function') {
-        itemEmSelecao.aoConfirmar();
+    for (const item of carrinho) {
+        totalItens += Number(item.quantidade || 1)
+        valorTotal += Number(item.precoTotal || 0)
     }
 
-    modalAdicionais.close();
-});
+    if (BTN_TOPO_CARRINHO) {
+        BTN_TOPO_CARRINHO.textContent = `Carrinho (${totalItens})`
+    }
 
-// ==========================================
-// 2. CARDÁPIO PRINCIPAL (GET /menu)
-// ==========================================
-const IMAGEM_PADRAO = '../img/image_combinado_tela_inicial.png';
+    if (BARRA_CARRINHO) {
+        BARRA_CARRINHO.hidden = totalItens === 0
+        if (BARRA_CARRINHO_QTD) {
+            const rotulo = totalItens === 1 ? 'item' : 'itens'
+            BARRA_CARRINHO_QTD.textContent = `${totalItens} ${rotulo} no carrinho`
+        }
+        if (BARRA_CARRINHO_TOTAL) {
+            BARRA_CARRINHO_TOTAL.textContent = `Ver carrinho • ${formatarMoeda(valorTotal)} →`
+        }
+    }
+}
+
+function salvarCarrinho() {
+    localStorage.setItem(CHAVE_CARRINHO, JSON.stringify(carrinho))
+    atualizarBarraCarrinho()
+}
 
 function resolverUrlImagem(item) {
-    const urlBruta = Array.isArray(item.images) && item.images.length > 0
-        ? item.images[0].url
-        : '';
-
-    if (!urlBruta) {
-        return IMAGEM_PADRAO;
+    let urlBruta = ''
+    if (item && Array.isArray(item.images) && item.images.length > 0 && item.images[0]) {
+        if (typeof item.images[0].url === 'string') {
+            urlBruta = item.images[0].url.trim()
+        }
     }
 
-    return urlBruta.startsWith('/') ? `${API_URL}${urlBruta}` : urlBruta;
+    if (!urlBruta) {
+        return IMAGEM_PADRAO
+    }
+
+    if (urlBruta.startsWith('/') && !urlBruta.startsWith('//')) {
+        return `${API_URL}${urlBruta}`
+    }
+
+    try {
+        const parsed = new URL(urlBruta)
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return parsed.href
+        }
+    } catch (_erro) {
+        return IMAGEM_PADRAO
+    }
+
+    return IMAGEM_PADRAO
+}
+
+function extrairListaDados(dados) {
+    if (Array.isArray(dados)) return dados
+    if (dados && Array.isArray(dados.data)) return dados.data
+    return []
+}
+
+function abrirModalAdicionais(item) {
+    if (!MODAL_ADICIONAIS) return
+    itemEmSelecao = item
+
+    for (const linha of ITENS_ADICIONAIS_MODAL) {
+        const spanQtd = linha.querySelector('.contador span')
+        if (spanQtd) spanQtd.textContent = '0'
+    }
+    if (CAMPO_OBSERVACAO) {
+        CAMPO_OBSERVACAO.value = ''
+    }
+
+    if (typeof MODAL_ADICIONAIS.showModal === 'function') {
+        MODAL_ADICIONAIS.showModal()
+    }
+}
+
+for (const linha of ITENS_ADICIONAIS_MODAL) {
+    const btnMenos = linha.querySelector('.btn-menos')
+    const btnMais = linha.querySelector('.btn-mais')
+    const spanQtd = linha.querySelector('.contador span')
+
+    if (btnMais && spanQtd) {
+        btnMais.addEventListener('click', () => {
+            spanQtd.textContent = String(Number(spanQtd.textContent) + 1)
+        })
+    }
+
+    if (btnMenos && spanQtd) {
+        btnMenos.addEventListener('click', () => {
+            const atual = Number(spanQtd.textContent)
+            if (atual > 0) {
+                spanQtd.textContent = String(atual - 1)
+            }
+        })
+    }
+}
+
+if (BTN_FECHAR_MODAL && MODAL_ADICIONAIS) {
+    BTN_FECHAR_MODAL.addEventListener('click', () => {
+        if (typeof MODAL_ADICIONAIS.close === 'function') {
+            MODAL_ADICIONAIS.close()
+        }
+    })
+}
+
+if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
+    BTN_CONFIRMAR_ADICIONAIS.addEventListener('click', () => {
+        if (!itemEmSelecao) return
+
+        let totalAdicionais = 0
+        const adicionaisEscolhidos = []
+
+        for (const linha of ITENS_ADICIONAIS_MODAL) {
+            const spanQtd = linha.querySelector('.contador span')
+            const qtd = Number(spanQtd ? spanQtd.textContent : 0)
+            if (qtd > 0) {
+                const precoUnitario = Number(linha.dataset.preco)
+                const nomeAdicional = String(linha.dataset.nome || '')
+                totalAdicionais += precoUnitario * qtd
+                adicionaisEscolhidos.push(`${qtd}x ${nomeAdicional}`)
+            }
+        }
+
+        const precoUnitarioFinal = itemEmSelecao.precoBase + totalAdicionais
+        const pedidoFinal = {
+            id: Date.now(),
+            menu_item_id: itemEmSelecao.id || null,
+            nome: itemEmSelecao.nome,
+            quantidade: 1,
+            precoUnitario: precoUnitarioFinal,
+            precoTotal: precoUnitarioFinal,
+            adicionais: adicionaisEscolhidos,
+            pecasCombo: itemEmSelecao.pecasCombo || [],
+            observacao: CAMPO_OBSERVACAO ? CAMPO_OBSERVACAO.value.trim() : '',
+        }
+
+        carrinho.push(pedidoFinal)
+        salvarCarrinho()
+
+        if (typeof itemEmSelecao.aoConfirmar === 'function') {
+            itemEmSelecao.aoConfirmar()
+        }
+
+        if (typeof MODAL_ADICIONAIS.close === 'function') {
+            MODAL_ADICIONAIS.close()
+        }
+    })
+}
+
+function criarCardItem(item) {
+    const exibirQuantidade = item.quantity > 1 && !normalizarTexto(item.name).includes('peca')
+    let sufixoQuantidade = ''
+    if (exibirQuantidade) {
+        sufixoQuantidade = ` (${item.quantity} peças)`
+    }
+
+    const card = document.createElement('article')
+
+    const img = document.createElement('img')
+    img.setAttribute('src', resolverUrlImagem(item))
+    img.setAttribute('alt', String(item.name || 'Prato Shima'))
+    let usouFallback = false
+    img.addEventListener('error', () => {
+        if (!usouFallback) {
+            usouFallback = true
+            img.setAttribute('src', IMAGEM_PADRAO)
+        }
+    })
+
+    const titulo = document.createElement('h3')
+    titulo.textContent = `${String(item.name || '')}${sufixoQuantidade}`
+
+    const descricao = document.createElement('p')
+    descricao.textContent = String(item.ingredients || item.description || '')
+
+    const rodape = document.createElement('div')
+    rodape.className = 'card__rodape'
+
+    const preco = document.createElement('span')
+    preco.textContent = formatarMoeda(item.price)
+
+    const btnAdicionar = document.createElement('button')
+    btnAdicionar.type = 'button'
+    btnAdicionar.textContent = 'Adicionar'
+    btnAdicionar.addEventListener('click', () => {
+        abrirModalAdicionais({
+            id: item.id,
+            nome: String(item.name || ''),
+            precoBase: Number(item.price),
+        })
+    })
+
+    rodape.appendChild(preco)
+    rodape.appendChild(btnAdicionar)
+
+    card.appendChild(img)
+    card.appendChild(titulo)
+    card.appendChild(descricao)
+    card.appendChild(rodape)
+
+    return card
 }
 
 async function carregarCardapio() {
-    try {
-        const resposta = await fetch(`${API_URL}/menu`);
-        if (!resposta.ok) {
-            throw new Error(`Erro HTTP ${resposta.status} em /menu`);
-        }
+    const res = await requisicaoApi('/menu', { method: 'GET' })
+    if (!res.ok || !res.dados) {
+        mostrarAvisoCardapio(MENSAGEM_CARDAPIO, 'Não foi possível carregar o cardápio no momento. Tente novamente.')
+        return
+    }
 
-        const dados = await resposta.json();
-        const itens = Array.isArray(dados) ? dados : (Array.isArray(dados?.data) ? dados.data : []);
-        console.log('Itens recebidos:', itens);
-
-        itens.forEach((item) => {
-            const idSecao = mapaCategorias[normalizarTexto(item.category)];
-            const secao = document.getElementById(idSecao);
-
-            if (secao) {
-                const fotoUrl = resolverUrlImagem(item);
-                const exibirQuantidade = item.quantity > 1 && !normalizarTexto(item.name).includes('peca');
-                const sufixoQuantidade = exibirQuantidade ? ` (${item.quantity} peças)` : '';
-
-                const card = document.createElement('article');
-                card.innerHTML = `
-                    <img src="${fotoUrl}" alt="${item.name}">
-                    <h3>${item.name}${sufixoQuantidade}</h3>
-                    <p>${item.ingredients || item.description || ''}</p>
-                    <div class="card__rodape">
-                        <span>${formatarMoeda(item.price)}</span>
-                        <button type="button">Adicionar</button>
-                    </div>
-                `;
-
-                const img = card.querySelector('img');
-                img.addEventListener('error', () => {
-                    if (img.src !== new URL(IMAGEM_PADRAO, window.location.href).href) {
-                        img.src = IMAGEM_PADRAO;
-                    }
-                });
-
-                // Conecta o botão Adicionar deste card ao modal
-                const btnAdicionar = card.querySelector('button');
-                btnAdicionar.addEventListener('click', () => {
-                    abrirModalAdicionais({
-                        id: item.id,
-                        nome: item.name,
-                        precoBase: Number(item.price)
-                    });
-                });
-
-                secao.appendChild(card);
-            }
-        });
-    } catch (erro) {
-        console.error(`Erro ao carregar o cardápio (origem atual: ${window.location.origin}):`, erro);
+    const itens = extrairListaDados(res.dados)
+    for (const item of itens) {
+        const idSecao = MAPA_CATEGORIAS[normalizarTexto(item.category)]
+        if (!idSecao) continue
+        const secao = document.getElementById(idSecao)
+        if (!secao) continue
+        secao.appendChild(criarCardItem(item))
     }
 }
 
-// ==========================================
-// 3. MONTE SEU COMBO (GET /units)
-// ==========================================
-const containerUnidades = document.getElementById('lista_pecas_unitarias');
-const spanTotalCombo = document.querySelector('.monte__resumo span');
-const btnAdicionarCombo = document.querySelector('.monte__resumo button');
-const itensMonteCombo = [];
-
 function atualizarTotalCombo() {
-    let total = 0;
+    let total = 0
+    for (const registro of itensMonteCombo) {
+        total += Number(registro.peca.price) * registro.getQuantidade()
+    }
+    if (SPAN_TOTAL_COMBO) {
+        SPAN_TOTAL_COMBO.textContent = `Total: ${formatarMoeda(total)}`
+    }
+    return total
+}
 
-    itensMonteCombo.forEach((registro) => {
-        total += Number(registro.peca.price) * registro.getQuantidade();
-    });
+function criarCardPecaUnitaria(peca) {
+    let quantidade = 0
 
-    spanTotalCombo.textContent = `Total: ${formatarMoeda(total)}`;
-    return total;
+    const article = document.createElement('article')
+    article.className = 'peca__item'
+
+    const infoDiv = document.createElement('div')
+    const nomePeca = document.createElement('h4')
+    nomePeca.textContent = String(peca.name || '')
+    const precoPeca = document.createElement('span')
+    precoPeca.textContent = formatarMoeda(peca.price)
+    infoDiv.appendChild(nomePeca)
+    infoDiv.appendChild(precoPeca)
+
+    const contadorDiv = document.createElement('div')
+    contadorDiv.className = 'contador'
+
+    const btnMenos = document.createElement('button')
+    btnMenos.type = 'button'
+    btnMenos.className = 'btn-menos'
+    btnMenos.textContent = '-'
+
+    const spanQtd = document.createElement('span')
+    spanQtd.textContent = '0'
+
+    const btnMais = document.createElement('button')
+    btnMais.type = 'button'
+    btnMais.className = 'btn-mais'
+    btnMais.textContent = '+'
+
+    btnMais.addEventListener('click', () => {
+        quantidade += 1
+        spanQtd.textContent = String(quantidade)
+        mostrarAvisoCardapio(MENSAGEM_MONTE_COMBO, '')
+        atualizarTotalCombo()
+    })
+
+    btnMenos.addEventListener('click', () => {
+        if (quantidade > 0) {
+            quantidade -= 1
+            spanQtd.textContent = String(quantidade)
+            atualizarTotalCombo()
+        }
+    })
+
+    contadorDiv.appendChild(btnMenos)
+    contadorDiv.appendChild(spanQtd)
+    contadorDiv.appendChild(btnMais)
+
+    article.appendChild(infoDiv)
+    article.appendChild(contadorDiv)
+
+    itensMonteCombo.push({
+        peca,
+        getQuantidade: () => quantidade,
+        zerar: () => {
+            quantidade = 0
+            spanQtd.textContent = '0'
+        },
+    })
+
+    return article
 }
 
 async function carregarMonteSeuCombo() {
-    try {
-        const resposta = await fetch(`${API_URL}/units`);
-        if (!resposta.ok) {
-            throw new Error(`Erro HTTP ${resposta.status} em /units`);
+    if (!CONTAINER_UNIDADES) return
+
+    const res = await requisicaoApi('/units', { method: 'GET' })
+    if (!res.ok || !res.dados) {
+        mostrarAvisoCardapio(MENSAGEM_MONTE_COMBO, 'Não foi possível carregar as peças unitárias no momento.')
+        return
+    }
+
+    const unidades = extrairListaDados(res.dados)
+    CONTAINER_UNIDADES.replaceChildren()
+    itensMonteCombo.length = 0
+
+    const grupos = {}
+    for (const peca of unidades) {
+        const categoria = String(peca.category || 'Peças')
+        if (!grupos[categoria]) {
+            grupos[categoria] = []
         }
+        grupos[categoria].push(peca)
+    }
 
-        const dados = await resposta.json();
-        const unidades = Array.isArray(dados) ? dados : (Array.isArray(dados?.data) ? dados.data : []);
+    for (const categoria of Object.keys(grupos)) {
+        const tituloCategoria = document.createElement('h3')
+        tituloCategoria.textContent = categoria
+        CONTAINER_UNIDADES.appendChild(tituloCategoria)
 
-        containerUnidades.innerHTML = '';
-        itensMonteCombo.length = 0;
-
-        // Agrupa as peças por categoria (Sushi, Joy, Maki, etc.)
-        const grupos = {};
-        unidades.forEach((peca) => {
-            if (!grupos[peca.category]) {
-                grupos[peca.category] = [];
-            }
-            grupos[peca.category].push(peca);
-        });
-
-        // Cria o título de cada categoria e os cards com contadores
-        Object.keys(grupos).forEach((categoria) => {
-            const tituloCategoria = document.createElement('h3');
-            tituloCategoria.textContent = categoria;
-            containerUnidades.appendChild(tituloCategoria);
-
-            grupos[categoria].forEach((peca) => {
-                let quantidade = 0;
-
-                const article = document.createElement('article');
-                article.classList.add('peca__item');
-                article.innerHTML = `
-                    <div>
-                        <h4>${peca.name}</h4>
-                        <span>${formatarMoeda(peca.price)}</span>
-                    </div>
-                    <div class="contador">
-                        <button type="button" class="btn-menos">-</button>
-                        <span>0</span>
-                        <button type="button" class="btn-mais">+</button>
-                    </div>
-                `;
-
-                const btnMenos = article.querySelector('.btn-menos');
-                const btnMais = article.querySelector('.btn-mais');
-                const spanQtd = article.querySelector('.contador span');
-
-                btnMais.addEventListener('click', () => {
-                    quantidade++;
-                    spanQtd.textContent = quantidade;
-                    atualizarTotalCombo();
-                });
-
-                btnMenos.addEventListener('click', () => {
-                    if (quantidade > 0) {
-                        quantidade--;
-                        spanQtd.textContent = quantidade;
-                        atualizarTotalCombo();
-                    }
-                });
-
-                itensMonteCombo.push({
-                    peca,
-                    getQuantidade: () => quantidade,
-                    zerar: () => {
-                        quantidade = 0;
-                        spanQtd.textContent = '0';
-                    }
-                });
-
-                containerUnidades.appendChild(article);
-            });
-        });
-    } catch (erro) {
-        console.error(`Erro ao carregar peças unitárias (origem atual: ${window.location.origin}):`, erro);
+        for (const peca of grupos[categoria]) {
+            CONTAINER_UNIDADES.appendChild(criarCardPecaUnitaria(peca))
+        }
     }
 }
 
-btnAdicionarCombo.addEventListener('click', () => {
-    const totalAtual = atualizarTotalCombo();
+if (BTN_ADICIONAR_COMBO) {
+    BTN_ADICIONAR_COMBO.addEventListener('click', () => {
+        const totalAtual = atualizarTotalCombo()
 
-    if (totalAtual === 0) {
-        alert('Selecione pelo menos uma peça para montar seu combo.');
-        return;
-    }
-
-    const pecasEscolhidas = itensMonteCombo
-        .filter((reg) => reg.getQuantidade() > 0)
-        .map((reg) => `${reg.getQuantidade()}x ${reg.peca.name}`);
-
-    abrirModalAdicionais({
-        nome: 'Combo Personalizado',
-        precoBase: totalAtual,
-        pecasCombo: pecasEscolhidas,
-        aoConfirmar: () => {
-            itensMonteCombo.forEach((reg) => reg.zerar());
-            atualizarTotalCombo();
+        if (totalAtual === 0) {
+            mostrarAvisoCardapio(MENSAGEM_MONTE_COMBO, 'Selecione pelo menos uma peça para montar seu combo.')
+            return
         }
-    });
-});
 
-// ==========================================
-// 4. NAVEGAÇÃO POR SEÇÃO (ABRE APENAS A SEÇÃO CLICADA)
-// ==========================================
-const linksCategorias = document.querySelectorAll('.categorias a');
-const secoesCardapio = document.querySelectorAll('main section');
+        mostrarAvisoCardapio(MENSAGEM_MONTE_COMBO, '')
+        const pecasEscolhidas = []
+        for (const reg of itensMonteCombo) {
+            const qtd = reg.getQuantidade()
+            if (qtd > 0) {
+                pecasEscolhidas.push(`${qtd}x ${String(reg.peca.name || '')}`)
+            }
+        }
+
+        abrirModalAdicionais({
+            nome: 'Combo Personalizado',
+            precoBase: totalAtual,
+            pecasCombo: pecasEscolhidas,
+            aoConfirmar: () => {
+                for (const reg of itensMonteCombo) {
+                    reg.zerar()
+                }
+                atualizarTotalCombo()
+            },
+        })
+    })
+}
+
+function obterSecaoDaUrl() {
+    if (!window.location || typeof window.location.hash !== 'string') {
+        return 'combos_individuais'
+    }
+    const alvo = window.location.hash.replace(/^#/, '').trim()
+    if (SECOES_VALIDAS.includes(alvo)) {
+        return alvo
+    }
+    return 'combos_individuais'
+}
 
 function abrirSecao(idSecao) {
-    secoesCardapio.forEach((secao) => {
-        secao.classList.toggle('ativa', secao.id === idSecao);
-    });
+    const secaoValida = SECOES_VALIDAS.includes(idSecao) ? idSecao : 'combos_individuais'
 
-    linksCategorias.forEach((link) => {
-        link.classList.toggle('ativo', link.getAttribute('href') === `#${idSecao}`);
-    });
-}
+    for (const secao of SECOES_CARDAPIO) {
+        secao.classList.toggle('ativa', secao.id === secaoValida)
+    }
 
-linksCategorias.forEach((link) => {
-    link.addEventListener('click', (evento) => {
-        evento.preventDefault();
-        const idAlvo = link.getAttribute('href').replace('#', '');
-        abrirSecao(idAlvo);
-    });
-});
-
-// Abre a primeira seção por padrão e carrega os dados da API
-async function inicializarPagina() {
-    atualizarBarraCarrinho();
-    abrirSecao('combos_individuais');
-    await Promise.allSettled([carregarCardapio(), carregarMonteSeuCombo()]);
-    if (loadingCardapio) {
-        loadingCardapio.hidden = true;
+    for (const link of LINKS_CATEGORIAS) {
+        link.classList.toggle('ativo', link.getAttribute('href') === `#${secaoValida}`)
     }
 }
 
-inicializarPagina();
+for (const link of LINKS_CATEGORIAS) {
+    link.addEventListener('click', (evento) => {
+        evento.preventDefault()
+        const href = link.getAttribute('href') || ''
+        const idAlvo = href.replace(/^#/, '')
+        abrirSecao(idAlvo)
+    })
+}
+
+window.addEventListener('hashchange', () => {
+    abrirSecao(obterSecaoDaUrl())
+})
+
+async function inicializarPagina() {
+    atualizarBarraCarrinho()
+    abrirSecao(obterSecaoDaUrl())
+    await Promise.allSettled([carregarCardapio(), carregarMonteSeuCombo()])
+    if (LOADING_CARDAPIO) {
+        LOADING_CARDAPIO.hidden = true
+    }
+}
+
+inicializarPagina()
+})();

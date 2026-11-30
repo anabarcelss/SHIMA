@@ -50,14 +50,12 @@ section:first-of-type h2 {
     padding: 14px;
     border-radius: 6px;
     border: 1px solid rgba(244, 223, 131, 0.16);
-
 }
 
 .login__form label {
     color: var(--branco-destaque);
     font-family: Poppins;
     font-size: 14px;
-
 }
 
 .login__form__opcoes {
@@ -123,5 +121,56 @@ section:first-of-type h2 {
 .footer__login p {
     font-family: Montserrat;
     font-size: 14px;
-    color: #535353
+    color: #535353;
+}
+
+.login__tipo {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.login__tipo button {
+    flex: 1;
+    padding: 10px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(244, 223, 131, 0.16);
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    font-family: Poppins;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.login__tipo button.ativo {
+    border-color: var(--dourado-texto);
+    color: var(--dourado-texto);
+    font-weight: 500;
+}
+
+.mensagem__form {
+    font-family: Montserrat;
+    font-size: 13px;
+    min-height: 18px;
+    margin: 4px 0;
+}
+
+.mensagem__form:empty {
+    display: none;
+}
+
+.mensagem__form.erro {
+    background-color: rgba(149, 6, 6, 0.22);
+    border: 1px solid var(--vermelho-secundario);
+    color: #ffd6d6;
+    padding: 10px 12px;
+    border-radius: 6px;
+}
+
+.mensagem__form.sucesso {
+    background-color: rgba(168, 130, 66, 0.18);
+    border: 1px solid var(--dourado-texto);
+    color: var(--branco-destaque);
+    padding: 10px 12px;
+    border-radius: 6px;
 }

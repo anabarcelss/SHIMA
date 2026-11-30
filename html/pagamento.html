@@ -5,6 +5,8 @@
     <title>Pagamento — Shima Culinária Oriental</title>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: http://localhost:3000 http://127.0.0.1:3000; connect-src 'self' http://localhost:3000 http://127.0.0.1:3000 https://api.shimaoriental.tech; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta name="referrer" content="no-referrer">
     <link rel="stylesheet" href="../css/style.css">
     <link rel="stylesheet" href="../css/login.css">
     <link rel="stylesheet" href="../css/pagamento.css">
@@ -74,6 +76,8 @@
                 <input type="text" id="valor_troco" placeholder="Ex: R$ 100,00 (deixe vazio se não precisar)">
             </div>
 
+            <p id="mensagemPagamento" class="mensagem__form" role="alert" aria-live="polite"></p>
+
             <button type="submit" id="btn_finalizar_pedido" class="container__botao_cardapio">
                 Confirmar e Enviar Pedido<span>&rarr;</span>
             </button>
@@ -90,10 +94,17 @@
 
         <div id="estado_concluido" class="carregamento__conteudo" hidden>
             <div class="icone__sucesso">&check;</div>
-            <h3>Pedido Confirmado!</h3>
-            <p id="mensagem_confirmacao">Redirecionando para o WhatsApp do restaurante...</p>
-            <a href="https://wa.me/5527996458193" id="btn_ir_whatsapp" class="container__botao_cardapio">
-                Abrir conversa no WhatsApp<span>&rarr;</span>
+            <h3 id="titulo_confirmacao">Pedido Confirmado!</h3>
+            <p id="mensagem_confirmacao"></p>
+            <p id="mensagem_whatsapp_bot" class="mensagem__form" role="status" aria-live="polite" hidden></p>
+            <button type="button" id="btn_acompanhar_whatsapp" class="container__botao_cardapio" hidden>
+                Acompanhar pedido pelo WhatsApp<span>&rarr;</span>
+            </button>
+            <a href="https://wa.me/5527996458193" id="btn_ir_whatsapp" target="_blank" rel="noopener noreferrer" class="container__botao_cardapio" hidden>
+                Confirmar pedido via WhatsApp<span>&rarr;</span>
+            </a>
+            <a href="cardapio.html" id="btn_voltar_cardapio" class="container__botao container__botao--secundario">
+                Voltar ao cardápio
             </a>
         </div>
     </dialog>
@@ -105,6 +116,7 @@
         </div>
     </footer>
 
+    <script src="../js/api.js"></script>
     <script src="../js/pagamento.js"></script>
 </body>
 

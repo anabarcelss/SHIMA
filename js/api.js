@@ -1,0 +1,671 @@
+"use strict";
+
+// IIFE para isolar as variáveis locais e evitar conflito entre scripts das páginas
+(function () {
+    const TEMPO_SESSAO_TOKEN_MS = 15 * 60 * 1000
+    const MARGEM_RENOVACAO_MS = 60 * 1000
+    const CHAVE_TOKEN = 'shima_token'
+    const CHAVE_TOKEN_EXP = 'shima_token_exp'
+    const CHAVE_USUARIO = 'shima_usuario'
+    const CHAVE_MANTER = 'shima_manter_conectado'
+    const LIMITE_PAYLOAD_BYTES = 16 * 1024
+    const PAGINAS_INTERNAS_PERMITIDAS = [
+        'index.html',
+        'cardapio.html',
+        'carrinho.html',
+        'pagamento.html',
+        'admin.html',
+    ]
+
+    // Lista explícita de mensagens de validação que podem aparecer para o cliente
+    const MENSAGENS_VALIDACAO_SEGURAS = {
+        'CPF já cadastrado': 'CPF já cadastrado.',
+        'Telefone já cadastrado': 'Telefone já cadastrado.',
+        'As senhas não coincidem': 'As senhas não coincidem.',
+        'CPF inválido': 'CPF inválido. Confira os números digitados.',
+        'Número de telefone inválido': 'WhatsApp ou telefone inválido. Informe DDD e número válidos.',
+        'CEP inválido: informe 8 dígitos válidos': 'CEP inválido. Informe os 8 dígitos do CEP.',
+        'Nome inválido: informe entre 2 e 120 caracteres com letras': 'Informe um nome válido.',
+        'A senha deve ter entre 8 e 72 bytes/caracteres': 'A senha deve ter entre 8 e 72 caracteres.',
+        'Todos os campos obrigatórios (name, password, repeatPassword, cpf, address, phone) devem ser informados':
+            'Preencha todos os campos obrigatórios para continuar.',
+        'Todos os campos obrigatórios do endereço (CEP, estado, rua, numero_casa, bairro, cidade) devem ser informados':
+            'Preencha todos os campos obrigatórios do endereço.',
+        'Todos os campos obrigatórios (category, name, price) devem ser informados':
+            'Preencha categoria, nome e preço.',
+        'CPF ou telefone e senha são obrigatórios': 'Informe seu acesso e senha para entrar.',
+        'Formato de credenciais inválido': 'Dados de acesso inválidos. Confira suas informações e tente novamente.',
+        'Estado inválido: informe uma sigla UF válida (ex: ES, SP)': 'Informe uma sigla de estado (UF) válida.',
+        'Número da casa inválido': 'Informe um número de endereço válido ou "S/N".',
+        'Referência inválida: máximo de 255 caracteres': 'A referência deve ter no máximo 255 caracteres.',
+        'A senha atual (currentPassword) é obrigatória para alterar CPF ou senha':
+            'Informe a senha atual para alterar CPF ou senha.',
+        'Senha atual inválida': 'Senha atual inválida.',
+        'Nenhum dado válido informado para atualização': 'Informe ao menos um campo para atualizar.',
+        'Nenhum dado válido informado para atualização do pedido': 'Informe ao menos um campo para atualizar.',
+        'Nenhum dado válido informado para atualização do item': 'Informe ao menos um campo para atualizar.',
+        'Nenhum dado válido informado para atualização da imagem': 'Informe ao menos um campo para atualizar.',
+        'Nenhum dado válido informado para atualização do endereço': 'Informe ao menos um campo para atualizar.',
+        'Nenhum dado válido informado para atualização da unidade': 'Informe ao menos um campo para atualizar.',
+        'Dados para criação não fornecidos': 'Preencha os dados obrigatórios para cadastrar.',
+        'Dados para cadastro inválidos': 'Revise os dados informados e tente novamente.',
+        'Preço do item do cardápio inválido': 'Informe um preço válido maior que zero.',
+        'Preço da unidade inválido': 'Informe um preço válido maior que zero.',
+        'Categoria inválida: informe entre 1 e 80 caracteres': 'Informe uma categoria válida.',
+        'Categoria inválida: informe entre 1 e 80 caracteres com letras': 'Informe uma categoria válida.',
+        'URL da imagem é obrigatória': 'Informe a URL ou caminho da imagem.',
+        'URL da imagem inválida: informe uma URL http(s) ou caminho relativo iniciado por /':
+            'Informe uma URL de imagem válida (http/https ou caminho iniciado por /).',
+        'Cliente ou item do cardápio não encontrado': 'Cliente ou item do cardápio não encontrado.',
+        'Pedidos cancelados não podem ser reabertos': 'Pedidos cancelados não podem ser reabertos.',
+        'Observações inválidas: máximo de 1000 caracteres': 'As observações devem ter no máximo 1000 caracteres.',
+        'Valor total do pedido inválido': 'Informe um valor total válido.',
+        'Forma de pagamento inválida. Opções permitidas: Cartão Crédito, Cartão Débito, Cartão Crédito e Débito, Pix, Voucher, Dinheiro':
+            'Selecione uma forma de pagamento válida.',
+        'Telefone do cliente não informado.': 'Telefone do cliente não encontrado para envio no WhatsApp.',
+        'Telefone do cliente não encontrado para envio no WhatsApp.':
+            'Telefone do cliente não encontrado para envio no WhatsApp.',
+    }
+
+    // Espelha localhost vs 127.0.0.1 em dev para que o cookie HttpOnly (SameSite=Lax) seja enviado
+    function resolverUrlApiPadrao() {
+        let host = ''
+        if (window.location && typeof window.location.hostname === 'string') {
+            host = window.location.hostname.toLowerCase()
+        }
+        if (host === '127.0.0.1') {
+            return 'http://127.0.0.1:3000'
+        }
+        if (host === 'shimaoriental.tech' || host === 'www.shimaoriental.tech') {
+            return 'https://api.shimaoriental.tech'
+        }
+        return 'http://localhost:3000'
+    }
+
+    const API_URL_PADRAO = resolverUrlApiPadrao()
+
+    function resolverUrlApi(valorConfigurado) {
+        if (typeof valorConfigurado !== 'string' || !valorConfigurado.trim()) {
+            return API_URL_PADRAO
+        }
+        try {
+            const url = new URL(valorConfigurado.trim())
+            if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+                return API_URL_PADRAO
+            }
+            return url.href.replace(/\/+$/, '')
+        } catch (_erro) {
+            return API_URL_PADRAO
+        }
+    }
+
+    const API_URL = resolverUrlApi(window.SHIMA_API_URL)
+
+    let timerRenovacao = null
+    let promessaRenovacao = null
+
+    function ehIdPositivo(valor) {
+        if (typeof valor === 'number') {
+            return Number.isInteger(valor) && valor >= 1 && valor <= 2147483647
+        }
+        if (typeof valor === 'string') {
+            const texto = valor.trim()
+            if (!/^\d+$/.test(texto)) {
+                return false
+            }
+            const numero = Number(texto)
+            return Number.isSafeInteger(numero) && numero >= 1 && numero <= 2147483647
+        }
+        return false
+    }
+
+    function limparDigitos(valor) {
+        return String(valor || '').replace(/\D/g, '')
+    }
+
+    // Normaliza DDI 55 e zero à esquerda do DDD sem cortar o DDD 55 do RS
+    function normalizarTelefone(valor) {
+        let digitos = limparDigitos(valor)
+        if ((digitos.length === 13 || digitos.length === 14) && digitos.startsWith('550')) {
+            digitos = digitos.slice(3)
+        } else if ((digitos.length === 12 || digitos.length === 13) && digitos.startsWith('55')) {
+            digitos = digitos.slice(2)
+        }
+        if (digitos.length > 10 && digitos.startsWith('0')) {
+            digitos = digitos.replace(/^0+/, '')
+        }
+        return digitos
+    }
+
+    function mascaraTelefone(valor) {
+        const digitos = normalizarTelefone(valor).slice(0, 11)
+        if (!digitos) return ''
+        if (digitos.length <= 2) return `(${digitos}`
+        if (digitos.length <= 6) return `(${digitos.slice(0, 2)}) ${digitos.slice(2)}`
+        if (digitos.length <= 10) return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 6)}-${digitos.slice(6)}`
+        return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 7)}-${digitos.slice(7)}`
+    }
+
+    function mascaraCpf(valor) {
+        const digitos = limparDigitos(valor).slice(0, 11)
+        if (digitos.length <= 3) return digitos
+        if (digitos.length <= 6) return `${digitos.slice(0, 3)}.${digitos.slice(3)}`
+        if (digitos.length <= 9) return `${digitos.slice(0, 3)}.${digitos.slice(3, 6)}.${digitos.slice(6)}`
+        return `${digitos.slice(0, 3)}.${digitos.slice(3, 6)}.${digitos.slice(6, 9)}-${digitos.slice(9)}`
+    }
+
+    function mascaraCep(valor) {
+        const digitos = limparDigitos(valor).slice(0, 8)
+        if (digitos.length <= 5) return digitos
+        return `${digitos.slice(0, 5)}-${digitos.slice(5)}`
+    }
+
+    function lerPayloadToken(token) {
+        if (!token || typeof token !== 'string') return null
+        const partes = token.split('.')
+        if (partes.length !== 3) return null
+        try {
+            const base64 = partes[1].replace(/-/g, '+').replace(/_/g, '/')
+            const padding = '='.repeat((4 - (base64.length % 4)) % 4)
+            const binario = atob(base64 + padding)
+            const bytes = Uint8Array.from(binario, (caractere) => caractere.charCodeAt(0))
+            const json = new TextDecoder().decode(bytes)
+            return JSON.parse(json)
+        } catch (_erro) {
+            return null
+        }
+    }
+
+    function obterExpiracaoToken(token) {
+        const payload = lerPayloadToken(token)
+        if (payload && typeof payload.exp === 'number' && Number.isFinite(payload.exp)) {
+            return payload.exp * 1000
+        }
+        const salvo = localStorage.getItem(CHAVE_TOKEN_EXP)
+        if (salvo) {
+            const expNumero = Number(salvo)
+            if (Number.isFinite(expNumero) && expNumero > 0) {
+                return expNumero
+            }
+        }
+        return null
+    }
+
+    function tokenExpirado(token) {
+        if (!token) return true
+        const payload = lerPayloadToken(token)
+        if (!payload) return true
+        const expMs = obterExpiracaoToken(token)
+        if (expMs === null) return false
+        return Date.now() >= expMs
+    }
+
+    function tokenPertoDeExpirar(token) {
+        if (!token) return true
+        if (tokenExpirado(token)) return true
+        const expMs = obterExpiracaoToken(token)
+        if (expMs === null) return false
+        return Date.now() >= expMs - MARGEM_RENOVACAO_MS
+    }
+
+    function buscarToken() {
+        return localStorage.getItem(CHAVE_TOKEN)
+    }
+
+    function buscarUsuarioSalvo() {
+        try {
+            const bruto = localStorage.getItem(CHAVE_USUARIO)
+            if (!bruto) return null
+            const parsed = JSON.parse(bruto)
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                return null
+            }
+            if (!ehIdPositivo(parsed.id) || typeof parsed.name !== 'string') {
+                return null
+            }
+            return {
+                id: Number(parsed.id),
+                name: parsed.name.trim(),
+            }
+        } catch (_erro) {
+            return null
+        }
+    }
+
+    function cancelarRenovacaoAutomatica() {
+        if (timerRenovacao !== null) {
+            clearTimeout(timerRenovacao)
+            timerRenovacao = null
+        }
+    }
+
+    function agendarRenovacaoAutomatica() {
+        cancelarRenovacaoAutomatica()
+        const token = buscarToken()
+        if (!token || tokenExpirado(token)) return
+
+        const expMs = obterExpiracaoToken(token)
+        if (expMs === null) return
+
+        const esperaMs = Math.max(1000, expMs - Date.now() - MARGEM_RENOVACAO_MS)
+        timerRenovacao = setTimeout(() => {
+            timerRenovacao = null
+            if (!buscarToken()) return
+            renovarToken()
+        }, esperaMs)
+    }
+
+    function salvarSessao(token, usuario, manterConectado) {
+        let tokenAtualizado = false
+        if (typeof token === 'string' && token.trim()) {
+            localStorage.setItem(CHAVE_TOKEN, token)
+            const payload = lerPayloadToken(token)
+            let expMs = Date.now() + TEMPO_SESSAO_TOKEN_MS
+            if (payload && typeof payload.exp === 'number' && Number.isFinite(payload.exp)) {
+                expMs = payload.exp * 1000
+            }
+            localStorage.setItem(CHAVE_TOKEN_EXP, String(expMs))
+            tokenAtualizado = true
+        }
+        if (usuario && typeof usuario === 'object' && ehIdPositivo(usuario.id) && typeof usuario.name === 'string') {
+            // Guarda apenas id e nome para não expor CPF, telefone, papel ou endereço no navegador
+            const resumo = {
+                id: Number(usuario.id),
+                name: usuario.name.trim(),
+            }
+            localStorage.setItem(CHAVE_USUARIO, JSON.stringify(resumo))
+        }
+        if (typeof manterConectado === 'boolean') {
+            localStorage.setItem(CHAVE_MANTER, manterConectado ? 'true' : 'false')
+        }
+        if (tokenAtualizado) {
+            agendarRenovacaoAutomatica()
+        }
+    }
+
+    function limparSessao() {
+        cancelarRenovacaoAutomatica()
+        localStorage.removeItem(CHAVE_TOKEN)
+        localStorage.removeItem(CHAVE_TOKEN_EXP)
+        localStorage.removeItem(CHAVE_USUARIO)
+        localStorage.removeItem(CHAVE_MANTER)
+    }
+
+    // Mantém apenas cabeçalhos permitidos pelo CORS do backend (Content-Type e Authorization)
+    function montarHeaders(opcoes = {}) {
+        const headers = {}
+        if (opcoes.comBody) {
+            headers['Content-Type'] = 'application/json'
+        }
+        if (opcoes.comAuth) {
+            const token = buscarToken()
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`
+            }
+        }
+        return headers
+    }
+
+    function extrairTokenResposta(response, dados) {
+        if (dados && typeof dados.token === 'string' && dados.token) {
+            return dados.token
+        }
+        if (!response || !response.headers) return null
+        const headerAuth = response.headers.get('authorization')
+        if (!headerAuth) return null
+        if (headerAuth.startsWith('Bearer ')) {
+            return headerAuth.slice(7)
+        }
+        return headerAuth
+    }
+
+    function lerRateLimit(response) {
+        if (!response || !response.headers) return null
+        const limit = response.headers.get('RateLimit-Limit')
+        const remaining = response.headers.get('RateLimit-Remaining')
+        const reset = response.headers.get('RateLimit-Reset')
+        if (!limit && !remaining && !reset) return null
+        return { limit, remaining, reset }
+    }
+
+    function calcularSegundosReset(resetHeader) {
+        const resetNumero = Number(resetHeader)
+        if (!Number.isFinite(resetNumero) || resetNumero <= 0) return null
+        if (resetNumero > 1e9) {
+            return Math.max(1, Math.ceil(resetNumero - Date.now() / 1000))
+        }
+        return Math.max(1, Math.ceil(resetNumero))
+    }
+
+    // Converte falhas técnicas em mensagens simples e seguras para o cliente
+    function obterMensagemErroSegura(status, dados, headers) {
+        if (status === 0) {
+            return 'Não foi possível conectar no momento. Verifique sua internet e tente novamente.'
+        }
+        if (status === 400) {
+            if (dados && typeof dados.msg === 'string') {
+                const msgLimpa = dados.msg.trim()
+                if (Object.prototype.hasOwnProperty.call(MENSAGENS_VALIDACAO_SEGURAS, msgLimpa)) {
+                    return MENSAGENS_VALIDACAO_SEGURAS[msgLimpa]
+                }
+                if (/^Estoque insuficiente para "[^<>"]{1,120}"\. Disponível: \d+, solicitado: \d+\.$/.test(msgLimpa)) {
+                    return msgLimpa
+                }
+                if (/^Status inválido\./.test(msgLimpa)) {
+                    return 'Selecione um status de pedido válido.'
+                }
+                if (/^Campo (rua|bairro|cidade|ingredients|description) inválido/.test(msgLimpa)) {
+                    return 'Preencha corretamente os campos de texto obrigatórios.'
+                }
+                if (/^O pedido #\d+ já foi liberado para entrega/.test(msgLimpa)) {
+                    return 'Este pedido já foi liberado para entrega.'
+                }
+                if (/^O pedido #\d+ está cancelado/.test(msgLimpa)) {
+                    return 'Este pedido está cancelado e não pode ser alterado ou enviado.'
+                }
+            }
+            return 'Alguns dados informados não são válidos. Revise os campos e tente novamente.'
+        }
+        if (status === 401) {
+            return 'Dados de acesso inválidos. Confira suas informações e tente novamente.'
+        }
+        if (status === 403) {
+            return 'Não foi possível concluir esta ação. Faça login novamente.'
+        }
+        if (status === 404) {
+            return 'Registro não encontrado.'
+        }
+        if (status === 409) {
+            return 'Este registro está vinculado a outros dados e não pode ser removido.'
+        }
+        if (status === 413) {
+            return 'Os dados informados são muito longos. Revise os campos e tente novamente.'
+        }
+        if (status === 429) {
+            const resetHeader = headers ? headers.get('RateLimit-Reset') : null
+            const segundos = calcularSegundosReset(resetHeader)
+            if (!segundos) {
+                return 'Muitas tentativas seguidas. Aguarde alguns instantes e tente novamente.'
+            }
+            if (segundos >= 60) {
+                const minutos = Math.ceil(segundos / 60)
+                return `Muitas tentativas seguidas. Aguarde cerca de ${minutos} min e tente novamente.`
+            }
+            return `Muitas tentativas seguidas. Aguarde ${segundos}s e tente novamente.`
+        }
+        return 'Serviço temporariamente indisponível. Tente novamente em instantes.'
+    }
+
+    async function lerJsonSeguro(response) {
+        const texto = await response.text()
+        if (!texto) return null
+        try {
+            return JSON.parse(texto)
+        } catch (_erro) {
+            return null
+        }
+    }
+
+    // Garante apenas uma requisição POST /refresh simultânea para não disparar detecção de reuso
+    function renovarToken() {
+        if (promessaRenovacao) {
+            return promessaRenovacao
+        }
+
+        promessaRenovacao = (async () => {
+            try {
+                const response = await fetch(`${API_URL}/refresh`, {
+                    method: 'POST',
+                    mode: 'cors',
+                    credentials: 'include',
+                    referrerPolicy: 'no-referrer',
+                })
+
+                const dados = await lerJsonSeguro(response)
+                const novoToken = extrairTokenResposta(response, dados)
+
+                if (response.ok && novoToken) {
+                    let usuario = null
+                    if (dados && dados.user) {
+                        usuario = dados.user
+                    }
+                    salvarSessao(novoToken, usuario)
+                    return {
+                        ok: true,
+                        status: response.status,
+                        token: novoToken,
+                        usuario,
+                    }
+                }
+
+                if (response.status === 401 || response.status === 403) {
+                    limparSessao()
+                }
+
+                return {
+                    ok: false,
+                    status: response.status,
+                    token: null,
+                    usuario: null,
+                }
+            } catch (_erro) {
+                return {
+                    ok: false,
+                    status: 0,
+                    token: null,
+                    usuario: null,
+                }
+            } finally {
+                promessaRenovacao = null
+            }
+        })()
+
+        return promessaRenovacao
+    }
+
+    async function fazerLogout() {
+        cancelarRenovacaoAutomatica()
+        try {
+            await fetch(`${API_URL}/logout`, {
+                method: 'POST',
+                mode: 'cors',
+                credentials: 'include',
+                referrerPolicy: 'no-referrer',
+            })
+        } catch (_erro) {
+            // Mesmo com falha de rede, limpa o estado salvo localmente
+        } finally {
+            limparSessao()
+        }
+    }
+
+    async function executarFetchApi(caminho, metodo, corpo, temBody, comAuth) {
+        const headers = montarHeaders({
+            comBody: temBody,
+            comAuth,
+        })
+
+        const response = await fetch(`${API_URL}${caminho}`, {
+            method: metodo,
+            headers,
+            body: corpo,
+            mode: 'cors',
+            credentials: 'include',
+            referrerPolicy: 'no-referrer',
+        })
+
+        const dados = await lerJsonSeguro(response)
+        let erro = null
+        if (!response.ok) {
+            erro = obterMensagemErroSegura(response.status, dados, response.headers)
+        }
+
+        return {
+            ok: response.ok,
+            status: response.status,
+            dados,
+            token: extrairTokenResposta(response, dados),
+            headers: response.headers,
+            rateLimit: lerRateLimit(response),
+            erro,
+        }
+    }
+
+    async function requisicaoApi(caminho, opcoes = {}) {
+        const metodo = opcoes.method || 'GET'
+        const temBody = opcoes.body !== undefined
+        const comAuth = Boolean(opcoes.comAuth)
+        const tentarRefresh = opcoes.tentarRefresh !== false
+        let corpo = undefined
+
+        if (temBody) {
+            if (typeof opcoes.body === 'string') {
+                corpo = opcoes.body
+            } else {
+                corpo = JSON.stringify(opcoes.body)
+            }
+
+            const tamanhoBytes = new TextEncoder().encode(corpo).length
+            if (tamanhoBytes > LIMITE_PAYLOAD_BYTES) {
+                return {
+                    ok: false,
+                    status: 413,
+                    dados: null,
+                    token: null,
+                    headers: null,
+                    rateLimit: null,
+                    erro: obterMensagemErroSegura(413, null, null),
+                }
+            }
+        }
+
+        try {
+            if (comAuth && tentarRefresh && caminho !== '/refresh' && caminho !== '/login') {
+                const tokenAtual = buscarToken()
+                if (tokenAtual && tokenPertoDeExpirar(tokenAtual)) {
+                    await renovarToken()
+                }
+            }
+
+            let resultado = await executarFetchApi(caminho, metodo, corpo, temBody, comAuth)
+
+            if (
+                !resultado.ok &&
+                resultado.status === 401 &&
+                comAuth &&
+                tentarRefresh &&
+                caminho !== '/refresh' &&
+                caminho !== '/login'
+            ) {
+                const renovacao = await renovarToken()
+                if (renovacao.ok && renovacao.token) {
+                    resultado = await executarFetchApi(caminho, metodo, corpo, temBody, comAuth)
+                }
+            }
+
+            return resultado
+        } catch (_erro) {
+            return {
+                ok: false,
+                status: 0,
+                dados: null,
+                token: null,
+                headers: null,
+                rateLimit: null,
+                erro: obterMensagemErroSegura(0, null, null),
+            }
+        }
+    }
+
+    // Bloqueia redirecionamentos externos (Open Redirect) permitindo apenas páginas internas + âncora simples
+    function validarDestinoRelativo(destino) {
+        if (typeof destino !== 'string') return null
+        const limpo = destino.trim()
+        if (!limpo || limpo.includes('\\') || limpo.includes('?')) return null
+        if (/^(https?:)?\/\//i.test(limpo) || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(limpo)) {
+            return null
+        }
+
+        const indiceHash = limpo.indexOf('#')
+        let pagina = limpo
+        let ancora = ''
+        if (indiceHash !== -1) {
+            pagina = limpo.slice(0, indiceHash)
+            ancora = limpo.slice(indiceHash + 1)
+            if (!/^[a-zA-Z0-9_-]+$/.test(ancora)) {
+                return null
+            }
+        }
+
+        if (!PAGINAS_INTERNAS_PERMITIDAS.includes(pagina)) {
+            return null
+        }
+
+        if (ancora) {
+            return `${pagina}#${ancora}`
+        }
+        return pagina
+    }
+
+    function resolverRedirecionamentoSeguro(destinoPadrao = 'cardapio.html') {
+        const padraoSeguro = validarDestinoRelativo(destinoPadrao) || 'cardapio.html'
+        const search = window.location && typeof window.location.search === 'string'
+            ? window.location.search
+            : ''
+        if (!search) return padraoSeguro
+
+        try {
+            const params = new URLSearchParams(search)
+            const bruto = params.get('redirect')
+            const validado = validarDestinoRelativo(bruto)
+            if (validado) {
+                return validado
+            }
+        } catch (_erro) {
+            return padraoSeguro
+        }
+        return padraoSeguro
+    }
+
+    function montarUrlLoginComRedirecionamento(destino) {
+        const destinoSeguro = validarDestinoRelativo(destino)
+        if (!destinoSeguro) {
+            return 'login.html'
+        }
+        return `login.html?redirect=${encodeURIComponent(destinoSeguro)}`
+    }
+
+    window.SHIMA_API = {
+        API_URL,
+        TEMPO_SESSAO_TOKEN_MS,
+        CHAVE_TOKEN,
+        CHAVE_TOKEN_EXP,
+        CHAVE_USUARIO,
+        CHAVE_MANTER,
+        ehIdPositivo,
+        limparDigitos,
+        normalizarTelefone,
+        mascaraTelefone,
+        mascaraCpf,
+        mascaraCep,
+        salvarSessao,
+        buscarToken,
+        buscarUsuarioSalvo,
+        limparSessao,
+        lerPayloadToken,
+        obterExpiracaoToken,
+        tokenExpirado,
+        tokenPertoDeExpirar,
+        agendarRenovacaoAutomatica,
+        cancelarRenovacaoAutomatica,
+        renovarToken,
+        fazerLogout,
+        montarHeaders,
+        extrairTokenResposta,
+        obterMensagemErroSegura,
+        requisicaoApi,
+        validarDestinoRelativo,
+        resolverRedirecionamentoSeguro,
+        montarUrlLoginComRedirecionamento,
+    }
+})();

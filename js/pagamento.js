@@ -1,127 +1,337 @@
-const API_URL = 'https://api.shimaoriental.tech';
-const CHAVE_CARRINHO = 'shima_carrinho';
-const WHATSAPP_RESTAURANTE = '5527996458193';
+ "use strict";
 
-const containerItens = document.getElementById('pagamento_itens');
-const spanValorTotal = document.getElementById('pagamento_valor_total');
-const formPagamento = document.getElementById('form_pagamento');
-const radiosPagamento = document.querySelectorAll('input[name="metodo_pagamento"]');
-const blocoTroco = document.getElementById('bloco_troco');
-const campoTroco = document.getElementById('valor_troco');
+(function () {
+const { requisicaoApi } = window.SHIMA_API
 
-const modalCarregamento = document.getElementById('modal_carregamento');
-const estadoCarregando = document.getElementById('estado_carregando');
-const estadoConcluido = document.getElementById('estado_concluido');
-const mensagemConfirmacao = document.getElementById('mensagem_confirmacao');
-const btnIrWhatsapp = document.getElementById('btn_ir_whatsapp');
+const CHAVE_CARRINHO = 'shima_carrinho'
+const WHATSAPP_RESTAURANTE = '5527996458193'
 
-const carrinho = JSON.parse(localStorage.getItem(CHAVE_CARRINHO) || '[]');
+const CONTAINER_ITENS = document.querySelector('#pagamento_itens')
+const SPAN_VALOR_TOTAL = document.querySelector('#pagamento_valor_total')
+const FORM_PAGAMENTO = document.querySelector('#form_pagamento')
+const RADIOS_PAGAMENTO = document.querySelectorAll('input[name="metodo_pagamento"]')
+const BLOCO_TROCO = document.querySelector('#bloco_troco')
+const INPUT_TROCO = document.querySelector('#valor_troco')
+const MENSAGEM_PAGAMENTO = document.querySelector('#mensagemPagamento')
+const BTN_FINALIZAR = document.querySelector('#btn_finalizar_pedido')
+
+const MODAL_CARREGAMENTO = document.querySelector('#modal_carregamento')
+const ESTADO_CARREGANDO = document.querySelector('#estado_carregando')
+const ESTADO_CONCLUIDO = document.querySelector('#estado_concluido')
+const TITULO_CONFIRMACAO = document.querySelector('#titulo_confirmacao')
+const MENSAGEM_CONFIRMACAO = document.querySelector('#mensagem_confirmacao')
+const MENSAGEM_WHATSAPP_BOT = document.querySelector('#mensagem_whatsapp_bot')
+const BTN_ACOMPANHAR_WHATSAPP = document.querySelector('#btn_acompanhar_whatsapp')
+const BTN_IR_WHATSAPP = document.querySelector('#btn_ir_whatsapp')
+
+let enviando = false
+let enviandoBot = false
+let pedidoAtualId = null
+
+function carregarCarrinho() {
+    try {
+        const bruto = localStorage.getItem(CHAVE_CARRINHO) || '[]'
+        const parsed = JSON.parse(bruto)
+        if (Array.isArray(parsed)) {
+            return parsed
+        }
+        return []
+    } catch (_erro) {
+        return []
+    }
+}
+
+const carrinho = carregarCarrinho()
+
+function mostrarMensagemPagamento(texto, tipo) {
+    if (!MENSAGEM_PAGAMENTO) return
+    MENSAGEM_PAGAMENTO.textContent = texto || ''
+    MENSAGEM_PAGAMENTO.classList.remove('erro', 'sucesso')
+    if (tipo) {
+        MENSAGEM_PAGAMENTO.classList.add(tipo)
+    }
+}
+
+function mostrarMensagemWhatsapp(texto, tipo) {
+    if (!MENSAGEM_WHATSAPP_BOT) return
+    MENSAGEM_WHATSAPP_BOT.textContent = texto || ''
+    MENSAGEM_WHATSAPP_BOT.classList.remove('erro', 'sucesso')
+    if (tipo) {
+        MENSAGEM_WHATSAPP_BOT.classList.add(tipo)
+    }
+    MENSAGEM_WHATSAPP_BOT.hidden = !texto
+}
 
 function formatarMoeda(valor) {
-    return Number(valor).toLocaleString('pt-BR', {
+    const numero = Number(valor)
+    const seguro = Number.isFinite(numero) ? numero : 0
+    return seguro.toLocaleString('pt-BR', {
         style: 'currency',
-        currency: 'BRL'
-    });
+        currency: 'BRL',
+    })
+}
+
+function calcularPrecoUnitario(item) {
+    if (typeof item.precoUnitario === 'number' || typeof item.precoUnitario === 'string') {
+        const num = Number(item.precoUnitario)
+        return Number.isFinite(num) ? num : 0
+    }
+    if (typeof item.precoTotal === 'number' || typeof item.precoTotal === 'string') {
+        const num = Number(item.precoTotal)
+        return Number.isFinite(num) ? num : 0
+    }
+    return 0
+}
+
+function montarObservacoesPedido(itens, metodoPagamento, valorTroco) {
+    const linhas = []
+
+    for (const item of itens) {
+        const partes = []
+        if (Array.isArray(item.pecasCombo) && item.pecasCombo.length > 0) {
+            partes.push(`Peças: ${item.pecasCombo.join(', ')}`)
+        }
+        if (Array.isArray(item.adicionais) && item.adicionais.length > 0) {
+            partes.push(`Adicionais: ${item.adicionais.join(', ')}`)
+        }
+        if (typeof item.observacao === 'string' && item.observacao.trim()) {
+            partes.push(`Obs: ${item.observacao.trim()}`)
+        }
+        if (partes.length > 0) {
+            const qtd = Number(item.quantidade || 1)
+            const nome = String(item.nome || 'Item')
+            linhas.push(`${qtd}x ${nome} (${partes.join(' | ')})`)
+        }
+    }
+
+    if (metodoPagamento === 'Dinheiro' && typeof valorTroco === 'string' && valorTroco.trim()) {
+        linhas.push(`Troco para: ${valorTroco.trim()}`)
+    }
+
+    if (linhas.length === 0) {
+        return null
+    }
+    return linhas.join('; ').slice(0, 1000)
+}
+
+function montarResumoPixWhatsapp(pedidoCriado, itens, valorTotal, observacoes) {
+    const numeroPedido = pedidoCriado && pedidoCriado.id ? `#${pedidoCriado.id}` : ''
+    const linhasItens = itens.map((item) => {
+        const qtd = Number(item.quantidade || 1)
+        const nome = String(item.nome || 'Item')
+        return `- ${qtd}x ${nome}`
+    })
+    const totalFinal =
+        pedidoCriado && pedidoCriado.total_amount != null
+            ? formatarMoeda(pedidoCriado.total_amount)
+            : formatarMoeda(valorTotal)
+
+    const partes = [
+        `Olá! Gostaria de confirmar meu pedido ${numeroPedido} no Shima (pagamento via Pix).`.trim(),
+        '',
+        'Itens:',
+        ...linhasItens,
+        `Total: ${totalFinal}`,
+    ]
+    if (observacoes) {
+        partes.push(`Observações: ${observacoes}`)
+    }
+    return partes.join('\n')
 }
 
 function renderizarResumo() {
     if (carrinho.length === 0) {
-        window.location.href = 'carrinho.html';
-        return;
+        window.location.assign('carrinho.html')
+        return 0
     }
 
-    containerItens.innerHTML = '';
-    let total = 0;
+    if (!CONTAINER_ITENS) return 0
+    CONTAINER_ITENS.replaceChildren()
 
-    carrinho.forEach((item) => {
-        const qtd = Number(item.quantidade || 1);
-        const subtotal = Number(item.precoUnitario ?? item.precoTotal ?? 0) * qtd;
-        total += subtotal;
+    let total = 0
 
-        const linha = document.createElement('div');
-        linha.className = 'pagamento__item__linha';
-        linha.innerHTML = `
-            <span>${qtd}x ${item.nome}</span>
-            <strong>${formatarMoeda(subtotal)}</strong>
-        `;
-        containerItens.appendChild(linha);
-    });
+    for (const item of carrinho) {
+        const qtd = Number(item.quantidade || 1)
+        const subtotal = calcularPrecoUnitario(item) * qtd
+        total += subtotal
 
-    spanValorTotal.textContent = formatarMoeda(total);
-    return total;
+        const linha = document.createElement('div')
+        linha.className = 'pagamento__item__linha'
+
+        const nomeSpan = document.createElement('span')
+        nomeSpan.textContent = `${qtd}x ${String(item.nome || '')}`
+
+        const valorStrong = document.createElement('strong')
+        valorStrong.textContent = formatarMoeda(subtotal)
+
+        linha.appendChild(nomeSpan)
+        linha.appendChild(valorStrong)
+        CONTAINER_ITENS.appendChild(linha)
+    }
+
+    if (SPAN_VALOR_TOTAL) {
+        SPAN_VALOR_TOTAL.textContent = formatarMoeda(total)
+    }
+    return total
 }
 
-radiosPagamento.forEach((radio) => {
+for (const radio of RADIOS_PAGAMENTO) {
     radio.addEventListener('change', () => {
-        blocoTroco.hidden = radio.value !== 'Dinheiro';
-    });
-});
+        if (BLOCO_TROCO) {
+            BLOCO_TROCO.hidden = radio.value !== 'Dinheiro'
+        }
+    })
+}
 
-formPagamento.addEventListener('submit', async (evento) => {
-    evento.preventDefault();
+if (BTN_ACOMPANHAR_WHATSAPP) {
+    BTN_ACOMPANHAR_WHATSAPP.addEventListener('click', async () => {
+        if (!pedidoAtualId || enviandoBot) return
 
-    const radioSelecionado = document.querySelector('input[name="metodo_pagamento"]:checked');
-    const metodoPagamento = radioSelecionado ? radioSelecionado.value : 'Pix';
-    const valorTotal = renderizarResumo();
+        enviandoBot = true
+        BTN_ACOMPANHAR_WHATSAPP.disabled = true
+        mostrarMensagemWhatsapp('', null)
 
-    // Abre a aba/modal de carregamento
-    estadoCarregando.hidden = false;
-    estadoConcluido.hidden = true;
-    modalCarregamento.showModal();
+        try {
+            const resBot = await requisicaoApi(`/pedidos/${pedidoAtualId}/acompanhar-whatsapp`, {
+                method: 'POST',
+                comAuth: true,
+            })
 
-    // Se houver itens válidos, envia o pedido ao Back-End (POST /pedidos) para disparar a confirmação automática
-    const token = localStorage.getItem('token') || localStorage.getItem('shima_token');
-    const orderItemsApi = carrinho
-        .filter((item) => Number.isInteger(Number(item.menu_item_id)) && Number(item.menu_item_id) > 0)
-        .map((item) => ({
-            menu_item_id: Number(item.menu_item_id),
-            quantity: Number(item.quantidade || 1)
-        }));
+            if (!resBot.ok) {
+                mostrarMensagemWhatsapp(
+                    resBot.erro || 'Não foi possível enviar a mensagem no WhatsApp no momento.',
+                    'erro'
+                )
+                BTN_ACOMPANHAR_WHATSAPP.disabled = false
+                return
+            }
 
-    const itemsDetalhados = carrinho.map((item) => ({
-        name: item.nome,
-        quantity: Number(item.quantidade || 1),
-        price: Number(item.precoUnitario ?? item.precoTotal ?? 0)
-    }));
+            mostrarMensagemWhatsapp(
+                'Resumo do pedido enviado para o seu WhatsApp pelo nosso bot!',
+                'sucesso'
+            )
+        } finally {
+            enviandoBot = false
+        }
+    })
+}
 
-    try {
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) {
-            headers['Authorization'] = `Bearer ${token}`;
+if (FORM_PAGAMENTO) {
+    FORM_PAGAMENTO.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        if (enviando || carrinho.length === 0) return
+
+        const radioSelecionado = document.querySelector('input[name="metodo_pagamento"]:checked')
+        const metodoPagamento = radioSelecionado ? radioSelecionado.value : 'Pix'
+        const valorTotal = renderizarResumo()
+        const valorTroco = INPUT_TROCO ? INPUT_TROCO.value : ''
+        const observacoesPedido = montarObservacoesPedido(carrinho, metodoPagamento, valorTroco)
+
+        enviando = true
+        if (BTN_FINALIZAR) BTN_FINALIZAR.disabled = true
+        mostrarMensagemPagamento('', null)
+        mostrarMensagemWhatsapp('', null)
+
+        if (ESTADO_CARREGANDO) ESTADO_CARREGANDO.hidden = false
+        if (ESTADO_CONCLUIDO) ESTADO_CONCLUIDO.hidden = true
+        if (MODAL_CARREGAMENTO && typeof MODAL_CARREGAMENTO.showModal === 'function') {
+            MODAL_CARREGAMENTO.showModal()
         }
 
-        await fetch(`${API_URL}/pedidos`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
+        const orderItemsApi = []
+        for (const item of carrinho) {
+            const qtd = Number(item.quantidade || 1)
+            const menuItemId = Number(item.menu_item_id)
+            if (Number.isInteger(menuItemId) && menuItemId > 0) {
+                orderItemsApi.push({
+                    menu_item_id: menuItemId,
+                    quantity: qtd,
+                })
+            }
+        }
+
+        try {
+            const payloadPedido = {
                 order_items: orderItemsApi.length > 0 ? orderItemsApi : [{ menu_item_id: 1, quantity: 1 }],
-                items: itemsDetalhados,
-                total_amount: valorTotal,
-                payment_method: metodoPagamento
+                payment_method: metodoPagamento,
+            }
+            if (observacoesPedido) {
+                payloadPedido.notes = observacoesPedido
+            }
+
+            const res = await requisicaoApi('/pedidos', {
+                method: 'POST',
+                comAuth: true,
+                body: payloadPedido,
             })
-        });
-    } catch (erro) {
-        console.error('Aviso ao registrar pedido na API:', erro);
-    }
 
-    const urlWhatsapp = `https://wa.me/${WHATSAPP_RESTAURANTE}`;
+            if (!res.ok) {
+                if (MODAL_CARREGAMENTO && typeof MODAL_CARREGAMENTO.close === 'function') {
+                    MODAL_CARREGAMENTO.close()
+                }
+                if (res.status === 401) {
+                    mostrarMensagemPagamento('Entre na sua conta antes de finalizar o pedido.', 'erro')
+                    return
+                }
+                mostrarMensagemPagamento(
+                    res.erro || 'Não foi possível finalizar o pedido no momento.',
+                    'erro'
+                )
+                return
+            }
 
-    // Limpa o carrinho, exibe a confirmação e redireciona para o chat onde o Back-End envia a mensagem automática
-    localStorage.removeItem(CHAVE_CARRINHO);
+            const pedidoCriado = res.dados || {}
+            pedidoAtualId = pedidoCriado.id || null
+            const itensResumo = [...carrinho]
+            localStorage.removeItem(CHAVE_CARRINHO)
 
-    if (btnIrWhatsapp) {
-        btnIrWhatsapp.href = urlWhatsapp;
-    }
+            if (pedidoCriado.status === 'Confirmado') {
+                if (TITULO_CONFIRMACAO) {
+                    TITULO_CONFIRMACAO.textContent = 'Pedido aceito e confirmado!'
+                }
+                if (MENSAGEM_CONFIRMACAO) {
+                    MENSAGEM_CONFIRMACAO.textContent =
+                        'Seu pedido foi aceito automaticamente. Clique abaixo para acompanhar todos os detalhes pelo nosso WhatsApp.'
+                }
+                if (BTN_ACOMPANHAR_WHATSAPP) {
+                    BTN_ACOMPANHAR_WHATSAPP.hidden = false
+                    BTN_ACOMPANHAR_WHATSAPP.disabled = false
+                }
+                if (BTN_IR_WHATSAPP) {
+                    BTN_IR_WHATSAPP.hidden = true
+                }
+            } else {
+                const resumoTexto = montarResumoPixWhatsapp(
+                    pedidoCriado,
+                    itensResumo,
+                    valorTotal,
+                    observacoesPedido
+                )
+                const urlWhatsapp = `https://wa.me/${WHATSAPP_RESTAURANTE}?text=${encodeURIComponent(resumoTexto)}`
+                if (TITULO_CONFIRMACAO) {
+                    TITULO_CONFIRMACAO.textContent = 'Pedido registrado! Aguardando Pix'
+                }
+                if (MENSAGEM_CONFIRMACAO) {
+                    MENSAGEM_CONFIRMACAO.textContent =
+                        'Confirme seu pedido pelo WhatsApp do restaurante para receber a chave Pix e liberar o preparo.'
+                }
+                if (BTN_IR_WHATSAPP) {
+                    BTN_IR_WHATSAPP.setAttribute('href', urlWhatsapp)
+                    BTN_IR_WHATSAPP.hidden = false
+                }
+                if (BTN_ACOMPANHAR_WHATSAPP) {
+                    BTN_ACOMPANHAR_WHATSAPP.hidden = true
+                }
+            }
 
-    mensagemConfirmacao.textContent =
-        'Seu pedido foi confirmado! Redirecionando para o WhatsApp onde você receberá a confirmação automática...';
+            if (ESTADO_CARREGANDO) ESTADO_CARREGANDO.hidden = true
+            if (ESTADO_CONCLUIDO) ESTADO_CONCLUIDO.hidden = false
+        } finally {
+            enviando = false
+            if (BTN_FINALIZAR) BTN_FINALIZAR.disabled = false
+        }
+    })
+}
 
-    estadoCarregando.hidden = true;
-    estadoConcluido.hidden = false;
-
-    setTimeout(() => {
-        window.location.href = urlWhatsapp;
-    }, 1200);
-});
-
-renderizarResumo();
+renderizarResumo()
+})();

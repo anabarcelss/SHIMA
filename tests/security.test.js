@@ -1,0 +1,503 @@
+"use strict"
+
+const { describe, it, before, after } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const http = require('node:http')
+const path = require('node:path')
+const { loadHtmlPage, ROOT_DIR } = require('./helpers/domSandbox.js')
+const { createMockBackendServer } = require('./helpers/mockBackendServer.js')
+
+const JS_PRODUCAO = [
+    'js/api.js',
+    'app.js',
+    'js/login.js',
+    'js/sessao.js',
+    'js/cardapio.js',
+    'js/carrinho.js',
+    'js/pagamento.js',
+    'js/admin.js',
+]
+const HTML_PRODUCAO = [
+    'html/index.html',
+    'html/login.html',
+    'html/cadastro.html',
+    'html/cardapio.html',
+    'html/carrinho.html',
+    'html/pagamento.html',
+    'html/admin.html',
+]
+
+function gerarCpfValido(semente = 1) {
+    const base = String(400000000 + ((Date.now() + semente * 617) % 500000000)).slice(0, 9).split('').map(Number)
+    if (base.every((d) => d === base[0])) base[8] = (base[8] + 1) % 10
+    let soma1 = 0
+    for (let i = 0; i < 9; i++) soma1 += base[i] * (10 - i)
+    let d1 = (soma1 * 10) % 11
+    if (d1 === 10) d1 = 0
+    const dez = [...base, d1]
+    let soma2 = 0
+    for (let i = 0; i < 10; i++) soma2 += dez[i] * (11 - i)
+    let d2 = (soma2 * 10) % 11
+    if (d2 === 10) d2 = 0
+    return `${base.join('')}${d1}${d2}`
+}
+
+function assertSemVazamentoTecnico(mensagem) {
+    const texto = String(mensagem || '').toLowerCase()
+    const termosProibidos = [
+        'sql',
+        'sequelize',
+        'er_access',
+        'select ',
+        'stack',
+        'jwt',
+        'cors',
+        'api',
+        'servidor',
+        'localhost',
+        '16kb',
+        '500',
+        '502',
+        '503',
+        '401',
+        '403',
+        '413',
+        'bad gateway',
+        'jsonwebtokenerror',
+    ]
+    for (const termo of termosProibidos) {
+        assert.equal(
+            texto.includes(termo),
+            false,
+            `Mensagem exibida ao usuário não pode expor termo técnico "${termo}": ${mensagem}`
+        )
+    }
+}
+
+describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => {
+    let mockServer
+
+    before(async () => {
+        mockServer = await createMockBackendServer()
+    })
+
+    after(async () => {
+        if (mockServer) await mockServer.close()
+    })
+
+    it('SEC-001: auditoria estática bloqueia sinks XSS, scripts inline, handlers inline e target=_blank inseguro', () => {
+        for (const arquivoJs of JS_PRODUCAO) {
+            const codigo = fs.readFileSync(path.join(ROOT_DIR, arquivoJs), 'utf8')
+            assert.equal(/\.innerHTML\b/.test(codigo), false, `${arquivoJs} não pode usar innerHTML`)
+            assert.equal(/\.outerHTML\b/.test(codigo), false, `${arquivoJs} não pode usar outerHTML`)
+            assert.equal(/\.insertAdjacentHTML\b/.test(codigo), false, `${arquivoJs} não pode usar insertAdjacentHTML`)
+            assert.equal(/\bdocument\.write\s*\(/.test(codigo), false, `${arquivoJs} não pode usar document.write`)
+            assert.equal(/\beval\s*\(/.test(codigo), false, `${arquivoJs} não pode usar eval`)
+            assert.equal(/\bnew\s+Function\b/.test(codigo), false, `${arquivoJs} não pode usar new Function`)
+            assert.equal(/javascript\s*:/i.test(codigo), false, `${arquivoJs} não pode conter URL javascript:`)
+            assert.equal(
+                /console\.(log|info|warn|error)\([^)]*(senha|password|token|cpf)/i.test(codigo),
+                false,
+                `${arquivoJs} não pode logar senha, token ou CPF`
+            )
+            assert.equal(
+                /alert\s*\([^)]*(senha|password|token|cpf)/i.test(codigo),
+                false,
+                `${arquivoJs} não pode exibir dados sensíveis em alert`
+            )
+        }
+
+        for (const arquivoHtml of HTML_PRODUCAO) {
+            const html = fs.readFileSync(path.join(ROOT_DIR, arquivoHtml), 'utf8')
+            assert.equal(
+                /<script\b(?![^>]*\bsrc\s*=)[^>]*>/i.test(html),
+                false,
+                `${arquivoHtml} não pode conter <script> inline`
+            )
+            assert.equal(
+                /<[a-z][^>]*\son[a-z]+\s*=/i.test(html),
+                false,
+                `${arquivoHtml} não pode conter handlers inline (onclick, onerror, etc.)`
+            )
+            assert.equal(
+                /\b(href|action)\s*=\s*["']\s*javascript:/i.test(html),
+                false,
+                `${arquivoHtml} não pode conter links javascript:`
+            )
+
+            const linksExternos = html.match(/<a\b[^>]*target\s*=\s*["']_blank["'][^>]*>/gi) || []
+            for (const tagA of linksExternos) {
+                assert.ok(
+                    /\brel\s*=\s*["'][^"']*\bnoopener\b[^"']*\bnoreferrer\b[^"']*["']|\brel\s*=\s*["'][^"']*\bnoreferrer\b[^"']*\bnoopener\b[^"']*["']/i.test(tagA),
+                    `${arquivoHtml} possui target="_blank" sem rel="noopener noreferrer": ${tagA}`
+                )
+            }
+        }
+    })
+
+    it('SEC-002: bloqueia XSS armazenado e refletido no nome do usuário, erros da API e ViaCEP', async () => {
+        const payloadsXss = [
+            '<script>alert(1)</script>',
+            '<img src=x onerror=alert(1)>',
+            '"><svg onload=alert(1)>',
+        ]
+
+        for (let i = 0; i < payloadsXss.length; i += 1) {
+            const payload = payloadsXss[i]
+            const cpf = gerarCpfValido(20 + i)
+            const userId = mockServer.state.nextId++
+            mockServer.state.users.push({
+                id: userId,
+                name: payload,
+                password: 'SenhaXssSegura123!',
+                cpf,
+                phone: `2798765432${i}`,
+                role: 'user',
+            })
+            const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+            const indexPage = loadHtmlPage('html/index.html', {
+                apiUrl: mockServer.url,
+                initialStorage: { shima_token: token },
+            })
+            await indexPage.flushAsync(40)
+
+            const nomeEl = indexPage.document.querySelector('#nomeUsuario')
+            assert.equal(nomeEl.textContent, payload)
+            assert.equal(nomeEl._innerHTMLWrites, 0)
+            assert.equal(indexPage.alerts.length, 0)
+        }
+
+        // ViaCEP retornando HTML malicioso só preenche .value de inputs de texto (sem innerHTML)
+        const cadPage = loadHtmlPage('html/cadastro.html', {
+            apiUrl: mockServer.url,
+            viaCepHandler: async () =>
+                new Response(
+                    JSON.stringify({
+                        cep: '01001-000',
+                        logradouro: '<img src=x onerror=alert(1)>',
+                        bairro: '<script>alert(2)</script>',
+                        localidade: 'São Paulo',
+                        uf: 'SP',
+                    }),
+                    { status: 200, headers: { 'Content-Type': 'application/json' } }
+                ),
+        })
+        await cadPage.setInput('#cep', '01001000')
+        await cadPage.flushAsync(30)
+        assert.equal(cadPage.document.querySelector('#rua').value, '<img src=x onerror=alert(1)>')
+        assert.equal(cadPage.document.querySelector('#mensagemCadastro')._innerHTMLWrites, 0)
+        assert.equal(cadPage.alerts.length, 0)
+    })
+
+    it('SEC-003: nunca expõe erros internos da API, stack traces, SQL, CORS ou status HTTP ao usuário final', async () => {
+        const leakSrv = http.createServer((req, res) => {
+            const url = req.url || '/'
+            let status = 500
+            let body = {
+                msg: 'SequelizeConnectionError: ER_ACCESS_DENIED_ERROR SELECT * FROM customers stack localhost:3000 JWT CORS',
+                status: 500,
+            }
+
+            if (url === '/leak-400') {
+                status = 400
+                body = {
+                    msg: 'SQL syntax error near SELECT * FROM customers at CustomerController.js:45',
+                    status: 400,
+                }
+            } else if (url === '/leak-401') {
+                status = 401
+                body = { msg: 'JsonWebTokenError: invalid signature em localhost:3000', status: 401 }
+            } else if (url === '/leak-403') {
+                status = 403
+                body = { msg: 'Origem não permitida pela política de CORS.', status: 403 }
+            } else if (url === '/leak-404') {
+                status = 404
+                body = { msg: 'SELECT * FROM orders não encontrado localhost:3000', status: 404 }
+            } else if (url === '/leak-409') {
+                status = 409
+                body = { msg: 'ER_ROW_IS_REFERENCED_2 SequelizeForeignKeyConstraintError', status: 409 }
+            } else if (url === '/leak-502') {
+                res.writeHead(502, { 'Content-Type': 'text/html' })
+                res.end('<html><script>alert(1)</script>502 Bad Gateway</html>')
+                return
+            }
+
+            res.writeHead(status, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify(body))
+        })
+
+        await new Promise((resolve) => leakSrv.listen(0, '127.0.0.1', resolve))
+        try {
+            const leakUrl = `http://127.0.0.1:${leakSrv.address().port}`
+            const page = loadHtmlPage('html/login.html', { apiUrl: leakUrl })
+            const api = page.context.window.SHIMA_API
+
+            for (const rota of ['/leak-500', '/leak-502', '/leak-400', '/leak-401', '/leak-403', '/leak-404', '/leak-409']) {
+                const res = await api.requisicaoApi(rota, { method: 'POST', body: { a: 1 } })
+                assert.equal(res.ok, false)
+                assertSemVazamentoTecnico(res.erro)
+            }
+
+            // Login recebendo 500 técnico exibe apenas mensagem amigável sem vazar erro interno
+            await page.setInput('#identificador', '27999112233')
+            await page.setInput('#senha', 'Senha123!')
+            await page.submitForm('#formLogin')
+            await page.flushAsync(30)
+            const msgTela = page.document.querySelector('#mensagemLogin').textContent
+            assert.equal(msgTela, 'Serviço temporariamente indisponível. Tente novamente em instantes.')
+            assertSemVazamentoTecnico(msgTela)
+        } finally {
+            await new Promise((resolve) => leakSrv.close(resolve))
+        }
+    })
+
+    it('SEC-004: minimiza dados no localStorage e bloqueia prototype pollution, path traversal em user.id e URL maliciosa', async () => {
+        // 1) localStorage guarda apenas id e name (nunca cpf, phone, role ou password)
+        const cpf = gerarCpfValido(30)
+        const cadPage = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        await cadPage.setInput('#nome', 'Cliente Privado')
+        await cadPage.setInput('#telefone', '27987001122')
+        await cadPage.setInput('#cpf', cpf)
+        await cadPage.setInput('#senha', 'SenhaPrivada123!')
+        await cadPage.setInput('#crie__senha', 'SenhaPrivada123!')
+        await cadPage.setInput('#cep', '29010000')
+        await cadPage.setInput('#rua', 'Rua Segura')
+        await cadPage.setInput('#numero', '10')
+        await cadPage.setInput('#bairro', 'Centro')
+        await cadPage.setInput('#cidade', 'Vitória')
+        await cadPage.setInput('#referencia', 'Portão')
+        await cadPage.submitForm('#formCadastro')
+        await cadPage.flushAsync(40)
+
+        const usuarioSalvo = JSON.parse(cadPage.localStorage.getItem('shima_usuario'))
+        assert.deepEqual(Object.keys(usuarioSalvo).sort(), ['id', 'name'])
+        assert.equal(usuarioSalvo.cpf, undefined)
+        assert.equal(usuarioSalvo.phone, undefined)
+        assert.equal(usuarioSalvo.role, undefined)
+        assert.equal(usuarioSalvo.password, undefined)
+
+        // 2) JWT adulterado com path traversal em user.id é bloqueado antes de qualquer fetch
+        const idsMaliciosos = ['../admin', '1?role=admin', '0', '-5', '1/../../pedidos']
+        for (const badId of idsMaliciosos) {
+            const badToken = mockServer.signJwt({ id: badId, role: 'admin' })
+            const indexPage = loadHtmlPage('html/index.html', {
+                apiUrl: mockServer.url,
+                initialStorage: { shima_token: badToken },
+            })
+            await indexPage.flushAsync(20)
+            assert.equal(indexPage.fetchCalls.length, 0, `ID malicioso "${badId}" não pode disparar fetch`)
+            assert.equal(indexPage.localStorage.getItem('shima_token'), null)
+            assert.equal(indexPage.document.querySelector('#menuUsuario').hidden, true)
+        }
+
+        // 3) Prototype pollution em shima_usuario no localStorage não polui Object.prototype
+        const validToken = mockServer.signJwt({ id: usuarioSalvo.id, role: 'user' })
+        const pollutedPage = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: {
+                shima_token: validToken,
+                shima_usuario: '{"__proto__":{"polluted":"sim"},"id":1,"name":"Seguro"}',
+            },
+        })
+        await pollutedPage.flushAsync(30)
+        assert.equal(({}).polluted, undefined)
+        assert.equal(pollutedPage.context.Object.prototype.polluted, undefined)
+
+        // 4) SHIMA_API_URL maliciosa cai no fallback seguro http://localhost:3000
+        const badUrls = ['javascript:alert(1)', 'data:text/html,<script>1</script>', 'file:///etc/passwd', 'nao-eh-url']
+        for (const badUrl of badUrls) {
+            const pageBadApi = loadHtmlPage('html/login.html', { apiUrl: badUrl })
+            assert.equal(pageBadApi.context.window.SHIMA_API.API_URL, 'http://localhost:3000')
+        }
+    })
+
+    it('SEC-005: todas as páginas exigem CSP estrita, Referrer-Policy e fetch com CORS restrito', () => {
+        for (const htmlFile of HTML_PRODUCAO) {
+            const page = loadHtmlPage(htmlFile, { apiUrl: mockServer.url })
+            const cspMeta = page.metas.find(
+                (m) => (m.getAttribute('http-equiv') || '').toLowerCase() === 'content-security-policy'
+            )
+            const refMeta = page.metas.find((m) => (m.getAttribute('name') || '').toLowerCase() === 'referrer')
+
+            assert.ok(cspMeta, `${htmlFile} precisa de Content-Security-Policy`)
+            const csp = cspMeta.getAttribute('content') || ''
+            assert.ok(csp.includes("default-src 'self'"))
+            assert.ok(csp.includes("script-src 'self'"))
+            assert.ok(csp.includes("object-src 'none'"))
+            assert.ok(csp.includes("base-uri 'self'"))
+            assert.ok(csp.includes("form-action 'self'"))
+            assert.equal(csp.includes("'unsafe-inline'"), false)
+            assert.equal(csp.includes("'unsafe-eval'"), false)
+            assert.equal(/script-src[^;]*\*/.test(csp), false)
+            assert.equal(/connect-src[^;]*\*/.test(csp), false)
+            assert.equal(csp.includes('frame-ancestors'), false)
+            assert.ok(refMeta && refMeta.getAttribute('content') === 'no-referrer')
+        }
+    })
+
+    it('SEC-006: bloqueia Open Redirect, Stored XSS no carrinho/cardápio/pagamento e refresh token fora do localStorage', async () => {
+        // 1) Bloqueio de Open Redirect em ?redirect=
+        const destinosMaliciosos = [
+            'https://evil.com',
+            'http://evil.com/phishing',
+            '//evil.com',
+            '/\\evil.com',
+            'javascript:alert(1)',
+            '../admin.html',
+            'cardapio.html?hack=1',
+            'cardapio.html#<script>',
+        ]
+
+        const cpf = gerarCpfValido(31)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Redirect',
+            password: 'SenhaRedirect123!',
+            cpf,
+            phone: '27987112233',
+            role: 'user',
+        })
+
+        for (const badRedirect of destinosMaliciosos) {
+            const page = loadHtmlPage('html/login.html', {
+                apiUrl: mockServer.url,
+                search: `?redirect=${encodeURIComponent(badRedirect)}`,
+            })
+            const api = page.context.window.SHIMA_API
+            assert.equal(api.validarDestinoRelativo(badRedirect), null)
+            assert.equal(api.resolverRedirecionamentoSeguro('cardapio.html'), 'cardapio.html')
+            assert.equal(page.document.querySelector('#linkCadastro').getAttribute('href'), 'cadastro.html')
+        }
+
+        // Login com destino malicioso redireciona apenas para cardapio.html
+        const loginOpenRedirect = loadHtmlPage('html/login.html', {
+            apiUrl: mockServer.url,
+            search: '?redirect=https%3A%2F%2Fevil.com',
+        })
+        await loginOpenRedirect.setInput('#identificador', '27987112233')
+        await loginOpenRedirect.setInput('#senha', 'SenhaRedirect123!')
+        await loginOpenRedirect.submitForm('#formLogin')
+        await loginOpenRedirect.flushAsync(30)
+        assert.deepEqual(loginOpenRedirect.redirects, ['cardapio.html'])
+
+        // Refresh token nunca vai para o localStorage (fica apenas no cookieJar HttpOnly)
+        assert.equal(loginOpenRedirect.localStorage.getItem('shima_refresh_token'), null)
+        assert.ok(loginOpenRedirect.cookieJar.get('shima_refresh_token'))
+
+        // 2) Stored XSS em shima_carrinho não executa nem usa innerHTML em carrinho.html e pagamento.html
+        const carrinhoMalicioso = JSON.stringify([
+            {
+                id: 1,
+                menu_item_id: 1,
+                nome: '<img src=x onerror=alert(1)>',
+                quantidade: 1,
+                precoUnitario: 20,
+                precoTotal: 20,
+                pecasCombo: ['<svg onload=alert(2)>'],
+                adicionais: ['1x <script>alert(3)</script>'],
+                observacao: '"><script>alert(4)</script>',
+            },
+        ])
+
+        const carPage = loadHtmlPage('html/carrinho.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: carrinhoMalicioso },
+        })
+        const cardCar = carPage.document.querySelector('#lista_carrinho .carrinho__item')
+        assert.equal(cardCar.querySelector('h3').textContent, '<img src=x onerror=alert(1)>')
+        assert.equal(cardCar._innerHTMLWrites, 0)
+        assert.equal(carPage.document.querySelector('#lista_carrinho')._innerHTMLWrites, 0)
+
+        const pagPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: carrinhoMalicioso },
+        })
+        assert.equal(pagPage.document.querySelector('#pagamento_itens')._innerHTMLWrites, 0)
+        assert.equal(pagPage.document.querySelector('#pagamento_itens .pagamento__item__linha')._innerHTMLWrites, 0)
+
+        // 3) XSS em GET /menu (nome + javascript: na url de imagem) bloqueado em cardapio.html
+        const xssMenuServer = await createMockBackendServer({
+            menuItems: [
+                {
+                    id: 99,
+                    name: '<script>alert("xss")</script>',
+                    category: 'Yakisoba',
+                    quantity: 1,
+                    price: 35,
+                    ingredients: '<img src=x onerror=alert(9)>',
+                    images: [{ url: 'javascript:alert(10)' }],
+                },
+            ],
+        })
+        try {
+            const cardapioXss = loadHtmlPage('html/cardapio.html', {
+                apiUrl: xssMenuServer.url,
+                hash: '#yakisoba',
+            })
+            await cardapioXss.flushAsync(40)
+            const articleXss = cardapioXss.document.querySelector('#yakisoba article')
+            assert.equal(articleXss._innerHTMLWrites, 0)
+            assert.equal(articleXss.querySelector('h3').textContent, '<script>alert("xss")</script>')
+            assert.equal(
+                articleXss.querySelector('img').getAttribute('src'),
+                '../img/image_combinado_tela_inicial.png'
+            )
+        } finally {
+            await xssMenuServer.close()
+        }
+
+        // 4) Bloqueio RBAC em admin.html, nunca salvar role no localStorage e anti-XSS em admin (notes/clientes/unidades)
+        const tokenUserComum = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+        const adminNegadoPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_token: tokenUserComum },
+        })
+        await adminNegadoPage.flushAsync(50)
+        assert.equal(adminNegadoPage.document.querySelector('#adminBloqueado').hidden, false)
+        assert.equal(adminNegadoPage.document.querySelector('#adminConteudo').hidden, true)
+        assert.equal(adminNegadoPage.document.querySelector('#linkMenuAdmin').hidden, true)
+        const savedComum = JSON.parse(adminNegadoPage.localStorage.getItem('shima_usuario'))
+        assert.deepEqual(Object.keys(savedComum).sort(), ['id', 'name'])
+
+        const cpfAdmin = gerarCpfValido(32)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin <script>alert(1)</script>',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27987223344',
+            address: 'Rua Teste, 1',
+            role: 'admin',
+        })
+        mockServer.state.orders.push({
+            id: mockServer.state.nextOrderId++,
+            customer_id: adminId,
+            order_items_id: 1,
+            total_amount: 55.0,
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+            notes: '<img src=x onerror=alert("xss_notes")>',
+            order_items: [{ menu_item_id: 1, quantity: 1 }],
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_token: tokenAdmin },
+        })
+        await adminPage.flushAsync(60)
+
+        assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
+        assert.equal(adminPage.alerts.length, 0)
+        const savedAdmin = JSON.parse(adminPage.localStorage.getItem('shima_usuario'))
+        assert.deepEqual(Object.keys(savedAdmin).sort(), ['id', 'name'])
+        assert.equal(savedAdmin.role, undefined)
+        const cardPedido = adminPage.document.querySelector('#listaPedidos .admin__card')
+        assert.ok(cardPedido)
+        assert.equal(cardPedido._innerHTMLWrites, 0)
+        assert.ok(cardPedido.textContent.includes('<img src=x onerror=alert("xss_notes")>'))
+    })
+})

@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <title>Painel Admin — Shima Culinária Oriental</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: http://localhost:3000 http://127.0.0.1:3000; connect-src 'self' http://localhost:3000 http://127.0.0.1:3000 https://api.shimaoriental.tech; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta name="referrer" content="no-referrer">
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/login.css">
+    <link rel="stylesheet" href="../css/admin.css">
+</head>
+
+<body>
+    <header>
+        <a href="index.html">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="logo shima">
+        </a>
+        <div class="header__acoes">
+            <a href="cardapio.html" class="container__botao container__botao--secundario">Cardápio</a>
+            <a href="login.html?redirect=admin.html" class="container__botao" id="btnPedirAgora">Entrar</a>
+            <div class="usuario__menu" id="menuUsuario" hidden>
+                <button type="button" class="container__botao usuario__botao" id="btnUsuario" aria-expanded="false" aria-haspopup="true">
+                    <span id="nomeUsuario">Minha conta</span>
+                    <span class="usuario__seta" aria-hidden="true">&#9662;</span>
+                </button>
+                <div class="usuario__dropdown" id="dropdownUsuario" hidden>
+                    <button type="button" class="usuario__item" id="btnMenuPerfil">Perfil</button>
+                    <button type="button" class="usuario__item" id="btnMenuPedidos">Pedidos</button>
+                    <a href="admin.html" class="usuario__item usuario__admin" id="linkMenuAdmin" hidden>Painel Admin</a>
+                    <button type="button" class="usuario__item usuario__sair" id="btnMenuSair">Sair</button>
+                    <p class="usuario__aviso" id="avisoMenuUsuario" role="status" aria-live="polite" hidden></p>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="admin__main">
+        <section id="adminCarregando" class="admin__estado">
+            <p>Verificando acesso...</p>
+        </section>
+
+        <section id="adminBloqueado" class="admin__estado admin__bloqueado" hidden>
+            <h1>Acesso restrito</h1>
+            <p id="mensagemBloqueioAdmin">Entre com uma conta de administrador para gerenciar o restaurante.</p>
+            <div class="admin__estado__acoes">
+                <a href="login.html?redirect=admin.html" class="container__botao_cardapio">Entrar na conta<span>&rarr;</span></a>
+                <a href="index.html" class="container__botao container__botao--secundario">Voltar ao início</a>
+            </div>
+        </section>
+
+        <section id="adminConteudo" class="admin__conteudo" hidden>
+            <div class="admin__topo">
+                <p class="subtitulo"><span>&bull;</span>GERENCIAMENTO DO RESTAURANTE</p>
+                <h1>Painel Administrativo</h1>
+                <h2>Controle pedidos, cardápio, imagens, peças unitárias, clientes e endereços em um só lugar.</h2>
+            </div>
+
+            <p id="mensagemAdmin" class="mensagem__form" role="alert" aria-live="polite"></p>
+
+            <nav class="admin__tabs" aria-label="Módulos administrativos">
+                <button type="button" class="admin__tab ativa" data-aba="pedidos">Pedidos</button>
+                <button type="button" class="admin__tab" data-aba="cardapio">Cardápio e Imagens</button>
+                <button type="button" class="admin__tab" data-aba="unidades">Peças Unitárias</button>
+                <button type="button" class="admin__tab" data-aba="clientes">Clientes</button>
+                <button type="button" class="admin__tab" data-aba="enderecos">Endereços</button>
+            </nav>
+
+            <!-- ABA PEDIDOS -->
+            <section id="aba_pedidos" class="admin__painel">
+                <div class="admin__barra">
+                    <h3>Pedidos</h3>
+                    <div class="admin__barra__acoes">
+                        <select id="filtroStatusPedido" aria-label="Filtrar pedidos por status">
+                            <option value="">Todos os status</option>
+                            <option value="Pendente">Pendente (Pix)</option>
+                            <option value="Confirmado">Confirmado</option>
+                            <option value="Em preparo">Em preparo</option>
+                            <option value="Saiu para entrega">Saiu para entrega</option>
+                            <option value="Entregue">Entregue</option>
+                            <option value="Cancelado">Cancelado</option>
+                        </select>
+                        <button type="button" id="btnDespacharUltimo" class="container__botao_cardapio">Despachar último pendente</button>
+                        <button type="button" id="btnRecarregarPedidos" class="container__botao container__botao--secundario">Atualizar</button>
+                    </div>
+                </div>
+
+                <form id="formPedido" class="admin__form">
+                    <h4>Criar ou alterar pedido</h4>
+                    <input type="hidden" id="pedidoId">
+                    <div class="admin__grid">
+                        <label>
+                            ID do Cliente
+                            <input type="text" id="pedidoCustomerId" inputmode="numeric" placeholder="Ex: 1">
+                        </label>
+                        <label>
+                            ID do Item do Cardápio
+                            <input type="text" id="pedidoMenuItemId" inputmode="numeric" placeholder="Ex: 1">
+                        </label>
+                        <label>
+                            Quantidade
+                            <input type="text" id="pedidoQuantity" inputmode="numeric" placeholder="Ex: 1">
+                        </label>
+                        <label>
+                            Forma de Pagamento
+                            <select id="pedidoPaymentMethod">
+                                <option value="Dinheiro">Dinheiro</option>
+                                <option value="Cartão Crédito">Cartão Crédito</option>
+                                <option value="Cartão Débito">Cartão Débito</option>
+                                <option value="Cartão Crédito e Débito">Cartão Crédito e Débito</option>
+                                <option value="Pix">Pix</option>
+                                <option value="Voucher">Voucher</option>
+                            </select>
+                        </label>
+                        <label>
+                            Status
+                            <select id="pedidoStatus">
+                                <option value="Pendente">Pendente</option>
+                                <option value="Confirmado">Confirmado</option>
+                                <option value="Em preparo">Em preparo</option>
+                                <option value="Saiu para entrega">Saiu para entrega</option>
+                                <option value="Entregue">Entregue</option>
+                                <option value="Cancelado">Cancelado</option>
+                            </select>
+                        </label>
+                        <label>
+                            Valor Total (R$) — edição
+                            <input type="text" id="pedidoTotalAmount" inputmode="decimal" placeholder="Ex: 64.90">
+                        </label>
+                    </div>
+                    <label class="admin__campo__largo">
+                        Observações / Detalhes do Pedido
+                        <textarea id="pedidoNotes" rows="2" placeholder="Ex: Troco para R$ 100,00; sem cebolinha"></textarea>
+                    </label>
+                    <div class="admin__form__acoes">
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarPedido">Salvar pedido</button>
+                        <button type="button" class="container__botao container__botao--secundario" id="btnLimparPedido">Limpar formulário</button>
+                    </div>
+                </form>
+
+                <div id="listaPedidos" class="admin__lista"></div>
+            </section>
+
+            <!-- ABA CARDÁPIO E IMAGENS -->
+            <section id="aba_cardapio" class="admin__painel" hidden>
+                <div class="admin__barra">
+                    <h3>Itens do Cardápio</h3>
+                    <button type="button" id="btnRecarregarCardapio" class="container__botao container__botao--secundario">Atualizar</button>
+                </div>
+
+                <form id="formMenuItem" class="admin__form">
+                    <h4>Cadastrar ou editar prato</h4>
+                    <input type="hidden" id="menuItemId">
+                    <div class="admin__grid">
+                        <label>
+                            Nome do Prato
+                            <input type="text" id="menuName" placeholder="Ex: Combinado Salmão 20 peças">
+                        </label>
+                        <label>
+                            Categoria
+                            <input type="text" id="menuCategory" placeholder="Ex: Combos Individuais">
+                        </label>
+                        <label>
+                            Preço (R$)
+                            <input type="text" id="menuPrice" inputmode="decimal" placeholder="Ex: 59.90">
+                        </label>
+                        <label>
+                            Peças / Quantidade
+                            <input type="text" id="menuQuantity" inputmode="numeric" placeholder="Ex: 20">
+                        </label>
+                        <label>
+                            Estoque
+                            <input type="text" id="menuStock" inputmode="numeric" placeholder="Ex: 30">
+                        </label>
+                        <label>
+                            URL da Imagem (criação)
+                            <input type="text" id="menuImageUrl" placeholder="Ex: https://... ou /img/prato.png">
+                        </label>
+                    </div>
+                    <label class="admin__campo__largo">
+                        Ingredientes
+                        <input type="text" id="menuIngredients" placeholder="Ex: Salmão fresco, arroz, alga nori">
+                    </label>
+                    <label class="admin__campo__largo">
+                        Descrição
+                        <textarea id="menuDescription" rows="2" placeholder="Descrição do prato"></textarea>
+                    </label>
+                    <div class="admin__form__acoes">
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarMenuItem">Salvar prato</button>
+                        <button type="button" class="container__botao container__botao--secundario" id="btnLimparMenuItem">Limpar formulário</button>
+                    </div>
+                </form>
+
+                <div id="listaMenuItems" class="admin__lista"></div>
+
+                <hr class="admin__divisor">
+
+                <div class="admin__barra">
+                    <h3>Imagens do Cardápio</h3>
+                    <button type="button" id="btnRecarregarImagens" class="container__botao container__botao--secundario">Atualizar imagens</button>
+                </div>
+
+                <form id="formMenuImage" class="admin__form">
+                    <h4>Adicionar ou alterar imagem</h4>
+                    <input type="hidden" id="menuImageId">
+                    <div class="admin__grid">
+                        <label>
+                            ID do Prato
+                            <input type="text" id="menuImageItemId" inputmode="numeric" placeholder="Ex: 1">
+                        </label>
+                        <label>
+                            URL ou Caminho da Imagem
+                            <input type="text" id="menuImageUrlInput" placeholder="Ex: /img/combinado.png">
+                        </label>
+                        <label class="admin__check">
+                            <input type="checkbox" id="menuImagePrimary">
+                            Imagem principal
+                        </label>
+                    </div>
+                    <div class="admin__form__acoes">
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarMenuImage">Salvar imagem</button>
+                        <button type="button" class="container__botao container__botao--secundario" id="btnLimparMenuImage">Limpar formulário</button>
+                    </div>
+                </form>
+
+                <div id="listaMenuImages" class="admin__lista"></div>
+            </section>
+
+            <!-- ABA PEÇAS UNITÁRIAS -->
+            <section id="aba_unidades" class="admin__painel" hidden>
+                <div class="admin__barra">
+                    <h3>Peças Unitárias (Monte seu Combo)</h3>
+                    <button type="button" id="btnRecarregarUnidades" class="container__botao container__botao--secundario">Atualizar</button>
+                </div>
+
+                <form id="formUnidade" class="admin__form">
+                    <h4>Cadastrar ou editar peça</h4>
+                    <input type="hidden" id="unidadeId">
+                    <div class="admin__grid">
+                        <label>
+                            Nome da Peça
+                            <input type="text" id="unidadeName" placeholder="Ex: Niguiri Salmão">
+                        </label>
+                        <label>
+                            Categoria
+                            <input type="text" id="unidadeCategory" placeholder="Ex: Sushi">
+                        </label>
+                        <label>
+                            Preço Unitário (R$)
+                            <input type="text" id="unidadePrice" inputmode="decimal" placeholder="Ex: 7.50">
+                        </label>
+                    </div>
+                    <div class="admin__form__acoes">
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarUnidade">Salvar peça</button>
+                        <button type="button" class="container__botao container__botao--secundario" id="btnLimparUnidade">Limpar formulário</button>
+                    </div>
+                </form>
+
+                <div id="listaUnidades" class="admin__lista"></div>
+            </section>
+
+            <!-- ABA CLIENTES -->
+            <section id="aba_clientes" class="admin__painel" hidden>
+                <div class="admin__barra">
+                    <h3>Clientes Cadastrados</h3>
+                    <button type="button" id="btnRecarregarClientes" class="container__botao container__botao--secundario">Atualizar</button>
+                </div>
+
+                <form id="formCliente" class="admin__form">
+                    <h4>Cadastrar ou editar cliente</h4>
+                    <input type="hidden" id="clienteId">
+                    <div class="admin__grid">
+                        <label>
+                            Nome Completo
+                            <input type="text" id="clienteName" placeholder="Nome do cliente">
+                        </label>
+                        <label>
+                            CPF
+                            <input type="text" id="clienteCpf" maxlength="14" placeholder="000.000.000-00">
+                        </label>
+                        <label>
+                            WhatsApp / Telefone
+                            <input type="text" id="clientePhone" maxlength="20" placeholder="(00) 00000-0000">
+                        </label>
+                        <label>
+                            Senha (obrigatória ao criar)
+                            <input type="password" id="clientePassword" placeholder="Deixe vazio para manter">
+                        </label>
+                        <label>
+                            Repetir Senha
+                            <input type="password" id="clienteRepeatPassword" placeholder="Repita a senha">
+                        </label>
+                        <label>
+                            CEP
+                            <input type="text" id="clienteCep" maxlength="9" placeholder="00000-000">
+                        </label>
+                        <label>
+                            UF
+                            <input type="text" id="clienteEstado" maxlength="2" placeholder="ES">
+                        </label>
+                        <label>
+                            Rua
+                            <input type="text" id="clienteRua" placeholder="Rua">
+                        </label>
+                        <label>
+                            Número
+                            <input type="text" id="clienteNumero" placeholder="Número ou S/N">
+                        </label>
+                        <label>
+                            Bairro
+                            <input type="text" id="clienteBairro" placeholder="Bairro">
+                        </label>
+                        <label>
+                            Cidade
+                            <input type="text" id="clienteCidade" placeholder="Cidade">
+                        </label>
+                        <label>
+                            Referência
+                            <input type="text" id="clienteReferencia" placeholder="Ponto de referência">
+                        </label>
+                    </div>
+                    <div class="admin__form__acoes">
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarCliente">Salvar cliente</button>
+                        <button type="button" class="container__botao container__botao--secundario" id="btnLimparCliente">Limpar formulário</button>
+                    </div>
+                </form>
+
+                <div id="listaClientes" class="admin__lista"></div>
+            </section>
+
+            <!-- ABA ENDEREÇOS -->
+            <section id="aba_enderecos" class="admin__painel" hidden>
+                <div class="admin__barra">
+                    <h3>Endereços Cadastrados</h3>
+                    <button type="button" id="btnRecarregarEnderecos" class="container__botao container__botao--secundario">Atualizar</button>
+                </div>
+
+                <form id="formEndereco" class="admin__form">
+                    <h4>Cadastrar ou editar endereço</h4>
+                    <input type="hidden" id="enderecoId">
+                    <div class="admin__grid">
+                        <label>
+                            ID do Cliente
+                            <input type="text" id="enderecoCustomerId" inputmode="numeric" placeholder="Ex: 1">
+                        </label>
+                        <label>
+                            CEP
+                            <input type="text" id="enderecoCep" maxlength="9" placeholder="00000-000">
+                        </label>
+                        <label>
+                            UF
+                            <input type="text" id="enderecoEstado" maxlength="2" placeholder="ES">
+                        </label>
+                        <label>
+                            Rua
+                            <input type="text" id="enderecoRua" placeholder="Rua">
+                        </label>
+                        <label>
+                            Número
+                            <input type="text" id="enderecoNumero" placeholder="Número ou S/N">
+                        </label>
+                        <label>
+                            Bairro
+                            <input type="text" id="enderecoBairro" placeholder="Bairro">
+                        </label>
+                        <label>
+                            Cidade
+                            <input type="text" id="enderecoCidade" placeholder="Cidade">
+                        </label>
+                        <label>
+                            Referência
+                            <input type="text" id="enderecoReferencia" placeholder="Ponto de referência">
+                        </label>
+                    </div>
+                    <div class="admin__form__acoes">
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarEndereco">Salvar endereço</button>
+                        <button type="button" class="container__botao container__botao--secundario" id="btnLimparEndereco">Limpar formulário</button>
+                    </div>
+                </form>
+
+                <div id="listaEnderecos" class="admin__lista"></div>
+            </section>
+        </section>
+    </main>
+
+    <script src="../js/api.js"></script>
+    <script src="../js/sessao.js"></script>
+    <script src="../js/admin.js"></script>
+</body>
+
+</html>

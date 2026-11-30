@@ -1,0 +1,1095 @@
+"use strict";
+
+// Isola o escopo do painel admin para evitar colisão de variáveis com sessao.js
+(function () {
+const {
+    ehIdPositivo,
+    limparDigitos,
+    normalizarTelefone,
+    mascaraTelefone,
+    mascaraCpf,
+    mascaraCep,
+    buscarToken,
+    tokenExpirado,
+    lerPayloadToken,
+    renovarToken,
+    requisicaoApi,
+} = window.SHIMA_API
+
+const ADMIN_CARREGANDO = document.querySelector('#adminCarregando')
+const ADMIN_BLOQUEADO = document.querySelector('#adminBloqueado')
+const MENSAGEM_BLOQUEIO = document.querySelector('#mensagemBloqueioAdmin')
+const ADMIN_CONTEUDO = document.querySelector('#adminConteudo')
+const MENSAGEM_ADMIN = document.querySelector('#mensagemAdmin')
+const BOTOES_ABAS = document.querySelectorAll('.admin__tab')
+const PAINEIS_ABAS = document.querySelectorAll('.admin__painel')
+const BTN_SAIR = document.querySelector('#btnMenuSair')
+
+const FILTRO_STATUS_PEDIDO = document.querySelector('#filtroStatusPedido')
+const BTN_DESPACHAR_ULTIMO = document.querySelector('#btnDespacharUltimo')
+const BTN_RECARREGAR_PEDIDOS = document.querySelector('#btnRecarregarPedidos')
+const FORM_PEDIDO = document.querySelector('#formPedido')
+const INPUT_PEDIDO_ID = document.querySelector('#pedidoId')
+const INPUT_PEDIDO_CUSTOMER_ID = document.querySelector('#pedidoCustomerId')
+const INPUT_PEDIDO_MENU_ID = document.querySelector('#pedidoMenuItemId')
+const INPUT_PEDIDO_QUANTITY = document.querySelector('#pedidoQuantity')
+const SELECT_PEDIDO_PAYMENT = document.querySelector('#pedidoPaymentMethod')
+const SELECT_PEDIDO_STATUS = document.querySelector('#pedidoStatus')
+const INPUT_PEDIDO_TOTAL = document.querySelector('#pedidoTotalAmount')
+const INPUT_PEDIDO_NOTES = document.querySelector('#pedidoNotes')
+const BTN_LIMPAR_PEDIDO = document.querySelector('#btnLimparPedido')
+const LISTA_PEDIDOS = document.querySelector('#listaPedidos')
+
+const BTN_RECARREGAR_CARDAPIO = document.querySelector('#btnRecarregarCardapio')
+const FORM_MENU_ITEM = document.querySelector('#formMenuItem')
+const INPUT_MENU_ID = document.querySelector('#menuItemId')
+const INPUT_MENU_NAME = document.querySelector('#menuName')
+const INPUT_MENU_CATEGORY = document.querySelector('#menuCategory')
+const INPUT_MENU_PRICE = document.querySelector('#menuPrice')
+const INPUT_MENU_QUANTITY = document.querySelector('#menuQuantity')
+const INPUT_MENU_STOCK = document.querySelector('#menuStock')
+const INPUT_MENU_IMAGE_URL = document.querySelector('#menuImageUrl')
+const INPUT_MENU_INGREDIENTS = document.querySelector('#menuIngredients')
+const INPUT_MENU_DESCRIPTION = document.querySelector('#menuDescription')
+const BTN_LIMPAR_MENU = document.querySelector('#btnLimparMenuItem')
+const LISTA_MENU_ITEMS = document.querySelector('#listaMenuItems')
+
+const BTN_RECARREGAR_IMAGENS = document.querySelector('#btnRecarregarImagens')
+const FORM_MENU_IMAGE = document.querySelector('#formMenuImage')
+const INPUT_IMAGE_ID = document.querySelector('#menuImageId')
+const INPUT_IMAGE_ITEM_ID = document.querySelector('#menuImageItemId')
+const INPUT_IMAGE_URL = document.querySelector('#menuImageUrlInput')
+const CHECK_IMAGE_PRIMARY = document.querySelector('#menuImagePrimary')
+const BTN_LIMPAR_IMAGE = document.querySelector('#btnLimparMenuImage')
+const LISTA_MENU_IMAGES = document.querySelector('#listaMenuImages')
+
+const BTN_RECARREGAR_UNIDADES = document.querySelector('#btnRecarregarUnidades')
+const FORM_UNIDADE = document.querySelector('#formUnidade')
+const INPUT_UNIDADE_ID = document.querySelector('#unidadeId')
+const INPUT_UNIDADE_NAME = document.querySelector('#unidadeName')
+const INPUT_UNIDADE_CATEGORY = document.querySelector('#unidadeCategory')
+const INPUT_UNIDADE_PRICE = document.querySelector('#unidadePrice')
+const BTN_LIMPAR_UNIDADE = document.querySelector('#btnLimparUnidade')
+const LISTA_UNIDADES = document.querySelector('#listaUnidades')
+
+const BTN_RECARREGAR_CLIENTES = document.querySelector('#btnRecarregarClientes')
+const FORM_CLIENTE = document.querySelector('#formCliente')
+const INPUT_CLIENTE_ID = document.querySelector('#clienteId')
+const INPUT_CLIENTE_NAME = document.querySelector('#clienteName')
+const INPUT_CLIENTE_CPF = document.querySelector('#clienteCpf')
+const INPUT_CLIENTE_PHONE = document.querySelector('#clientePhone')
+const INPUT_CLIENTE_PASSWORD = document.querySelector('#clientePassword')
+const INPUT_CLIENTE_REPEAT = document.querySelector('#clienteRepeatPassword')
+const INPUT_CLIENTE_CEP = document.querySelector('#clienteCep')
+const INPUT_CLIENTE_ESTADO = document.querySelector('#clienteEstado')
+const INPUT_CLIENTE_RUA = document.querySelector('#clienteRua')
+const INPUT_CLIENTE_NUMERO = document.querySelector('#clienteNumero')
+const INPUT_CLIENTE_BAIRRO = document.querySelector('#clienteBairro')
+const INPUT_CLIENTE_CIDADE = document.querySelector('#clienteCidade')
+const INPUT_CLIENTE_REFERENCIA = document.querySelector('#clienteReferencia')
+const BTN_LIMPAR_CLIENTE = document.querySelector('#btnLimparCliente')
+const LISTA_CLIENTES = document.querySelector('#listaClientes')
+
+const BTN_RECARREGAR_ENDERECOS = document.querySelector('#btnRecarregarEnderecos')
+const FORM_ENDERECO = document.querySelector('#formEndereco')
+const INPUT_ENDERECO_ID = document.querySelector('#enderecoId')
+const INPUT_ENDERECO_CUSTOMER_ID = document.querySelector('#enderecoCustomerId')
+const INPUT_ENDERECO_CEP = document.querySelector('#enderecoCep')
+const INPUT_ENDERECO_ESTADO = document.querySelector('#enderecoEstado')
+const INPUT_ENDERECO_RUA = document.querySelector('#enderecoRua')
+const INPUT_ENDERECO_NUMERO = document.querySelector('#enderecoNumero')
+const INPUT_ENDERECO_BAIRRO = document.querySelector('#enderecoBairro')
+const INPUT_ENDERECO_CIDADE = document.querySelector('#enderecoCidade')
+const INPUT_ENDERECO_REFERENCIA = document.querySelector('#enderecoReferencia')
+const BTN_LIMPAR_ENDERECO = document.querySelector('#btnLimparEndereco')
+const LISTA_ENDERECOS = document.querySelector('#listaEnderecos')
+
+let pedidosEmCache = []
+let filtroImagemPorPrato = null
+
+function mostrarMensagemAdmin(texto, tipo) {
+    if (!MENSAGEM_ADMIN) return
+    MENSAGEM_ADMIN.textContent = texto || ''
+    MENSAGEM_ADMIN.classList.remove('erro', 'sucesso')
+    if (tipo) {
+        MENSAGEM_ADMIN.classList.add(tipo)
+    }
+}
+
+function bloquearPainel(mensagem) {
+    if (ADMIN_CARREGANDO) ADMIN_CARREGANDO.hidden = true
+    if (ADMIN_CONTEUDO) ADMIN_CONTEUDO.hidden = true
+    if (ADMIN_BLOQUEADO) ADMIN_BLOQUEADO.hidden = false
+    if (MENSAGEM_BLOQUEIO && mensagem) {
+        MENSAGEM_BLOQUEIO.textContent = mensagem
+    }
+}
+
+function lerTexto(elemento) {
+    if (!elemento || typeof elemento.value !== 'string') return ''
+    return elemento.value.trim()
+}
+
+function lerValorDecimal(elemento) {
+    const bruto = lerTexto(elemento).replace(',', '.')
+    if (!bruto) return undefined
+    const num = Number(bruto)
+    return Number.isFinite(num) ? num : bruto
+}
+
+function lerValorInteiro(elemento) {
+    const bruto = lerTexto(elemento)
+    if (!bruto) return undefined
+    if (/^\d+$/.test(bruto)) {
+        return Number(bruto)
+    }
+    return bruto
+}
+
+function extrairLista(dados) {
+    if (Array.isArray(dados)) {
+        return dados
+    }
+    if (dados && Array.isArray(dados.data)) {
+        return dados.data
+    }
+    return []
+}
+
+function formatarMoeda(valor) {
+    const num = Number(valor)
+    const seguro = Number.isFinite(num) ? num : 0
+    return seguro.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+}
+
+function criarTexto(tag, texto, classe) {
+    const el = document.createElement(tag)
+    if (classe) el.className = classe
+    el.textContent = texto
+    return el
+}
+
+function criarBotaoAcao(rotulo, classeExtra, aoClicar) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = classeExtra ? `admin__btn ${classeExtra}` : 'admin__btn'
+    btn.textContent = rotulo
+    btn.addEventListener('click', aoClicar)
+    return btn
+}
+
+function adicionarSeDefinido(destino, chave, valor) {
+    if (valor !== undefined && valor !== '') {
+        destino[chave] = valor
+    }
+}
+
+function classeBadgeStatus(status) {
+    if (status === 'Pendente') return 'admin__badge admin__badge--pendente'
+    if (status === 'Confirmado') return 'admin__badge admin__badge--confirmado'
+    if (status === 'Saiu para entrega' || status === 'Entregue') return 'admin__badge admin__badge--saiu'
+    if (status === 'Cancelado') return 'admin__badge admin__badge--cancelado'
+    return 'admin__badge'
+}
+
+function ativarAba(nomeAba) {
+    for (const btn of BOTOES_ABAS) {
+        const ehAlvo = btn.dataset.aba === nomeAba
+        btn.classList.toggle('ativa', ehAlvo)
+    }
+    for (const painel of PAINEIS_ABAS) {
+        painel.hidden = painel.id !== `aba_${nomeAba}`
+    }
+}
+
+async function executarAcaoAdmin(caminho, opcoes, mensagemSucesso, aoConcluir) {
+    mostrarMensagemAdmin('', null)
+    const res = await requisicaoApi(caminho, {
+        ...opcoes,
+        comAuth: true,
+    })
+
+    if (!res.ok) {
+        mostrarMensagemAdmin(res.erro || 'Não foi possível concluir esta operação.', 'erro')
+        return null
+    }
+
+    let textoFinal = mensagemSucesso
+    if (res.dados && typeof res.dados.whatsappWarning === 'string' && res.dados.whatsappWarning.trim()) {
+        textoFinal = res.dados.whatsappWarning.trim()
+    }
+    mostrarMensagemAdmin(textoFinal, 'sucesso')
+
+    if (typeof aoConcluir === 'function') {
+        await aoConcluir(res.dados)
+    }
+    return res.dados
+}
+
+function montarTextoItensPedido(pedido) {
+    if (Array.isArray(pedido.order_items) && pedido.order_items.length > 0) {
+        return pedido.order_items
+            .map((item) => {
+                const nome = item.menuItem && item.menuItem.name ? item.menuItem.name : `Item #${item.menu_item_id}`
+                return `${item.quantity || 1}x ${nome}`
+            })
+            .join(', ')
+    }
+    if (pedido.order_items_id) {
+        return `Item #${pedido.order_items_id}`
+    }
+    return 'Itens não informados'
+}
+
+function preencherFormularioPedido(pedido) {
+    if (INPUT_PEDIDO_ID) INPUT_PEDIDO_ID.value = String(pedido.id || '')
+    if (INPUT_PEDIDO_CUSTOMER_ID) INPUT_PEDIDO_CUSTOMER_ID.value = String(pedido.customer_id || '')
+    if (INPUT_PEDIDO_MENU_ID) INPUT_PEDIDO_MENU_ID.value = String(pedido.order_items_id || '')
+    if (INPUT_PEDIDO_QUANTITY) INPUT_PEDIDO_QUANTITY.value = ''
+    if (SELECT_PEDIDO_PAYMENT && pedido.payment_method) SELECT_PEDIDO_PAYMENT.value = pedido.payment_method
+    if (SELECT_PEDIDO_STATUS && pedido.status) SELECT_PEDIDO_STATUS.value = pedido.status
+    if (INPUT_PEDIDO_TOTAL) INPUT_PEDIDO_TOTAL.value = pedido.total_amount != null ? String(pedido.total_amount) : ''
+    if (INPUT_PEDIDO_NOTES) INPUT_PEDIDO_NOTES.value = pedido.notes || ''
+}
+
+function limparFormularioPedido() {
+    if (FORM_PEDIDO && typeof FORM_PEDIDO.reset === 'function') FORM_PEDIDO.reset()
+    if (INPUT_PEDIDO_ID) INPUT_PEDIDO_ID.value = ''
+}
+
+function renderizarPedidos() {
+    if (!LISTA_PEDIDOS) return
+    LISTA_PEDIDOS.replaceChildren()
+
+    const statusFiltro = FILTRO_STATUS_PEDIDO ? FILTRO_STATUS_PEDIDO.value : ''
+    const filtrados = statusFiltro
+        ? pedidosEmCache.filter((p) => p.status === statusFiltro)
+        : pedidosEmCache
+
+    if (filtrados.length === 0) {
+        LISTA_PEDIDOS.appendChild(criarTexto('p', 'Nenhum pedido encontrado.', 'admin__vazio'))
+        return
+    }
+
+    for (const pedido of filtrados) {
+        const card = document.createElement('article')
+        card.className = 'admin__card'
+
+        const topo = document.createElement('div')
+        topo.className = 'admin__card__topo'
+        topo.appendChild(criarTexto('h4', `Pedido #${pedido.id}`, 'admin__card__titulo'))
+        topo.appendChild(criarTexto('span', String(pedido.status || 'Pendente'), classeBadgeStatus(pedido.status)))
+        card.appendChild(topo)
+
+        const cliente = pedido.Customer || {}
+        const nomeCliente = cliente.name ? String(cliente.name) : `Cliente #${pedido.customer_id}`
+        const foneCliente = cliente.phone ? mascaraTelefone(cliente.phone) : 'Não informado'
+        const endCliente = cliente.address ? String(cliente.address) : 'Não informado'
+
+        card.appendChild(criarTexto('p', `Cliente: ${nomeCliente} — Tel: ${foneCliente}`, 'admin__card__texto'))
+        card.appendChild(criarTexto('p', `Endereço: ${endCliente}`, 'admin__card__texto'))
+        card.appendChild(criarTexto('p', `Itens: ${montarTextoItensPedido(pedido)}`, 'admin__card__texto'))
+        card.appendChild(
+            criarTexto(
+                'p',
+                `Pagamento: ${pedido.payment_method || 'Pix'} | Total: ${formatarMoeda(pedido.total_amount)}`,
+                'admin__card__texto'
+            )
+        )
+        if (pedido.notes) {
+            card.appendChild(criarTexto('p', `Observações: ${pedido.notes}`, 'admin__card__texto'))
+        }
+
+        const acoes = document.createElement('div')
+        acoes.className = 'admin__card__acoes'
+
+        if (pedido.status === 'Pendente') {
+            acoes.appendChild(
+                criarBotaoAcao('Confirmar Pix', 'admin__btn--destaque', () => {
+                    executarAcaoAdmin(
+                        `/pedidos/${pedido.id}`,
+                        { method: 'PUT', body: { status: 'Confirmado' } },
+                        `Pedido #${pedido.id} confirmado e notificação enviada ao WhatsApp.`,
+                        carregarPedidos
+                    )
+                })
+            )
+        }
+
+        if (pedido.status !== 'Saiu para entrega' && pedido.status !== 'Entregue' && pedido.status !== 'Cancelado') {
+            acoes.appendChild(
+                criarBotaoAcao('Despachar (WhatsApp)', 'admin__btn--destaque', () => {
+                    executarAcaoAdmin(
+                        `/pedidos/${pedido.id}/despachar`,
+                        { method: 'PATCH', body: {} },
+                        `Pedido #${pedido.id} despachado e cliente avisado no WhatsApp!`,
+                        carregarPedidos
+                    )
+                })
+            )
+        }
+
+        acoes.appendChild(criarBotaoAcao('Editar', '', () => preencherFormularioPedido(pedido)))
+
+        if (pedido.status !== 'Cancelado') {
+            acoes.appendChild(
+                criarBotaoAcao('Cancelar', 'admin__btn--perigo', () => {
+                    executarAcaoAdmin(
+                        `/pedidos/${pedido.id}`,
+                        { method: 'PUT', body: { status: 'Cancelado' } },
+                        `Pedido #${pedido.id} cancelado.`,
+                        carregarPedidos
+                    )
+                })
+            )
+        }
+
+        acoes.appendChild(
+            criarBotaoAcao('Excluir', 'admin__btn--perigo', () => {
+                executarAcaoAdmin(
+                    `/pedidos/${pedido.id}`,
+                    { method: 'DELETE' },
+                    `Pedido #${pedido.id} removido.`,
+                    carregarPedidos
+                )
+            })
+        )
+
+        card.appendChild(acoes)
+        LISTA_PEDIDOS.appendChild(card)
+    }
+}
+
+async function carregarPedidos() {
+    const res = await requisicaoApi('/pedidos', { method: 'GET', comAuth: true })
+    if (!res.ok) {
+        mostrarMensagemAdmin(res.erro || 'Não foi possível carregar os pedidos.', 'erro')
+        return
+    }
+    pedidosEmCache = extrairLista(res.dados)
+    renderizarPedidos()
+}
+
+function renderizarMenuItems(itens) {
+    if (!LISTA_MENU_ITEMS) return
+    LISTA_MENU_ITEMS.replaceChildren()
+
+    if (itens.length === 0) {
+        LISTA_MENU_ITEMS.appendChild(criarTexto('p', 'Nenhum item no cardápio.', 'admin__vazio'))
+        return
+    }
+
+    for (const item of itens) {
+        const card = document.createElement('article')
+        card.className = 'admin__card'
+        card.appendChild(criarTexto('h4', `#${item.id} — ${item.name}`, 'admin__card__titulo'))
+        card.appendChild(
+            criarTexto(
+                'p',
+                `Categoria: ${item.category || '-'} | Preço: ${formatarMoeda(item.price)} | Estoque: ${item.stock ?? '-'}`,
+                'admin__card__texto'
+            )
+        )
+        if (item.ingredients) {
+            card.appendChild(criarTexto('p', `Ingredientes: ${item.ingredients}`, 'admin__card__texto'))
+        }
+
+        const acoes = document.createElement('div')
+        acoes.className = 'admin__card__acoes'
+        acoes.appendChild(
+            criarBotaoAcao('Editar', 'admin__btn--destaque', () => {
+                if (INPUT_MENU_ID) INPUT_MENU_ID.value = String(item.id)
+                if (INPUT_MENU_NAME) INPUT_MENU_NAME.value = item.name || ''
+                if (INPUT_MENU_CATEGORY) INPUT_MENU_CATEGORY.value = item.category || ''
+                if (INPUT_MENU_PRICE) INPUT_MENU_PRICE.value = item.price != null ? String(item.price) : ''
+                if (INPUT_MENU_QUANTITY) INPUT_MENU_QUANTITY.value = item.quantity != null ? String(item.quantity) : ''
+                if (INPUT_MENU_STOCK) INPUT_MENU_STOCK.value = item.stock != null ? String(item.stock) : ''
+                if (INPUT_MENU_INGREDIENTS) INPUT_MENU_INGREDIENTS.value = item.ingredients || ''
+                if (INPUT_MENU_DESCRIPTION) INPUT_MENU_DESCRIPTION.value = item.description || ''
+                if (INPUT_MENU_IMAGE_URL) INPUT_MENU_IMAGE_URL.value = ''
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Ver Imagens', '', () => {
+                filtroImagemPorPrato = item.id
+                if (INPUT_IMAGE_ITEM_ID) INPUT_IMAGE_ITEM_ID.value = String(item.id)
+                carregarMenuImages()
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Excluir', 'admin__btn--perigo', () => {
+                executarAcaoAdmin(
+                    `/menu/${item.id}`,
+                    { method: 'DELETE' },
+                    `Prato #${item.id} excluído.`,
+                    carregarMenuItems
+                )
+            })
+        )
+        card.appendChild(acoes)
+        LISTA_MENU_ITEMS.appendChild(card)
+    }
+}
+
+async function carregarMenuItems() {
+    const res = await requisicaoApi('/menu', { method: 'GET' })
+    if (!res.ok) {
+        mostrarMensagemAdmin(res.erro || 'Não foi possível carregar o cardápio.', 'erro')
+        return
+    }
+    renderizarMenuItems(extrairLista(res.dados))
+}
+
+function renderizarMenuImages(imagens) {
+    if (!LISTA_MENU_IMAGES) return
+    LISTA_MENU_IMAGES.replaceChildren()
+
+    if (imagens.length === 0) {
+        LISTA_MENU_IMAGES.appendChild(criarTexto('p', 'Nenhuma imagem cadastrada.', 'admin__vazio'))
+        return
+    }
+
+    for (const img of imagens) {
+        const card = document.createElement('article')
+        card.className = 'admin__card'
+        card.appendChild(
+            criarTexto(
+                'h4',
+                `Imagem #${img.id} (Prato #${img.menu_item_id}) ${img.is_primary ? '— Principal' : ''}`,
+                'admin__card__titulo'
+            )
+        )
+        card.appendChild(criarTexto('p', `URL: ${img.url || ''}`, 'admin__card__texto'))
+
+        const acoes = document.createElement('div')
+        acoes.className = 'admin__card__acoes'
+        acoes.appendChild(
+            criarBotaoAcao('Editar', '', () => {
+                if (INPUT_IMAGE_ID) INPUT_IMAGE_ID.value = String(img.id)
+                if (INPUT_IMAGE_ITEM_ID) INPUT_IMAGE_ITEM_ID.value = String(img.menu_item_id || '')
+                if (INPUT_IMAGE_URL) INPUT_IMAGE_URL.value = img.url || ''
+                if (CHECK_IMAGE_PRIMARY) CHECK_IMAGE_PRIMARY.checked = Boolean(img.is_primary)
+            })
+        )
+        if (!img.is_primary) {
+            acoes.appendChild(
+                criarBotaoAcao('Marcar Principal', 'admin__btn--destaque', () => {
+                    executarAcaoAdmin(
+                        `/menu-images/${img.id}`,
+                        { method: 'PUT', body: { is_primary: true } },
+                        `Imagem #${img.id} definida como principal.`,
+                        carregarMenuImages
+                    )
+                })
+            )
+        }
+        acoes.appendChild(
+            criarBotaoAcao('Excluir', 'admin__btn--perigo', () => {
+                executarAcaoAdmin(
+                    `/menu-images/${img.id}`,
+                    { method: 'DELETE' },
+                    `Imagem #${img.id} excluída.`,
+                    carregarMenuImages
+                )
+            })
+        )
+        card.appendChild(acoes)
+        LISTA_MENU_IMAGES.appendChild(card)
+    }
+}
+
+async function carregarMenuImages() {
+    let rota = '/menu-images'
+    if (ehIdPositivo(filtroImagemPorPrato)) {
+        rota = `/menu/${filtroImagemPorPrato}/images`
+    }
+    const res = await requisicaoApi(rota, { method: 'GET' })
+    if (!res.ok) {
+        mostrarMensagemAdmin(res.erro || 'Não foi possível carregar as imagens.', 'erro')
+        return
+    }
+    renderizarMenuImages(extrairLista(res.dados))
+}
+
+function renderizarUnidades(unidades) {
+    if (!LISTA_UNIDADES) return
+    LISTA_UNIDADES.replaceChildren()
+
+    if (unidades.length === 0) {
+        LISTA_UNIDADES.appendChild(criarTexto('p', 'Nenhuma peça unitária cadastrada.', 'admin__vazio'))
+        return
+    }
+
+    for (const unit of unidades) {
+        const card = document.createElement('article')
+        card.className = 'admin__card'
+        card.appendChild(criarTexto('h4', `#${unit.id} — ${unit.name}`, 'admin__card__titulo'))
+        card.appendChild(
+            criarTexto(
+                'p',
+                `Categoria: ${unit.category || '-'} | Preço: ${formatarMoeda(unit.price)}`,
+                'admin__card__texto'
+            )
+        )
+
+        const acoes = document.createElement('div')
+        acoes.className = 'admin__card__acoes'
+        acoes.appendChild(
+            criarBotaoAcao('Editar', 'admin__btn--destaque', () => {
+                if (INPUT_UNIDADE_ID) INPUT_UNIDADE_ID.value = String(unit.id)
+                if (INPUT_UNIDADE_NAME) INPUT_UNIDADE_NAME.value = unit.name || ''
+                if (INPUT_UNIDADE_CATEGORY) INPUT_UNIDADE_CATEGORY.value = unit.category || ''
+                if (INPUT_UNIDADE_PRICE) INPUT_UNIDADE_PRICE.value = unit.price != null ? String(unit.price) : ''
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Excluir', 'admin__btn--perigo', () => {
+                executarAcaoAdmin(
+                    `/units/${unit.id}`,
+                    { method: 'DELETE' },
+                    `Peça #${unit.id} removida.`,
+                    carregarUnidades
+                )
+            })
+        )
+        card.appendChild(acoes)
+        LISTA_UNIDADES.appendChild(card)
+    }
+}
+
+async function carregarUnidades() {
+    const res = await requisicaoApi('/units', { method: 'GET' })
+    if (!res.ok) {
+        mostrarMensagemAdmin(res.erro || 'Não foi possível carregar as peças unitárias.', 'erro')
+        return
+    }
+    renderizarUnidades(extrairLista(res.dados))
+}
+
+function renderizarClientes(clientes) {
+    if (!LISTA_CLIENTES) return
+    LISTA_CLIENTES.replaceChildren()
+
+    if (clientes.length === 0) {
+        LISTA_CLIENTES.appendChild(criarTexto('p', 'Nenhum cliente encontrado.', 'admin__vazio'))
+        return
+    }
+
+    for (const cliente of clientes) {
+        const card = document.createElement('article')
+        card.className = 'admin__card'
+        card.appendChild(criarTexto('h4', `#${cliente.id} — ${cliente.name} (${cliente.role || 'user'})`, 'admin__card__titulo'))
+        card.appendChild(
+            criarTexto(
+                'p',
+                `WhatsApp: ${mascaraTelefone(cliente.phone || '') || '-'} | Endereço: ${cliente.address || '-'}`,
+                'admin__card__texto'
+            )
+        )
+
+        const acoes = document.createElement('div')
+        acoes.className = 'admin__card__acoes'
+        acoes.appendChild(
+            criarBotaoAcao('Editar', 'admin__btn--destaque', () => {
+                if (INPUT_CLIENTE_ID) INPUT_CLIENTE_ID.value = String(cliente.id)
+                if (INPUT_CLIENTE_NAME) INPUT_CLIENTE_NAME.value = cliente.name || ''
+                if (INPUT_CLIENTE_CPF) INPUT_CLIENTE_CPF.value = cliente.cpf ? mascaraCpf(cliente.cpf) : ''
+                if (INPUT_CLIENTE_PHONE) INPUT_CLIENTE_PHONE.value = cliente.phone ? mascaraTelefone(cliente.phone) : ''
+                if (INPUT_CLIENTE_PASSWORD) INPUT_CLIENTE_PASSWORD.value = ''
+                if (INPUT_CLIENTE_REPEAT) INPUT_CLIENTE_REPEAT.value = ''
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Excluir', 'admin__btn--perigo', () => {
+                executarAcaoAdmin(
+                    `/users/${cliente.id}`,
+                    { method: 'DELETE' },
+                    `Cliente #${cliente.id} excluído.`,
+                    carregarClientes
+                )
+            })
+        )
+        card.appendChild(acoes)
+        LISTA_CLIENTES.appendChild(card)
+    }
+}
+
+async function carregarClientes() {
+    const res = await requisicaoApi('/users', { method: 'GET', comAuth: true })
+    if (!res.ok) {
+        mostrarMensagemAdmin(res.erro || 'Não foi possível carregar os clientes.', 'erro')
+        return
+    }
+    renderizarClientes(extrairLista(res.dados))
+}
+
+function renderizarEnderecos(enderecos) {
+    if (!LISTA_ENDERECOS) return
+    LISTA_ENDERECOS.replaceChildren()
+
+    if (enderecos.length === 0) {
+        LISTA_ENDERECOS.appendChild(criarTexto('p', 'Nenhum endereço cadastrado.', 'admin__vazio'))
+        return
+    }
+
+    for (const end of enderecos) {
+        const card = document.createElement('article')
+        card.className = 'admin__card'
+        card.appendChild(criarTexto('h4', `Endereço #${end.id} (Cliente #${end.customer_id})`, 'admin__card__titulo'))
+        card.appendChild(
+            criarTexto(
+                'p',
+                `${end.rua || ''}, ${end.numero_casa || ''} - ${end.bairro || ''}, ${end.cidade || ''}/${end.estado || ''} — CEP ${mascaraCep(end.CEP || '')}`,
+                'admin__card__texto'
+            )
+        )
+        if (end.referencia) {
+            card.appendChild(criarTexto('p', `Referência: ${end.referencia}`, 'admin__card__texto'))
+        }
+
+        const acoes = document.createElement('div')
+        acoes.className = 'admin__card__acoes'
+        acoes.appendChild(
+            criarBotaoAcao('Editar', 'admin__btn--destaque', () => {
+                if (INPUT_ENDERECO_ID) INPUT_ENDERECO_ID.value = String(end.id)
+                if (INPUT_ENDERECO_CUSTOMER_ID) INPUT_ENDERECO_CUSTOMER_ID.value = String(end.customer_id || '')
+                if (INPUT_ENDERECO_CEP) INPUT_ENDERECO_CEP.value = end.CEP ? mascaraCep(end.CEP) : ''
+                if (INPUT_ENDERECO_ESTADO) INPUT_ENDERECO_ESTADO.value = end.estado || ''
+                if (INPUT_ENDERECO_RUA) INPUT_ENDERECO_RUA.value = end.rua || ''
+                if (INPUT_ENDERECO_NUMERO) INPUT_ENDERECO_NUMERO.value = end.numero_casa || ''
+                if (INPUT_ENDERECO_BAIRRO) INPUT_ENDERECO_BAIRRO.value = end.bairro || ''
+                if (INPUT_ENDERECO_CIDADE) INPUT_ENDERECO_CIDADE.value = end.cidade || ''
+                if (INPUT_ENDERECO_REFERENCIA) INPUT_ENDERECO_REFERENCIA.value = end.referencia || ''
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Excluir', 'admin__btn--perigo', () => {
+                executarAcaoAdmin(
+                    `/addresses/${end.id}`,
+                    { method: 'DELETE' },
+                    `Endereço #${end.id} excluído.`,
+                    carregarEnderecos
+                )
+            })
+        )
+        card.appendChild(acoes)
+        LISTA_ENDERECOS.appendChild(card)
+    }
+}
+
+async function carregarEnderecos() {
+    const res = await requisicaoApi('/addresses', { method: 'GET', comAuth: true })
+    if (!res.ok) {
+        mostrarMensagemAdmin(res.erro || 'Não foi possível carregar os endereços.', 'erro')
+        return
+    }
+    renderizarEnderecos(extrairLista(res.dados))
+}
+
+for (const btn of BOTOES_ABAS) {
+    btn.addEventListener('click', () => {
+        ativarAba(btn.dataset.aba || 'pedidos')
+    })
+}
+
+if (FILTRO_STATUS_PEDIDO) {
+    FILTRO_STATUS_PEDIDO.addEventListener('change', renderizarPedidos)
+}
+
+if (BTN_DESPACHAR_ULTIMO) {
+    BTN_DESPACHAR_ULTIMO.addEventListener('click', () => {
+        executarAcaoAdmin(
+            '/pedidos/despachar-ultimo',
+            { method: 'PATCH', body: {} },
+            'Último pedido pendente liberado para entrega e cliente notificado!',
+            carregarPedidos
+        )
+    })
+}
+
+if (BTN_RECARREGAR_PEDIDOS) BTN_RECARREGAR_PEDIDOS.addEventListener('click', carregarPedidos)
+if (BTN_LIMPAR_PEDIDO) BTN_LIMPAR_PEDIDO.addEventListener('click', limparFormularioPedido)
+
+if (FORM_PEDIDO) {
+    FORM_PEDIDO.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        const idEdicao = lerTexto(INPUT_PEDIDO_ID)
+        const corpo = {}
+
+        adicionarSeDefinido(corpo, 'customer_id', lerValorInteiro(INPUT_PEDIDO_CUSTOMER_ID))
+        adicionarSeDefinido(corpo, 'order_items_id', lerValorInteiro(INPUT_PEDIDO_MENU_ID))
+        adicionarSeDefinido(corpo, 'payment_method', lerTexto(SELECT_PEDIDO_PAYMENT))
+        adicionarSeDefinido(corpo, 'status', lerTexto(SELECT_PEDIDO_STATUS))
+        adicionarSeDefinido(corpo, 'notes', lerTexto(INPUT_PEDIDO_NOTES))
+
+        if (idEdicao && ehIdPositivo(idEdicao)) {
+            adicionarSeDefinido(corpo, 'total_amount', lerValorDecimal(INPUT_PEDIDO_TOTAL))
+            await executarAcaoAdmin(
+                `/pedidos/${Number(idEdicao)}`,
+                { method: 'PUT', body: corpo },
+                `Pedido #${Number(idEdicao)} atualizado.`,
+                async () => {
+                    limparFormularioPedido()
+                    await carregarPedidos()
+                }
+            )
+            return
+        }
+
+        adicionarSeDefinido(corpo, 'quantity', lerValorInteiro(INPUT_PEDIDO_QUANTITY))
+        await executarAcaoAdmin(
+            '/pedidos',
+            { method: 'POST', body: corpo },
+            'Pedido criado com sucesso!',
+            async () => {
+                limparFormularioPedido()
+                await carregarPedidos()
+            }
+        )
+    })
+}
+
+if (BTN_RECARREGAR_CARDAPIO) BTN_RECARREGAR_CARDAPIO.addEventListener('click', carregarMenuItems)
+if (BTN_LIMPAR_MENU) {
+    BTN_LIMPAR_MENU.addEventListener('click', () => {
+        if (FORM_MENU_ITEM && typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
+        if (INPUT_MENU_ID) INPUT_MENU_ID.value = ''
+    })
+}
+
+if (FORM_MENU_ITEM) {
+    FORM_MENU_ITEM.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        const idEdicao = lerTexto(INPUT_MENU_ID)
+        const corpo = {}
+
+        adicionarSeDefinido(corpo, 'name', lerTexto(INPUT_MENU_NAME))
+        adicionarSeDefinido(corpo, 'category', lerTexto(INPUT_MENU_CATEGORY))
+        adicionarSeDefinido(corpo, 'price', lerValorDecimal(INPUT_MENU_PRICE))
+        adicionarSeDefinido(corpo, 'quantity', lerValorInteiro(INPUT_MENU_QUANTITY))
+        adicionarSeDefinido(corpo, 'stock', lerValorInteiro(INPUT_MENU_STOCK))
+        adicionarSeDefinido(corpo, 'ingredients', lerTexto(INPUT_MENU_INGREDIENTS))
+        adicionarSeDefinido(corpo, 'description', lerTexto(INPUT_MENU_DESCRIPTION))
+
+        if (idEdicao && ehIdPositivo(idEdicao)) {
+            await executarAcaoAdmin(
+                `/menu/${Number(idEdicao)}`,
+                { method: 'PUT', body: corpo },
+                `Prato #${Number(idEdicao)} atualizado.`,
+                async () => {
+                    if (typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
+                    if (INPUT_MENU_ID) INPUT_MENU_ID.value = ''
+                    await carregarMenuItems()
+                }
+            )
+            return
+        }
+
+        adicionarSeDefinido(corpo, 'image_url', lerTexto(INPUT_MENU_IMAGE_URL))
+        await executarAcaoAdmin(
+            '/menu',
+            { method: 'POST', body: corpo },
+            'Prato cadastrado com sucesso!',
+            async () => {
+                if (typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
+                await carregarMenuItems()
+            }
+        )
+    })
+}
+
+if (BTN_RECARREGAR_IMAGENS) {
+    BTN_RECARREGAR_IMAGENS.addEventListener('click', () => {
+        filtroImagemPorPrato = null
+        carregarMenuImages()
+    })
+}
+if (BTN_LIMPAR_IMAGE) {
+    BTN_LIMPAR_IMAGE.addEventListener('click', () => {
+        if (FORM_MENU_IMAGE && typeof FORM_MENU_IMAGE.reset === 'function') FORM_MENU_IMAGE.reset()
+        if (INPUT_IMAGE_ID) INPUT_IMAGE_ID.value = ''
+        if (CHECK_IMAGE_PRIMARY) CHECK_IMAGE_PRIMARY.checked = false
+    })
+}
+
+if (FORM_MENU_IMAGE) {
+    FORM_MENU_IMAGE.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        const idEdicao = lerTexto(INPUT_IMAGE_ID)
+        const pratoId = lerTexto(INPUT_IMAGE_ITEM_ID)
+        const corpo = {
+            is_primary: Boolean(CHECK_IMAGE_PRIMARY && CHECK_IMAGE_PRIMARY.checked),
+        }
+        adicionarSeDefinido(corpo, 'url', lerTexto(INPUT_IMAGE_URL))
+
+        if (idEdicao && ehIdPositivo(idEdicao)) {
+            adicionarSeDefinido(corpo, 'menu_item_id', lerValorInteiro(INPUT_IMAGE_ITEM_ID))
+            await executarAcaoAdmin(
+                `/menu-images/${Number(idEdicao)}`,
+                { method: 'PUT', body: corpo },
+                `Imagem #${Number(idEdicao)} atualizada.`,
+                async () => {
+                    if (typeof FORM_MENU_IMAGE.reset === 'function') FORM_MENU_IMAGE.reset()
+                    if (INPUT_IMAGE_ID) INPUT_IMAGE_ID.value = ''
+                    if (CHECK_IMAGE_PRIMARY) CHECK_IMAGE_PRIMARY.checked = false
+                    await carregarMenuImages()
+                }
+            )
+            return
+        }
+
+        let rotaCriacao = '/menu-images'
+        if (pratoId && ehIdPositivo(pratoId)) {
+            rotaCriacao = `/menu/${Number(pratoId)}/images`
+        } else {
+            adicionarSeDefinido(corpo, 'menu_item_id', lerValorInteiro(INPUT_IMAGE_ITEM_ID))
+        }
+
+        await executarAcaoAdmin(
+            rotaCriacao,
+            { method: 'POST', body: corpo },
+            'Imagem salva com sucesso!',
+            async () => {
+                if (typeof FORM_MENU_IMAGE.reset === 'function') FORM_MENU_IMAGE.reset()
+                if (CHECK_IMAGE_PRIMARY) CHECK_IMAGE_PRIMARY.checked = false
+                await carregarMenuImages()
+            }
+        )
+    })
+}
+
+if (BTN_RECARREGAR_UNIDADES) BTN_RECARREGAR_UNIDADES.addEventListener('click', carregarUnidades)
+if (BTN_LIMPAR_UNIDADE) {
+    BTN_LIMPAR_UNIDADE.addEventListener('click', () => {
+        if (FORM_UNIDADE && typeof FORM_UNIDADE.reset === 'function') FORM_UNIDADE.reset()
+        if (INPUT_UNIDADE_ID) INPUT_UNIDADE_ID.value = ''
+    })
+}
+
+if (FORM_UNIDADE) {
+    FORM_UNIDADE.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        const idEdicao = lerTexto(INPUT_UNIDADE_ID)
+        const corpo = {}
+
+        adicionarSeDefinido(corpo, 'name', lerTexto(INPUT_UNIDADE_NAME))
+        adicionarSeDefinido(corpo, 'category', lerTexto(INPUT_UNIDADE_CATEGORY))
+        adicionarSeDefinido(corpo, 'price', lerValorDecimal(INPUT_UNIDADE_PRICE))
+
+        if (idEdicao && ehIdPositivo(idEdicao)) {
+            await executarAcaoAdmin(
+                `/units/${Number(idEdicao)}`,
+                { method: 'PUT', body: corpo },
+                `Peça #${Number(idEdicao)} atualizada.`,
+                async () => {
+                    if (typeof FORM_UNIDADE.reset === 'function') FORM_UNIDADE.reset()
+                    if (INPUT_UNIDADE_ID) INPUT_UNIDADE_ID.value = ''
+                    await carregarUnidades()
+                }
+            )
+            return
+        }
+
+        await executarAcaoAdmin(
+            '/units',
+            { method: 'POST', body: corpo },
+            'Peça unitária cadastrada!',
+            async () => {
+                if (typeof FORM_UNIDADE.reset === 'function') FORM_UNIDADE.reset()
+                await carregarUnidades()
+            }
+        )
+    })
+}
+
+if (INPUT_CLIENTE_CPF) {
+    INPUT_CLIENTE_CPF.addEventListener('input', () => {
+        INPUT_CLIENTE_CPF.value = mascaraCpf(INPUT_CLIENTE_CPF.value)
+    })
+}
+if (INPUT_CLIENTE_PHONE) {
+    INPUT_CLIENTE_PHONE.addEventListener('input', () => {
+        INPUT_CLIENTE_PHONE.value = mascaraTelefone(INPUT_CLIENTE_PHONE.value)
+    })
+}
+if (INPUT_CLIENTE_CEP) {
+    INPUT_CLIENTE_CEP.addEventListener('input', () => {
+        INPUT_CLIENTE_CEP.value = mascaraCep(INPUT_CLIENTE_CEP.value)
+    })
+}
+
+if (BTN_RECARREGAR_CLIENTES) BTN_RECARREGAR_CLIENTES.addEventListener('click', carregarClientes)
+if (BTN_LIMPAR_CLIENTE) {
+    BTN_LIMPAR_CLIENTE.addEventListener('click', () => {
+        if (FORM_CLIENTE && typeof FORM_CLIENTE.reset === 'function') FORM_CLIENTE.reset()
+        if (INPUT_CLIENTE_ID) INPUT_CLIENTE_ID.value = ''
+    })
+}
+
+if (FORM_CLIENTE) {
+    FORM_CLIENTE.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        const idEdicao = lerTexto(INPUT_CLIENTE_ID)
+        const corpo = {}
+
+        adicionarSeDefinido(corpo, 'name', lerTexto(INPUT_CLIENTE_NAME))
+        const cpfLimpo = limparDigitos(INPUT_CLIENTE_CPF ? INPUT_CLIENTE_CPF.value : '')
+        adicionarSeDefinido(corpo, 'cpf', cpfLimpo)
+        const foneLimpo = normalizarTelefone(INPUT_CLIENTE_PHONE ? INPUT_CLIENTE_PHONE.value : '')
+        adicionarSeDefinido(corpo, 'phone', foneLimpo)
+
+        const senha = INPUT_CLIENTE_PASSWORD ? INPUT_CLIENTE_PASSWORD.value : ''
+        const repetirSenha = INPUT_CLIENTE_REPEAT ? INPUT_CLIENTE_REPEAT.value : ''
+        adicionarSeDefinido(corpo, 'password', senha)
+
+        const endereco = {}
+        adicionarSeDefinido(endereco, 'CEP', limparDigitos(INPUT_CLIENTE_CEP ? INPUT_CLIENTE_CEP.value : ''))
+        adicionarSeDefinido(endereco, 'estado', lerTexto(INPUT_CLIENTE_ESTADO).toUpperCase())
+        adicionarSeDefinido(endereco, 'rua', lerTexto(INPUT_CLIENTE_RUA))
+        adicionarSeDefinido(endereco, 'numero_casa', lerTexto(INPUT_CLIENTE_NUMERO))
+        adicionarSeDefinido(endereco, 'bairro', lerTexto(INPUT_CLIENTE_BAIRRO))
+        adicionarSeDefinido(endereco, 'cidade', lerTexto(INPUT_CLIENTE_CIDADE))
+        adicionarSeDefinido(endereco, 'referencia', lerTexto(INPUT_CLIENTE_REFERENCIA))
+
+        if (idEdicao && ehIdPositivo(idEdicao)) {
+            if (Object.keys(endereco).length > 0) {
+                corpo.address = endereco
+            }
+            await executarAcaoAdmin(
+                `/users/${Number(idEdicao)}`,
+                { method: 'PUT', body: corpo },
+                `Cliente #${Number(idEdicao)} atualizado.`,
+                async () => {
+                    if (typeof FORM_CLIENTE.reset === 'function') FORM_CLIENTE.reset()
+                    if (INPUT_CLIENTE_ID) INPUT_CLIENTE_ID.value = ''
+                    await carregarClientes()
+                }
+            )
+            return
+        }
+
+        adicionarSeDefinido(corpo, 'repeatPassword', repetirSenha)
+        corpo.address = endereco
+        await executarAcaoAdmin(
+            '/users',
+            { method: 'POST', body: corpo },
+            'Cliente cadastrado com sucesso!',
+            async () => {
+                if (typeof FORM_CLIENTE.reset === 'function') FORM_CLIENTE.reset()
+                await carregarClientes()
+            }
+        )
+    })
+}
+
+if (INPUT_ENDERECO_CEP) {
+    INPUT_ENDERECO_CEP.addEventListener('input', () => {
+        INPUT_ENDERECO_CEP.value = mascaraCep(INPUT_ENDERECO_CEP.value)
+    })
+}
+
+if (BTN_RECARREGAR_ENDERECOS) BTN_RECARREGAR_ENDERECOS.addEventListener('click', carregarEnderecos)
+if (BTN_LIMPAR_ENDERECO) {
+    BTN_LIMPAR_ENDERECO.addEventListener('click', () => {
+        if (FORM_ENDERECO && typeof FORM_ENDERECO.reset === 'function') FORM_ENDERECO.reset()
+        if (INPUT_ENDERECO_ID) INPUT_ENDERECO_ID.value = ''
+    })
+}
+
+if (FORM_ENDERECO) {
+    FORM_ENDERECO.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        const idEdicao = lerTexto(INPUT_ENDERECO_ID)
+        const corpo = {}
+
+        adicionarSeDefinido(corpo, 'CEP', limparDigitos(INPUT_ENDERECO_CEP ? INPUT_ENDERECO_CEP.value : ''))
+        adicionarSeDefinido(corpo, 'estado', lerTexto(INPUT_ENDERECO_ESTADO).toUpperCase())
+        adicionarSeDefinido(corpo, 'rua', lerTexto(INPUT_ENDERECO_RUA))
+        adicionarSeDefinido(corpo, 'numero_casa', lerTexto(INPUT_ENDERECO_NUMERO))
+        adicionarSeDefinido(corpo, 'bairro', lerTexto(INPUT_ENDERECO_BAIRRO))
+        adicionarSeDefinido(corpo, 'cidade', lerTexto(INPUT_ENDERECO_CIDADE))
+        adicionarSeDefinido(corpo, 'referencia', lerTexto(INPUT_ENDERECO_REFERENCIA))
+
+        if (idEdicao && ehIdPositivo(idEdicao)) {
+            await executarAcaoAdmin(
+                `/addresses/${Number(idEdicao)}`,
+                { method: 'PUT', body: corpo },
+                `Endereço #${Number(idEdicao)} atualizado.`,
+                async () => {
+                    if (typeof FORM_ENDERECO.reset === 'function') FORM_ENDERECO.reset()
+                    if (INPUT_ENDERECO_ID) INPUT_ENDERECO_ID.value = ''
+                    await carregarEnderecos()
+                }
+            )
+            return
+        }
+
+        adicionarSeDefinido(corpo, 'customer_id', lerValorInteiro(INPUT_ENDERECO_CUSTOMER_ID))
+        await executarAcaoAdmin(
+            '/addresses',
+            { method: 'POST', body: corpo },
+            'Endereço cadastrado com sucesso!',
+            async () => {
+                if (typeof FORM_ENDERECO.reset === 'function') FORM_ENDERECO.reset()
+                await carregarEnderecos()
+            }
+        )
+    })
+}
+
+if (BTN_SAIR) {
+    BTN_SAIR.addEventListener('click', () => {
+        bloquearPainel('Sessão encerrada. Entre com uma conta de administrador para continuar.')
+    })
+}
+
+async function verificarAcessoAdmin() {
+    let token = buscarToken()
+    if (!token || tokenExpirado(token)) {
+        const renovado = await renovarToken()
+        if (!renovado.ok || !renovado.token) {
+            bloquearPainel('Entre com uma conta de administrador para gerenciar o restaurante.')
+            return
+        }
+        token = renovado.token
+    }
+
+    const payload = lerPayloadToken(token)
+    let candidatoId = null
+    if (payload && payload.user && typeof payload.user === 'object') {
+        candidatoId = payload.user.id
+    } else if (payload) {
+        candidatoId = payload.id
+    }
+
+    if (!ehIdPositivo(candidatoId)) {
+        bloquearPainel('Sessão inválida. Entre novamente para continuar.')
+        return
+    }
+
+    const resPerfil = await requisicaoApi(`/users/${Number(candidatoId)}`, {
+        method: 'GET',
+        comAuth: true,
+    })
+
+    if (!resPerfil.ok || !resPerfil.dados || resPerfil.dados.role !== 'admin') {
+        bloquearPainel('Acesso exclusivo para administradores.')
+        return
+    }
+
+    if (ADMIN_CARREGANDO) ADMIN_CARREGANDO.hidden = true
+    if (ADMIN_BLOQUEADO) ADMIN_BLOQUEADO.hidden = true
+    if (ADMIN_CONTEUDO) ADMIN_CONTEUDO.hidden = false
+
+    await Promise.all([
+        carregarPedidos(),
+        carregarMenuItems(),
+        carregarMenuImages(),
+        carregarUnidades(),
+        carregarClientes(),
+        carregarEnderecos(),
+    ])
+}
+
+verificarAcessoAdmin()
+})();

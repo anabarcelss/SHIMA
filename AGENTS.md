@@ -1,0 +1,195 @@
+# AGENTS.md — Frontend SHIMA (Shima Culinária Oriental)
+
+Guia obrigatório para humanos e agentes de IA que trabalham neste repositório.
+
+## Visão geral
+
+Frontend estático do restaurante **Shima Culinária Oriental**, construído para integrar com a API REST do repositório irmão `shima` (branch `backend-teste`).
+
+- **Stack obrigatória:** **APENAS HTML, CSS e JavaScript puro** (scripts clássicos via `<script src="...">`).
+- **Proibido frameworks/ferramentas de build no frontend (por hora):** não adicione React, Vue, Angular, Svelte, Tailwind, Bootstrap, jQuery, TypeScript, Vite, Webpack, Babel ou bibliotecas de UI.
+- **Banco/API:** toda persistência de usuário/pedidos, validação definitiva, bcrypt, JWT (`HS256`, `issuer: 'shima-api'`, 15 min), refresh token em cookie `HttpOnly` (`7d` / `30d` com rotação e revogação) e CORS ficam no backend `shima` (`http://localhost:3000` / `http://127.0.0.1:3000` em desenvolvimento local e `https://api.shimaoriental.tech` em produção).
+
+## Uso Obrigatório da Skill `/grill-me` em TODOS os Prompts
+
+- **Regra inegociável de fluxo de trabalho:** a skill **`grill-me`** DEVE ser acionada em **TODOS os prompts** antes de começar qualquer implementação neste projeto (ou na integração frontend/backend).
+- Antes de escrever código, o agente deve discutir com o usuário cada decisão de arquitetura, regra de negócio, fluxo de tela, contrato de API, exceções e impactos em testes até que todas as ambiguidades sejam alinhadas em conjunto.
+
+## Validações Sempre no Backend (Proibido Validar Regras de Negócio no Frontend)
+
+- **Regra inegociável:** **validações de campos e regras de negócio NÃO são feitas pelo frontend**. Toda validação (campos obrigatórios, tamanho/força de senha, senhas coincidentes, dígito verificador de CPF, formato de telefone/CEP, formas de pagamento, estoque, status de pedido e permissões) deve residir exclusivamente no **backend (`shima`)** e ser integrada ao frontend via resposta HTTP (`obterMensagemErroSegura` em `js/api.js`).
+- **O que permanece no frontend:**
+  - Apenas formatação/máscaras de digitação e normalização leve de transporte (ex.: pontuação em `#cpf`/`#cep`, DDI `+55`, `type="button"` em botões auxiliares).
+  - Controles técnicos de segurança e interface: anti-XSS (`textContent` / `createElement`), sanitização anti-Open Redirect (`validarDestinoRelativo`), anti-path-traversal em IDs de URL (`ehIdPositivo`), trava de duplo envio (`enviando`) e limite de transporte (`16kb`).
+  - Exibição direta das mensagens amigáveis retornadas pela API (mapeadas em `MENSAGENS_VALIDACAO_SEGURAS` sem vazar detalhes técnicos).
+
+## Estilo de código (claro para devs júnior, seguindo `app.js`, sem "cara de IA")
+
+O código deste projeto precisa ser **fácil de ler, entender e manter por desenvolvedores júnior**. Siga exatamente o jeito direto já adotado em `app.js`:
+
+1. **Comece sempre com `"use strict";`** na primeira linha (com ponto e vírgula, evitando erro de ASI antes de IIFE).
+2. **Elementos do DOM em `CAIXA_ALTA`** no topo do arquivo da página:
+   ```js
+   const NOME = document.querySelector('#nome')
+   const TELEFONE = document.querySelector('#telefone')
+   const CPF = document.querySelector('#cpf')
+   ```
+3. **Sintaxe explícita, legível e direta (ajude quem está lendo o código):**
+   - Prefira **`if / else` simples com `return` cedo** em vez de ternários aninhados, encadeamentos longos ou "truques" de uma linha só.
+   - Prefira variáveis intermediárias com nomes claros em **português** (`cepAtual`, `manterConectado`, `mensagemAmigavel`) para que cada passo fique óbvio ao bater o olho.
+   - Use funções simples (`function preencherEndereco(data)`, `async function cadastroCliente(evento)`, `async function fazerLogin(evento)`), `async/await`, `try/catch` e `fetch`.
+   - **Prefira / Evite na prática:**
+     ```js
+     // Prefira: direto e fácil de depurar
+     let usuario = null
+     if (res.dados && res.dados.user) {
+         usuario = res.dados.user
+     }
+
+     // Evite: expressões densas ou ternários encadeados
+     const usuario = res?.dados?.user ? res.dados.user : res?.user ?? null
+     ```
+   - **Evite código com "cara de IA":**
+     - NÃO crie classes wrapper (`class AuthService`, `class ApiClient`), fábricas genéricas, singletons artificiais ou camadas extras sem necessidade real.
+     - NÃO escreva blocos JSDoc enormes (`@param`, `@returns`, `@throws`) em funções simples cujo nome já diz o que fazem.
+     - NÃO coloque separadores decorativos (`// ======== SEÇÃO ========`) nem comentários narrando o óbvio (`// Incrementa contador`).
+     - Comentários devem ser curtos, naturais e em **português**, explicando apenas o **porquê** de uma regra ou cuidado não óbvio.
+4. **Scripts clássicos por responsabilidade:**
+   - `js/api.js` concentra a base de integração (`API_URL` com espelhamento `localhost` / `127.0.0.1`, máscaras/normalização, `localStorage` do access token de 15 min, renovação automática via `POST /refresh` deduplicada, `POST /logout`, validação anti-Open Redirect, headers de segurança, tratamento seguro de mensagens e `requisicaoApi`), encapsulada em IIFE `(function () { ... })()` expondo `window.SHIMA_API`.
+   - Scripts que convivem em uma mesma página (`js/sessao.js` e `js/cardapio.js`) também usam IIFE `(function () { ... })()` após `"use strict";` para evitar colisão de identificadores no escopo global.
+   - `app.js` (na raiz) cuida do cadastro (`html/cadastro.html`), consulta ViaCEP preenchendo `#es` oculto (fallback `'ES'`), auto-login e redirecionamento seguro.
+   - `js/login.js` cuida do login (`html/login.html`), alternância WhatsApp/CPF, envio de `rememberMe` e redirecionamento pós-login para destino validado (`cardapio.html` por padrão).
+   - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`), renovação automática se o JWT expirar havendo cookie `HttpOnly`, alternância dos links do cardápio conforme estado de autenticação, exibição em memória de `#linkMenuAdmin` quando `res.dados.role === 'admin'` e ação **Sair** (`POST /logout`).
+   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL, `/menu`, `/units` e modal de adicionais), a revisão do carrinho (`shima_carrinho`) e o envio do pedido (`POST /pedidos` com `notes`: Dinheiro/Cartão/Voucher auto-confirmados com opção **Acompanhar pedido pelo WhatsApp** via `POST /pedidos/:id/acompanhar-whatsapp`, vs Pix pendente com envio manual via WhatsApp do restaurante).
+   - `js/admin.js` (IIFE após `js/sessao.js`) protege e opera `html/admin.html`, validando `role === 'admin'` em `GET /users/:id` e oferecendo CRUD completo para Pedidos (confirmar Pix, alterar, cancelar, excluir e despachar via bot WhatsApp), Cardápio e Imagens, Peças Unitárias, Clientes e Endereços.
+5. **Regras de DOM e eventos:**
+   - Sempre leia `.value` (nunca passe o elemento HTML no JSON).
+   - Sempre chame `evento.preventDefault()` no handler de `submit`.
+   - Sempre use `document.createElement` + `textContent` / `replaceChildren` para montar cards ou exibir textos — **nunca** `innerHTML`.
+   - Botões que não devem enviar o formulário (ex.: "Sem número?", seletor "WhatsApp / CPF", botão do menu de usuário, botões `-`/`+`) devem declarar `type="button"` explicitamente no HTML.
+   - Inputs de CPF, CEP, telefone e número da casa devem usar `type="text"` (nunca `type="number"`, pois `type="number"` quebra máscaras, remove zero à esquerda e impede `"S/N"`).
+
+## Mensagens ao Usuário Final (Sem Erros de API/Servidor nem Dados Sensíveis)
+
+- **Nunca exponha erros técnicos, internos da API ou do servidor na tela:**
+  - Não exiba mensagens cruas de `500`/`502`/`503`, erros de SQL/Sequelize, erros de JWT, regras internas de CORS, stack traces, URLs (`localhost`), nomes de arquivos ou limites técnicos (`16kb`).
+  - Em `js/api.js`, toda resposta de erro passa por `obterMensagemErroSegura(...)`:
+    - Erros `400` só repassam mensagens previamente aprovadas na whitelist `MENSAGENS_VALIDACAO_SEGURAS` (ex.: CPF duplicado, telefone duplicado, senhas divergentes); qualquer outro `400` vira mensagem genérica amigável.
+    - `401` sempre mostra mensagem uniforme (`"Dados de acesso inválidos. Confira suas informações e tente novamente."`) sem revelar se o CPF/telefone existe.
+    - `5xx`, HTML inesperado, erro de rede (`status 0`) e `413` usam apenas mensagens amigáveis ao cliente final.
+- **Nunca exponha ou persista dados sensíveis sem necessidade:**
+  - O **refresh token** trafega exclusivamente em cookie **`HttpOnly`** gerenciado pelo backend — **nunca** armazene refresh token no `localStorage`.
+  - Em `shima_usuario` no `localStorage`, salve **apenas** `{ id, name }`. **Nunca** salve senha, CPF, telefone, endereço ou `role` no `localStorage`.
+  - Nunca use `console.log` ou `alert` com senha, token, CPF ou resposta completa de erro.
+
+## Segurança no Frontend (Anti-XSS, Anti-Open Redirect e Proteções Obrigatórias)
+
+- **Anti-XSS estrito:**
+  - Proibido `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function` e URLs com esquema `javascript:`.
+  - Proibido `<script>` inline ou handlers inline (`onclick=`, `onerror=`, etc.) nos arquivos `.html`.
+- **Anti-Open Redirect:**
+  - Qualquer parâmetro `?redirect=` usado após login/cadastro passa por `validarDestinoRelativo` / `resolverRedirecionamentoSeguro` em `js/api.js`, aceitando exclusivamente páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`) com `#ancora` opcional alfanumérica (`^[a-zA-Z0-9_-]+$`).
+- **CSP e Referrer:** todas as páginas em `html/` devem conter `<meta http-equiv="Content-Security-Policy" ...>` (com `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, sem `'unsafe-inline'`, sem `'unsafe-eval'`, sem wildcard `*` e sem `frame-ancestors` dentro de `<meta>`) e `<meta name="referrer" content="no-referrer">`.
+- **Links externos:** todo `<a target="_blank">` (e links externos para WhatsApp) deve incluir `rel="noopener noreferrer"`.
+- **Validação de entradas e origem:**
+  - `resolverUrlApi` em `js/api.js` e `resolverUrlImagem` em `js/cardapio.js` aceitam somente URLs seguras (`http:`/`https:` ou caminho relativo interno seguro).
+  - `extrairIdUsuario` em `js/sessao.js` valida `id` com `ehIdPositivo` antes de montar `/users/${userId}` (prevenindo path traversal via JWT adulterado).
+  - `buscarUsuarioSalvo` e leituras de `shima_carrinho` protegem `JSON.parse` com `try/catch` e validam estrutura esperada.
+- **CORS e Headers alinhados ao backend (`shima/src/middlewares/security.js`):**
+  - Envie apenas cabeçalhos permitidos em `allowedHeaders`: `'Content-Type'` e `'Authorization'`.
+  - Use `mode: 'cors'`, `credentials: 'include'` e `referrerPolicy: 'no-referrer'` no `fetch` para a API (essencial para envio/recebimento do cookie `HttpOnly` de refresh).
+  - Respeite o limite de `16kb` no corpo JSON antes mesmo de enviar.
+  - Leia `authorization` e `RateLimit-Reset` dos `exposedHeaders` retornados pelo backend.
+
+## Atualização Obrigatória da Documentação
+
+- **A cada alteração de código, atualize a documentação ao final da tarefa:**
+  - Atualize [README.md](README.md) sempre que mudar fluxos, telas, comportamento de segurança ou comandos.
+  - Atualize [tests.md](tests.md) sempre que adicionar, alterar ou expandir testes de integração, segurança ou casos `REG-XXX`.
+  - Atualize este `AGENTS.md` sempre que mudar regras, contratos, arquivos ou convenções.
+
+## Regras Inegociáveis de Testes e Não-Regressão
+
+1. **Nunca afrouxe testes para mascarar bugs:**
+   - É proibido remover, comentar, pular (`skip`) ou enfraquecer asserções de testes existentes em `tests/`.
+   - Se algum teste falhar, o código está errado — corrija a implementação, nunca o teste.
+2. **Todo bug encontrado/corrigido gera um teste de regressão (`REG-XXX`):**
+   - Para cada bug que acontecer ou for corrigido, crie um teste dedicado em `tests/regression.test.js` reproduzindo exatamente o cenário do bug para garantir que ele nunca volte.
+   - Atualize o catálogo em `tests.md` quando adicionar novos casos `REG-XXX`.
+3. **Portão obrigatório antes de concluir qualquer tarefa:**
+   - `node --check` sem erros nos 8 arquivos `.js`.
+   - `npm test` 100% verde (`exit code 0`, cobrindo integração + não-regressão + segurança/XSS).
+   - Quando a mudança envolver contrato com a API, rode também `npm run test:live` contra o backend `shima` + MySQL e confirme `exit code 0`.
+
+## Estrutura do Projeto
+
+```text
+SHIMA/
+├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
+├── README.md                 # Documentação completa do projeto frontend
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-021
+├── package.json              # Scripts de teste usando Node.js nativo
+├── app.js                    # Lógica da página de cadastro + consulta ViaCEP + auto-login
+├── css/
+│   ├── style.css             # Estilos globais, home, cards clicáveis e menu do usuário logado
+│   ├── login.css             # Estilos da tela de login, seletor WhatsApp/CPF e mensagens
+│   ├── cadastro.css          # Estilos da tela de cadastro (.bloco__um / .bloco__dois / .btnSN)
+│   ├── cardapio.css          # Estilos do cardápio, categorias, modal de adicionais e barra carrinho
+│   ├── carrinho.css          # Estilos da página do carrinho
+│   ├── pagamento.css         # Estilos da tela de pagamento e modal de confirmação
+│   └── admin.css             # Estilos do painel administrativo (abas, formulários e cards de status)
+├── html/
+│   ├── index.html            # Página inicial + links inteligentes + menu dropdown do usuário
+│   ├── login.html            # Login por WhatsApp ou CPF com suporte a ?redirect=
+│   ├── cadastro.html         # Cadastro visual do GitHub + ViaCEP (#es oculto) + auto-login
+│   ├── cardapio.html         # Cardápio dinâmico por abas/âncoras + Monte seu Combo + sessão
+│   ├── carrinho.html         # Revisão dos itens do carrinho sem innerHTML
+│   ├── pagamento.html        # Pagamento (Dinheiro/Cartão auto-aceito vs Pix) + acompanhar WhatsApp
+│   └── admin.html            # Painel Administrativo com CRUD completo (Pedidos, Cardápio/Imagens, Unidades, Clientes, Endereços)
+├── js/
+│   ├── api.js                # Config da API, máscaras, sessao 15 min + /refresh + /logout, anti-Open Redirect
+│   ├── login.js              # Alternância WhatsApp/CPF, rememberMe e envio do POST /login
+│   ├── sessao.js             # Sessão no topo, atualização dos links, Painel Admin condicional e logout
+│   ├── cardapio.js           # Consumo seguro de /menu e /units, ativação por #hash e adicionais
+│   ├── carrinho.js           # Renderização segura do carrinho via createElement/textContent
+│   ├── pagamento.js          # Envio autenticado POST /pedidos com notes e fluxo Dinheiro/Cartão vs Pix
+│   └── admin.js              # Guarda admin + CRUD completo dos 5 módulos e despacho WhatsApp
+├── img/                      # Imagens e logotipos do restaurante
+└── tests/
+    ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
+    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-021
+    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-006)
+    ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL
+    └── helpers/
+        ├── domSandbox.js     # Sandbox DOM leve em `node:vm` com Cookie Jar HttpOnly e fetch real
+        └── mockBackendServer.js # Servidor HTTP local espelhando CORS/Helmet/JWT/refresh/cardápio/CRUD/bot
+```
+
+## Contratos com o Backend (`shima` — branch `backend-teste`)
+
+| Rota | Método | Body / Headers | Resposta esperada |
+|---|---|---|---|
+| `/register` | `POST` | `Content-Type: application/json`; `{ name, password, repeatPassword, cpf, phone, address: { CEP, estado, rua, numero_casa, bairro, cidade, referencia } }` (sem pontuação em `cpf`, `phone` e `CEP`) | `201 { msg, user }` ou `400/413/429 { msg, status }` |
+| `/login` | `POST` | `Content-Type: application/json`; `{ phone, password, rememberMe? }` ou `{ cpf, password, rememberMe? }` (DDI `55` normalizado no `phone`) | `200 { msg, token, user }` + header `authorization` + cookie `HttpOnly` `shima_refresh_token` (`7d` ou `30d`) ou `400/401/413/429` |
+| `/refresh` | `POST` | Cookie `HttpOnly` `shima_refresh_token` (`credentials: 'include'`) | `200 { msg, token, user }` + rotação do cookie `HttpOnly` + header `authorization` ou `401/429` |
+| `/logout` | `POST` | Cookie `HttpOnly` `shima_refresh_token` (`credentials: 'include'`) | `200 { msg }` revogando token no MySQL e limpando o cookie |
+| `/users` e `/users/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` (listagem e operações administrativas ou próprio dono) | `200/201` sem expor `password` ou `400/401/403/404` |
+| `/addresses` e `/addresses/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` | `200/201` endereços do cliente ou todos (admin) |
+| `/menu` e `/menu/:id` | `GET / POST / PUT / DELETE` | `GET` público; `POST/PUT/DELETE` admin JWT | `200/201` pratos do cardápio com imagens |
+| `/menu/:id/images` e `/menu-images/:id` | `GET / POST / PUT / DELETE` | `GET` público; escrita admin JWT | `200/201` gestão de imagens e `is_primary` |
+| `/units` e `/units/:id` | `GET / POST / PUT / DELETE` | `GET` público; `POST/PUT/DELETE` admin JWT | `200/201` peças unitárias (Monte seu Combo) |
+| `/pedidos` e `/pedidos/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>`; `POST { order_items, payment_method, notes? }` | `201` (`Confirmado` p/ Dinheiro/Cartão/Voucher; `Pendente` p/ Pix); `PUT` notifica WhatsApp em `Confirmado`/`Saiu para entrega` |
+| `/pedidos/:id/acompanhar-whatsapp` | `POST` | `Authorization: Bearer <token>` (dono do pedido ou admin) | `200 { msg, orderId, chatId }` disparando bot com detalhes não-sensíveis ou `400/401/403/404/503` |
+| `/pedidos/:id/despachar` e `/pedidos/despachar-ultimo` | `PATCH` | `Authorization: Bearer <token>` (apenas admin) | `200 { msg, orderId, status: 'Saiu para entrega' }` + aviso ao cliente no WhatsApp ou `400/401/403/404/503` |
+
+## Comandos
+
+| Ação | Comando |
+|---|---|
+| Checar sintaxe JS | `node --check js/api.js && node --check app.js && node --check js/login.js && node --check js/sessao.js && node --check js/cardapio.js && node --check js/carrinho.js && node --check js/pagamento.js && node --check js/admin.js` |
+| Rodar todos os testes automatizados | `npm test` |
+| Rodar apenas integração | `npm run test:integration` |
+| Rodar apenas não-regressão | `npm run test:regression` |
+| Rodar apenas segurança e anti-XSS | `npm run test:security` |
+| Rodar integração ao vivo com o backend `shima` | `npm run test:live` |

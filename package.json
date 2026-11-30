@@ -1,0 +1,16 @@
+{
+  "name": "shima-frontend",
+  "version": "1.0.0",
+  "description": "Frontend estático do Shima Culinária Oriental em HTML, CSS e JavaScript puro",
+  "scripts": {
+    "test": "node ./tests/runTests.js",
+    "test:integration": "node ./tests/runTests.js --integration",
+    "test:regression": "node ./tests/runTests.js --regression",
+    "test:security": "node ./tests/runTests.js --security",
+    "test:live": "node ./tests/runTests.js --live"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "dotenv": "^18.0.10"
+  }
+}

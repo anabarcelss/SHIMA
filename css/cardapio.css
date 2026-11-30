@@ -351,6 +351,23 @@ dialog .contador button {
     padding: 7px 12px;
 }
 
+.header__acoes .usuario__botao {
+    border: none;
+}
+
+.header__acoes .usuario__item {
+    width: 100%;
+    border: none;
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-weight: 400;
+}
+
+#mensagemCardapio,
+#mensagemMonteCombo {
+    margin: 10px 0;
+}
+
 .container__botao--secundario {
     background: transparent;
     color: var(--branco-destaque);

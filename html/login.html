@@ -5,6 +5,8 @@
     <title>Shima Culinaria Oriental</title>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: http://localhost:3000 http://127.0.0.1:3000; connect-src 'self' http://localhost:3000 http://127.0.0.1:3000 https://api.shimaoriental.tech; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta name="referrer" content="no-referrer">
     <link rel="stylesheet" href="../css/style.css">
     <link rel="stylesheet" href="../css/login.css">
 </head>
@@ -22,22 +24,27 @@
         <h1>Entre na sua conta.</h1>
         <h2>Acesse seu endereço salvo e vá direto para o cardápio montar o seu pedido.</h2>
     </section>
-    <form class="login__form">
-        <label for="telefone">WhatsApp *</label>
-        <input type="text" id="telefone" placeholder="Digite seu telefone" required>
+    <form class="login__form" id="formLogin">
+        <div class="login__tipo" role="group" aria-label="Tipo de acesso">
+            <button type="button" id="btnTipoTelefone" class="ativo" data-tipo="phone">WhatsApp</button>
+            <button type="button" id="btnTipoCpf" data-tipo="cpf">CPF</button>
+        </div>
+        <label for="identificador" id="labelIdentificador">WhatsApp *</label>
+        <input type="text" id="identificador" inputmode="numeric" placeholder="(00) 00000-0000" maxlength="20" autocomplete="username" required>
         <label for="senha">Senha *</label>
-        <input type="password" id="senha" placeholder="Digite sua senha" required>
+        <input type="password" id="senha" placeholder="Digite sua senha" maxlength="72" autocomplete="current-password" required>
         <div class="login__form__opcoes">
             <input type="checkbox" id="manter">
             <label for="manter">Manter conectado</label>
             <a href="#">Esqueci minha senha</a>
         </div>
+        <p id="mensagemLogin" class="mensagem__form" role="alert" aria-live="polite"></p>
         <button type="submit" class="container__botao_cardapio">Entrar e ir para o
             cardápio<span>&rarr;</span></button>
     </form>
     <div class="login__cadastro">
         <p>Primeira vez pedindo no Shima?</p>
-        <a href="cadastro.html">Criar minha conta agora</a>
+        <a href="cadastro.html" id="linkCadastro">Criar minha conta agora</a>
     </div>
     <footer>
         <div class="footer__login">
@@ -45,6 +52,8 @@
             <p>AMBIENTE SEGURO</p>
         </div>
     </footer>
+    <script src="../js/api.js"></script>
+    <script src="../js/login.js"></script>
 </body>
 
 </html>

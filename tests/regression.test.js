@@ -1,0 +1,765 @@
+"use strict"
+
+const { describe, it, before, after } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const http = require('node:http')
+const path = require('node:path')
+const { loadHtmlPage, ROOT_DIR } = require('./helpers/domSandbox.js')
+const { createMockBackendServer } = require('./helpers/mockBackendServer.js')
+
+function gerarCpfValido(semente = 1) {
+    const base = String(200000000 + ((Date.now() + semente * 419) % 700000000)).slice(0, 9).split('').map(Number)
+    if (base.every((d) => d === base[0])) base[8] = (base[8] + 1) % 10
+    let soma1 = 0
+    for (let i = 0; i < 9; i++) soma1 += base[i] * (10 - i)
+    let d1 = (soma1 * 10) % 11
+    if (d1 === 10) d1 = 0
+    const dez = [...base, d1]
+    let soma2 = 0
+    for (let i = 0; i < 10; i++) soma2 += dez[i] * (11 - i)
+    let d2 = (soma2 * 10) % 11
+    if (d2 === 10) d2 = 0
+    return `${base.join('')}${d1}${d2}`
+}
+
+describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
+    let mockServer
+
+    before(async () => {
+        mockServer = await createMockBackendServer()
+    })
+
+    after(async () => {
+        if (mockServer) await mockServer.close()
+    })
+
+    it('REG-001: ViaCEP não pode usar Number(cep), deve preservar zero à esquerda e chamar response.json()', async () => {
+        const viaCepUrls = []
+        const page = loadHtmlPage('html/cadastro.html', {
+            apiUrl: mockServer.url,
+            viaCepHandler: async (url) => {
+                viaCepUrls.push(url)
+                if (url.includes('01001000')) {
+                    return new Response(
+                        JSON.stringify({
+                            cep: '01001-000',
+                            logradouro: 'Praça da Sé',
+                            bairro: 'Sé',
+                            localidade: 'São Paulo',
+                            uf: 'SP',
+                        }),
+                        { status: 200, headers: { 'Content-Type': 'application/json' } }
+                    )
+                }
+                return new Response(JSON.stringify({ erro: true }), {
+                    status: 200,
+                    headers: { 'Content-Type': 'application/json' },
+                })
+            },
+        })
+
+        // CEP curto não dispara fetch
+        await page.setInput('#cep', '0100100')
+        assert.equal(viaCepUrls.length, 0)
+
+        // CEP com zero à esquerda dispara mantendo '01001000' na URL
+        await page.setInput('#cep', '01001000')
+        await page.flushAsync(30)
+        assert.equal(viaCepUrls.length, 1)
+        assert.equal(viaCepUrls[0], 'https://viacep.com.br/ws/01001000/json/')
+        assert.equal(page.document.querySelector('#es').value, 'SP')
+        assert.equal(page.document.querySelector('#rua').value, 'Praça da Sé')
+        assert.equal(page.document.querySelector('#bairro').value, 'Sé')
+        assert.equal(page.document.querySelector('#cidade').value, 'São Paulo')
+
+        // CEP inexistente retorna { erro: true } e avisa sem travar preenchimento manual
+        await page.setInput('#cep', '99999999')
+        await page.flushAsync(30)
+        assert.ok(page.document.querySelector('#mensagemCadastro').textContent.includes('CEP não encontrado'))
+    })
+
+    it('REG-002: cadastroCliente lê .value dos inputs (nunca serializa elementos DOM {}) e integra validação de backend sem validar regras no frontend', async () => {
+        const page = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        const qtdAntes = mockServer.state.requests.length
+
+        // Inputs existem no DOM, mas estão vazios -> envia para o backend validar e exibe mensagem segura
+        await page.submitForm('#formCadastro')
+        await page.flushAsync(30)
+        assert.equal(mockServer.state.requests.length, qtdAntes + 1)
+        const reqVazio = mockServer.state.requests[mockServer.state.requests.length - 1]
+        assert.equal(typeof reqVazio.body.name, 'string')
+        assert.equal(typeof reqVazio.body.address.rua, 'string')
+        assert.equal(
+            page.document.querySelector('#mensagemCadastro').textContent,
+            'Preencha todos os campos obrigatórios para continuar.'
+        )
+
+        // Senhas divergentes -> delegadas ao backend (POST /register retorna 400 e frontend exibe mensagem)
+        await page.setInput('#nome', 'Teste Senha')
+        await page.setInput('#telefone', '27999112233')
+        await page.setInput('#cpf', gerarCpfValido(10))
+        await page.setInput('#senha', 'SenhaUm123!')
+        await page.setInput('#crie__senha', 'SenhaDois123!')
+        await page.setInput('#cep', '29010000')
+        await page.setInput('#rua', 'Rua Teste')
+        await page.setInput('#numero', '12')
+        await page.setInput('#bairro', 'Centro')
+        await page.setInput('#cidade', 'Vitória')
+        await page.setInput('#referencia', 'Casa')
+        await page.submitForm('#formCadastro')
+        await page.flushAsync(30)
+        assert.equal(mockServer.state.requests.length, qtdAntes + 2)
+        assert.equal(page.document.querySelector('#mensagemCadastro').textContent, 'As senhas não coincidem.')
+
+        // Envio válido manda strings primitivas, jamais objetos {}
+        await page.setInput('#crie__senha', 'SenhaUm123!')
+        await page.submitForm('#formCadastro')
+        await page.flushAsync(30)
+        const regReq = mockServer.state.requests.find((r) => r.method === 'POST' && r.path === '/register')
+        assert.equal(typeof regReq.body.name, 'string')
+        assert.equal(typeof regReq.body.password, 'string')
+        assert.equal(typeof regReq.body.repeatPassword, 'string')
+        assert.equal(typeof regReq.body.address.rua, 'string')
+    })
+
+    it('REG-003: respostas fetch devem chamar response.json() e tolerar respostas não-JSON sem exceção', async () => {
+        const appCode = fs.readFileSync(path.join(ROOT_DIR, 'app.js'), 'utf8')
+        assert.ok(!/response\.json(?!\s*\()/.test(appCode), 'app.js nunca pode referenciar response.json sem invocar ()')
+
+        // Servidor retornando text/html 502 não quebra o frontend
+        const badSrv = http.createServer((req, res) => {
+            res.writeHead(502, { 'Content-Type': 'text/html' })
+            res.end('<html>Bad Gateway</html>')
+        })
+        await new Promise((resolve) => badSrv.listen(0, '127.0.0.1', resolve))
+        try {
+            const badUrl = `http://127.0.0.1:${badSrv.address().port}`
+            const page = loadHtmlPage('html/login.html', { apiUrl: badUrl })
+            await page.setInput('#identificador', '27999112233')
+            await page.setInput('#senha', 'Senha123!')
+            await page.submitForm('#formLogin')
+            await page.flushAsync(30)
+            const msg = page.document.querySelector('#mensagemLogin').textContent
+            assert.equal(msg, 'Serviço temporariamente indisponível. Tente novamente em instantes.')
+            assert.equal(msg.includes('502'), false)
+        } finally {
+            await new Promise((resolve) => badSrv.close(resolve))
+        }
+    })
+
+    it('REG-004: carregar app.js não pode disparar fetch /register no carregamento (bug do 3º argumento de addEventListener)', async () => {
+        const qtdAntes = mockServer.state.requests.length
+        const page = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        await page.flushAsync(25)
+
+        assert.equal(mockServer.state.requests.length, qtdAntes)
+        assert.equal(page.fetchCalls.length, 0)
+        assert.equal(page.alerts.length, 0)
+    })
+
+    it('REG-005: botão "Sem número?" deve ter type="button", alternar "S/N" em #numero (type="text") sem submeter o form', async () => {
+        const page = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        const btn = page.document.querySelector('#btnSemNumero')
+        const numero = page.document.querySelector('#numero')
+        const qtdAntes = mockServer.state.requests.length
+
+        assert.equal(btn.type, 'button')
+        assert.equal(numero.type, 'text')
+
+        await btn.click()
+        await page.flushAsync(20)
+        assert.equal(mockServer.state.requests.length, qtdAntes, 'Clicar em Sem número? nunca pode submeter o formulário')
+        assert.equal(numero.value, 'S/N')
+        assert.equal(numero.readOnly, true)
+        assert.equal(btn.classList.contains('ativo'), true)
+
+        await btn.click()
+        assert.equal(numero.value, '')
+        assert.equal(numero.readOnly, false)
+        assert.equal(btn.classList.contains('ativo'), false)
+    })
+
+    it('REG-006: inputs #cpf, #cep e #telefone usam type="text", preservam zero à esquerda, removem pontuação no POST e normalizam DDI 55 sem afetar DDD 55', async () => {
+        const page = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        assert.equal(page.document.querySelector('#cpf').type, 'text')
+        assert.equal(page.document.querySelector('#cep').type, 'text')
+        assert.equal(page.document.querySelector('#telefone').type, 'text')
+
+        const { normalizarTelefone, mascaraTelefone, mascaraCpf, mascaraCep } = page.context.window.SHIMA_API
+        assert.equal(mascaraCep('01001000'), '01001-000')
+        assert.equal(mascaraCpf('01234567890'), '012.345.678-90')
+        assert.equal(mascaraTelefone('+55 (27) 99645-8193'), '(27) 99645-8193')
+        assert.equal(normalizarTelefone('+55 (27) 99645-8193'), '27996458193')
+        assert.equal(normalizarTelefone('+55 027 99645-8193'), '27996458193')
+        assert.equal(normalizarTelefone('55988776655'), '55988776655')
+        assert.equal(normalizarTelefone('+55 (55) 98877-6655'), '55988776655')
+
+        const cpf = gerarCpfValido(11)
+        await page.setInput('#nome', 'Cliente Mascara')
+        await page.setInput('#telefone', '+55 (27) 98822-3344')
+        await page.setInput('#cpf', cpf)
+        await page.setInput('#senha', 'SenhaMasc123!')
+        await page.setInput('#crie__senha', 'SenhaMasc123!')
+        await page.setInput('#cep', '01001000')
+        await page.setInput('#rua', 'Praça da Sé')
+        await page.setInput('#numero', '100')
+        await page.setInput('#bairro', 'Sé')
+        await page.setInput('#cidade', 'São Paulo')
+        await page.setInput('#referencia', 'Centro')
+        await page.submitForm('#formCadastro')
+        await page.flushAsync(30)
+
+        const regReq = mockServer.state.requests.filter((r) => r.method === 'POST' && r.path === '/register').pop()
+        assert.equal(regReq.body.cpf, cpf)
+        assert.equal(regReq.body.phone, '27988223344')
+        assert.equal(regReq.body.address.CEP, '01001000')
+    })
+
+    it('REG-007: login.html carrega api.js + login.js, alterna WhatsApp/CPF e nunca envia ambos os campos juntos', async () => {
+        const page = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        assert.deepEqual(page.loadedScripts, ['js/api.js', 'js/login.js'])
+
+        await page.setInput('#identificador', '(27) 98822-3344')
+        await page.setInput('#senha', 'SenhaMasc123!')
+        await page.submitForm('#formLogin')
+        await page.flushAsync(30)
+
+        const reqPhone = mockServer.state.requests[mockServer.state.requests.length - 1]
+        assert.equal(reqPhone.body.phone, '27988223344')
+        assert.equal(reqPhone.body.cpf, undefined)
+
+        await page.document.querySelector('#btnTipoCpf').click()
+        const user = mockServer.state.users.find((u) => u.phone === '27988223344')
+        await page.setInput('#identificador', user.cpf)
+        await page.submitForm('#formLogin')
+        await page.flushAsync(30)
+
+        const reqCpf = mockServer.state.requests[mockServer.state.requests.length - 1]
+        assert.equal(reqCpf.body.cpf, user.cpf)
+        assert.equal(reqCpf.body.phone, undefined)
+    })
+
+    it('REG-008: CSP/Referrer nos HTMLs, headers permitidos pelo CORS no fetch e renderização segura com textContent (anti-XSS)', async () => {
+        for (const htmlFile of ['html/index.html', 'html/login.html', 'html/cadastro.html', 'html/cardapio.html', 'html/carrinho.html', 'html/pagamento.html', 'html/admin.html']) {
+            const page = loadHtmlPage(htmlFile, { apiUrl: mockServer.url })
+            const cspMeta = page.metas.find(
+                (m) => (m.getAttribute('http-equiv') || '').toLowerCase() === 'content-security-policy'
+            )
+            const refMeta = page.metas.find((m) => (m.getAttribute('name') || '').toLowerCase() === 'referrer')
+
+            assert.ok(cspMeta, `${htmlFile} deve possuir meta Content-Security-Policy`)
+            const csp = cspMeta.getAttribute('content') || ''
+            assert.ok(csp.includes("script-src 'self'"))
+            assert.ok(!csp.includes("'unsafe-inline'"), `${htmlFile} não deve liberar unsafe-inline na CSP`)
+            assert.ok(!csp.includes('frame-ancestors'), `${htmlFile} não deve usar frame-ancestors dentro de meta CSP`)
+            assert.ok(refMeta && refMeta.getAttribute('content') === 'no-referrer')
+        }
+
+        // Verifica opções de segurança do fetch e ausência de headers fora de Content-Type/Authorization
+        const xssName = '<img src=x onerror=alert(1)>'
+        const cpfXss = gerarCpfValido(12)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: xssName,
+            password: 'SenhaXss123!',
+            cpf: cpfXss,
+            phone: '27988001122',
+            role: 'user',
+        })
+        const token = mockServer.signJwt({ id: userId, cpf: cpfXss, role: 'user' })
+
+        const indexPage = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_token: token },
+        })
+        await indexPage.flushAsync(40)
+
+        assert.equal(indexPage.fetchCalls.length, 1)
+        const callInit = indexPage.fetchCalls[0].init
+        assert.equal(callInit.mode, 'cors')
+        assert.equal(callInit.credentials, 'include')
+        assert.equal(callInit.referrerPolicy, 'no-referrer')
+        for (const headerName of Object.keys(callInit.headers || {})) {
+            assert.ok(
+                ['content-type', 'authorization'].includes(headerName.toLowerCase()),
+                `Header inesperado enviado no fetch: ${headerName}`
+            )
+        }
+
+        const nomeEl = indexPage.document.querySelector('#nomeUsuario')
+        assert.equal(nomeEl.textContent, xssName)
+        assert.equal(nomeEl._innerHTMLWrites, 0, 'Nunca deve usar innerHTML para exibir dados do usuário')
+    })
+
+    it('REG-009: token expirado ou 401 limpa localStorage em index.html e restaura botão "Pedir agora"', async () => {
+        // 1) Token expirado sem cookie de refresh
+        const expiredToken = mockServer.signJwt({ id: 999, cpf: gerarCpfValido(13), role: 'user' }, -60)
+        const expiredPage = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: {
+                shima_token: expiredToken,
+                shima_usuario: JSON.stringify({ id: 999, name: 'Expirado' }),
+                shima_manter_conectado: 'true',
+            },
+        })
+        await expiredPage.flushAsync(40)
+        assert.equal(expiredPage.localStorage.getItem('shima_token'), null)
+        assert.equal(expiredPage.localStorage.getItem('shima_usuario'), null)
+        assert.equal(expiredPage.document.querySelector('#menuUsuario').hidden, true)
+        assert.equal(expiredPage.document.querySelector('#btnPedirAgora').hidden, false)
+
+        // 2) Token válido no formato mas rejeitado com 401 no servidor (ex.: chave diferente/inválido)
+        const badSigToken = `${expiredToken.slice(0, -4)}AAAA`
+        const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')
+        const body = Buffer.from(
+            JSON.stringify({ user: { id: 999 }, exp: Math.floor(Date.now() / 1000) + 600 })
+        ).toString('base64url')
+        const forgedToken = `${header}.${body}.${badSigToken.split('.')[2]}`
+
+        const rejectedPage = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: {
+                shima_token: forgedToken,
+                shima_usuario: JSON.stringify({ id: 999, name: 'Rejeitado' }),
+            },
+        })
+        await rejectedPage.flushAsync(40)
+        assert.equal(rejectedPage.localStorage.getItem('shima_token'), null)
+        assert.equal(rejectedPage.localStorage.getItem('shima_usuario'), null)
+        assert.equal(rejectedPage.document.querySelector('#menuUsuario').hidden, true)
+        assert.equal(rejectedPage.document.querySelector('#btnPedirAgora').hidden, false)
+    })
+
+    it('REG-010: bloqueia duplo envio durante requisição em andamento e faz fallback para login.html se auto-login falhar', async () => {
+        const delayedServer = await createMockBackendServer({
+            responseDelayMs: 60,
+            failNextLoginAfterRegister: true,
+        })
+
+        try {
+            const page = loadHtmlPage('html/cadastro.html', { apiUrl: delayedServer.url })
+            await page.setInput('#nome', 'Duplo Clique')
+            await page.setInput('#telefone', '27988334455')
+            await page.setInput('#cpf', gerarCpfValido(14))
+            await page.setInput('#senha', 'SenhaDupla123!')
+            await page.setInput('#crie__senha', 'SenhaDupla123!')
+            await page.setInput('#cep', '29010000')
+            await page.setInput('#rua', 'Rua Central')
+            await page.setInput('#numero', '50')
+            await page.setInput('#bairro', 'Centro')
+            await page.setInput('#cidade', 'Vitória')
+            await page.setInput('#referencia', 'Loja')
+
+            // Dispara dois submits concorrentes
+            const p1 = page.submitForm('#formCadastro')
+            assert.equal(page.document.querySelector('button[type="submit"]').disabled, true)
+            const p2 = page.submitForm('#formCadastro')
+            await Promise.all([p1, p2])
+            await page.flushAsync(160)
+
+            const regCalls = delayedServer.state.requests.filter((r) => r.path === '/register')
+            assert.equal(regCalls.length, 1, 'Não pode enviar POST /register duplicado durante envio em andamento')
+            assert.equal(page.document.querySelector('button[type="submit"]').disabled, false)
+            assert.deepEqual(page.redirects, ['login.html'])
+        } finally {
+            await delayedServer.close()
+        }
+    })
+
+    it('REG-011: sessao.js extrai user.id do JWT real ({ user: { id } }) emitido por /login e sincroniza GET /users/:id', async () => {
+        const cpf = gerarCpfValido(15)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente JWT Real',
+            password: 'SenhaJwt123!',
+            cpf,
+            phone: '27988556677',
+            role: 'user',
+        })
+
+        // Obtém token pelo próprio fluxo de /login para garantir formato idêntico ao backend real
+        const loginPage = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        await loginPage.setInput('#identificador', '27988556677')
+        await loginPage.setInput('#senha', 'SenhaJwt123!')
+        await loginPage.submitForm('#formLogin')
+        await loginPage.flushAsync(30)
+
+        const tokenEmitido = loginPage.localStorage.getItem('shima_token')
+        assert.ok(tokenEmitido)
+
+        const payload = loginPage.context.window.SHIMA_API.lerPayloadToken(tokenEmitido)
+        assert.equal(payload.user.id, userId)
+
+        const indexPage = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_token: tokenEmitido },
+        })
+        await indexPage.flushAsync(40)
+
+        const userReq = mockServer.state.requests.find(
+            (r) => r.method === 'GET' && r.path === `/users/${userId}`
+        )
+        assert.ok(userReq, 'sessao.js deve consultar GET /users/:id usando payload.user.id do JWT real')
+        assert.equal(indexPage.document.querySelector('#nomeUsuario').textContent, 'Cliente JWT Real')
+    })
+
+    it('REG-012: mensagens ao usuário nunca vazam erros internos da API, servidor, SQL, CORS ou status HTTP', async () => {
+        const erroSrv = http.createServer((req, res) => {
+            res.writeHead(500, { 'Content-Type': 'application/json' })
+            res.end(
+                JSON.stringify({
+                    msg: 'ER_BAD_FIELD_ERROR: Unknown column x in field list (SequelizeDatabaseError stack)',
+                    status: 500,
+                })
+            )
+        })
+        await new Promise((resolve) => erroSrv.listen(0, '127.0.0.1', resolve))
+        try {
+            const url = `http://127.0.0.1:${erroSrv.address().port}`
+            const page = loadHtmlPage('html/login.html', { apiUrl: url })
+            await page.setInput('#identificador', '27988556677')
+            await page.setInput('#senha', 'SenhaJwt123!')
+            await page.submitForm('#formLogin')
+            await page.flushAsync(30)
+
+            const msg = page.document.querySelector('#mensagemLogin').textContent
+            assert.equal(msg, 'Serviço temporariamente indisponível. Tente novamente em instantes.')
+            assert.equal(/sequelize|sql|stack|er_|500|api|servidor/i.test(msg), false)
+        } finally {
+            await new Promise((resolve) => erroSrv.close(resolve))
+        }
+    })
+
+    it('REG-013: localStorage não armazena CPF/telefone/role, user.id bloqueia path traversal e links externos usam noopener noreferrer', async () => {
+        const htmlIndex = fs.readFileSync(path.join(ROOT_DIR, 'html/index.html'), 'utf8')
+        const externos = htmlIndex.match(/<a\b[^>]*target="_blank"[^>]*>/gi) || []
+        assert.ok(externos.length >= 2)
+        for (const link of externos) {
+            assert.ok(link.includes('rel="noopener noreferrer"'), `Link externo sem proteção tabnabbing: ${link}`)
+        }
+
+        const page = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: {
+                shima_token: mockServer.signJwt({ id: '../users/1', role: 'admin' }),
+            },
+        })
+        await page.flushAsync(20)
+        assert.equal(page.fetchCalls.length, 0)
+        assert.equal(page.localStorage.getItem('shima_token'), null)
+
+        const { salvarSessao } = page.context.window.SHIMA_API
+        salvarSessao('a.b.c', {
+            id: 7,
+            name: 'Cliente Limpo',
+            cpf: '12345678909',
+            phone: '27999998888',
+            role: 'admin',
+            password: 'segredo',
+        })
+        const salvo = JSON.parse(page.localStorage.getItem('shima_usuario'))
+        assert.deepEqual(salvo, { id: 7, name: 'Cliente Limpo' })
+    })
+
+    it('REG-014: "use strict"; antes da IIFE em js/api.js evita erro ASI "use strict is not a function"', () => {
+        const codigoApi = fs.readFileSync(path.join(ROOT_DIR, 'js/api.js'), 'utf8')
+        assert.match(codigoApi, /^"use strict";/)
+
+        const page = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        assert.equal(typeof page.context.window.SHIMA_API, 'object')
+        assert.equal(typeof page.context.window.SHIMA_API.requisicaoApi, 'function')
+    })
+
+    it('REG-015: refresh token HttpOnly renova após 15 min, deduplica chamadas simultâneas (sem falso reuso) e revoga em /logout', async () => {
+        const cpf = gerarCpfValido(16)
+        const phone = '27988667788'
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Dedupe',
+            password: 'SenhaDedupe123!',
+            cpf,
+            phone,
+            role: 'user',
+        })
+
+        const cookieJar = new Map()
+        const loginPage = loadHtmlPage('html/login.html', { apiUrl: mockServer.url, cookieJar })
+        await loginPage.setInput('#identificador', phone)
+        await loginPage.setInput('#senha', 'SenhaDedupe123!')
+        await loginPage.submitForm('#formLogin')
+        await loginPage.flushAsync(30)
+
+        const expiredToken = mockServer.signJwt({ id: userId, cpf, role: 'user' }, -10)
+        const page = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            cookieJar,
+            initialStorage: { shima_token: expiredToken },
+        })
+        await page.flushAsync(40)
+
+        const reqsAntes = mockServer.state.requests.filter((r) => r.path === '/refresh').length
+        const { renovarToken, fazerLogout } = page.context.window.SHIMA_API
+
+        // Duas chamadas simultâneas a renovarToken devem enviar apenas 1 POST /refresh
+        const [r1, r2] = await Promise.all([renovarToken(), renovarToken()])
+        const reqsDepois = mockServer.state.requests.filter((r) => r.path === '/refresh').length
+        assert.equal(reqsDepois - reqsAntes, 1)
+        assert.equal(r1.ok, true)
+        assert.equal(r2.ok, true)
+        assert.equal(r1.token, r2.token)
+
+        const cookieRotacionado = cookieJar.get('shima_refresh_token')
+        await fazerLogout()
+        assert.equal(cookieJar.get('shima_refresh_token'), undefined)
+
+        // Cookie antigo após /logout não pode renovar novamente
+        cookieJar.set('shima_refresh_token', cookieRotacionado)
+        const rPosLogout = await renovarToken()
+        assert.equal(rPosLogout.ok, false)
+    })
+
+    it('REG-016: links de cardápio em index.html alternam com login/logout, login bloqueia Open Redirect e cardapio.html ativa #hash', async () => {
+        const cpf = gerarCpfValido(17)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Cardapio Hash',
+            password: 'SenhaHash123!',
+            cpf,
+            phone: '27988443322',
+            role: 'user',
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        const indexPage = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_token: token },
+        })
+        await indexPage.flushAsync(40)
+        assert.equal(indexPage.document.querySelector('#btnAcessarCardapio').getAttribute('href'), 'cardapio.html')
+        assert.equal(indexPage.document.querySelector('#cardYakisoba').getAttribute('href'), 'cardapio.html#yakisoba')
+
+        await indexPage.document.querySelector('#btnMenuSair').click()
+        await indexPage.flushAsync(30)
+        assert.equal(
+            indexPage.document.querySelector('#btnAcessarCardapio').getAttribute('href'),
+            'login.html?redirect=cardapio.html'
+        )
+        assert.equal(
+            indexPage.document.querySelector('#cardYakisoba').getAttribute('href'),
+            'login.html?redirect=cardapio.html%23yakisoba'
+        )
+
+        const loginEvil = loadHtmlPage('html/login.html', {
+            apiUrl: mockServer.url,
+            search: '?redirect=//evil.com/steal',
+        })
+        await loginEvil.setInput('#identificador', '27988443322')
+        await loginEvil.setInput('#senha', 'SenhaHash123!')
+        await loginEvil.submitForm('#formLogin')
+        await loginEvil.flushAsync(30)
+        assert.deepEqual(loginEvil.redirects, ['cardapio.html'])
+
+        const cardapioHash = loadHtmlPage('html/cardapio.html', {
+            apiUrl: mockServer.url,
+            hash: '#yakisoba',
+        })
+        await cardapioHash.flushAsync(40)
+        assert.equal(cardapioHash.document.querySelector('#yakisoba').classList.contains('ativa'), true)
+        assert.equal(cardapioHash.document.querySelector('#combos_individuais').classList.contains('ativa'), false)
+    })
+
+    it('REG-017: cadastro.html preserva visual do GitHub sem input visível de Estado, preenche #es via ViaCEP e usa fallback ES', async () => {
+        const page = loadHtmlPage('html/cadastro.html', {
+            apiUrl: mockServer.url,
+            viaCepHandler: async () => new Response(JSON.stringify({ erro: true }), { status: 200 }),
+        })
+
+        const estadoInput = page.document.querySelector('#es')
+        assert.ok(estadoInput)
+        assert.equal(estadoInput.type, 'hidden')
+        assert.equal(estadoInput.value, 'ES')
+
+        const cpf = gerarCpfValido(18)
+        await page.setInput('#nome', 'Cliente Fallback ES')
+        await page.setInput('#telefone', '27988123456')
+        await page.setInput('#cpf', cpf)
+        await page.setInput('#senha', 'SenhaEs123!')
+        await page.setInput('#crie__senha', 'SenhaEs123!')
+        await page.setInput('#cep', '29010000')
+        await page.flushAsync(30)
+        await page.setInput('#rua', 'Rua Sem ViaCEP')
+        await page.setInput('#numero', '42')
+        await page.setInput('#bairro', 'Centro')
+        await page.setInput('#cidade', 'Vitória')
+        await page.setInput('#referencia', 'Esquina')
+        await page.submitForm('#formCadastro')
+        await page.flushAsync(30)
+
+        const regReq = mockServer.state.requests.filter((r) => r.method === 'POST' && r.path === '/register').pop()
+        assert.equal(regReq.body.address.estado, 'ES')
+    })
+
+    it('REG-018: carregamento múltiplo de scripts (api.js + sessao.js + cardapio.js) em cardapio.html não gera colisão de identificadores', async () => {
+        const cardapioPage = loadHtmlPage('html/cardapio.html', {
+            apiUrl: mockServer.url,
+            hash: '#yakisoba',
+        })
+        await cardapioPage.flushAsync(40)
+
+        assert.deepEqual(cardapioPage.loadedScripts, ['js/api.js', 'js/sessao.js', 'js/cardapio.js'])
+        assert.equal(cardapioPage.document.querySelector('#yakisoba').classList.contains('ativa'), true)
+        assert.equal(cardapioPage.document.querySelectorAll('#yakisoba article').length, 1)
+    })
+
+    it('REG-019: login.html e cadastro.html delegam todas as validações de negócio ao backend exibindo erros seguros', async () => {
+        const loginPage = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        const qtdAntes = mockServer.state.requests.length
+        await loginPage.submitForm('#formLogin')
+        await loginPage.flushAsync(30)
+
+        assert.equal(mockServer.state.requests.length, qtdAntes + 1)
+        assert.equal(
+            loginPage.document.querySelector('#mensagemLogin').textContent,
+            'Informe seu acesso e senha para entrar.'
+        )
+
+        const cadPage = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        await cadPage.setInput('#nome', 'Senha Curta')
+        await cadPage.setInput('#telefone', '27988001199')
+        await cadPage.setInput('#cpf', gerarCpfValido(19))
+        await cadPage.setInput('#senha', '123')
+        await cadPage.setInput('#crie__senha', '123')
+        await cadPage.setInput('#cep', '29010000')
+        await cadPage.setInput('#rua', 'Rua Teste')
+        await cadPage.setInput('#numero', '10')
+        await cadPage.setInput('#bairro', 'Centro')
+        await cadPage.setInput('#cidade', 'Vitória')
+        await cadPage.setInput('#referencia', 'Casa')
+        await cadPage.submitForm('#formCadastro')
+        await cadPage.flushAsync(30)
+
+        assert.equal(
+            cadPage.document.querySelector('#mensagemCadastro').textContent,
+            'A senha deve ter entre 8 e 72 caracteres.'
+        )
+    })
+
+    it('REG-020: pagamento Dinheiro cria como Confirmado com acompanhar WhatsApp sem auto-redirect; erro não apaga carrinho', async () => {
+        const carrinhoSerializado = JSON.stringify([
+            {
+                id: 1,
+                menu_item_id: 1,
+                nome: 'Combo Salmão Individual',
+                quantidade: 1,
+                precoUnitario: 49.9,
+                adicionais: ['1x Shoyu extra'],
+                observacao: 'Sem gergelim',
+            },
+        ])
+
+        // 1) Sem autenticação (401): fecha modal, mostra erro e preserva carrinho
+        const pagAnon = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: carrinhoSerializado },
+        })
+        await pagAnon.submitForm('#form_pagamento')
+        await pagAnon.flushAsync(30)
+        assert.equal(pagAnon.document.querySelector('#modal_carregamento').open, false)
+        assert.ok(pagAnon.localStorage.getItem('shima_carrinho'))
+        assert.equal(
+            pagAnon.document.querySelector('#mensagemPagamento').textContent,
+            'Entre na sua conta antes de finalizar o pedido.'
+        )
+
+        // 2) Autenticado pagando em Dinheiro: Confirmado + #btn_acompanhar_whatsapp visível e ZERO redirect automático
+        const cpf = gerarCpfValido(20)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Pagamento',
+            password: 'SenhaPag123!',
+            cpf,
+            phone: '27988775544',
+            address: 'Rua Teste, 50',
+            role: 'user',
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        const pagDinheiro = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_token: token, shima_carrinho: carrinhoSerializado },
+        })
+        const radios = pagDinheiro.document.querySelectorAll('input[name="metodo_pagamento"]')
+        for (const r of radios) r.checked = r.value === 'Dinheiro'
+        await pagDinheiro.setInput('#valor_troco', 'R$ 100,00')
+        await pagDinheiro.submitForm('#form_pagamento')
+        await pagDinheiro.flushAsync(40)
+
+        assert.equal(pagDinheiro.redirects.length, 0)
+        assert.equal(pagDinheiro.localStorage.getItem('shima_carrinho'), null)
+        assert.equal(pagDinheiro.document.querySelector('#estado_concluido').hidden, false)
+        assert.equal(pagDinheiro.document.querySelector('#btn_acompanhar_whatsapp').hidden, false)
+        assert.equal(pagDinheiro.document.querySelector('#btn_ir_whatsapp').hidden, true)
+    })
+
+    it('REG-021: admin.html carrega api.js + sessao.js + admin.js sem colisão e trata whatsappWarning com bot offline', async () => {
+        const cpf = gerarCpfValido(21)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Regressão',
+            password: 'SenhaAdminReg123!',
+            cpf,
+            phone: '27988664433',
+            address: 'Av Admin, 10',
+            role: 'admin',
+        })
+        const orderId = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: orderId,
+            customer_id: adminId,
+            order_items_id: 1,
+            total_amount: 49.9,
+            status: 'Pendente',
+            payment_method: 'Pix',
+            notes: 'Teste aviso bot',
+            order_items: [{ menu_item_id: 1, quantity: 1 }],
+        })
+
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf, role: 'admin' })
+        mockServer.state.botReady = false
+        try {
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialStorage: { shima_token: tokenAdmin },
+            })
+            await adminPage.flushAsync(50)
+
+            assert.deepEqual(adminPage.loadedScripts, ['js/api.js', 'js/sessao.js', 'js/admin.js'])
+            assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
+
+            const btnConfirmarPix = adminPage.document
+                .querySelectorAll('#listaPedidos .admin__btn')
+                .find((b) => b.textContent === 'Confirmar Pix')
+            assert.ok(btnConfirmarPix)
+            await btnConfirmarPix.click()
+            await adminPage.flushAsync(40)
+
+            assert.equal(
+                adminPage.document.querySelector('#mensagemAdmin').textContent,
+                'Status atualizado, mas não foi possível notificar o cliente no WhatsApp no momento.'
+            )
+            assert.equal(
+                mockServer.state.orders.find((o) => o.id === orderId).status,
+                'Confirmado'
+            )
+        } finally {
+            mockServer.state.botReady = true
+        }
+    })
+})

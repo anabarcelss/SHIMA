@@ -1,111 +1,184 @@
-const CHAVE_CARRINHO = 'shima_carrinho';
+"use strict";
 
-const listaCarrinho = document.getElementById('lista_carrinho');
-const carrinhoVazio = document.getElementById('carrinho_vazio');
-const resumoCarrinho = document.getElementById('resumo_carrinho');
-const resumoQtd = document.getElementById('resumo_qtd');
-const resumoTotal = document.getElementById('resumo_total');
-const btnLimparCarrinho = document.getElementById('btn_limpar_carrinho');
+const CHAVE_CARRINHO = 'shima_carrinho'
 
-let carrinho = JSON.parse(localStorage.getItem(CHAVE_CARRINHO) || '[]');
+const LISTA_CARRINHO = document.querySelector('#lista_carrinho')
+const CARRINHO_VAZIO = document.querySelector('#carrinho_vazio')
+const RESUMO_CARRINHO = document.querySelector('#resumo_carrinho')
+const RESUMO_QTD = document.querySelector('#resumo_qtd')
+const RESUMO_TOTAL = document.querySelector('#resumo_total')
+const BTN_LIMPAR_CARRINHO = document.querySelector('#btn_limpar_carrinho')
+
+function carregarCarrinho() {
+    try {
+        const bruto = localStorage.getItem(CHAVE_CARRINHO) || '[]'
+        const parsed = JSON.parse(bruto)
+        if (Array.isArray(parsed)) {
+            return parsed
+        }
+        return []
+    } catch (_erro) {
+        return []
+    }
+}
+
+let carrinho = carregarCarrinho()
 
 function formatarMoeda(valor) {
-    return Number(valor).toLocaleString('pt-BR', {
+    const numero = Number(valor)
+    const seguro = Number.isFinite(numero) ? numero : 0
+    return seguro.toLocaleString('pt-BR', {
         style: 'currency',
-        currency: 'BRL'
-    });
+        currency: 'BRL',
+    })
+}
+
+function criarLinhaDetalhe(rotulo, conteudo) {
+    const span = document.createElement('span')
+    const titulo = document.createElement('strong')
+    titulo.textContent = rotulo
+    span.appendChild(titulo)
+    span.appendChild(document.createTextNode(` ${conteudo}`))
+    return span
 }
 
 function salvarERenderizar() {
-    localStorage.setItem(CHAVE_CARRINHO, JSON.stringify(carrinho));
-    renderizarCarrinho();
+    localStorage.setItem(CHAVE_CARRINHO, JSON.stringify(carrinho))
+    renderizarCarrinho()
 }
 
 function renderizarCarrinho() {
-    listaCarrinho.innerHTML = '';
+    if (!LISTA_CARRINHO) return
+    LISTA_CARRINHO.replaceChildren()
 
     if (carrinho.length === 0) {
-        carrinhoVazio.hidden = false;
-        resumoCarrinho.hidden = true;
-        return;
+        if (CARRINHO_VAZIO) CARRINHO_VAZIO.hidden = false
+        if (RESUMO_CARRINHO) RESUMO_CARRINHO.hidden = true
+        return
     }
 
-    carrinhoVazio.hidden = true;
-    resumoCarrinho.hidden = false;
+    if (CARRINHO_VAZIO) CARRINHO_VAZIO.hidden = true
+    if (RESUMO_CARRINHO) RESUMO_CARRINHO.hidden = false
 
-    let totalItens = 0;
-    let valorTotal = 0;
+    let totalItens = 0
+    let valorTotal = 0
 
     carrinho.forEach((item, index) => {
-        const qtd = Number(item.quantidade || 1);
-        const precoUnit = Number(item.precoUnitario ?? item.precoTotal ?? 0);
-        const subtotal = precoUnit * qtd;
-        item.quantidade = qtd;
-        item.precoUnitario = precoUnit;
-        item.precoTotal = subtotal;
+        const qtd = Number(item.quantidade || 1)
+        let precoUnit = 0
+        if (typeof item.precoUnitario === 'number' || typeof item.precoUnitario === 'string') {
+            precoUnit = Number(item.precoUnitario)
+        } else if (typeof item.precoTotal === 'number' || typeof item.precoTotal === 'string') {
+            precoUnit = Number(item.precoTotal)
+        }
+        if (!Number.isFinite(precoUnit)) precoUnit = 0
 
-        totalItens += qtd;
-        valorTotal += subtotal;
+        const subtotal = precoUnit * qtd
+        item.quantidade = qtd
+        item.precoUnitario = precoUnit
+        item.precoTotal = subtotal
 
-        const pecasHtml = Array.isArray(item.pecasCombo) && item.pecasCombo.length > 0
-            ? `<span><strong>Peças:</strong> ${item.pecasCombo.join(', ')}</span>`
-            : '';
+        totalItens += qtd
+        valorTotal += subtotal
 
-        const adicionaisHtml = Array.isArray(item.adicionais) && item.adicionais.length > 0
-            ? `<span><strong>Adicionais:</strong> ${item.adicionais.join(', ')}</span>`
-            : '';
+        const card = document.createElement('article')
+        card.className = 'carrinho__item'
 
-        const obsHtml = item.observacao
-            ? `<span><strong>Observação:</strong> ${item.observacao}</span>`
-            : '';
+        const cabecalho = document.createElement('div')
+        cabecalho.className = 'carrinho__item__cabecalho'
 
-        const card = document.createElement('article');
-        card.className = 'carrinho__item';
-        card.innerHTML = `
-            <div class="carrinho__item__cabecalho">
-                <h3>${item.nome}</h3>
-                <span class="carrinho__item__preco">${formatarMoeda(subtotal)}</span>
-            </div>
-            ${(pecasHtml || adicionaisHtml || obsHtml) ? `<div class="carrinho__detalhes">${pecasHtml}${adicionaisHtml}${obsHtml}</div>` : ''}
-            <div class="carrinho__item__rodape">
-                <button type="button" class="btn__remover">Remover</button>
-                <div class="contador">
-                    <button type="button" class="btn-menos">-</button>
-                    <span>${qtd}</span>
-                    <button type="button" class="btn-mais">+</button>
-                </div>
-            </div>
-        `;
+        const titulo = document.createElement('h3')
+        titulo.textContent = String(item.nome || '')
 
-        card.querySelector('.btn__remover').addEventListener('click', () => {
-            carrinho.splice(index, 1);
-            salvarERenderizar();
-        });
+        const precoEl = document.createElement('span')
+        precoEl.className = 'carrinho__item__preco'
+        precoEl.textContent = formatarMoeda(subtotal)
 
-        card.querySelector('.btn-menos').addEventListener('click', () => {
-            if (item.quantidade > 1) {
-                item.quantidade--;
-            } else {
-                carrinho.splice(index, 1);
+        cabecalho.appendChild(titulo)
+        cabecalho.appendChild(precoEl)
+        card.appendChild(cabecalho)
+
+        const temPecas = Array.isArray(item.pecasCombo) && item.pecasCombo.length > 0
+        const temAdicionais = Array.isArray(item.adicionais) && item.adicionais.length > 0
+        const temObs = typeof item.observacao === 'string' && item.observacao.trim().length > 0
+
+        if (temPecas || temAdicionais || temObs) {
+            const detalhes = document.createElement('div')
+            detalhes.className = 'carrinho__detalhes'
+
+            if (temPecas) {
+                detalhes.appendChild(criarLinhaDetalhe('Peças:', item.pecasCombo.join(', ')))
             }
-            salvarERenderizar();
-        });
+            if (temAdicionais) {
+                detalhes.appendChild(criarLinhaDetalhe('Adicionais:', item.adicionais.join(', ')))
+            }
+            if (temObs) {
+                detalhes.appendChild(criarLinhaDetalhe('Observação:', item.observacao.trim()))
+            }
 
-        card.querySelector('.btn-mais').addEventListener('click', () => {
-            item.quantidade++;
-            salvarERenderizar();
-        });
+            card.appendChild(detalhes)
+        }
 
-        listaCarrinho.appendChild(card);
-    });
+        const rodape = document.createElement('div')
+        rodape.className = 'carrinho__item__rodape'
 
-    resumoQtd.textContent = totalItens;
-    resumoTotal.textContent = formatarMoeda(valorTotal);
+        const btnRemover = document.createElement('button')
+        btnRemover.type = 'button'
+        btnRemover.className = 'btn__remover'
+        btnRemover.textContent = 'Remover'
+        btnRemover.addEventListener('click', () => {
+            carrinho.splice(index, 1)
+            salvarERenderizar()
+        })
+
+        const contador = document.createElement('div')
+        contador.className = 'contador'
+
+        const btnMenos = document.createElement('button')
+        btnMenos.type = 'button'
+        btnMenos.className = 'btn-menos'
+        btnMenos.textContent = '-'
+        btnMenos.addEventListener('click', () => {
+            if (item.quantidade > 1) {
+                item.quantidade -= 1
+            } else {
+                carrinho.splice(index, 1)
+            }
+            salvarERenderizar()
+        })
+
+        const spanQtd = document.createElement('span')
+        spanQtd.textContent = String(qtd)
+
+        const btnMais = document.createElement('button')
+        btnMais.type = 'button'
+        btnMais.className = 'btn-mais'
+        btnMais.textContent = '+'
+        btnMais.addEventListener('click', () => {
+            item.quantidade += 1
+            salvarERenderizar()
+        })
+
+        contador.appendChild(btnMenos)
+        contador.appendChild(spanQtd)
+        contador.appendChild(btnMais)
+
+        rodape.appendChild(btnRemover)
+        rodape.appendChild(contador)
+        card.appendChild(rodape)
+
+        LISTA_CARRINHO.appendChild(card)
+    })
+
+    if (RESUMO_QTD) RESUMO_QTD.textContent = String(totalItens)
+    if (RESUMO_TOTAL) RESUMO_TOTAL.textContent = formatarMoeda(valorTotal)
 }
 
-btnLimparCarrinho.addEventListener('click', () => {
-    carrinho = [];
-    salvarERenderizar();
-});
+if (BTN_LIMPAR_CARRINHO) {
+    BTN_LIMPAR_CARRINHO.addEventListener('click', () => {
+        carrinho = []
+        salvarERenderizar()
+    })
+}
 
-renderizarCarrinho();
+renderizarCarrinho()

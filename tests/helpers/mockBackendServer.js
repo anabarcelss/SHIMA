@@ -1,0 +1,1167 @@
+"use strict"
+
+const http = require('node:http')
+const crypto = require('node:crypto')
+
+const ALLOWED_CORS_ORIGINS = new Set([
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:5500',
+    'http://127.0.0.1:5500',
+])
+const ALLOWED_HEADERS = new Set(['content-type', 'authorization'])
+const EXPOSED_HEADERS = [
+    'Authorization',
+    'RateLimit-Limit',
+    'RateLimit-Remaining',
+    'RateLimit-Reset',
+    'RateLimit-Policy',
+    'X-Total-Count',
+].join(', ')
+const MAX_BODY_BYTES = 16 * 1024
+const JWT_SECRET = 'segredo_teste_frontend_shima_32_caracteres_ok'
+const REFRESH_COOKIE_NAME = 'shima_refresh_token'
+
+const MENU_PADRAO = [
+    {
+        id: 1,
+        name: 'Combo Salmão Individual',
+        category: 'Combos Individuais',
+        quantity: 12,
+        price: 49.9,
+        ingredients: '4 Sashimi Salmão, 4 Uramaki Filadélfia, 4 Hot Filadélfia',
+        images: [],
+    },
+    {
+        id: 2,
+        name: 'Yakisoba Clássico',
+        category: 'Yakisoba',
+        quantity: 1,
+        price: 38.0,
+        ingredients: 'Macarrão oriental, carne, frango e legumes',
+        images: [],
+    },
+    {
+        id: 3,
+        name: 'Temaki Salmão Completo',
+        category: 'Temaki',
+        quantity: 1,
+        price: 29.5,
+        ingredients: 'Salmão fresco com cream cheese e cebolinha',
+        images: [],
+    },
+]
+
+const UNITS_PADRAO = [
+    { id: 1, name: 'Niguiri Salmão', category: 'Sushi', price: 7.5 },
+    { id: 2, name: 'Hot Filadélfia', category: 'Hot', price: 5.0 },
+]
+
+function cleanDigits(val) {
+    return String(val || '').replace(/\D/g, '')
+}
+
+function normalizePhone(val) {
+    let digits = cleanDigits(val)
+    if ((digits.length === 13 || digits.length === 14) && digits.startsWith('550')) {
+        digits = digits.slice(3)
+    } else if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) {
+        digits = digits.slice(2)
+    }
+    if (digits.length > 10 && digits.startsWith('0')) {
+        digits = digits.replace(/^0+/, '')
+    }
+    return digits
+}
+
+function isValidCpf(cpf) {
+    if (typeof cpf !== 'string' || !/^\d{11}$/.test(cpf)) return false
+    if (/^(\d)\1{10}$/.test(cpf)) return false
+    const digits = cpf.split('').map(Number)
+    let sum1 = 0
+    for (let i = 0; i < 9; i++) sum1 += digits[i] * (10 - i)
+    let d1 = (sum1 * 10) % 11
+    if (d1 === 10) d1 = 0
+    if (d1 !== digits[9]) return false
+    let sum2 = 0
+    for (let i = 0; i < 10; i++) sum2 += digits[i] * (11 - i)
+    let d2 = (sum2 * 10) % 11
+    if (d2 === 10) d2 = 0
+    return d2 === digits[10]
+}
+
+function isValidPhone(digits) {
+    if (!/^\d{10,11}$/.test(digits)) return false
+    const ddd = Number(digits.slice(0, 2))
+    return ddd >= 11 && ddd <= 99
+}
+
+function hashRefreshToken(rawToken) {
+    return crypto.createHash('sha256').update(String(rawToken || '')).digest('hex')
+}
+
+function parseCookieHeader(header) {
+    const out = {}
+    if (typeof header !== 'string' || !header.trim()) return out
+    for (const part of header.split(';')) {
+        const idx = part.indexOf('=')
+        if (idx <= 0) continue
+        const name = part.slice(0, idx).trim()
+        const val = part.slice(idx + 1).trim()
+        if (name) out[name] = val
+    }
+    return out
+}
+
+function signJwt(payload, expiresInSeconds = 900) {
+    const now = Math.floor(Date.now() / 1000)
+    const claims = payload && payload.user ? payload : { user: payload }
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')
+    const body = Buffer.from(
+        JSON.stringify({ ...claims, iss: 'shima-api', iat: now, exp: now + expiresInSeconds })
+    ).toString('base64url')
+    const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${body}`).digest('base64url')
+    return `${header}.${body}.${sig}`
+}
+
+function verifyJwt(token) {
+    if (!token || typeof token !== 'string') return null
+    const raw = token.startsWith('Bearer ') ? token.slice(7) : token
+    const parts = raw.split('.')
+    if (parts.length !== 3) return null
+    const expectedSig = crypto
+        .createHmac('sha256', JWT_SECRET)
+        .update(`${parts[0]}.${parts[1]}`)
+        .digest('base64url')
+    if (parts[2] !== expectedSig) return null
+    try {
+        const decoded = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'))
+        if (decoded.iss !== 'shima-api') return null
+        if (typeof decoded.exp === 'number' && Date.now() >= decoded.exp * 1000) return null
+        return decoded
+    } catch (_err) {
+        return null
+    }
+}
+
+async function createMockBackendServer(initialOptions = {}) {
+    const state = {
+        users: [],
+        nextId: 1,
+        requests: [],
+        refreshTokens: [],
+        menuItems: Array.isArray(initialOptions.menuItems)
+            ? initialOptions.menuItems
+            : MENU_PADRAO.map((item) => ({ ...item, images: [...(item.images || [])] })),
+        units: Array.isArray(initialOptions.units)
+            ? initialOptions.units
+            : UNITS_PADRAO.map((unit) => ({ ...unit })),
+        menuImages: Array.isArray(initialOptions.menuImages) ? [...initialOptions.menuImages] : [],
+        addresses: Array.isArray(initialOptions.addresses) ? [...initialOptions.addresses] : [],
+        orders: [],
+        sentOrders: [],
+        sentDispatches: [],
+        botReady: initialOptions.botReady !== undefined ? Boolean(initialOptions.botReady) : true,
+        nextOrderId: 1,
+        nextMenuId: 100,
+        nextUnitId: 100,
+        nextImageId: 1,
+        nextAddressId: 1,
+        forceRateLimitRemaining: initialOptions.forceRateLimitRemaining ?? null,
+        rateLimitResetSeconds: initialOptions.rateLimitResetSeconds ?? 120,
+        failNextLoginAfterRegister: Boolean(initialOptions.failNextLoginAfterRegister),
+        responseDelayMs: initialOptions.responseDelayMs ?? 0,
+        loginJwtExpiresInSeconds: initialOptions.loginJwtExpiresInSeconds ?? 900,
+    }
+
+    function sendJson(res, status, payload, extraHeaders = {}) {
+        res.writeHead(status, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Frame-Options': 'SAMEORIGIN',
+            'Referrer-Policy': 'no-referrer',
+            'Cross-Origin-Resource-Policy': 'cross-origin',
+            'RateLimit-Limit': '15',
+            'RateLimit-Remaining': '14',
+            'RateLimit-Reset': String(state.rateLimitResetSeconds),
+            ...extraHeaders,
+        })
+        res.end(JSON.stringify(payload))
+    }
+
+    function issueRefreshCookie(userId, rememberMe) {
+        const rawRefresh = crypto.randomBytes(48).toString('base64url')
+        const maxAgeSeconds = rememberMe ? 30 * 24 * 60 * 60 : 7 * 24 * 60 * 60
+        state.refreshTokens.push({
+            tokenHash: hashRefreshToken(rawRefresh),
+            userId,
+            rememberMe: Boolean(rememberMe),
+            expiresAt: Date.now() + maxAgeSeconds * 1000,
+            revokedAt: null,
+        })
+        return `${REFRESH_COOKIE_NAME}=${rawRefresh}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`
+    }
+
+    function clearRefreshCookieHeader() {
+        return `${REFRESH_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
+    }
+
+    const server = http.createServer((req, res) => {
+        const origin = req.headers.origin
+        if (origin) {
+            const normalizedOrigin = origin.trim().replace(/\/+$/, '')
+            if (!ALLOWED_CORS_ORIGINS.has(normalizedOrigin)) {
+                sendJson(res, 403, { msg: 'Origem não permitida pela política de CORS.', status: 403 })
+                return
+            }
+            res.setHeader('Access-Control-Allow-Origin', normalizedOrigin)
+            res.setHeader('Access-Control-Allow-Credentials', 'true')
+            res.setHeader('Access-Control-Expose-Headers', EXPOSED_HEADERS)
+        }
+
+        if (req.method === 'OPTIONS') {
+            const reqHeadersRaw = String(req.headers['access-control-request-headers'] || '')
+            const reqHeaders = reqHeadersRaw.split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)
+            const invalidHeader = reqHeaders.find((h) => !ALLOWED_HEADERS.has(h))
+            if (invalidHeader) {
+                sendJson(res, 403, { msg: `Header não permitido pelo CORS: ${invalidHeader}`, status: 403 })
+                return
+            }
+            res.writeHead(204, {
+                'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+                'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+                'Access-Control-Max-Age': '600',
+            })
+            res.end()
+            return
+        }
+
+        const chunks = []
+        let totalBytes = 0
+        let tooLarge = false
+
+        req.on('data', (chunk) => {
+            totalBytes += chunk.length
+            if (totalBytes > MAX_BODY_BYTES) {
+                tooLarge = true
+            } else {
+                chunks.push(chunk)
+            }
+        })
+
+        req.on('end', async () => {
+            if (state.responseDelayMs > 0) {
+                await new Promise((resolve) => setTimeout(resolve, state.responseDelayMs))
+            }
+
+            if (tooLarge) {
+                sendJson(res, 413, { msg: 'Corpo da requisição excede o limite permitido (16kb).', status: 413 })
+                return
+            }
+
+            const rawText = Buffer.concat(chunks).toString('utf8')
+            let body = {}
+            if (rawText) {
+                try {
+                    body = JSON.parse(rawText)
+                } catch (_err) {
+                    sendJson(res, 400, { msg: 'JSON inválido no corpo da requisição', status: 400 })
+                    return
+                }
+            }
+
+            const cleanPath = (req.url || '/').split('?')[0].replace(/\/+$/, '') || '/'
+            state.requests.push({
+                method: req.method,
+                path: cleanPath,
+                headers: { ...req.headers },
+                body,
+            })
+
+            if (state.forceRateLimitRemaining !== null) {
+                if (state.forceRateLimitRemaining <= 0) {
+                    sendJson(
+                        res,
+                        429,
+                        { msg: 'Muitas tentativas de autenticação. Aguarde 15 minutos e tente novamente.', status: 429 },
+                        { 'RateLimit-Remaining': '0', 'RateLimit-Reset': String(state.rateLimitResetSeconds) }
+                    )
+                    return
+                }
+                state.forceRateLimitRemaining -= 1
+            }
+
+            if (req.method === 'POST' && (cleanPath === '/register' || cleanPath === '/users')) {
+                const { name, password, repeatPassword, cpf, phone, address } = body
+                if (!name || !password || !repeatPassword || !cpf || !phone || !address || typeof address !== 'object') {
+                    sendJson(res, 400, {
+                        msg: 'Todos os campos obrigatórios (name, password, repeatPassword, cpf, address, phone) devem ser informados',
+                        status: 400,
+                    })
+                    return
+                }
+                if (password !== repeatPassword) {
+                    sendJson(res, 400, { msg: 'As senhas não coincidem', status: 400 })
+                    return
+                }
+                if (typeof name !== 'string' || name.trim().length < 2 || !/[a-zA-ZÀ-ÿ]/.test(name)) {
+                    sendJson(res, 400, { msg: 'Nome inválido: informe entre 2 e 120 caracteres com letras', status: 400 })
+                    return
+                }
+                if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) {
+                    sendJson(res, 400, { msg: 'A senha deve ter entre 8 e 72 bytes/caracteres', status: 400 })
+                    return
+                }
+                const cleanCpf = cleanDigits(cpf)
+                const cleanPhone = normalizePhone(phone)
+                const cleanCep = cleanDigits(address.CEP ?? address.cep)
+                if (!isValidCpf(cleanCpf)) {
+                    sendJson(res, 400, { msg: 'CPF inválido', status: 400 })
+                    return
+                }
+                if (!isValidPhone(cleanPhone)) {
+                    sendJson(res, 400, { msg: 'Número de telefone inválido', status: 400 })
+                    return
+                }
+                if (!/^\d{8}$/.test(cleanCep) || cleanCep === '00000000') {
+                    sendJson(res, 400, { msg: 'CEP inválido: informe 8 dígitos válidos', status: 400 })
+                    return
+                }
+                if (!address.estado || !address.rua || !address.numero_casa || !address.bairro || !address.cidade) {
+                    sendJson(res, 400, {
+                        msg: 'Todos os campos obrigatórios do endereço (CEP, estado, rua, numero_casa, bairro, cidade) devem ser informados',
+                        status: 400,
+                    })
+                    return
+                }
+                if (state.users.some((u) => u.cpf === cleanCpf)) {
+                    sendJson(res, 400, { msg: 'CPF já cadastrado', status: 400 })
+                    return
+                }
+                if (state.users.some((u) => u.phone === cleanPhone)) {
+                    sendJson(res, 400, { msg: 'Telefone já cadastrado', status: 400 })
+                    return
+                }
+
+                const novoUserId = state.nextId++
+                const novoEndereco = {
+                    id: state.nextAddressId++,
+                    customer_id: novoUserId,
+                    CEP: cleanCep,
+                    estado: String(address.estado || '').trim().toUpperCase(),
+                    rua: String(address.rua || '').trim(),
+                    numero_casa: String(address.numero_casa || '').trim(),
+                    bairro: String(address.bairro || '').trim(),
+                    cidade: String(address.cidade || '').trim(),
+                    referencia: address.referencia ?? null,
+                }
+                state.addresses.push(novoEndereco)
+
+                const newUser = {
+                    id: novoUserId,
+                    name: String(name).trim(),
+                    password,
+                    cpf: cleanCpf,
+                    phone: cleanPhone,
+                    address: `${novoEndereco.rua}, ${novoEndereco.numero_casa} - ${novoEndereco.bairro}, ${novoEndereco.cidade}/${novoEndereco.estado}`,
+                    role: 'user',
+                    addresses: [novoEndereco],
+                }
+                state.users.push(newUser)
+
+                const { password: _pw, ...publicUser } = newUser
+                sendJson(res, 201, { msg: 'Usuário criado com sucesso', user: publicUser })
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/login') {
+                if (state.failNextLoginAfterRegister) {
+                    state.failNextLoginAfterRegister = false
+                    sendJson(res, 503, { msg: 'Serviço temporariamente indisponível', status: 503 })
+                    return
+                }
+                const { cpf, phone, password, rememberMe } = body
+                if ((cpf && phone) || (!cpf && !phone) || !password) {
+                    sendJson(res, 400, { msg: 'CPF ou telefone e senha são obrigatórios', status: 400 })
+                    return
+                }
+                if (rememberMe !== undefined && typeof rememberMe !== 'boolean') {
+                    sendJson(res, 400, { msg: 'Formato de credenciais inválido', status: 400 })
+                    return
+                }
+
+                let found = null
+                if (cpf) {
+                    const cleanCpf = cleanDigits(cpf)
+                    if (!isValidCpf(cleanCpf)) {
+                        sendJson(res, 400, { msg: 'CPF inválido', status: 400 })
+                        return
+                    }
+                    found = state.users.find((u) => u.cpf === cleanCpf)
+                } else {
+                    const cleanPhone = normalizePhone(phone)
+                    if (!isValidPhone(cleanPhone)) {
+                        sendJson(res, 400, { msg: 'Número de telefone inválido', status: 400 })
+                        return
+                    }
+                    found = state.users.find((u) => u.phone === cleanPhone)
+                }
+
+                const errMsg = phone ? 'Telefone ou senha inválidos' : 'CPF ou senha inválidos'
+                if (!found || found.password !== password) {
+                    sendJson(res, 401, { msg: errMsg, status: 401 })
+                    return
+                }
+
+                const token = signJwt(
+                    { id: found.id, cpf: found.cpf, role: found.role },
+                    state.loginJwtExpiresInSeconds
+                )
+                const refreshCookie = issueRefreshCookie(found.id, Boolean(rememberMe))
+                sendJson(
+                    res,
+                    200,
+                    {
+                        msg: 'Tudo correto, Logando',
+                        token,
+                        user: {
+                            id: found.id,
+                            name: found.name,
+                            cpf: found.cpf,
+                            phone: found.phone,
+                            role: found.role,
+                        },
+                    },
+                    {
+                        authorization: token,
+                        'Set-Cookie': refreshCookie,
+                        'Cache-Control': 'no-store',
+                    }
+                )
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/refresh') {
+                const cookies = parseCookieHeader(req.headers.cookie)
+                const rawRefresh = cookies[REFRESH_COOKIE_NAME]
+                if (!rawRefresh) {
+                    sendJson(
+                        res,
+                        401,
+                        { msg: 'Refresh token ausente ou inválido.', status: 401 },
+                        { 'Set-Cookie': clearRefreshCookieHeader() }
+                    )
+                    return
+                }
+
+                const tokenHash = hashRefreshToken(rawRefresh)
+                const record = state.refreshTokens.find((t) => t.tokenHash === tokenHash)
+                if (!record) {
+                    sendJson(
+                        res,
+                        401,
+                        { msg: 'Sessão expirada. Faça login novamente.', status: 401 },
+                        { 'Set-Cookie': clearRefreshCookieHeader() }
+                    )
+                    return
+                }
+
+                if (record.revokedAt !== null) {
+                    for (const item of state.refreshTokens) {
+                        if (item.userId === record.userId && item.revokedAt === null) {
+                            item.revokedAt = Date.now()
+                        }
+                    }
+                    sendJson(
+                        res,
+                        401,
+                        { msg: 'Sessão expirada. Faça login novamente.', status: 401 },
+                        { 'Set-Cookie': clearRefreshCookieHeader() }
+                    )
+                    return
+                }
+
+                if (Date.now() >= record.expiresAt) {
+                    record.revokedAt = Date.now()
+                    sendJson(
+                        res,
+                        401,
+                        { msg: 'Sessão expirada. Faça login novamente.', status: 401 },
+                        { 'Set-Cookie': clearRefreshCookieHeader() }
+                    )
+                    return
+                }
+
+                const found = state.users.find((u) => u.id === record.userId)
+                if (!found) {
+                    record.revokedAt = Date.now()
+                    sendJson(
+                        res,
+                        401,
+                        { msg: 'Sessão expirada. Faça login novamente.', status: 401 },
+                        { 'Set-Cookie': clearRefreshCookieHeader() }
+                    )
+                    return
+                }
+
+                record.revokedAt = Date.now()
+                const newCookie = issueRefreshCookie(found.id, record.rememberMe)
+                const token = signJwt(
+                    { id: found.id, cpf: found.cpf, role: found.role },
+                    state.loginJwtExpiresInSeconds
+                )
+
+                sendJson(
+                    res,
+                    200,
+                    {
+                        msg: 'Token renovado com sucesso',
+                        token,
+                        user: {
+                            id: found.id,
+                            name: found.name,
+                            cpf: found.cpf,
+                            phone: found.phone,
+                            role: found.role,
+                        },
+                    },
+                    {
+                        authorization: token,
+                        'Set-Cookie': newCookie,
+                        'Cache-Control': 'no-store',
+                    }
+                )
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/logout') {
+                const cookies = parseCookieHeader(req.headers.cookie)
+                const rawRefresh = cookies[REFRESH_COOKIE_NAME]
+                if (rawRefresh) {
+                    const tokenHash = hashRefreshToken(rawRefresh)
+                    const record = state.refreshTokens.find((t) => t.tokenHash === tokenHash)
+                    if (record && record.revokedAt === null) {
+                        record.revokedAt = Date.now()
+                    }
+                }
+                sendJson(
+                    res,
+                    200,
+                    { msg: 'Logout realizado com sucesso' },
+                    { 'Set-Cookie': clearRefreshCookieHeader(), 'Cache-Control': 'no-store' }
+                )
+                return
+            }
+
+            function requireAuth() {
+                const decoded = verifyJwt(req.headers.authorization)
+                if (!decoded || !decoded.user) {
+                    sendJson(res, 401, { msg: 'Token inválido ou expirado.', status: 401 })
+                    return null
+                }
+                return decoded.user
+            }
+
+            function requireAdmin() {
+                const user = requireAuth()
+                if (!user) return null
+                if (user.role !== 'admin') {
+                    sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
+                    return null
+                }
+                return user
+            }
+
+            function enriquecerPedido(order) {
+                const owner = state.users.find((u) => u.id === order.customer_id)
+                const menu = state.menuItems.find((m) => m.id === order.order_items_id)
+                return {
+                    ...order,
+                    Customer: owner
+                        ? { id: owner.id, name: owner.name, phone: owner.phone, address: owner.address || 'Endereço Teste' }
+                        : null,
+                    order_items: Array.isArray(order.order_items)
+                        ? order.order_items.map((oi) => {
+                            const m = state.menuItems.find((x) => x.id === oi.menu_item_id) || menu
+                            return { ...oi, menuItem: m ? { id: m.id, name: m.name, category: m.category, price: m.price } : null }
+                        })
+                        : [],
+                }
+            }
+
+            // /menu e /menu/:id
+            if (req.method === 'GET' && cleanPath === '/menu') {
+                const comImagens = state.menuItems.map((item) => ({
+                    ...item,
+                    images: state.menuImages.filter((img) => img.menu_item_id === item.id),
+                }))
+                sendJson(res, 200, comImagens)
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/menu') {
+                if (!requireAdmin()) return
+                if (!body || !body.name || !body.price || Number(body.price) <= 0) {
+                    sendJson(res, 400, { msg: 'Preço do item do cardápio inválido', status: 400 })
+                    return
+                }
+                const novoItem = {
+                    id: state.nextMenuId++,
+                    name: String(body.name).trim(),
+                    category: body.category || 'Combos Individuais',
+                    price: Number(Number(body.price).toFixed(2)),
+                    quantity: body.quantity !== undefined ? Number(body.quantity) : 1,
+                    stock: body.stock !== undefined ? Number(body.stock) : 10,
+                    ingredients: body.ingredients || '',
+                    description: body.description || '',
+                    images: [],
+                }
+                state.menuItems.push(novoItem)
+                if (body.image_url) {
+                    state.menuImages.push({
+                        id: state.nextImageId++,
+                        menu_item_id: novoItem.id,
+                        url: String(body.image_url),
+                        is_primary: true,
+                    })
+                }
+                sendJson(res, 201, novoItem)
+                return
+            }
+
+            const menuMatch = cleanPath.match(/^\/menu\/(\d+)$/)
+            if (menuMatch) {
+                const menuId = Number(menuMatch[1])
+                const idx = state.menuItems.findIndex((m) => m.id === menuId)
+                if (req.method === 'GET') {
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    sendJson(res, 200, {
+                        ...state.menuItems[idx],
+                        images: state.menuImages.filter((img) => img.menu_item_id === menuId),
+                    })
+                    return
+                }
+                if (req.method === 'PUT') {
+                    if (!requireAdmin()) return
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    if (!body || Object.keys(body).length === 0) {
+                        sendJson(res, 400, { msg: 'Nenhum dado válido informado para atualização do item', status: 400 })
+                        return
+                    }
+                    state.menuItems[idx] = { ...state.menuItems[idx], ...body }
+                    sendJson(res, 200, { msg: 'Alterado com sucesso', update: true })
+                    return
+                }
+                if (req.method === 'DELETE') {
+                    if (!requireAdmin()) return
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    state.menuItems.splice(idx, 1)
+                    sendJson(res, 200, { msg: 'Item excluído' })
+                    return
+                }
+            }
+
+            // /menu/:id/images e /menu-images
+            const nestedImgMatch = cleanPath.match(/^\/menu\/(\d+)\/images$/)
+            if (nestedImgMatch) {
+                const menuItemId = Number(nestedImgMatch[1])
+                if (req.method === 'GET') {
+                    sendJson(res, 200, state.menuImages.filter((img) => img.menu_item_id === menuItemId))
+                    return
+                }
+                if (req.method === 'POST') {
+                    if (!requireAdmin()) return
+                    if (!body || !body.url) {
+                        sendJson(res, 400, { msg: 'URL da imagem é obrigatória', status: 400 })
+                        return
+                    }
+                    const novaImg = {
+                        id: state.nextImageId++,
+                        menu_item_id: menuItemId,
+                        url: String(body.url),
+                        is_primary: Boolean(body.is_primary),
+                    }
+                    if (novaImg.is_primary) {
+                        for (const img of state.menuImages) {
+                            if (img.menu_item_id === menuItemId) img.is_primary = false
+                        }
+                    }
+                    state.menuImages.push(novaImg)
+                    sendJson(res, 201, novaImg)
+                    return
+                }
+            }
+
+            if (cleanPath === '/menu-images') {
+                if (req.method === 'GET') {
+                    sendJson(res, 200, state.menuImages)
+                    return
+                }
+                if (req.method === 'POST') {
+                    if (!requireAdmin()) return
+                    if (!body || !body.url || !body.menu_item_id) {
+                        sendJson(res, 400, { msg: 'URL da imagem é obrigatória', status: 400 })
+                        return
+                    }
+                    const novaImg = {
+                        id: state.nextImageId++,
+                        menu_item_id: Number(body.menu_item_id),
+                        url: String(body.url),
+                        is_primary: Boolean(body.is_primary),
+                    }
+                    state.menuImages.push(novaImg)
+                    sendJson(res, 201, novaImg)
+                    return
+                }
+            }
+
+            const imgMatch = cleanPath.match(/^\/menu-images\/(\d+)$/)
+            if (imgMatch) {
+                const imgId = Number(imgMatch[1])
+                const idx = state.menuImages.findIndex((i) => i.id === imgId)
+                if (req.method === 'PUT') {
+                    if (!requireAdmin()) return
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    if (body.is_primary) {
+                        const targetMenuId = body.menu_item_id || state.menuImages[idx].menu_item_id
+                        for (const item of state.menuImages) {
+                            if (item.menu_item_id === targetMenuId) item.is_primary = false
+                        }
+                    }
+                    state.menuImages[idx] = { ...state.menuImages[idx], ...body }
+                    sendJson(res, 200, { msg: 'Alterado com sucesso', update: true })
+                    return
+                }
+                if (req.method === 'DELETE') {
+                    if (!requireAdmin()) return
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    state.menuImages.splice(idx, 1)
+                    sendJson(res, 200, { msg: 'Excluído' })
+                    return
+                }
+            }
+
+            // /units e /units/:id
+            if (cleanPath === '/units') {
+                if (req.method === 'GET') {
+                    sendJson(res, 200, state.units)
+                    return
+                }
+                if (req.method === 'POST') {
+                    if (!requireAdmin()) return
+                    if (!body || !body.name || !body.category || !body.price) {
+                        sendJson(res, 400, { msg: 'Todos os campos obrigatórios (category, name, price) devem ser informados', status: 400 })
+                        return
+                    }
+                    const novaUnit = {
+                        id: state.nextUnitId++,
+                        name: String(body.name).trim(),
+                        category: String(body.category).trim(),
+                        price: Number(Number(body.price).toFixed(2)),
+                    }
+                    state.units.push(novaUnit)
+                    sendJson(res, 201, novaUnit)
+                    return
+                }
+            }
+
+            const unitMatch = cleanPath.match(/^\/units\/(\d+)$/)
+            if (unitMatch) {
+                const unitId = Number(unitMatch[1])
+                const idx = state.units.findIndex((u) => u.id === unitId)
+                if (req.method === 'PUT') {
+                    if (!requireAdmin()) return
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    state.units[idx] = { ...state.units[idx], ...body }
+                    sendJson(res, 200, { msg: 'Alterado com sucesso', update: true })
+                    return
+                }
+                if (req.method === 'DELETE') {
+                    if (!requireAdmin()) return
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    state.units.splice(idx, 1)
+                    sendJson(res, 200, { msg: 'Excluído' })
+                    return
+                }
+            }
+
+            // /pedidos e entregas WhatsApp
+            if (req.method === 'GET' && cleanPath === '/pedidos') {
+                const authUser = requireAuth()
+                if (!authUser) return
+                const list =
+                    authUser.role === 'admin'
+                        ? state.orders
+                        : state.orders.filter((o) => o.customer_id === authUser.id)
+                sendJson(res, 200, list.map(enriquecerPedido))
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/pedidos') {
+                const authUser = requireAuth()
+                if (!authUser) return
+                const targetCustomerId =
+                    authUser.role === 'admin' && body.customer_id !== undefined
+                        ? Number(body.customer_id)
+                        : authUser.id
+                if (authUser.role !== 'admin' && body.customer_id !== undefined && Number(body.customer_id) !== authUser.id) {
+                    sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
+                    return
+                }
+                const metodo = body.payment_method || body.paymentMethod || 'Pix'
+                const metodosAuto = new Set(['Dinheiro', 'Cartão Crédito', 'Cartão Débito', 'Cartão Crédito e Débito', 'Voucher'])
+                let statusInicial = metodosAuto.has(metodo) ? 'Confirmado' : 'Pendente'
+                if (authUser.role === 'admin' && body.status) {
+                    statusInicial = body.status
+                }
+
+                const itensReq = Array.isArray(body.order_items) && body.order_items.length > 0
+                    ? body.order_items
+                    : [{ menu_item_id: Number(body.order_items_id || 1), quantity: Number(body.quantity || 1) }]
+                let totalCalculado = 0
+                const itensSalvos = []
+                for (const item of itensReq) {
+                    const menu = state.menuItems.find((m) => m.id === Number(item.menu_item_id)) || state.menuItems[0]
+                    const precoUnit = menu ? Number(menu.price) : 49.9
+                    const qtd = Number(item.quantity || 1)
+                    const subtotal = Number((precoUnit * qtd).toFixed(2))
+                    totalCalculado = Number((totalCalculado + subtotal).toFixed(2))
+                    itensSalvos.push({
+                        menu_item_id: Number(item.menu_item_id),
+                        quantity: qtd,
+                        unit_price: precoUnit,
+                        subtotal,
+                    })
+                }
+
+                const novoPedido = {
+                    id: state.nextOrderId++,
+                    customer_id: targetCustomerId,
+                    order_items_id: itensSalvos[0].menu_item_id,
+                    total_amount: totalCalculado,
+                    status: statusInicial,
+                    payment_method: metodo,
+                    notes: body.notes ?? null,
+                    order_items: itensSalvos,
+                }
+                state.orders.push(novoPedido)
+                sendJson(res, 201, enriquecerPedido(novoPedido))
+                return
+            }
+
+            if (req.method === 'PATCH' && cleanPath === '/pedidos/despachar-ultimo') {
+                if (!requireAdmin()) return
+                if (!state.botReady) {
+                    sendJson(res, 503, { msg: 'Cliente do WhatsApp ainda não está pronto para enviar mensagens.', status: 503 })
+                    return
+                }
+                const pendente = [...state.orders]
+                    .reverse()
+                    .find((o) => !['Saiu para entrega', 'Entregue', 'Cancelado'].includes(o.status))
+                if (!pendente) {
+                    sendJson(res, 404, { msg: 'Não há pedidos pendentes.', status: 404 })
+                    return
+                }
+                pendente.status = 'Saiu para entrega'
+                const owner = state.users.find((u) => u.id === pendente.customer_id)
+                state.sentDispatches.push({ orderId: pendente.id, phone: owner ? owner.phone : null })
+                sendJson(res, 200, { msg: `Pedido #${pendente.id} liberado.`, orderId: pendente.id, status: pendente.status })
+                return
+            }
+
+            const trackMatch = cleanPath.match(/^\/pedidos\/(\d+)\/acompanhar-whatsapp$/)
+            if (req.method === 'POST' && trackMatch) {
+                const authUser = requireAuth()
+                if (!authUser) return
+                const orderId = Number(trackMatch[1])
+                const order = state.orders.find((o) => o.id === orderId)
+                if (!order) {
+                    sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                    return
+                }
+                if (order.customer_id !== authUser.id && authUser.role !== 'admin') {
+                    sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
+                    return
+                }
+                if (order.status === 'Cancelado') {
+                    sendJson(res, 400, { msg: `O pedido #${orderId} está cancelado.`, status: 400 })
+                    return
+                }
+                if (!state.botReady) {
+                    sendJson(res, 503, { msg: 'Cliente do WhatsApp ainda não está pronto para enviar mensagens.', status: 503 })
+                    return
+                }
+                const owner = state.users.find((u) => u.id === order.customer_id)
+                state.sentOrders.push({
+                    orderId: order.id,
+                    phone: owner ? owner.phone : null,
+                    status: order.status,
+                    notes: order.notes || '',
+                })
+                sendJson(res, 200, { msg: `Resumo do pedido #${order.id} enviado!`, orderId: order.id })
+                return
+            }
+
+            const dispatchMatch = cleanPath.match(/^\/pedidos\/(\d+)\/despachar$/)
+            if (req.method === 'PATCH' && dispatchMatch) {
+                if (!requireAdmin()) return
+                const orderId = Number(dispatchMatch[1])
+                const order = state.orders.find((o) => o.id === orderId)
+                if (!order) {
+                    sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                    return
+                }
+                if (order.status === 'Cancelado') {
+                    sendJson(res, 400, { msg: `O pedido #${orderId} está cancelado.`, status: 400 })
+                    return
+                }
+                if (order.status === 'Saiu para entrega' || order.status === 'Entregue') {
+                    sendJson(res, 400, { msg: `O pedido #${orderId} já foi liberado para entrega.`, status: 400 })
+                    return
+                }
+                if (!state.botReady) {
+                    sendJson(res, 503, { msg: 'Cliente do WhatsApp ainda não está pronto para enviar mensagens.', status: 503 })
+                    return
+                }
+                order.status = 'Saiu para entrega'
+                const owner = state.users.find((u) => u.id === order.customer_id)
+                state.sentDispatches.push({ orderId: order.id, phone: owner ? owner.phone : null })
+                sendJson(res, 200, { msg: `Pedido #${order.id} liberado.`, orderId: order.id, status: order.status })
+                return
+            }
+
+            const orderMatch = cleanPath.match(/^\/pedidos\/(\d+)$/)
+            if (orderMatch) {
+                const authUser = requireAuth()
+                if (!authUser) return
+                const orderId = Number(orderMatch[1])
+                const idx = state.orders.findIndex((o) => o.id === orderId)
+                if (req.method === 'GET') {
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    if (state.orders[idx].customer_id !== authUser.id && authUser.role !== 'admin') {
+                        sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
+                        return
+                    }
+                    sendJson(res, 200, enriquecerPedido(state.orders[idx]))
+                    return
+                }
+                if (req.method === 'PUT') {
+                    if (authUser.role !== 'admin') {
+                        sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
+                        return
+                    }
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    const prevStatus = state.orders[idx].status
+                    if (prevStatus === 'Cancelado' && body.status && body.status !== 'Cancelado') {
+                        sendJson(res, 400, { msg: 'Pedidos cancelados não podem ser reabertos', status: 400 })
+                        return
+                    }
+                    state.orders[idx] = { ...state.orders[idx], ...body }
+                    const owner = state.users.find((u) => u.id === state.orders[idx].customer_id)
+                    const nextStatus = body.status
+                    if (nextStatus === 'Confirmado' && prevStatus !== 'Confirmado') {
+                        if (!state.botReady) {
+                            sendJson(res, 200, {
+                                msg: 'Alterado com sucesso',
+                                update: true,
+                                whatsappNotified: false,
+                                whatsappWarning: 'Status atualizado, mas não foi possível notificar o cliente no WhatsApp no momento.',
+                            })
+                            return
+                        }
+                        state.sentOrders.push({ orderId, phone: owner ? owner.phone : null, status: 'Confirmado' })
+                        sendJson(res, 200, { msg: 'Alterado com sucesso', update: true, whatsappNotified: true })
+                        return
+                    }
+                    if (nextStatus === 'Saiu para entrega' && prevStatus !== 'Saiu para entrega' && prevStatus !== 'Entregue') {
+                        if (!state.botReady) {
+                            sendJson(res, 200, {
+                                msg: 'Alterado com sucesso',
+                                update: true,
+                                whatsappNotified: false,
+                                whatsappWarning: 'Status atualizado, mas não foi possível notificar o cliente no WhatsApp no momento.',
+                            })
+                            return
+                        }
+                        state.sentDispatches.push({ orderId, phone: owner ? owner.phone : null })
+                        sendJson(res, 200, { msg: 'Alterado com sucesso', update: true, whatsappNotified: true })
+                        return
+                    }
+                    sendJson(res, 200, { msg: 'Alterado com sucesso', update: true })
+                    return
+                }
+                if (req.method === 'DELETE') {
+                    if (authUser.role !== 'admin') {
+                        sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
+                        return
+                    }
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    state.orders.splice(idx, 1)
+                    sendJson(res, 200, { msg: 'Pedido excluído' })
+                    return
+                }
+            }
+
+            // /users e /users/:id
+            if (req.method === 'GET' && cleanPath === '/users') {
+                if (!requireAdmin()) return
+                const semSenha = state.users.map(({ password: _pw, ...u }) => u)
+                sendJson(res, 200, semSenha)
+                return
+            }
+
+            const userMatch = cleanPath.match(/^\/users\/(\d+)$/)
+            if (userMatch) {
+                const authUser = requireAuth()
+                if (!authUser) return
+                const targetId = Number(userMatch[1])
+                if (authUser.id !== targetId && authUser.role !== 'admin') {
+                    sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
+                    return
+                }
+                const idx = state.users.findIndex((u) => u.id === targetId)
+                if (idx === -1) {
+                    sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                    return
+                }
+                if (req.method === 'GET') {
+                    const { password: _pw, ...publicUser } = state.users[idx]
+                    sendJson(res, 200, publicUser)
+                    return
+                }
+                if (req.method === 'PUT') {
+                    state.users[idx] = { ...state.users[idx], ...body, id: targetId }
+                    sendJson(res, 200, { msg: 'Alterado com sucesso', update: true })
+                    return
+                }
+                if (req.method === 'DELETE') {
+                    state.users.splice(idx, 1)
+                    sendJson(res, 200, { msg: 'Usuário excluído' })
+                    return
+                }
+            }
+
+            // /addresses e /addresses/:id
+            if (cleanPath === '/addresses') {
+                const authUser = requireAuth()
+                if (!authUser) return
+                if (req.method === 'GET') {
+                    const list =
+                        authUser.role === 'admin'
+                            ? state.addresses
+                            : state.addresses.filter((a) => a.customer_id === authUser.id)
+                    sendJson(res, 200, list)
+                    return
+                }
+                if (req.method === 'POST') {
+                    const targetCustomerId =
+                        authUser.role === 'admin' && body.customer_id !== undefined
+                            ? Number(body.customer_id)
+                            : authUser.id
+                    if (!body.CEP || !body.estado || !body.rua || !body.numero_casa || !body.bairro || !body.cidade) {
+                        sendJson(res, 400, {
+                            msg: 'Todos os campos obrigatórios do endereço (CEP, estado, rua, numero_casa, bairro, cidade) devem ser informados',
+                            status: 400,
+                        })
+                        return
+                    }
+                    const novoEnd = {
+                        id: state.nextAddressId++,
+                        customer_id: targetCustomerId,
+                        CEP: cleanDigits(body.CEP),
+                        estado: String(body.estado).toUpperCase(),
+                        rua: String(body.rua),
+                        numero_casa: String(body.numero_casa),
+                        bairro: String(body.bairro),
+                        cidade: String(body.cidade),
+                        referencia: body.referencia ?? null,
+                    }
+                    state.addresses.push(novoEnd)
+                    sendJson(res, 201, novoEnd)
+                    return
+                }
+            }
+
+            const addrMatch = cleanPath.match(/^\/addresses\/(\d+)$/)
+            if (addrMatch) {
+                const authUser = requireAuth()
+                if (!authUser) return
+                const addrId = Number(addrMatch[1])
+                const idx = state.addresses.findIndex((a) => a.id === addrId)
+                if (idx === -1) {
+                    sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                    return
+                }
+                if (state.addresses[idx].customer_id !== authUser.id && authUser.role !== 'admin') {
+                    sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
+                    return
+                }
+                if (req.method === 'PUT') {
+                    state.addresses[idx] = { ...state.addresses[idx], ...body, id: addrId }
+                    sendJson(res, 200, { msg: 'Alterado com sucesso', update: true })
+                    return
+                }
+                if (req.method === 'DELETE') {
+                    state.addresses.splice(idx, 1)
+                    sendJson(res, 200, { msg: 'Endereço excluído' })
+                    return
+                }
+            }
+
+            sendJson(res, 404, { msg: 'Página não encontrada', status: 404 })
+        })
+    })
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+
+    return {
+        url: `http://127.0.0.1:${port}`,
+        state,
+        signJwt,
+        close: () =>
+            new Promise((resolve) => {
+                if (typeof server.closeAllConnections === 'function') {
+                    server.closeAllConnections()
+                }
+                server.close(resolve)
+            }),
+    }
+}
+
+module.exports = {
+    createMockBackendServer,
+    signJwt,
+}

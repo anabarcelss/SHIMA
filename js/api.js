@@ -15,6 +15,7 @@
         'carrinho.html',
         'pagamento.html',
         'admin.html',
+        'relatar-erro.html',
     ]
 
     // Lista explícita de mensagens de validação que podem aparecer para o cliente
@@ -74,6 +75,22 @@
         'Telefone do cliente não informado.': 'Telefone do cliente não encontrado para envio no WhatsApp.',
         'Telefone do cliente não encontrado para envio no WhatsApp.':
             'Telefone do cliente não encontrado para envio no WhatsApp.',
+        'Informe o tipo do dispositivo, o tipo de conexão e a operadora ou provedor de internet':
+            'Informe o tipo do dispositivo, o tipo de conexão e a operadora ou provedor de internet.',
+        'Tipo de dispositivo inválido: informe entre 2 e 100 caracteres':
+            'Informe o tipo ou modelo do seu telefone/dispositivo (entre 2 e 100 caracteres).',
+        'Tipo de conexão inválido. Opções permitidas: Wi-Fi, Dados móveis, Outro':
+            'Selecione se você estava usando Wi-Fi, Dados móveis ou Outro.',
+        'Operadora ou provedor inválido: informe entre 2 e 100 caracteres':
+            'Informe sua operadora de internet ou provedor Wi-Fi (entre 2 e 100 caracteres).',
+        'Tipo de erro inválido. Opções permitidas: WhatsApp, Pedido, Cadastro, Login':
+            'Selecione um tipo de erro válido (WhatsApp, Pedido, Cadastro ou Login).',
+        'Descreva o erro ocorrido (entre 5 e 2000 caracteres)':
+            'Descreva o erro ocorrido com pelo menos 5 caracteres.',
+        'Contato inválido: máximo de 120 caracteres':
+            'O campo de contato deve ter no máximo 120 caracteres.',
+        'Status inválido. Opções permitidas: Aberto, Em análise, Resolvido':
+            'Selecione um status válido para o relato.',
     }
 
     // Espelha localhost vs 127.0.0.1 em dev e força HTTPS em domínios externos de produção
@@ -669,6 +686,46 @@
         return `login.html?redirect=${encodeURIComponent(destinoSeguro)}`
     }
 
+    let configAmbienteCache = null
+    let promessaConfigAmbiente = null
+
+    async function buscarConfigAmbiente(forcarAtualizacao = false) {
+        if (!forcarAtualizacao && configAmbienteCache) {
+            return configAmbienteCache
+        }
+        if (!forcarAtualizacao && promessaConfigAmbiente) {
+            return promessaConfigAmbiente
+        }
+
+        const padraoSeguro = {
+            environment: 'production',
+            isDevelopment: false,
+            errorReportsEnabled: false,
+            swaggerEnabled: false,
+        }
+
+        promessaConfigAmbiente = (async () => {
+            const res = await requisicaoApi('/app-config', { method: 'GET' })
+            if (!res.ok || !res.dados || typeof res.dados !== 'object') {
+                return padraoSeguro
+            }
+            const resultado = {
+                environment: typeof res.dados.environment === 'string' ? res.dados.environment : 'production',
+                isDevelopment: res.dados.isDevelopment === true,
+                errorReportsEnabled: res.dados.errorReportsEnabled === true,
+                swaggerEnabled: res.dados.swaggerEnabled === true,
+            }
+            configAmbienteCache = resultado
+            return resultado
+        })()
+
+        try {
+            return await promessaConfigAmbiente
+        } finally {
+            promessaConfigAmbiente = null
+        }
+    }
+
     window.SHIMA_API = {
         API_URL,
         TEMPO_SESSAO_TOKEN_MS,
@@ -698,6 +755,7 @@
         extrairTokenResposta,
         obterMensagemErroSegura,
         requisicaoApi,
+        buscarConfigAmbiente,
         validarDestinoRelativo,
         resolverRedirecionamentoSeguro,
         montarUrlLoginComRedirecionamento,

@@ -65,6 +65,7 @@
                 <button type="button" class="admin__tab" data-aba="unidades">Peças Unitárias</button>
                 <button type="button" class="admin__tab" data-aba="clientes">Clientes</button>
                 <button type="button" class="admin__tab" data-aba="enderecos">Endereços</button>
+                <button type="button" class="admin__tab" data-aba="relatos" id="tabRelatos" hidden>Relatos de Erro</button>
             </nav>
 
             <!-- ABA PEDIDOS -->
@@ -389,6 +390,31 @@
                 </form>
 
                 <div id="listaEnderecos" class="admin__lista"></div>
+            </section>
+
+            <!-- ABA RELATOS DE ERRO (DEV) -->
+            <section id="aba_relatos" class="admin__painel" hidden>
+                <div class="admin__barra">
+                    <h3>Relatos de Erro (Dev)</h3>
+                    <div class="admin__barra__acoes">
+                        <select id="filtroTipoRelato" aria-label="Filtrar relatos por tipo de erro">
+                            <option value="">Todos os tipos</option>
+                            <option value="WhatsApp">Erro no WhatsApp</option>
+                            <option value="Pedido">Erro com o pedido</option>
+                            <option value="Cadastro">Erro de cadastro</option>
+                            <option value="Login">Erro no login</option>
+                        </select>
+                        <select id="filtroStatusRelato" aria-label="Filtrar relatos por status">
+                            <option value="">Todos os status</option>
+                            <option value="Aberto">Aberto</option>
+                            <option value="Em análise">Em análise</option>
+                            <option value="Resolvido">Resolvido</option>
+                        </select>
+                        <button type="button" id="btnRecarregarRelatos" class="container__botao container__botao--secundario">Atualizar</button>
+                    </div>
+                </div>
+
+                <div id="listaRelatos" class="admin__lista"></div>
             </section>
         </section>
     </main>

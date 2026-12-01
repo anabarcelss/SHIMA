@@ -1,0 +1,125 @@
+.relato__main {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 24px 20px 64px;
+    box-sizing: border-box;
+}
+
+.relato__topo {
+    text-align: center;
+    margin-bottom: 24px;
+}
+
+.relato__topo h1 {
+    margin: 8px 0 10px;
+}
+
+.relato__topo h2 {
+    font-size: 15px;
+    font-weight: 400;
+    color: rgba(247, 245, 236, 0.8);
+}
+
+.relato__aviso {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(168, 130, 66, 0.35);
+    border-radius: 10px;
+    padding: 24px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+}
+
+.relato__aviso[hidden],
+.relato__form[hidden],
+.relato__bloco[hidden],
+.relato__acoes__dispositivo[hidden] {
+    display: none;
+}
+
+.relato__form {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.relato__bloco {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(168, 130, 66, 0.25);
+    border-radius: 10px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.relato__bloco h3 {
+    margin: 0 0 4px;
+    color: var(--dourado-texto);
+    font-size: 16px;
+}
+
+.relato__bloco__cabecalho {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.relato__resumo {
+    margin: 0;
+    color: var(--branco-destaque);
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.relato__dica {
+    margin: 0 0 6px;
+    font-size: 12.5px;
+    color: rgba(247, 245, 236, 0.72);
+}
+
+.relato__form label {
+    font-size: 13px;
+    color: var(--branco-destaque);
+    margin-top: 4px;
+}
+
+.relato__form input[type="text"],
+.relato__form select,
+.relato__form textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 11px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(168, 130, 66, 0.35);
+    background-color: rgba(14, 15, 19, 0.9);
+    color: var(--branco-destaque);
+    font-family: Poppins, sans-serif;
+    font-size: 14px;
+}
+
+.relato__form textarea {
+    resize: vertical;
+    min-height: 110px;
+}
+
+.relato__acoes__dispositivo {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 6px;
+}
+
+@media (max-width: 600px) {
+    .relato__main {
+        padding: 16px 14px 48px;
+    }
+
+    .relato__bloco {
+        padding: 14px;
+    }
+}

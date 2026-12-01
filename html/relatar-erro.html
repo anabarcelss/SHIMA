@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <title>Relatar Erro — Shima Culinária Oriental</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: http://localhost:3000 http://127.0.0.1:3000; connect-src 'self' http://localhost:3000 http://127.0.0.1:3000 https://api.shimaoriental.tech; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta name="referrer" content="no-referrer">
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/login.css">
+    <link rel="stylesheet" href="../css/relatar-erro.css">
+</head>
+
+<body>
+    <header>
+        <a href="index.html">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="logo shima">
+        </a>
+        <div class="header__acoes">
+            <a href="index.html" class="container__botao container__botao--secundario" id="btnVoltarOrigem">Voltar</a>
+            <a href="login.html?redirect=relatar-erro.html" class="container__botao" id="btnPedirAgora">Entrar</a>
+            <div class="usuario__menu" id="menuUsuario" hidden>
+                <button type="button" class="container__botao usuario__botao" id="btnUsuario" aria-expanded="false" aria-haspopup="true">
+                    <span id="nomeUsuario">Minha conta</span>
+                    <span class="usuario__seta" aria-hidden="true">&#9662;</span>
+                </button>
+                <div class="usuario__dropdown" id="dropdownUsuario" hidden>
+                    <button type="button" class="usuario__item" id="btnMenuPerfil">Perfil</button>
+                    <button type="button" class="usuario__item" id="btnMenuPedidos">Pedidos</button>
+                    <a href="admin.html" class="usuario__item usuario__admin" id="linkMenuAdmin" hidden>Painel Admin</a>
+                    <button type="button" class="usuario__item usuario__sair" id="btnMenuSair">Sair</button>
+                    <p class="usuario__aviso" id="avisoMenuUsuario" role="status" aria-live="polite" hidden></p>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="relato__main">
+        <section class="relato__topo">
+            <p class="subtitulo"><span>&bull;</span>AMBIENTE DE TESTES (DEV)</p>
+            <h1>Relatar feedback de erro</h1>
+            <h2>Encontrou algum problema? Conte para nós o que aconteceu para corrigirmos rápido.</h2>
+        </section>
+
+        <section id="avisoAmbienteIndisponivel" class="relato__aviso" hidden>
+            <h3>Recurso indisponível no momento</h3>
+            <p>O envio de feedback de erro está disponível apenas no ambiente de desenvolvimento.</p>
+            <a href="index.html" class="container__botao_cardapio">Voltar ao início<span>&rarr;</span></a>
+        </section>
+
+        <form id="formRelatarErro" class="relato__form" hidden>
+            <div class="relato__bloco" id="blocoDispositivoSalvo" hidden>
+                <div class="relato__bloco__cabecalho">
+                    <h3>Dados do seu aparelho (salvos na conta)</h3>
+                    <button type="button" id="btnEditarDispositivo" class="container__botao container__botao--secundario">Editar dados do aparelho</button>
+                </div>
+                <p class="relato__resumo" id="resumoDispositivo"></p>
+                <p class="relato__dica">Você não precisa digitar novamente — basta escolher o erro e descrever o que aconteceu.</p>
+            </div>
+
+            <div class="relato__bloco" id="blocoCamposDispositivo">
+                <h3 id="tituloBlocoDispositivo">Dados do seu aparelho e conexão</h3>
+                <p class="relato__dica" id="dicaDispositivo">Se você estiver logado, esses dados ficam salvos na sua conta para não precisar digitar de novo.</p>
+
+                <label for="deviceType">Tipo / modelo do telefone ou dispositivo *</label>
+                <input type="text" id="deviceType" placeholder="Ex: Android - Samsung Galaxy S23, iPhone 14, Computador" maxlength="100">
+
+                <label for="connectionType">Tipo de conexão utilizada *</label>
+                <select id="connectionType">
+                    <option value="">Selecione a conexão...</option>
+                    <option value="Wi-Fi">Wi-Fi</option>
+                    <option value="Dados móveis">Dados móveis (4G / 5G)</option>
+                    <option value="Outro">Outro</option>
+                </select>
+
+                <label for="carrierOrProvider">Operadora de internet ou provedor Wi-Fi *</label>
+                <input type="text" id="carrierOrProvider" placeholder="Ex: Vivo, Claro, TIM, Oi, Vivo Fibra" maxlength="100">
+
+                <div class="relato__acoes__dispositivo" id="acoesEdicaoDispositivo" hidden>
+                    <button type="button" id="btnSalvarDispositivo" class="container__botao">Salvar aparelho</button>
+                    <button type="button" id="btnCancelarEdicaoDispositivo" class="container__botao container__botao--secundario">Cancelar edição</button>
+                </div>
+            </div>
+
+            <div class="relato__bloco" id="blocoContatoAnonimo" hidden>
+                <h3>Contato opcional (caso esteja sem login)</h3>
+                <label for="contactInfo">Nome ou WhatsApp para retorno (opcional)</label>
+                <input type="text" id="contactInfo" placeholder="Ex: Maria - (27) 99999-0000" maxlength="120">
+            </div>
+
+            <div class="relato__bloco">
+                <h3>Detalhes do erro</h3>
+
+                <label for="errorType">Onde aconteceu o erro? *</label>
+                <select id="errorType">
+                    <option value="">Selecione o tipo de erro...</option>
+                    <option value="WhatsApp">Erro no WhatsApp</option>
+                    <option value="Pedido">Erro com o pedido</option>
+                    <option value="Cadastro">Erro de cadastro</option>
+                    <option value="Login">Erro no login</option>
+                </select>
+
+                <label for="errorComment">Conte o que aconteceu *</label>
+                <textarea id="errorComment" rows="5" maxlength="2000" placeholder="Descreva o passo a passo do erro que apareceu para você..."></textarea>
+            </div>
+
+            <p id="mensagemRelato" class="mensagem__form" role="alert" aria-live="polite"></p>
+
+            <button type="submit" id="btnEnviarRelato" class="container__botao_cardapio">
+                Enviar relato de erro<span>&rarr;</span>
+            </button>
+        </form>
+    </main>
+
+    <footer>
+        <div class="footer__login">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="Logo Shima">
+            <p>AMBIENTE DE DESENVOLVIMENTO</p>
+        </div>
+    </footer>
+
+    <script src="../js/api.js"></script>
+    <script src="../js/sessao.js"></script>
+    <script src="../js/relatar-erro.js"></script>
+</body>
+
+</html>

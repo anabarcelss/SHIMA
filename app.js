@@ -33,6 +33,7 @@ const LINK_LOGIN = document.querySelector('#linkLoginCadastro') || document.quer
 
 let enviando = false
 let ultimoCepConsultado = ''
+let requisicaoCepSeq = 0
 let semNumeroAtivo = false
 
 function obterRedirectValidadoUrl() {
@@ -74,6 +75,8 @@ function preencherEndereco(data) {
 async function buscarCep(cepLimpo) {
     if (cepLimpo.length !== 8 || cepLimpo === ultimoCepConsultado) return
     ultimoCepConsultado = cepLimpo
+    requisicaoCepSeq += 1
+    const seqAtual = requisicaoCepSeq
 
     try {
         const response = await fetch(`https://viacep.com.br/ws/${cepLimpo}/json/`, {
@@ -83,8 +86,8 @@ async function buscarCep(cepLimpo) {
 
         const data = await response.json()
         const cepAtual = CEP ? limparDigitos(CEP.value) : ''
-        // Ignora resposta antiga caso o usuário tenha alterado o CEP durante a busca
-        if (cepAtual !== cepLimpo) return
+        // Ignora resposta antiga ou pós-submit para não sobrescrever endereço manual nem erros da API
+        if (seqAtual !== requisicaoCepSeq || cepAtual !== cepLimpo || enviando) return
 
         if (!data || data.erro) {
             mostrarMensagem('CEP não encontrado. Preencha o endereço manualmente.', 'erro')
@@ -116,6 +119,7 @@ if (CEP) {
         const cepLimpo = limparDigitos(CEP.value)
         if (cepLimpo.length < 8) {
             ultimoCepConsultado = ''
+            requisicaoCepSeq += 1
             return
         }
         buscarCep(cepLimpo)
@@ -150,6 +154,8 @@ function lerCampoTexto(elemento) {
 async function cadastroCliente(evento) {
     if (evento) evento.preventDefault()
     if (enviando) return
+    // Invalida qualquer consulta ViaCEP em voo para que não sobrescreva erros do cadastro
+    requisicaoCepSeq += 1
 
     const nome = lerCampoTexto(NOME)
     const telefone = normalizarTelefone(TELEFONE ? TELEFONE.value : '')

@@ -12,9 +12,9 @@ Os testes rodam com módulos nativos do **Node.js** (`node:test`, `node:assert/s
 tests/
 ├── runTests.js                  # Orquestrador CLI acionado por `npm test`
 ├── integration.test.js          # Fluxos ponta a ponta (14 testes: cadastro, login, refresh 15m, perfil, cardápio/carrinho/pagamento, admin, loja fechada/encomenda)
-├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-042)
+├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-043)
 ├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-008)
-├── cicd.test.js                 # Suíte da esteira CI/CD (CICD-01, CICD-07, CICD-08, CICD-09, CICD-10)
+├── cicd.test.js                 # Suíte da esteira CI/CD (CICD-01, CICD-07, CICD-08, CICD-09, CICD-10, CICD-11)
 ├── liveBackend.test.js          # Integração ao vivo contra Backend/SHIMA (ou ../shima) com Express + MySQL
 └── helpers/
     ├── domSandbox.js            # Parseia os HTMLs reais, simula Cookie Jar HttpOnly/localStorage/select/fetch real
@@ -79,7 +79,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-042`
+### Catálogo `REG-001` a `REG-043`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -125,6 +125,7 @@ tests/
 | `REG-040` | Aba inicial do Dashboard Admin oculta ou usando `innerHTML` nos indicadores | Confirma `#aba_dashboard` visível por padrão (e `#aba_pedidos` oculta), renderização dos cards de pedidos do dia, formas de pagamento e combos populares com `_innerHTMLWrites === 0`. |
 | `REG-041` | Menu **Perfil** / **Pedidos** preso em cache antigo exibindo `"Perfil em breve."` ao clicar | Confirma `#btnMenuPerfil` (`href="perfil.html"`) e `#btnMenuPedidos` (`href="perfil.html#pedidos"`) convertidos para links `<a>` nativos em `index.html`, `cardapio.html`, `admin.html` e `relatar-erro.html`, ausência de `"em breve"` em `js/sessao.js` e cabeçalhos `Cache-Control: no-cache` (`@revalidate` no Caddy e `expires -1;` no Nginx) para HTML/CSS/JS na VPS. |
 | `REG-042` | Dados cadastrais em `perfil.html` expostos como formulário aberto por padrão, CPF exibido inteiro na leitura, seção **Meus Endereços** antes de pedidos/favoritos e formulário de endereço inline em vez de modal | Garante a ordem **Meus Dados -> Meus Pedidos -> Combos mais pedidos -> Meus Endereços**, dados em texto simples com CPF parcialmente oculto (`***.xxx.xxx-**`) até clicar em **Editar dados**, restauração no **Cancelar** sem `PUT`, retorno à leitura ao salvar, lista de endereços antes do modal `<dialog id="modalEnderecoPerfil">` com CEP automático e erros mantidos dentro do modal. |
+| `REG-043` | Race condition do ViaCEP em `app.js` sobrescrevendo mensagem de erro de validação ou endereço digitado manualmente quando a resposta atrasada chega após o submit | Simula resposta atrasada (`60ms`) de `{ erro: true }` e de sucesso do ViaCEP durante o submit imediato de `cadastro.html` (`POST /register` falhando com senha divergente/curta) e confirma que `#mensagemCadastro` mantém o erro retornado pelo backend e `#rua`/`#bairro` preservam os valores preenchidos pelo cliente. |
 
 ---
 
@@ -137,6 +138,7 @@ Executável via `npm run test:cicd`, validando o script de deploy zero-downtime 
 - **`CICD-08` (Deploy zero-downtime e rollback automático no smoke test):** simular deploy em `frontend-dev` (direto e via `bash -s`) com `deploy/verificar-vps.sh` retornando `0`, e outro deploy onde o smoke test falha → no sucesso, atualiza os arquivos **sem** reiniciar containers Docker e preserva arquivos locais; na falha, encerra com erro e restaura automaticamente o commit anterior.
 - **`CICD-09` (Auditoria e hardening de `.github/workflows/deploy-frontend.yml`):** verificar gatilho em `frontend-dev` e `workflow_dispatch`, `permissions: contents: read`, `concurrency` com `cancel-in-progress: false`, job `test` rodando `node --check` + `npm test`, `needs: [test]` no deploy, uso exclusivo de `secrets.*` + `known_hosts` com `StrictHostKeyChecking=yes` e ausência de interpolação insegura `${{ github.event.* }}`.
 - **`CICD-10` (Contrato da documentação `CICD.md` e referências):** confirmar que `CICD.md` traz nas primeiras 45 linhas o tutorial direto de troca de `frontend-dev`/`backend-dev` para `main`/`backend`, além de explicar a esteira, secrets e rollback, com links atualizados em `README.md`, `AGENTS.md` e `tests.md`.
+- **`CICD-11` (Sanitização SSH e pré-validação de `known_hosts`):** verificar em `.github/workflows/deploy-frontend.yml` a remoção de `\r`/espaços dos segredos SSH, a pré-checagem via `ssh-keygen -F` (tratando porta `22` e `[host]:porta`), a detecção diagnóstica de chave `.pub` de usuário colada por engano em `VPS_HOST_KEY` mantendo `StrictHostKeyChecking=yes`, e o comando atualizado em `CICD.md`.
 
 ---
 

@@ -62,7 +62,8 @@ jobs:
         run: |
           set -euo pipefail
           for req in VPS_HOST VPS_USER VPS_SSH_KEY VPS_HOST_KEY; do
-            if [ -z "${!req:-}" ]; then
+            clean_val="$(printf '%s' "${!req:-}" | tr -d '\r' | xargs || true)"
+            if [ -z "${clean_val}" ]; then
               echo "Erro: secret obrigatório '${req}' não configurado no GitHub Actions." >&2
               exit 1
             fi
@@ -78,13 +79,15 @@ jobs:
               ;;
           esac
 
-          EFFECTIVE_PORT="${VPS_PORT:-22}"
+          EFFECTIVE_PORT="$(printf '%s' "${VPS_PORT:-22}" | tr -d '\r' | xargs || true)"
+          EFFECTIVE_PORT="${EFFECTIVE_PORT:-22}"
           if ! [[ "${EFFECTIVE_PORT}" =~ ^[0-9]{1,5}$ ]] || [ "${EFFECTIVE_PORT}" -lt 1 ] || [ "${EFFECTIVE_PORT}" -gt 65535 ]; then
             echo "Erro: VPS_PORT inválido ('${EFFECTIVE_PORT}')." >&2
             exit 1
           fi
 
-          EFFECTIVE_FRONTEND_DIR="${VPS_FRONTEND_DIR:-/opt/SHIMA-FRONT}"
+          EFFECTIVE_FRONTEND_DIR="$(printf '%s' "${VPS_FRONTEND_DIR:-/opt/SHIMA-FRONT}" | tr -d '\r' | xargs || true)"
+          EFFECTIVE_FRONTEND_DIR="${EFFECTIVE_FRONTEND_DIR:-/opt/SHIMA-FRONT}"
           if ! [[ "${EFFECTIVE_FRONTEND_DIR}" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
             echo "Erro: diretório de destino inválido na VPS." >&2
             exit 1
@@ -98,16 +101,34 @@ jobs:
 
       - name: Configurar credenciais SSH e known_hosts verificados
         env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
         run: |
           set -euo pipefail
+          CLEAN_HOST="$(printf '%s' "${VPS_HOST}" | tr -d '\r' | xargs)"
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "${VPS_SSH_KEY}" > ~/.ssh/id_ed25519
+          printf '%s\n' "${VPS_SSH_KEY}" | tr -d '\r' > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "${VPS_HOST_KEY}" > ~/.ssh/known_hosts
+          printf '%s\n' "${VPS_HOST_KEY}" | tr -d '\r' | sed '/^[[:space:]]*$/d' > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
+
+          if [ "${EFFECTIVE_PORT}" = "22" ]; then
+            HOST_LOOKUP="${CLEAN_HOST}"
+          else
+            HOST_LOOKUP="[${CLEAN_HOST}]:${EFFECTIVE_PORT}"
+          fi
+
+          if ! ssh-keygen -F "${HOST_LOOKUP}" -f ~/.ssh/known_hosts >/dev/null 2>&1; then
+            echo "Erro: VPS_HOST_KEY não contém chave válida para '${HOST_LOOKUP}'." >&2
+            if grep -qE '^[[:space:]]*(ssh-ed25519|ssh-rsa|ecdsa-sha2-)' ~/.ssh/known_hosts; then
+              echo "Diagnóstico: o valor em VPS_HOST_KEY parece ser uma chave pública de usuário (ex.: shima_cicd.pub) em vez da saída do ssh-keyscan." >&2
+            fi
+            echo "Execute no terminal com o mesmo host de VPS_HOST e cole toda a saída em VPS_HOST_KEY:" >&2
+            echo "  ssh-keyscan -p ${EFFECTIVE_PORT} -t ed25519,ecdsa,rsa <MESMO_VALOR_DE_VPS_HOST>" >&2
+            exit 1
+          fi
 
       - name: Executar deploy zero-downtime na VPS via SSH
         env:
@@ -115,13 +136,15 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           set -euo pipefail
+          CLEAN_HOST="$(printf '%s' "${VPS_HOST}" | tr -d '\r' | xargs)"
+          CLEAN_USER="$(printf '%s' "${VPS_USER}" | tr -d '\r' | xargs)"
           ssh -p "${EFFECTIVE_PORT}" \
             -i ~/.ssh/id_ed25519 \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile=~/.ssh/known_hosts \
             -o ConnectTimeout=15 \
-            "${VPS_USER}@${VPS_HOST}" \
+            "${CLEAN_USER}@${CLEAN_HOST}" \
             "DEPLOY_BRANCH='${TARGET_BRANCH}' FRONTEND_DIR='${EFFECTIVE_FRONTEND_DIR}' bash -s" < deploy/deploy-frontend-vps.sh
 
       - name: Limpar credenciais SSH temporárias do runner

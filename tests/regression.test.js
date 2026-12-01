@@ -1968,4 +1968,73 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await perfilPage.document.querySelector('#btnFecharModalEndereco').click()
         assert.equal(modalEnd.open, false)
     })
+
+    it('REG-043: resposta tardia do ViaCEP após submit em cadastro.html não sobrescreve erro de validação nem endereço preenchido manualmente', async () => {
+        // Parte A: resposta tardia de erro do ViaCEP não sobrescreve mensagem de validação do POST /register
+        const pageErroAtrasado = loadHtmlPage('html/cadastro.html', {
+            apiUrl: mockServer.url,
+            viaCepHandler: async () => {
+                await new Promise((resolve) => setTimeout(resolve, 60))
+                return new Response(JSON.stringify({ erro: true }), { status: 200 })
+            },
+        })
+
+        await pageErroAtrasado.setInput('#nome', 'Teste Race ViaCEP')
+        await pageErroAtrasado.setInput('#telefone', '27999112233')
+        await pageErroAtrasado.setInput('#cpf', gerarCpfValido(43))
+        await pageErroAtrasado.setInput('#senha', 'SenhaUm123!')
+        await pageErroAtrasado.setInput('#crie__senha', 'SenhaDois123!')
+        await pageErroAtrasado.setInput('#cep', '29010000')
+        await pageErroAtrasado.setInput('#rua', 'Rua Teste')
+        await pageErroAtrasado.setInput('#numero', '12')
+        await pageErroAtrasado.setInput('#bairro', 'Centro')
+        await pageErroAtrasado.setInput('#cidade', 'Vitória')
+        await pageErroAtrasado.setInput('#referencia', 'Casa')
+        await pageErroAtrasado.submitForm('#formCadastro')
+        await pageErroAtrasado.flushAsync(120)
+
+        assert.equal(
+            pageErroAtrasado.document.querySelector('#mensagemCadastro').textContent,
+            'As senhas não coincidem.'
+        )
+        assert.equal(pageErroAtrasado.document.querySelector('#rua').value, 'Rua Teste')
+
+        // Parte B: resposta tardia de sucesso do ViaCEP após submit não sobrescreve endereço digitado manualmente nem erro
+        const pageSucessoAtrasado = loadHtmlPage('html/cadastro.html', {
+            apiUrl: mockServer.url,
+            viaCepHandler: async () => {
+                await new Promise((resolve) => setTimeout(resolve, 60))
+                return new Response(
+                    JSON.stringify({
+                        logradouro: 'Rua Tardia ViaCEP',
+                        bairro: 'Bairro Tardio',
+                        localidade: 'Outra Cidade',
+                        uf: 'RJ',
+                    }),
+                    { status: 200 }
+                )
+            },
+        })
+
+        await pageSucessoAtrasado.setInput('#nome', 'Teste Race Sucesso')
+        await pageSucessoAtrasado.setInput('#telefone', '27988001199')
+        await pageSucessoAtrasado.setInput('#cpf', gerarCpfValido(44))
+        await pageSucessoAtrasado.setInput('#senha', '123')
+        await pageSucessoAtrasado.setInput('#crie__senha', '123')
+        await pageSucessoAtrasado.setInput('#cep', '29010000')
+        await pageSucessoAtrasado.setInput('#rua', 'Rua Manual')
+        await pageSucessoAtrasado.setInput('#numero', '10')
+        await pageSucessoAtrasado.setInput('#bairro', 'Centro Manual')
+        await pageSucessoAtrasado.setInput('#cidade', 'Vitória')
+        await pageSucessoAtrasado.setInput('#referencia', 'Casa')
+        await pageSucessoAtrasado.submitForm('#formCadastro')
+        await pageSucessoAtrasado.flushAsync(120)
+
+        assert.equal(
+            pageSucessoAtrasado.document.querySelector('#mensagemCadastro').textContent,
+            'A senha deve ter entre 8 e 72 caracteres.'
+        )
+        assert.equal(pageSucessoAtrasado.document.querySelector('#rua').value, 'Rua Manual')
+        assert.equal(pageSucessoAtrasado.document.querySelector('#bairro').value, 'Centro Manual')
+    })
 })

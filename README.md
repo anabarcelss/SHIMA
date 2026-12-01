@@ -112,9 +112,9 @@ Requer apenas **Node.js** nativo:
 ```bash
 npm test                  # Roda integração + não-regressão + segurança/XSS + CI/CD
 npm run test:integration  # Roda apenas testes de integração (14 testes)
-npm run test:regression   # Roda apenas casos REG-001..REG-042 (42 testes)
+npm run test:regression   # Roda apenas casos REG-001..REG-043 (43 testes)
 npm run test:security     # Roda auditoria e testes SEC-001..SEC-008 (8 testes)
-npm run test:cicd         # Roda testes da esteira CI/CD e tutorial de troca dev -> prod (5 testes)
+npm run test:cicd         # Roda testes da esteira CI/CD e tutorial de troca dev -> prod (6 testes)
 npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (3 testes)
 ```
 

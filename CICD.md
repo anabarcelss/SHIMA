@@ -15,7 +15,7 @@
 >    - **ATENÇÃO (obrigatório):** também atualize `.github/workflows/deploy-backend.yml` na branch `backend-dev` (trocando `- backend-dev` por `- backend`) para impedir que novos commits em dev disparem deploy em produção.
 >    - Confira na VPS se `/opt/SHIMA/.env` está com `APP_ENV=production` e `NODE_ENV=production` (sem `ENABLE_SWAGGER=true`).
 > 3. **O que a VPS faz sozinha na virada:**
->    - Você **não precisa entrar na VPS por SSH para trocar de branch**: assim que o primeiro deploy rodar a partir da branch `main` (Frontend) ou `backend` (Backend), os scripts de deploy (`deploy-frontend-vps.sh` e `deploy-backend-vps.sh`) automaticamente fazem `git fetch`, trocam a pasta `/opt/SHIMA-FRONT` para `main` e `/opt/SHIMA` para `backend`, preservando intactos o `.env`, o banco MySQL, as imagens enviadas e a sessão do WhatsApp Web.
+>    - Você **não precisa entrar na VPS por SSH para trocar de branch**: assim que o primeiro deploy rodar a partir da branch `main` (Frontend) ou `backend` (Backend), os scripts de deploy (`deploy-frontend-vps.sh` e `deploy-backend-vps.sh`) automaticamente fazem `git fetch`, trocam a pasta `/opt/Front/SHIMA` para `main` e `/opt/SHIMA` para `backend`, preservando intactos o `.env`, o banco MySQL, as imagens enviadas e a sessão do WhatsApp Web.
 >    - Após o primeiro deploy de produção, acompanhe a aba **Actions** no GitHub para confirmar `test` e `deploy` verdes e confira `https://shimaoriental.tech` e `https://api.shimaoriental.tech/health`.
 
 ---
@@ -41,7 +41,7 @@ flowchart TD
     C -->|"Não"| D["Pipeline falha e PARA\nVPS intacta (zero impacto)"]
     C -->|"Sim"| E["GitHub Actions: Job deploy (CD)\nSSH com known_hosts verificados"]
     E --> F{"Repositório?"}
-    F -->|"Frontend (/opt/SHIMA-FRONT)"| J["git fetch & checkout zero-downtime\n(Caddy serve :ro sem restart)"]
+    F -->|"Frontend (/opt/Front/SHIMA)"| J["git fetch & checkout zero-downtime\n(Caddy serve :ro sem restart)"]
     J --> K["Smoke test (deploy/verificar-vps.sh)"]
     F -->|"Backend (/opt/SHIMA)"| G["git fetch & checkout preservando .env\nBackup MySQL se houver nova migration"]
     G --> H["migrate + rebuild inteligente\n(api sempre; bot só se mudou; caddy só se mudou)"]
@@ -56,9 +56,9 @@ flowchart TD
 
 ## 2. Comportamento inteligente na VPS
 
-### 2.1 Frontend (`deploy/deploy-frontend-vps.sh` em `/opt/SHIMA-FRONT`)
+### 2.1 Frontend (`deploy/deploy-frontend-vps.sh` em `/opt/Front/SHIMA`)
 
-- Como o container `shima-proxy` (Caddy) monta `/opt/SHIMA-FRONT` em modo somente-leitura (`:ro`) e envia `Cache-Control: no-cache` para HTML/CSS/JS, o deploy apenas valida `DEPLOY_BRANCH` (`frontend-dev` ou `main`), atualiza o working tree preservando arquivos locais não rastreados, confirma `html/index.html` e `app.js` e executa `deploy/verificar-vps.sh`.
+- Como o container `shima-proxy` (Caddy) monta `/opt/Front/SHIMA` em modo somente-leitura (`:ro`) e envia `Cache-Control: no-cache` para HTML/CSS/JS, o deploy apenas valida `DEPLOY_BRANCH` (`frontend-dev` ou `main`), atualiza o working tree preservando arquivos locais não rastreados, confirma `html/index.html` e `app.js` e executa `deploy/verificar-vps.sh`.
 - Se o smoke test falhar (ex.: falha em `/html/index.html`, CORS, CSP ou proteção `404`), o script reverte imediatamente o código para o commit anterior (`rollback`) e falha o job no GitHub.
 
 ### 2.2 Backend (`scripts/deploy-backend-vps.sh` em `/opt/SHIMA`)
@@ -87,12 +87,12 @@ Execute estes passos **apenas uma vez** para ativar a esteira automática na VPS
    ```bash
    cat ~/.ssh/shima_cicd.pub | ssh <usuario>@<ip-da-vps> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
    ```
-3. **Permita ao usuário de deploy usar Docker e acessar `/opt/SHIMA` e `/opt/SHIMA-FRONT`:**
+3. **Permita ao usuário de deploy usar Docker e acessar `/opt/SHIMA` e `/opt/Front/SHIMA`:**
    ```bash
    sudo usermod -aG docker <usuario>
-   sudo chown -R <usuario>:<usuario> /opt/SHIMA /opt/SHIMA-FRONT
+   sudo chown -R <usuario>:<usuario> /opt/SHIMA /opt/Front/SHIMA
    ```
-   > **Importante:** certifique-se de que `/opt/SHIMA` e `/opt/SHIMA-FRONT` sejam clones Git reais apontando para `origin` (`https://github.com/anabarcelss/SHIMA.git`) e que `/opt/SHIMA/.env` já esteja configurado na VPS.
+   > **Importante:** certifique-se de que `/opt/SHIMA` e `/opt/Front/SHIMA` sejam clones Git reais apontando para `origin` (`https://github.com/anabarcelss/SHIMA.git`) e que `/opt/SHIMA/.env` já esteja configurado na VPS.
 4. **Capture a impressão digital pública do servidor (`VPS_HOST_KEY`)** para validação estrita (`StrictHostKeyChecking=yes`). Use **exatamente o mesmo IP ou domínio** que será colocado em `VPS_HOST` (e a mesma porta SSH, se não for `22`):
    ```bash
    ssh-keyscan -p 22 -t ed25519,ecdsa,rsa <IP_OU_HOST_DA_VPS>
@@ -117,7 +117,7 @@ No repositório **`anabarcelss/SHIMA`** no GitHub, acesse **Settings → Secrets
 | Tipo | Nome | Padrão se omitido | Quando definir |
 |---|---|---|---|
 | Secret | `VPS_PORT` | `22` | Se a porta SSH da VPS não for a `22` |
-| Variable | `VPS_FRONTEND_DIR` | `/opt/SHIMA-FRONT` | Se o frontend ficar em outro caminho na VPS |
+| Variable | `VPS_FRONTEND_DIR` | `/opt/Front/SHIMA` | Se o frontend ficar em outro caminho na VPS |
 | Variable | `VPS_BACKEND_DIR` | `/opt/SHIMA` | Se o backend ficar em outro caminho na VPS |
 
 ---
@@ -140,4 +140,4 @@ No repositório **`anabarcelss/SHIMA`** no GitHub, acesse **Settings → Secrets
 | `Secret obrigatório 'VPS_HOST_KEY' não configurado`, `VPS_HOST_KEY não contém chave válida` ou `Host key verification failed` | Confira se `VPS_HOST` tem o mesmo IP/domínio passado ao `ssh-keyscan` (e se `VPS_PORT` bate com `-p`). Gere novamente com `ssh-keyscan -p <porta> -t ed25519,ecdsa,rsa <VPS_HOST>` (sem colar `shima_cicd.pub`) e atualize o secret `VPS_HOST_KEY` no GitHub. |
 | `DEPLOY_BRANCH inválida ou ausente` | O script bloqueia qualquer branch fora de `frontend-dev`/`main` (frontend) ou `backend-dev`/`backend` (backend) por segurança. |
 | Deploy do frontend falhou e fez rollback automático | Abra o log do job `deploy` no GitHub Actions para ver qual checagem do `deploy/verificar-vps.sh` falhou (TLS, redirects, CSP, CORS ou `404`). O código anterior já foi restaurado na VPS. |
-| Erro `Git` de permissão local na VPS (`dubious ownership`) | Na VPS, alinhe o dono da pasta com `sudo chown -R <usuario>:<usuario> /opt/SHIMA /opt/SHIMA-FRONT`. |
+| Erro `Git` de permissão local na VPS (`dubious ownership`) | Na VPS, alinhe o dono da pasta com `sudo chown -R <usuario>:<usuario> /opt/SHIMA /opt/Front/SHIMA`. |

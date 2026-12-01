@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Integra o frontend estático (/opt/SHIMA-FRONT) ao proxy Caddy da stack Docker do backend (/opt/SHIMA)
+# Integra o frontend estático (/opt/Front/SHIMA) ao proxy Caddy da stack Docker do backend (/opt/SHIMA)
 # Preserva intactos os segredos existentes em /opt/SHIMA/.env e os volumes Docker (mysql-data, wwebjs_auth, caddy_data)
 
 set -euo pipefail
 
 BACKEND_DIR="${BACKEND_DIR:-/opt/SHIMA}"
-FRONTEND_DIR="${FRONTEND_DIR:-/opt/SHIMA-FRONT}"
+FRONTEND_DIR="${FRONTEND_DIR:-/opt/Front/SHIMA}"
 ENV_FILE="${BACKEND_DIR}/.env"
 
 DOMAIN_API="${DOMAIN_API:-api.shimaoriental.tech}"

@@ -139,10 +139,10 @@ SHIMA/
 ├── package.json              # Scripts de teste usando Node.js nativo
 ├── app.js                    # Lógica da página de cadastro + consulta ViaCEP + auto-login
 ├── deploy/
-│   ├── deploy-frontend-vps.sh # Deploy zero-downtime na VPS (/opt/SHIMA-FRONT) com smoke test e rollback automático
-│   ├── nginx-frontend.conf   # Proxy/webroot Nginx endurecido para VPS (/opt/SHIMA-FRONT, /favicon.ico, redirect www e CSP HTTP)
-│   ├── Caddyfile.frontend    # Alternativa Caddy endurecida para servir /opt/SHIMA-FRONT e /favicon.ico na VPS
-│   ├── integrar-vps.sh       # Integra /opt/SHIMA-FRONT ao Caddy de /opt/SHIMA preservando segredos/volumes e reiniciando a stack
+│   ├── deploy-frontend-vps.sh # Deploy zero-downtime na VPS (/opt/Front/SHIMA) com smoke test e rollback automático
+│   ├── nginx-frontend.conf   # Proxy/webroot Nginx endurecido para VPS (/opt/Front/SHIMA, /favicon.ico, redirect www e CSP HTTP)
+│   ├── Caddyfile.frontend    # Alternativa Caddy endurecida para servir /opt/Front/SHIMA e /favicon.ico na VPS
+│   ├── integrar-vps.sh       # Integra /opt/Front/SHIMA ao Caddy de /opt/SHIMA preservando segredos/volumes e reiniciando a stack
 │   └── verificar-vps.sh      # Valida pós-deploy TLS, /favicon.ico, redirects 301/302, CSP, CORS e 404 em arquivos sensíveis
 ├── docs/                     # Documentação operacional completa (ignorada no .gitignore)
 │   ├── README.md             # Índice geral e atalhos rápidos do ecossistema SHIMA

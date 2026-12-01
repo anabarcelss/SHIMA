@@ -11,7 +11,7 @@ www.{$FRONTEND_DOMAIN:shimaoriental.tech} {
 }
 
 {$FRONTEND_DOMAIN:shimaoriental.tech} {
-    root * /opt/SHIMA-FRONT
+    root * /opt/Front/SHIMA
     encode zstd gzip
 
     header {

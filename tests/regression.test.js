@@ -1060,22 +1060,22 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         }
     })
 
-    it('REG-027: integração VPS unificada (/opt/SHIMA + /opt/SHIMA-FRONT) protege segredos, volumes, CSP de imagens e bloqueios 404', () => {
+    it('REG-027: integração VPS unificada (/opt/SHIMA + /opt/Front/SHIMA) protege segredos, volumes, CSP de imagens e bloqueios 404', () => {
         const caddyFront = fs.readFileSync(path.join(ROOT_DIR, 'deploy/Caddyfile.frontend'), 'utf8')
-        assert.ok(caddyFront.includes('root * /opt/SHIMA-FRONT'))
+        assert.ok(caddyFront.includes('root * /opt/Front/SHIMA'))
         assert.ok(caddyFront.includes("img-src 'self' https: data:"))
         assert.ok(caddyFront.includes('redir https://{$FRONTEND_DOMAIN:shimaoriental.tech}{uri} 301'))
         assert.ok(caddyFront.includes('/deploy/*'))
         assert.ok(caddyFront.includes('*.sh'))
 
         const nginxFront = fs.readFileSync(path.join(ROOT_DIR, 'deploy/nginx-frontend.conf'), 'utf8')
-        assert.ok(nginxFront.includes('root /opt/SHIMA-FRONT;'))
+        assert.ok(nginxFront.includes('root /opt/Front/SHIMA;'))
         assert.ok(nginxFront.includes("img-src 'self' https: data:"))
         assert.ok(nginxFront.includes('return 301 https://shimaoriental.tech$request_uri;'))
 
         const integrarScript = fs.readFileSync(path.join(ROOT_DIR, 'deploy/integrar-vps.sh'), 'utf8')
         assert.ok(integrarScript.includes('BACKEND_DIR="${BACKEND_DIR:-/opt/SHIMA}"'))
-        assert.ok(integrarScript.includes('FRONTEND_DIR="${FRONTEND_DIR:-/opt/SHIMA-FRONT}"'))
+        assert.ok(integrarScript.includes('FRONTEND_DIR="${FRONTEND_DIR:-/opt/Front/SHIMA}"'))
         assert.ok(integrarScript.includes('docker compose down'))
         assert.ok(integrarScript.includes('docker compose up -d --build'))
         assert.equal(/docker compose down[^\n]*\s-v\b/.test(integrarScript), false, 'Script VPS nunca pode apagar volumes com -v')

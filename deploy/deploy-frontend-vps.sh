@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Deploy zero-downtime do Frontend estático SHIMA na VPS (/opt/SHIMA-FRONT)
-# O Caddy serve /opt/SHIMA-FRONT como volume somente-leitura (:ro), sem exigir restart de containers.
+# Deploy zero-downtime do Frontend estático SHIMA na VPS (/opt/Front/SHIMA)
+# O Caddy serve /opt/Front/SHIMA como volume somente-leitura (:ro), sem exigir restart de containers.
 
 set -euo pipefail
 
 mostrar_ajuda() {
     cat <<'EOF'
-Uso: DEPLOY_BRANCH=<frontend-dev|main> [FRONTEND_DIR=/opt/SHIMA-FRONT] bash deploy/deploy-frontend-vps.sh
+Uso: DEPLOY_BRANCH=<frontend-dev|main> [FRONTEND_DIR=/opt/Front/SHIMA] bash deploy/deploy-frontend-vps.sh
 
 Variáveis suportadas:
   DEPLOY_BRANCH          Obrigatória: apenas 'frontend-dev' ou 'main'
-  FRONTEND_DIR           Diretório do repositório frontend na VPS (padrão: /opt/SHIMA-FRONT)
+  FRONTEND_DIR           Diretório do repositório frontend na VPS (padrão: /opt/Front/SHIMA)
   SMOKE_TEST_SCRIPT      Caminho do script de verificação pós-deploy (padrão: <FRONTEND_DIR>/deploy/verificar-vps.sh)
 EOF
 }
@@ -35,7 +35,7 @@ if [ -n "${FRONTEND_DIR:-}" ]; then
 elif [ -n "${BASH_SOURCE[0]:-}" ]; then
     FRONTEND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 else
-    FRONTEND_DIR="/opt/SHIMA-FRONT"
+    FRONTEND_DIR="/opt/Front/SHIMA"
 fi
 
 SMOKE_TEST_SCRIPT="${SMOKE_TEST_SCRIPT:-${FRONTEND_DIR}/deploy/verificar-vps.sh}"

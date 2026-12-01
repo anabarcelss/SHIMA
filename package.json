@@ -22,9 +22,9 @@
     "db:backup": "bash ./scripts/backup-mysql.sh",
     "db:restore": "bash ./scripts/restore-mysql.sh",
     "db:backup:verify": "bash ./scripts/verify-backup-restore.sh",
-    "seed": "node ./scripts/seedUsers.js"
-    ,"db:populate": "docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261129120002-seed-menu-items.js && docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261129120004-seed-units.js"
-
+    "db:sync-root": "bash ./scripts/sync-mysql-root.sh",
+    "seed": "node ./scripts/seedUsers.js",
+    "db:populate": "docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261129120002-seed-menu-items.js && docker compose run --rm migrate npx sequelize-cli db:seed --seed 20261129120004-seed-units.js"
   },
   "repository": {
     "type": "git",

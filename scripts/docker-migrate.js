@@ -15,22 +15,49 @@ function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitForDatabase() {
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+function isMySQLAccessDeniedError(err) {
+    if (!err) return false;
+    const codes = [err.code, err.parent && err.parent.code, err.original && err.original.code];
+    const errnos = [err.errno, err.parent && err.parent.errno, err.original && err.original.errno];
+    if (codes.includes('ER_ACCESS_DENIED_ERROR') || errnos.includes(1045)) {
+        return true;
+    }
+    return /Access denied for user/i.test(String(err.message || ''));
+}
+
+async function waitForDatabase(options = {}) {
+    const {
+        authenticateFn = () => dataSource.sequelize.authenticate(),
+        maxAttempts = MAX_ATTEMPTS,
+        retryDelayMs = RETRY_DELAY_MS,
+        maxAuthFailures = 2,
+        logger = console,
+    } = options;
+
+    let authFailures = 0;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-            await dataSource.sequelize.authenticate();
-            console.log(`[migrate] Conexão com MySQL estabelecida (tentativa ${attempt}/${MAX_ATTEMPTS}).`);
+            await authenticateFn();
+            logger.log(`[migrate] Conexão com MySQL estabelecida (tentativa ${attempt}/${maxAttempts}).`);
             return;
         } catch (err) {
-            if (attempt === MAX_ATTEMPTS) {
+            if (isMySQLAccessDeniedError(err)) {
+                authFailures += 1;
+                if (authFailures >= maxAuthFailures || attempt === maxAttempts) {
+                    throw new Error(
+                        `Credenciais MySQL recusadas (${err.message}). A senha em MYSQL_ROOT_PASSWORD/DB_PASS do .env diverge da senha gravada no volume mysql-data já existente. Execute "npm run db:sync-root" (scripts/sync-mysql-root.sh) na VPS para ressincronizar sem perder dados nem deslogar o WhatsApp.`
+                    );
+                }
+            } else if (attempt === maxAttempts) {
                 throw new Error(
-                    `Não foi possível conectar ao MySQL após ${MAX_ATTEMPTS} tentativas: ${err.message}`
+                    `Não foi possível conectar ao MySQL após ${maxAttempts} tentativas: ${err.message}`
                 );
             }
-            console.log(
-                `[migrate] Aguardando MySQL ficar disponível (${attempt}/${MAX_ATTEMPTS})...`
+            logger.log(
+                `[migrate] Aguardando MySQL ficar disponível (${attempt}/${maxAttempts})...`
             );
-            await sleep(RETRY_DELAY_MS);
+            await sleep(retryDelayMs);
         }
     }
 }
@@ -135,7 +162,16 @@ async function main() {
     }
 }
 
-main().catch((err) => {
-    console.error('[migrate] Falha na inicialização do banco:', err.message || err);
-    process.exit(1);
-});
+if (require.main === module) {
+    main().catch((err) => {
+        console.error('[migrate] Falha na inicialização do banco:', err.message || err);
+        process.exit(1);
+    });
+}
+
+module.exports = {
+    waitForDatabase,
+    isMySQLAccessDeniedError,
+    ensureLeastPrivilegeAppUser,
+    main,
+};

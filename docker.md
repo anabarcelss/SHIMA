@@ -294,6 +294,20 @@ docker compose exec -T api node -e "const {createBotClient}=require('./src/cfg/b
   ```
   - Para agendar backup diário às 03:00 na VPS, copie e ajuste o caminho do projeto em [`scripts/shima-backup.cron`](scripts/shima-backup.cron) para `/etc/cron.d/shima-backup`.
 
+### Recuperar acesso quando `MYSQL_ROOT_PASSWORD` do `.env` diverge do volume `mysql-data` (`Access denied for user 'root'`)
+
+Na imagem oficial do MySQL, a variável `MYSQL_ROOT_PASSWORD` definida no `.env` **só é aplicada na primeira inicialização** quando o volume `mysql-data` (`/var/lib/mysql`) ainda está vazio. Se o `.env` da VPS for alterado ou regenerado depois que o banco já existe, o container `mysql` continua usando a senha antiga gravada no disco, enquanto `migrate` tenta autenticar com a senha nova — o que gera `Access denied for user 'root'@'...'` no `migrate` (que agora interrompe rapidamente após `2` tentativas com orientação explícita, sem esperar `30` ciclos).
+
+> **Atenção:** **nunca** execute `docker compose down -v` para tentar corrigir esse erro, pois a flag `-v` apaga permanentemente os volumes `mysql-data` (banco de dados) e `wwebjs_auth` (sessão conectada do WhatsApp).
+
+Para ressincronizar com segurança a senha do `root` no volume existente com o valor atual de `MYSQL_ROOT_PASSWORD` no `.env` (sem perder dados e mantendo o WhatsApp autenticado):
+
+```bash
+npm run db:sync-root
+```
+
+Esse script ([`scripts/sync-mysql-root.sh`](scripts/sync-mysql-root.sh)) normaliza eventuais quebras de linha Windows (`CRLF`) no `.env`, para apenas `mysql`, `api` e `bot`, sobe um processo MySQL temporário isolado (`--skip-grant-tables --skip-networking`), atualiza `'root'@'localhost'` e `'root'@'%'` e sobe a stack novamente com `docker compose up -d` para que `migrate` ressincronize `shima_app` automaticamente.
+
 ### Rodar bateria completa de testes (`npm run test`)
 
 Com o container `mysql-container` rodando (exposto em `127.0.0.1:3306`), execute no host:
@@ -323,8 +337,8 @@ docker compose down
   - Verifique `docker compose logs -f bot` e `getHealth()`. Se `qrPending: true` ou `botReady: false`, escaneie o QR Code do WhatsApp no log do `bot`.
 - **Container `bot` falha ao abrir o Chromium (`SingletonLock` / `DevToolsActivePort`):**
   - Confirme que há apenas **1 réplica** de `shima-bot` montando o volume `wwebjs_auth` e que `BOT_SKIP_LOCK_CLEANUP` não está definido como `true`.
-- **`migrate` falha no boot com erro de conexão ao MySQL:**
-  - Verifique se `DB_USER` / `DB_PASS` (ou `USERDB` / `PASSWORD`) e `MYSQL_ROOT_PASSWORD` no `.env` coincidem com as credenciais já gravadas no volume `mysql-data`.
+- **`migrate` falha no boot com `Access denied for user 'root'` ou erro de conexão ao MySQL:**
+  - Quando a senha em `MYSQL_ROOT_PASSWORD`/`DB_PASS` do `.env` diverge do volume `mysql-data` existente, `scripts/docker-migrate.js` falha rapidamente após `2` tentativas (`ER_ACCESS_DENIED_ERROR` / `1045`). Execute `npm run db:sync-root` para ressincronizar a senha no volume sem perder dados nem deslogar o WhatsApp.
 - **`Port 3000 is already allocated` ao rodar `docker compose up`:**
   - Encerre o `node server.js` local na porta `3000` ou suba o container em outra porta com `DOCKER_API_PORT=3002 docker compose up -d`.
 - **Erro `JWTSECRET` ou `BOT_INTERNAL_TOKEN` inválido no boot:**

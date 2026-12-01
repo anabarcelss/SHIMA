@@ -50,6 +50,7 @@ API REST para um restaurante de sushi ("Shimã Sushi"), com CRUD de **clientes**
 | Popular dados demo | `npx sequelize-cli db:seed:all` |
 | Gerar migration | `npx sequelize-cli migration:generate --name <nome>` |
 | Backup e teste de restore do MySQL | `npm run db:backup`, `npm run db:restore -- <arquivo>`, `npm run db:backup:verify` |
+| Ressincronizar senha root no volume MySQL | `npm run db:sync-root` |
 | Seed via HTTP (script) | `npm run seed` (ver "Pendências conhecidas") |
 
 > Valide **sempre** qualquer alteração executando `npm run test` (documentado em `tests.md`).
@@ -76,7 +77,7 @@ tests/
   runTests.js             # Orquestrador da bateria executado por `npm run test`
   api.test.js             # Bateria dos endpoints HTTP da API
   whatsappBot.test.js     # Bateria funcional do bot de WhatsApp
-  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-032)
+  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-037)
   inputValidation.test.js # Suíte de sanitização e validação de input
   securityHardening.test.js # Suíte de hardening de segurança e migration Entradas/Bebidas sem dependência de MySQL (AUD-01..AUD-16, Q1-A..Q5)
   sendRandomOrder.js      # CLI executável (dev local) para sortear e enviar pedido real do DB no WhatsApp
@@ -96,7 +97,8 @@ src/
   botServer.js            # Bootstrap HTTP + limpeza de locks Chromium do container Bot
   config/config.js        # Config do Sequelize lendo variáveis de ambiente (.env)
 scripts/
-  docker-migrate.js       # Aguarda MySQL, roda db:migrate, provisiona shima_app e roda seeders sob demanda
+  docker-migrate.js       # Aguarda MySQL (falha rápida em 1045), roda db:migrate, provisiona shima_app e roda seeders sob demanda
+  sync-mysql-root.sh      # Ressincroniza MYSQL_ROOT_PASSWORD no volume mysql-data sem apagar volumes (npm run db:sync-root)
   generateEnvSecrets.js   # Gera segredos criptográficos independentes para produção (.env VPS)
   backup-common.sh        # Helpers compartilhados de .env e execução segura via MYSQL_PWD para scripts de backup
   backup-mysql.sh         # Dump consistente gzip + SHA-256 + upload opcional S3/rclone + retenção

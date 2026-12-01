@@ -3909,4 +3909,80 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             await dataSource.Customer.destroy({ where: { id: admin.id } }).catch(() => {});
         }
     });
+
+    it('REG-037: docker-migrate detecta senha divergente (ER_ACCESS_DENIED_ERROR 1045) sem esperar 30 tentativas, mantém retry em ECONNREFUSED e provê script db:sync-root', async () => {
+        const { spawnSync } = require('node:child_process');
+        const migrateScriptPath = path.join(rootDir, 'scripts/docker-migrate.js');
+        const migrateSource = fs.readFileSync(migrateScriptPath, 'utf8');
+        assert.ok(
+            migrateSource.includes('require.main === module'),
+            'scripts/docker-migrate.js deve guardar main() com require.main === module antes de ser importado em testes'
+        );
+
+        const { waitForDatabase, isMySQLAccessDeniedError } = require('../scripts/docker-migrate.js');
+        assert.equal(typeof waitForDatabase, 'function');
+        assert.equal(typeof isMySQLAccessDeniedError, 'function');
+
+        const silentLogger = { log: () => {} };
+
+        // 1) Erro ER_ACCESS_DENIED_ERROR / 1045 falha rápido em 2 tentativas com mensagem orientativa
+        let authAttempts = 0;
+        await assert.rejects(
+            () =>
+                waitForDatabase({
+                    authenticateFn: async () => {
+                        authAttempts += 1;
+                        const err = new Error(
+                            "Access denied for user 'root'@'172.16.1.3' (using password: YES)"
+                        );
+                        err.parent = { code: 'ER_ACCESS_DENIED_ERROR', errno: 1045 };
+                        throw err;
+                    },
+                    maxAttempts: 30,
+                    retryDelayMs: 5,
+                    maxAuthFailures: 2,
+                    logger: silentLogger,
+                }),
+            (err) =>
+                err instanceof Error &&
+                err.message.includes('MYSQL_ROOT_PASSWORD') &&
+                err.message.includes('db:sync-root')
+        );
+        assert.equal(authAttempts, 2);
+
+        // 2) Erro transitório ECONNREFUSED continua tentando até o MySQL subir
+        let connAttempts = 0;
+        await waitForDatabase({
+            authenticateFn: async () => {
+                connAttempts += 1;
+                if (connAttempts < 3) {
+                    const err = new Error('connect ECONNREFUSED 172.16.1.2:3306');
+                    err.parent = { code: 'ECONNREFUSED' };
+                    throw err;
+                }
+            },
+            maxAttempts: 10,
+            retryDelayMs: 5,
+            maxAuthFailures: 2,
+            logger: silentLogger,
+        });
+        assert.equal(connAttempts, 3);
+
+        // 3) Script scripts/sync-mysql-root.sh existe, é seguro (sem down -v), responde --help com 0 e consta no package.json
+        const syncScriptPath = path.join(rootDir, 'scripts/sync-mysql-root.sh');
+        assert.equal(fs.existsSync(syncScriptPath), true);
+        const syncScript = fs.readFileSync(syncScriptPath, 'utf8');
+        assert.ok(syncScript.includes('--skip-grant-tables'));
+        assert.ok(syncScript.includes('--skip-networking'));
+        assert.equal(syncScript.includes('down -v'), false);
+
+        const helpRes = spawnSync('bash', [syncScriptPath, '--help'], {
+            cwd: rootDir,
+            encoding: 'utf8',
+        });
+        assert.equal(helpRes.status, 0);
+
+        const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+        assert.equal(pkg.scripts['db:sync-root'], 'bash ./scripts/sync-mysql-root.sh');
+    });
 });

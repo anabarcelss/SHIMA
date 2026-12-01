@@ -183,7 +183,7 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 - **Novo Bug ou Vulnerabilidade = Novo Teste de Não-Regressão:** para cada bug ou falha corrigida, é obrigatório criar automaticamente um teste correspondente em `tests/regression.test.js` (ou na suíte pertinente em `tests/`).
 - **Portão de Continuidade:** o desenvolvimento só continua quando `npm run test` inteiro retornar código `0` com **0 falhas**.
 
-### Catálogo dos casos `REG-001` a `REG-035`
+### Catálogo dos casos `REG-001` a `REG-037`
 
 | ID | Bug / Estado Protegido | Resultado `PASS` | Possíveis Causas de Regressão (`FAIL`) |
 |---|---|---|---|
@@ -216,12 +216,13 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 | `REG-034` | Ambiente dev (`/app-config`), tabelas `customer_device_profiles` e `error_reports`, persistência 1x por `customer_id`, relatos com IDs distintos e bloqueio `404` em `APP_ENV=production` | Migrations registradas em `SequelizeMeta`; `GET /app-config` retorna `errorReportsEnabled: true` em dev; 1º relato salva perfil no `customer_id`, 2º relato reaproveita sem reenviar dados do aparelho gerando novo `id`; em `APP_ENV=production` rotas `/error-reports*` retornam `404`. | Ausência das migrations, exigência repetida de dados do aparelho para cliente já salvo ou exposição de relatos em produção. |
 | `REG-036` | Destaques da Home (`is_featured`/`featured_order` em `menu_items`, `GET /menu/?featured=true`) e upload seguro de imagens (`POST /menu/:id/images/upload` com magic bytes e limpeza em disco) | Migration `20261201160000-add-featured-to-menu-items.js` registrada; upload bloqueia anônimo (`401`) e SVG disfarçado (`400`), aceita PNG/JPG/WEBP/AVIF (`201`) servindo em `/uploads/menu/...` com `X-Content-Type-Options: nosniff`, `GET /menu/?featured=true` retorna itens destacados com imagem principal e `DELETE /menu-images/:id` remove o arquivo físico do disco (`404`). | Aceitar arquivos não-raster, expor path traversal ou manter arquivos órfãos após exclusão. |
 | `REG-035` | Cliques rápidos seguidos no despacho de pedidos (fila FIFO), sincronização offline (`loading_screen` 96%/99%) sem reiniciar Chromium por falso positivo, watchdog inteligente, cache TTL de `getNumberId` e isolamento de falhas | 4 despachos disparados simultaneamente executam um por vez na ordem de chegada (concorrência máxima `1`) sem `Target closed`; quando o bot já está `CONNECTED` e sincronizando (`loading_screen` 96%/99%), o despacho conclui sem chamar `bot.getState()` nem destruir o navegador; o watchdog adia a checagem enquanto há sync ativo (`sync_in_progress`) ou fila ocupada (`queue_busy`); dois envios seguidos para o mesmo telefone reutilizam o `chatId` em cache (`1` chamada a `getNumberId`) e a desconexão limpa o cache; falha no 1º item da fila mantém seu status `'Em preparo'` e não impede o 2º item de ser despachado normalmente. | Executar múltiplos `sendMessage`/`getNumberId` em paralelo no Chromium, reiniciar o navegador durante `loading_screen`, deixar cache obsoleto após `disconnected` ou travar a fila inteira quando um envio falha. |
+| `REG-037` | Falha rápida no `docker-migrate.js` quando a senha do `.env` diverge do volume `mysql-data` (`ER_ACCESS_DENIED_ERROR` / `1045`) e script seguro `db:sync-root` | Em `ER_ACCESS_DENIED_ERROR` (`1045`), `waitForDatabase` interrompe após `2` tentativas orientando usar `MYSQL_ROOT_PASSWORD` e `npm run db:sync-root`; erros transitórios (`ECONNREFUSED`) continuam tentando até o MySQL responder; `scripts/sync-mysql-root.sh` usa `--skip-grant-tables --skip-networking`, não usa `down -v`, responde `--help` com código `0` e está registrado em `package.json` (`db:sync-root`). | Esperar 30 ciclos em erro de senha divergente, desistir cedo em `ECONNREFUSED` durante boot lento ou apagar volumes (`down -v`) durante recuperação. |
 
 ---
 
 ## 6.1 Suíte Isolada de Hardening de Segurança (`tests/securityHardening.test.js`)
 
-Executável via `npm run test:security` **sem necessidade de MySQL ativo**, cobrindo 16 grupos de asserções:
+Executável via `npm run test:security` **sem necessidade de MySQL ativo**, cobrindo 18 grupos de asserções:
 1. **`AUD-07`:** rejeição de placeholders de `.env.example`, `.env.production.example`, strings repetidas (`'a'.repeat(64)`) e `MYSQL_ROOT_PASSWORD === DB_APP_PASS` em `validateEnv`, `dbAppAuth`, `botInternalAuth` e startup de `jwToken.js`.
 2. **`AUD-09`, `AUD-11`, `AUD-01` (Docker):** `APP_ENV: ${APP_ENV:-production}` nos serviços `migrate`/`bot`/`api`, healthcheck do MySQL com `MYSQL_PWD` (sem `-p` na linha de comando) e ausência de cópia de scripts de teste em `Dockerfile.api`/`Dockerfile.bot`.
 3. **`AUD-01` (Bot HTTP):** `POST /internal/send-random` retorna `403` quando `APP_ENV=production`.
@@ -238,6 +239,8 @@ Executável via `npm run test:security` **sem necessidade de MySQL ativo**, cobr
 14. **Dev features & `/app-config`:** confirma bloqueio `404` das rotas de relatos de erro em `APP_ENV=production` e propagação de `NODE_ENV` no `docker-compose.yml`.
 15. **`REG-033 (sem MySQL)`:** valida configuração anti-freeze do Puppeteer (`protocolTimeout` + flags), conversão de `Runtime.callFunctionOn timed out` em `503` e alinhamento de `BOT_HTTP_TIMEOUT_MS=45000`.
 16. **`REG-035 (sem MySQL)`:** valida fila serializada FIFO (`concorrência === 1`), envio sem bloqueio em `getState` durante `loading_screen`, watchdog anti-falso-positivo, cache TTL de `getNumberId` com invalidação em `disconnected` e isolamento de falhas na fila.
+17. **Upload seguro de imagens (`/menu/:id/images/upload`):** valida detecção por *magic bytes* reais (JPG/PNG/WEBP/AVIF), rejeição de SVG/HTML disfarçados e remoção segura restrita a `/uploads/menu/`.
+18. **`REG-037 (sem MySQL)`:** valida falha rápida de `scripts/docker-migrate.js` em `ER_ACCESS_DENIED_ERROR` (`1045`), preservação das tentativas em `ECONNREFUSED` e segurança do script `scripts/sync-mysql-root.sh` (`npm run db:sync-root`).
 
 ---
 

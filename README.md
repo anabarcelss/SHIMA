@@ -33,7 +33,11 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 - **Perfil do Cliente ([html/perfil.html](html/perfil.html) + [js/perfil.js](js/perfil.js) + [css/perfil.css](css/perfil.css)):**
   - Acessado pelos itens **Perfil** (`perfil.html`) e **Pedidos** (`perfil.html#pedidos`) do menu do usuário logado; visitantes sem sessão válida são redirecionados para `login.html?redirect=perfil.html`.
   - O cabeçalho de `perfil.html` exibe **apenas o logotipo e o botão Voltar** para `index.html` (sem `#menuUsuario`).
-  - Exibe e permite editar dados cadastrais (`PUT /users/:id` solicitando `currentPassword` apenas ao alterar CPF, telefone ou senha), gerenciar endereços salvos com preenchimento automático via `GET /cep/:cep`, consultar os **combos mais pedidos** com botão **"Pedir novamente"** (adiciona ao carrinho e leva para `carrinho.html`, ou aparece desabilitado como `"Indisponível"` quando `stock <= 0`) e acompanhar o histórico completo de pedidos (incluindo encomendas e botão **Acompanhar no WhatsApp**).
+  - Organizado na ordem: **Meus Dados**, **Meus Pedidos**, **Combos mais pedidos** e **Meus Endereços** (por último):
+    - **Meus Dados:** abre em modo leitura com texto simples (nome, telefone formatado e CPF parcialmente oculto, ex.: `***.456.789-**`) e botão pequeno **"Editar dados"** no topo direito; ao clicar, o texto vira formulário editável (com CPF completo formatado e campos de nova senha / senha atual para `PUT /users/:id`), além de botão **Cancelar** para retornar à leitura sem salvar.
+    - **Meus Pedidos:** lista o histórico completo de pedidos (incluindo encomendas e botão **Acompanhar no WhatsApp**).
+    - **Combos mais pedidos:** exibe os combos favoritos com botão **"Pedir novamente"** (adiciona ao carrinho e leva para `carrinho.html`, ou fica desabilitado como `"Indisponível"` quando `stock <= 0`).
+    - **Meus Endereços:** exibe primeiro a lista de endereços cadastrados e o botão **"Adicionar novo endereço"** no topo direito; clicar nele ou em **Editar** em um card abre o modal `<dialog id="modalEnderecoPerfil">` com preenchimento automático via `GET /cep/:cep`.
 
 - **Carrinho ([html/carrinho.html](html/carrinho.html) + [js/carrinho.js](js/carrinho.js)) e Pagamento ([html/pagamento.html](html/pagamento.html) + [js/pagamento.js](js/pagamento.js)):**
   - Revisão de itens, adicionais (`adicionaisDetalhados`), peças personalizadas (`pecasComboDetalhadas`) e observações salvos em `shima_carrinho`, ajuste de quantidades e limpeza.
@@ -89,7 +93,9 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 ## Deploy Seguro na VPS e Documentação Operacional (`docs/`)
 
 - Na topologia unificada de VPS (backend em `/opt/SHIMA` e frontend em `/opt/SHIMA-FRONT`), o próprio proxy Caddy do Docker Compose (`shima-proxy`) serve `api.shimaoriental.tech`, redireciona `www.shimaoriental.tech` (`301`) para `https://shimaoriental.tech` e publica o frontend montado em somente-leitura (`${FRONTEND_ROOT:-.}:/srv/frontend:ro`), liberando exclusivamente `html/`, `css/`, `js/`, `img/` e `app.js` com cabeçalhos anti-Clickjacking e `img-src 'self' https: data:`.
+- **Esteira Automática de CI/CD (`.github/workflows/deploy-frontend.yml`):** todo push em `frontend-dev` (ou em `main` após virar para produção — veja o tutorial nas primeiras linhas de [CICD.md](CICD.md)) executa `node --check` + `npm test` e faz deploy zero-downtime via SSH executando [deploy/deploy-frontend-vps.sh](deploy/deploy-frontend-vps.sh) com smoke test e rollback automático.
 - Scripts automatizados em `deploy/`:
+  - [deploy/deploy-frontend-vps.sh](deploy/deploy-frontend-vps.sh): atualiza `/opt/SHIMA-FRONT` preservando arquivos locais, valida `verificar-vps.sh` e executa rollback automático em caso de falha.
   - [deploy/integrar-vps.sh](deploy/integrar-vps.sh): preserva os segredos do `/opt/SHIMA/.env`, ajusta `FRONTEND_DOMAIN`, `FRONTEND_WWW_DOMAIN`, `FRONTEND_ROOT=/opt/SHIMA-FRONT` e `CORS_ORIGINS`, e reinicia a stack Docker (`docker compose down && docker compose up -d --build`) mantendo os volumes persistentes.
   - [deploy/verificar-vps.sh](deploy/verificar-vps.sh): valida TLS, redirects `301`/`302`, cabeçalhos CSP/anti-Clickjacking, CORS com credenciais e retorno `404` em caminhos sensíveis (`/.env`, `/.git/HEAD`, `/tests/`, `/Backend/`, `/deploy/`).
 - Templates alternativos (Nginx/Caddy standalone) em [deploy/nginx-frontend.conf](deploy/nginx-frontend.conf) e [deploy/Caddyfile.frontend](deploy/Caddyfile.frontend).
@@ -104,10 +110,11 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 Requer apenas **Node.js** nativo:
 
 ```bash
-npm test                  # Roda integração + não-regressão + segurança/XSS (63 testes)
+npm test                  # Roda integração + não-regressão + segurança/XSS + CI/CD
 npm run test:integration  # Roda apenas testes de integração (14 testes)
-npm run test:regression   # Roda apenas casos REG-001..REG-041 (41 testes)
+npm run test:regression   # Roda apenas casos REG-001..REG-042 (42 testes)
 npm run test:security     # Roda auditoria e testes SEC-001..SEC-008 (8 testes)
+npm run test:cicd         # Roda testes da esteira CI/CD e tutorial de troca dev -> prod (5 testes)
 npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (3 testes)
 ```
 

@@ -6,8 +6,10 @@ node_modules
 .env
 .env.*
 !.env.example
-tests
-/tests
 *.md
+!README.md
+!AGENTS.md
+!tests.md
+!CICD.md
 docs
 /docs

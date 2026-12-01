@@ -7,6 +7,7 @@
     "test:integration": "node ./tests/runTests.js --integration",
     "test:regression": "node ./tests/runTests.js --regression",
     "test:security": "node ./tests/runTests.js --security",
+    "test:cicd": "node ./tests/runTests.js --cicd",
     "test:live": "node ./tests/runTests.js --live"
   },
   "license": "ISC",

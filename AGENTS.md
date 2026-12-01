@@ -60,7 +60,7 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
    - `app.js` (na raiz) cuida do cadastro (`html/cadastro.html`), consulta ViaCEP preenchendo `#es` oculto (fallback `'ES'`), auto-login e redirecionamento seguro.
    - `js/login.js` cuida do login (`html/login.html`), alternância WhatsApp/CPF, envio de `rememberMe` e redirecionamento pós-login para destino validado (`cardapio.html` por padrão).
    - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`, `html/relatar-erro.html`), sincronização via cookie `HttpOnly` `shima_access_token` e renovação automática via `POST /refresh` se expirar havendo `shima_refresh_token`, alternância entre `#btnPedirAgora` ("Pedir agora" na Home e bloco login/cadastro no Cardápio) e `#menuUsuario` (com **Perfil** → `perfil.html`, **Pedidos** → `perfil.html#pedidos`, `#linkMenuAdmin` em memória e **Sair**), além do carregamento dos Destaques da Home (`GET /menu/?featured=true`).
-   - `js/perfil.js` (IIFE standalone sem `sessao.js`) opera `html/perfil.html` (cujo header contém **apenas o logo e o botão Voltar para `index.html`, sem `#menuUsuario`**), redireciona deslogados para `login.html?redirect=perfil.html`, exibe e edita dados cadastrais (`GET /users/:id/profile-summary`, `PUT /users/:id`), gerencia endereços via `GET /cep/:cep`, exibe combos mais pedidos com botão **Pedir novamente** (desabilitado como `"Indisponível"` em `stock <= 0`) e lista histórico de pedidos.
+   - `js/perfil.js` (IIFE standalone sem `sessao.js`) opera `html/perfil.html` (cujo header contém **apenas o logo e o botão Voltar para `index.html`, sem `#menuUsuario`**), redireciona deslogados para `login.html?redirect=perfil.html`, ordena as seções como **Meus Dados** -> **Meus Pedidos** -> **Combos mais pedidos** -> **Meus Endereços**, exibe os dados cadastrais em texto simples por padrão (CPF parcialmente oculto) liberando inputs e campos de senha apenas ao clicar em **Editar dados**, gerencia endereços com a lista primeiro e modal `<dialog id="modalEnderecoPerfil">` via `GET /cep/:cep`, exibe combos mais pedidos com botão **Pedir novamente** (desabilitado como `"Indisponível"` em `stock <= 0`) e lista histórico de pedidos.
    - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL com `#promocoes`, `#entradas` e fallback legado `#bolinha_de_salmao`, marcação de itens com `stock <= 0` como `"Indisponível"` sem abertura de modal, `/menu`, `/units`, validação estrita de imagens raster `.jpg/.jpeg/.png/.webp/.avif` sem traversal/hosts privados, omissão de foto de fallback + adição direta agrupada em `Bebidas` e modal de adicionais para comidas/entradas), a revisão do carrinho (`shima_carrinho`, redirecionando clientes deslogados para `login.html?redirect=pagamento.html` ao clicar em **Ir para o pagamento**) e o envio do pedido (`POST /pedidos` com `notes`: redireciona para `login.html?redirect=pagamento.html` em `401` preservando o carrinho; trata `403 RESTAURANT_CLOSED` preservando o carrinho, exibindo aviso de que o pedido pode chegar em horário diferente devido à demanda e liberando o envio como **Encomenda** `is_preorder: true` + `preorder_note`; Dinheiro/Cartão/Voucher auto-confirmados com loja aberta ou `Pendente` quando encomenda).
    - `js/admin.js` (IIFE após `js/sessao.js`) protege e opera `html/admin.html`, validando `role === 'admin'` em `GET /users/:id` e oferecendo controle de **abrir/fechar restaurante** (`GET/PUT /store/status`), aba inicial **Dashboard** (`GET /pedidos/dashboard` com Horário de Brasília, pagamentos e combos populares), CRUD completo para Pedidos (confirmar Pix/encomenda, alterar, cancelar, excluir e despachar via bot WhatsApp), Destaques da Home, Cardápio e Imagens (incluindo categoria `Promoções`, botões rápidos **Indisponibilizar** / **Repor estoque** e upload de foto), Peças Unitárias, Clientes (com CEP automático via `GET /cep/:cep`), Endereços (com CEP automático via `GET /cep/:cep`) e (quando `errorReportsEnabled === true` em `GET /app-config`) Relatos de Erro.
    - `js/relatar-erro.js` (IIFE após `js/sessao.js`) opera `html/relatar-erro.html` exclusivamente quando `GET /app-config` indica modo dev (`errorReportsEnabled: true`), permitindo relatos de erro (WhatsApp, Pedido, Cadastro, Login) logados (salvando/reaproveitando o perfil de dispositivo/conexão/operadora no `customer_id` com edição) ou anônimos (com contato opcional). O botão flutuante `#btnRelatarErroDev` é injetado no evento `load` por `js/api.js` nas telas do cliente apenas em modo dev.
@@ -128,13 +128,18 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
 ```text
 SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
+├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-041 / SEC-001..SEC-008
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-042 / SEC-001..SEC-008
+├── .github/
+│   └── workflows/
+│       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)
 ├── favicon.ico               # Ícone multi-resolução (16/32/48/64px) servido na raiz para compatibilidade com VPS
 ├── .env.example              # Template de variáveis públicas de deploy (nunca versionar .env com segredos)
 ├── package.json              # Scripts de teste usando Node.js nativo
 ├── app.js                    # Lógica da página de cadastro + consulta ViaCEP + auto-login
 ├── deploy/
+│   ├── deploy-frontend-vps.sh # Deploy zero-downtime na VPS (/opt/SHIMA-FRONT) com smoke test e rollback automático
 │   ├── nginx-frontend.conf   # Proxy/webroot Nginx endurecido para VPS (/opt/SHIMA-FRONT, /favicon.ico, redirect www e CSP HTTP)
 │   ├── Caddyfile.frontend    # Alternativa Caddy endurecida para servir /opt/SHIMA-FRONT e /favicon.ico na VPS
 │   ├── integrar-vps.sh       # Integra /opt/SHIMA-FRONT ao Caddy de /opt/SHIMA preservando segredos/volumes e reiniciando a stack
@@ -161,7 +166,7 @@ SHIMA/
 │   ├── cardapio.html         # Cardápio dinâmico com aba Promoções, itens indisponíveis, #hash e Monte seu Combo
 │   ├── carrinho.html         # Revisão dos itens do carrinho sem innerHTML
 │   ├── pagamento.html        # Pagamento (Dinheiro/Cartão auto-aceito vs Pix + bloco de encomenda com loja fechada)
-│   ├── perfil.html           # Perfil do cliente (apenas logo + Voltar, edição, endereços ViaCEP, Pedir novamente e histórico)
+│   ├── perfil.html           # Perfil do cliente (logo + Voltar, leitura/edição, Pedidos, Favoritos e Endereços com modal)
 │   ├── relatar-erro.html     # Tela de relato de feedback de erro em modo desenvolvimento
 │   └── admin.html            # Painel Administrativo com status da loja, Dashboard e CRUD completo dos módulos
 ├── js/
@@ -171,15 +176,16 @@ SHIMA/
 │   ├── cardapio.js           # Consumo seguro de /menu e /units, Promoções, bloqueio stock <= 0, ativação por #hash e adicionais
 │   ├── carrinho.js           # Renderização segura do carrinho via createElement/textContent
 │   ├── pagamento.js          # Envio autenticado POST /pedidos, fluxo Dinheiro/Cartão vs Pix e envio de encomenda (403 RESTAURANT_CLOSED)
-│   ├── perfil.js             # Perfil do cliente, ViaCEP (/cep/:cep), endereços, favoritos (Pedir novamente) e histórico de pedidos
+│   ├── perfil.js             # Perfil do cliente em leitura/edição, modal de endereços ViaCEP, favoritos (Pedir novamente) e pedidos
 │   ├── relatar-erro.js       # Envio e edição de relatos de erro e perfil de aparelho em modo desenvolvimento
 │   └── admin.js              # Guarda admin + status da loja + Dashboard + CEP automático + CRUD completo e despacho WhatsApp
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
     ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (14 testes)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-041
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-042
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-008)
+    ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (3 testes)
     └── helpers/
         ├── domSandbox.js     # Sandbox DOM leve em `node:vm` com Cookie Jar HttpOnly e fetch real
@@ -218,6 +224,7 @@ SHIMA/
 | Rodar apenas integração | `npm run test:integration` |
 | Rodar apenas não-regressão | `npm run test:regression` |
 | Rodar apenas segurança e anti-XSS | `npm run test:security` |
+| Rodar apenas testes da esteira CI/CD | `npm run test:cicd` |
 | Rodar integração ao vivo com o backend `shima` | `npm run test:live` |
 
 EXECUTAR TODOS OS TESTES DO BACKEND E DE INTEGRAÇÃO, INCLUINDO O AGENTS.MD DO BACKEND

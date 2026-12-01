@@ -1812,4 +1812,160 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(nginxFront.includes('location ~ ^/(html|css|js)/'))
         assert.ok(nginxFront.includes('expires -1;'))
     })
+
+    it('REG-042: perfil inicia em leitura com CPF parcial, libera edição ao clicar, ordena Endereços por último e usa modal <dialog>', async () => {
+        const cpf = gerarCpfValido(57)
+        const userId = mockServer.state.nextId++
+        const end = {
+            id: mockServer.state.nextAddressId++,
+            customer_id: userId,
+            name: 'Casa',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua Leitura',
+            numero_casa: '100',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+        }
+        mockServer.state.addresses.push(end)
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Leitura Reg42',
+            password: 'SenhaAtual123!',
+            cpf,
+            phone: '27988776655',
+            address: 'Rua Leitura, 100 - Centro, Vitória/ES',
+            role: 'user',
+            addresses: [end],
+        })
+        mockServer.state.orders.push({
+            id: mockServer.state.nextOrderId++,
+            customer_id: userId,
+            order_items_id: 1,
+            total_amount: 49.9,
+            status: 'Entregue',
+            payment_method: 'Pix',
+            order_date: new Date().toISOString(),
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        const perfilPage = loadHtmlPage('html/perfil.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Leitura Reg42' }) },
+        })
+        await perfilPage.flushAsync(60)
+
+        // Ordem exata das seções: Meus Dados -> Meus Pedidos -> Combos mais pedidos -> Meus Endereços (por último)
+        const blocos = perfilPage.document.querySelectorAll('section.perfil__bloco')
+        assert.equal(blocos.length, 4)
+        assert.ok(blocos[0].querySelector('#perfilResumoDados'))
+        assert.equal(blocos[1].id, 'pedidos')
+        assert.ok(blocos[2].querySelector('#listaFavoritosPerfil'))
+        assert.ok(blocos[3].querySelector('#listaEnderecosPerfil'))
+
+        // Estado inicial: leitura com texto simples e CPF parcialmente oculto
+        const resumo = perfilPage.document.querySelector('#perfilResumoDados')
+        const formPerfil = perfilPage.document.querySelector('#formPerfil')
+        const btnEditarPerfil = perfilPage.document.querySelector('#btnEditarPerfil')
+        const textoNome = perfilPage.document.querySelector('#perfilTextoNome')
+        const textoTelefone = perfilPage.document.querySelector('#perfilTextoTelefone')
+        const textoCpf = perfilPage.document.querySelector('#perfilTextoCpf')
+
+        assert.equal(resumo.hidden, false)
+        assert.equal(formPerfil.hidden, true)
+        assert.equal(btnEditarPerfil.hidden, false)
+        assert.equal(textoNome.textContent, 'Cliente Leitura Reg42')
+        assert.equal(textoNome._innerHTMLWrites, 0)
+        assert.ok(textoTelefone.textContent.includes('(27)'))
+        const cpfParcialEsperado = `***.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-**`
+        assert.equal(textoCpf.textContent, cpfParcialEsperado)
+        assert.equal(textoCpf.textContent.includes(cpf.slice(0, 3)), false)
+
+        // Clicar em Editar dados libera inputs + campos de senha e mostra CPF completo para edição
+        await btnEditarPerfil.click()
+        assert.equal(resumo.hidden, true)
+        assert.equal(formPerfil.hidden, false)
+        assert.equal(btnEditarPerfil.hidden, true)
+        const inputCpf = perfilPage.document.querySelector('#perfilCpf')
+        assert.ok(inputCpf.value.endsWith(cpf.slice(9)))
+        assert.ok(formPerfil.querySelector('#perfilNovaSenha'))
+        assert.ok(formPerfil.querySelector('#perfilSenhaAtual'))
+
+        // Cancelar restaura dados, limpa senhas, volta à leitura e não envia PUT
+        await perfilPage.setInput('#perfilNome', 'Nome Cancelado')
+        await perfilPage.setInput('#perfilNovaSenha', 'NovaSenhaTemporaria1!')
+        await perfilPage.setInput('#perfilSenhaAtual', 'SenhaAtual123!')
+        const putsAntes = mockServer.state.requests.filter(
+            (r) => r.method === 'PUT' && r.path === `/users/${userId}`
+        ).length
+        await perfilPage.document.querySelector('#btnCancelarEdicaoPerfil').click()
+        const putsDepois = mockServer.state.requests.filter(
+            (r) => r.method === 'PUT' && r.path === `/users/${userId}`
+        ).length
+        assert.equal(putsDepois, putsAntes)
+        assert.equal(resumo.hidden, false)
+        assert.equal(formPerfil.hidden, true)
+        assert.equal(btnEditarPerfil.hidden, false)
+        assert.equal(perfilPage.document.querySelector('#perfilNome').value, 'Cliente Leitura Reg42')
+        assert.equal(perfilPage.document.querySelector('#perfilNovaSenha').value, '')
+        assert.equal(perfilPage.document.querySelector('#perfilSenhaAtual').value, '')
+
+        // Editar e salvar retorna automaticamente ao modo leitura com texto atualizado
+        await btnEditarPerfil.click()
+        await perfilPage.setInput('#perfilNome', 'Cliente Editado Reg42')
+        await perfilPage.submitForm('#formPerfil')
+        await perfilPage.flushAsync(50)
+        assert.equal(resumo.hidden, false)
+        assert.equal(formPerfil.hidden, true)
+        assert.equal(btnEditarPerfil.hidden, false)
+        assert.equal(textoNome.textContent, 'Cliente Editado Reg42')
+        assert.equal(mockServer.state.users.find((u) => u.id === userId).name, 'Cliente Editado Reg42')
+
+        // Endereços: lista visível primeiro + botão abre modal <dialog>
+        const listaEnd = perfilPage.document.querySelector('#listaEnderecosPerfil')
+        const modalEnd = perfilPage.document.querySelector('#modalEnderecoPerfil')
+        const tituloModalEnd = perfilPage.document.querySelector('#tituloModalEndereco')
+        const msgModalEnd = perfilPage.document.querySelector('#mensagemModalEndereco')
+        assert.ok(listaEnd.textContent.includes('Casa'))
+        assert.equal(modalEnd.open, false)
+
+        await perfilPage.document.querySelector('#btnAbrirModalEndereco').click()
+        assert.equal(modalEnd.open, true)
+        assert.ok(tituloModalEnd.textContent.includes('Novo'))
+        assert.equal(perfilPage.document.querySelector('#perfilEndId').value, '')
+
+        // CEP automático dentro do modal
+        await perfilPage.setInput('#perfilEndCep', '29055200')
+        await perfilPage.flushAsync(50)
+        assert.equal(perfilPage.document.querySelector('#perfilEndCidade').value, 'Vitória')
+
+        // Erro ao salvar mantém o modal aberto e exibe aviso dentro do modal
+        await perfilPage.setInput('#perfilEndNome', 'Escritório')
+        await perfilPage.submitForm('#formEnderecoPerfil')
+        await perfilPage.flushAsync(50)
+        assert.equal(modalEnd.open, true)
+        assert.ok(msgModalEnd.textContent.length > 0)
+
+        // Salvamento válido fecha modal e atualiza lista
+        await perfilPage.setInput('#perfilEndNumero', '300')
+        await perfilPage.submitForm('#formEnderecoPerfil')
+        await perfilPage.flushAsync(50)
+        assert.equal(modalEnd.open, false)
+        assert.equal(mockServer.state.addresses.filter((a) => a.customer_id === userId).length, 2)
+        assert.ok(listaEnd.textContent.includes('Escritório'))
+
+        // Botão Editar do card abre modal em modo edição e botão fechar fecha
+        const btnEditarCard = listaEnd.querySelectorAll('button').find((b) => b.textContent === 'Editar')
+        assert.ok(btnEditarCard)
+        await btnEditarCard.click()
+        assert.equal(modalEnd.open, true)
+        assert.ok(tituloModalEnd.textContent.includes('Editar'))
+        assert.equal(perfilPage.document.querySelector('#perfilEndNome').value, 'Casa')
+        assert.equal(perfilPage.document.querySelector('#perfilEndId').value, String(end.id))
+
+        await perfilPage.document.querySelector('#btnFecharModalEndereco').click()
+        assert.equal(modalEnd.open, false)
+    })
 })

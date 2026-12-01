@@ -28,15 +28,26 @@ const PERFIL_SAUDACAO = document.querySelector('#perfilSaudacao')
 const MENSAGEM_PERFIL = document.querySelector('#mensagemPerfil')
 
 const FORM_PERFIL = document.querySelector('#formPerfil')
+const BTN_EDITAR_PERFIL = document.querySelector('#btnEditarPerfil')
+const PERFIL_RESUMO_DADOS = document.querySelector('#perfilResumoDados')
+const PERFIL_TEXTO_NOME = document.querySelector('#perfilTextoNome')
+const PERFIL_TEXTO_TELEFONE = document.querySelector('#perfilTextoTelefone')
+const PERFIL_TEXTO_CPF = document.querySelector('#perfilTextoCpf')
 const INPUT_NOME = document.querySelector('#perfilNome')
 const INPUT_TELEFONE = document.querySelector('#perfilTelefone')
 const INPUT_CPF = document.querySelector('#perfilCpf')
 const INPUT_NOVA_SENHA = document.querySelector('#perfilNovaSenha')
 const INPUT_SENHA_ATUAL = document.querySelector('#perfilSenhaAtual')
 const BTN_SALVAR_PERFIL = document.querySelector('#btnSalvarPerfil')
+const BTN_CANCELAR_EDICAO_PERFIL = document.querySelector('#btnCancelarEdicaoPerfil')
 
 const LISTA_FAVORITOS = document.querySelector('#listaFavoritosPerfil')
 
+const BTN_ABRIR_MODAL_ENDERECO = document.querySelector('#btnAbrirModalEndereco')
+const MODAL_ENDERECO = document.querySelector('#modalEnderecoPerfil')
+const TITULO_MODAL_ENDERECO = document.querySelector('#tituloModalEndereco')
+const BTN_FECHAR_MODAL_ENDERECO = document.querySelector('#btnFecharModalEndereco')
+const MENSAGEM_MODAL_ENDERECO = document.querySelector('#mensagemModalEndereco')
 const FORM_ENDERECO = document.querySelector('#formEnderecoPerfil')
 const INPUT_END_ID = document.querySelector('#perfilEndId')
 const INPUT_END_NOME = document.querySelector('#perfilEndNome')
@@ -49,27 +60,37 @@ const INPUT_END_BAIRRO = document.querySelector('#perfilEndBairro')
 const INPUT_END_CIDADE = document.querySelector('#perfilEndCidade')
 const INPUT_END_REFERENCIA = document.querySelector('#perfilEndReferencia')
 const BTN_SALVAR_ENDERECO = document.querySelector('#btnSalvarEnderecoPerfil')
-const BTN_LIMPAR_ENDERECO = document.querySelector('#btnLimparEnderecoPerfil')
+const BTN_CANCELAR_MODAL_ENDERECO = document.querySelector('#btnCancelarModalEndereco')
 const LISTA_ENDERECOS = document.querySelector('#listaEnderecosPerfil')
 
 const SECAO_PEDIDOS = document.querySelector('#pedidos')
 const LISTA_PEDIDOS = document.querySelector('#listaPedidosPerfil')
 
 let usuarioAtualId = null
+let nomeOriginal = ''
 let cpfOriginal = ''
 let telefoneOriginal = ''
+let modoEdicaoPerfil = false
 let semNumeroAtivo = false
 let sequenciaBuscaCep = 0
 let salvandoPerfil = false
 let salvandoEndereco = false
 
-function mostrarMensagemPerfil(texto, tipo) {
-    if (!MENSAGEM_PERFIL) return
-    MENSAGEM_PERFIL.textContent = texto || ''
-    MENSAGEM_PERFIL.classList.remove('erro', 'sucesso')
+function mostrarMensagemElemento(elemento, texto, tipo) {
+    if (!elemento) return
+    elemento.textContent = texto || ''
+    elemento.classList.remove('erro', 'sucesso')
     if (tipo) {
-        MENSAGEM_PERFIL.classList.add(tipo)
+        elemento.classList.add(tipo)
     }
+}
+
+function mostrarMensagemPerfil(texto, tipo) {
+    mostrarMensagemElemento(MENSAGEM_PERFIL, texto, tipo)
+}
+
+function mostrarMensagemModalEndereco(texto, tipo) {
+    mostrarMensagemElemento(MENSAGEM_MODAL_ENDERECO, texto, tipo)
 }
 
 function redirecionarParaLogin() {
@@ -173,20 +194,60 @@ function adicionarComboNovamenteNoCarrinho(combo) {
     window.location.assign('carrinho.html')
 }
 
+function mascararCpfParcial(cpfDigitos) {
+    if (typeof cpfDigitos !== 'string' || cpfDigitos.length !== 11) {
+        return 'Não informado'
+    }
+    const mioloUm = cpfDigitos.slice(3, 6)
+    const mioloDois = cpfDigitos.slice(6, 9)
+    return `***.${mioloUm}.${mioloDois}-**`
+}
+
+function preencherInputsPerfilComOriginais() {
+    if (INPUT_NOME) INPUT_NOME.value = nomeOriginal
+    if (INPUT_TELEFONE) {
+        INPUT_TELEFONE.value = telefoneOriginal ? mascaraTelefone(telefoneOriginal) : ''
+    }
+    if (INPUT_CPF) {
+        INPUT_CPF.value = cpfOriginal ? mascaraCpf(cpfOriginal) : ''
+    }
+    if (INPUT_NOVA_SENHA) INPUT_NOVA_SENHA.value = ''
+    if (INPUT_SENHA_ATUAL) INPUT_SENHA_ATUAL.value = ''
+}
+
+function alternarModoEdicaoPerfil(ativo) {
+    modoEdicaoPerfil = Boolean(ativo)
+    preencherInputsPerfilComOriginais()
+
+    if (PERFIL_RESUMO_DADOS) PERFIL_RESUMO_DADOS.hidden = modoEdicaoPerfil
+    if (FORM_PERFIL) FORM_PERFIL.hidden = !modoEdicaoPerfil
+    if (BTN_EDITAR_PERFIL) BTN_EDITAR_PERFIL.hidden = modoEdicaoPerfil
+
+    if (modoEdicaoPerfil && INPUT_NOME && typeof INPUT_NOME.focus === 'function') {
+        INPUT_NOME.focus()
+    }
+}
+
 function renderizarDadosUsuario(usuario) {
     if (!usuario) return
-    const nome = String(usuario.name || '')
+    nomeOriginal = String(usuario.name || '')
     cpfOriginal = limparDigitos(usuario.cpf || '')
     telefoneOriginal = normalizarTelefone(usuario.phone || '')
 
-    if (PERFIL_SAUDACAO && nome) {
-        PERFIL_SAUDACAO.textContent = `Olá, ${nome}. Confira seus dados, endereços, combos mais pedidos e histórico de pedidos.`
+    if (PERFIL_SAUDACAO && nomeOriginal) {
+        PERFIL_SAUDACAO.textContent = `Olá, ${nomeOriginal}. Confira seus dados, pedidos, combos mais pedidos e endereços.`
     }
-    if (INPUT_NOME) INPUT_NOME.value = nome
-    if (INPUT_TELEFONE) INPUT_TELEFONE.value = telefoneOriginal ? mascaraTelefone(telefoneOriginal) : ''
-    if (INPUT_CPF) INPUT_CPF.value = cpfOriginal ? mascaraCpf(cpfOriginal) : ''
-    if (INPUT_NOVA_SENHA) INPUT_NOVA_SENHA.value = ''
-    if (INPUT_SENHA_ATUAL) INPUT_SENHA_ATUAL.value = ''
+    if (PERFIL_TEXTO_NOME) PERFIL_TEXTO_NOME.textContent = nomeOriginal || 'Não informado'
+    if (PERFIL_TEXTO_TELEFONE) {
+        PERFIL_TEXTO_TELEFONE.textContent = telefoneOriginal ? mascaraTelefone(telefoneOriginal) : 'Não informado'
+    }
+    if (PERFIL_TEXTO_CPF) {
+        PERFIL_TEXTO_CPF.textContent = mascararCpfParcial(cpfOriginal)
+    }
+
+    if (!modoEdicaoPerfil) {
+        preencherInputsPerfilComOriginais()
+    }
 }
 
 function renderizarFavoritos(favoritos) {
@@ -273,6 +334,44 @@ function preencherFormularioEndereco(end) {
     if (INPUT_END_REFERENCIA) INPUT_END_REFERENCIA.value = end.referencia || ''
 }
 
+function abrirModalEndereco(enderecoParaEdicao) {
+    // Invalida busca de CEP pendente para não sobrescrever o endereço recém-aberto
+    sequenciaBuscaCep += 1
+    limparFormularioEndereco()
+    mostrarMensagemModalEndereco('', null)
+
+    if (enderecoParaEdicao) {
+        preencherFormularioEndereco(enderecoParaEdicao)
+        if (TITULO_MODAL_ENDERECO) {
+            TITULO_MODAL_ENDERECO.textContent = 'Editar Endereço'
+        }
+    } else if (TITULO_MODAL_ENDERECO) {
+        TITULO_MODAL_ENDERECO.textContent = 'Novo Endereço'
+    }
+
+    if (MODAL_ENDERECO) {
+        if (typeof MODAL_ENDERECO.showModal === 'function') {
+            MODAL_ENDERECO.showModal()
+        } else {
+            MODAL_ENDERECO.open = true
+        }
+    }
+}
+
+function fecharModalEndereco() {
+    sequenciaBuscaCep += 1
+    mostrarMensagemModalEndereco('', null)
+    limparFormularioEndereco()
+
+    if (MODAL_ENDERECO) {
+        if (typeof MODAL_ENDERECO.close === 'function' && MODAL_ENDERECO.open) {
+            MODAL_ENDERECO.close()
+        } else {
+            MODAL_ENDERECO.open = false
+        }
+    }
+}
+
 function renderizarEnderecos(enderecos) {
     if (!LISTA_ENDERECOS) return
     LISTA_ENDERECOS.replaceChildren()
@@ -307,7 +406,7 @@ function renderizarEnderecos(enderecos) {
         btnEditar.className = 'perfil__btn'
         btnEditar.textContent = 'Editar'
         btnEditar.addEventListener('click', () => {
-            preencherFormularioEndereco(end)
+            abrirModalEndereco(end)
         })
 
         const btnExcluir = document.createElement('button')
@@ -493,7 +592,7 @@ async function buscarCepPerfil(cepBruto) {
     if (INPUT_END_CEP && limparDigitos(INPUT_END_CEP.value) !== cepLimpo) return
 
     if (!res.ok || !res.dados) {
-        mostrarMensagemPerfil(res.erro || 'CEP não encontrado. Preencha o endereço manualmente.', 'erro')
+        mostrarMensagemModalEndereco(res.erro || 'CEP não encontrado. Preencha o endereço manualmente.', 'erro')
         return
     }
 
@@ -501,7 +600,48 @@ async function buscarCepPerfil(cepBruto) {
     if (INPUT_END_RUA) INPUT_END_RUA.value = String(res.dados.rua || '')
     if (INPUT_END_BAIRRO) INPUT_END_BAIRRO.value = String(res.dados.bairro || '')
     if (INPUT_END_CIDADE) INPUT_END_CIDADE.value = String(res.dados.cidade || '')
-    mostrarMensagemPerfil('', null)
+    mostrarMensagemModalEndereco('', null)
+}
+
+if (BTN_EDITAR_PERFIL) {
+    BTN_EDITAR_PERFIL.addEventListener('click', () => {
+        mostrarMensagemPerfil('', null)
+        alternarModoEdicaoPerfil(true)
+    })
+}
+
+if (BTN_CANCELAR_EDICAO_PERFIL) {
+    BTN_CANCELAR_EDICAO_PERFIL.addEventListener('click', () => {
+        mostrarMensagemPerfil('', null)
+        alternarModoEdicaoPerfil(false)
+    })
+}
+
+if (BTN_ABRIR_MODAL_ENDERECO) {
+    BTN_ABRIR_MODAL_ENDERECO.addEventListener('click', () => {
+        mostrarMensagemPerfil('', null)
+        abrirModalEndereco(null)
+    })
+}
+
+if (BTN_FECHAR_MODAL_ENDERECO) {
+    BTN_FECHAR_MODAL_ENDERECO.addEventListener('click', fecharModalEndereco)
+}
+
+if (BTN_CANCELAR_MODAL_ENDERECO) {
+    BTN_CANCELAR_MODAL_ENDERECO.addEventListener('click', fecharModalEndereco)
+}
+
+if (MODAL_ENDERECO) {
+    MODAL_ENDERECO.addEventListener('click', (evento) => {
+        if (evento.target === MODAL_ENDERECO) {
+            fecharModalEndereco()
+        }
+    })
+    MODAL_ENDERECO.addEventListener('cancel', (evento) => {
+        evento.preventDefault()
+        fecharModalEndereco()
+    })
 }
 
 if (INPUT_TELEFONE) {
@@ -550,10 +690,6 @@ if (BTN_SEM_NUMERO && INPUT_END_NUMERO) {
     })
 }
 
-if (BTN_LIMPAR_ENDERECO) {
-    BTN_LIMPAR_ENDERECO.addEventListener('click', limparFormularioEndereco)
-}
-
 if (FORM_PERFIL) {
     FORM_PERFIL.addEventListener('submit', async (evento) => {
         evento.preventDefault()
@@ -593,8 +729,10 @@ if (FORM_PERFIL) {
             }
 
             if (novoNome) {
+                nomeOriginal = novoNome
                 salvarSessao(null, { id: usuarioAtualId, name: novoNome })
             }
+            alternarModoEdicaoPerfil(false)
             mostrarMensagemPerfil('Dados do perfil atualizados com sucesso!', 'sucesso')
             await carregarResumoPerfil()
         } finally {
@@ -632,6 +770,7 @@ if (FORM_ENDERECO) {
 
         salvandoEndereco = true
         if (BTN_SALVAR_ENDERECO) BTN_SALVAR_ENDERECO.disabled = true
+        mostrarMensagemModalEndereco('', null)
         mostrarMensagemPerfil('', null)
 
         try {
@@ -645,14 +784,15 @@ if (FORM_ENDERECO) {
 
             if (!res.ok) {
                 if (res.status === 401) {
+                    fecharModalEndereco()
                     redirecionarParaLogin()
                     return
                 }
-                mostrarMensagemPerfil(res.erro || 'Não foi possível salvar o endereço.', 'erro')
+                mostrarMensagemModalEndereco(res.erro || 'Não foi possível salvar o endereço.', 'erro')
                 return
             }
 
-            limparFormularioEndereco()
+            fecharModalEndereco()
             mostrarMensagemPerfil('Endereço salvo com sucesso!', 'sucesso')
             await carregarResumoPerfil()
         } finally {

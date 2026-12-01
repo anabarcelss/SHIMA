@@ -12,8 +12,9 @@ Os testes rodam com módulos nativos do **Node.js** (`node:test`, `node:assert/s
 tests/
 ├── runTests.js                  # Orquestrador CLI acionado por `npm test`
 ├── integration.test.js          # Fluxos ponta a ponta (14 testes: cadastro, login, refresh 15m, perfil, cardápio/carrinho/pagamento, admin, loja fechada/encomenda)
-├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-041)
+├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-042)
 ├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-008)
+├── cicd.test.js                 # Suíte da esteira CI/CD (CICD-01, CICD-07, CICD-08, CICD-09, CICD-10)
 ├── liveBackend.test.js          # Integração ao vivo contra Backend/SHIMA (ou ../shima) com Express + MySQL
 └── helpers/
     ├── domSandbox.js            # Parseia os HTMLs reais, simula Cookie Jar HttpOnly/localStorage/select/fetch real
@@ -26,10 +27,11 @@ tests/
 
 | Comando | O que executa | Requer backend/MySQL ativos? |
 |---|---|---|
-| `npm test` | `integration.test.js` + `regression.test.js` + `security.test.js` | Não |
+| `npm test` | `integration.test.js` + `regression.test.js` + `security.test.js` + `cicd.test.js` | Não |
 | `npm run test:integration` | Apenas `tests/integration.test.js` | Não |
 | `npm run test:regression` | Apenas `tests/regression.test.js` | Não |
 | `npm run test:security` | Apenas `tests/security.test.js` | Não |
+| `npm run test:cicd` | Apenas `tests/cicd.test.js` | Não |
 | `npm run test:live` | `tests/liveBackend.test.js` contra a API Express + MySQL real de `../shima` | Sim |
 | `node ./tests/runTests.js --help` | Ajuda dos comandos | Não |
 
@@ -51,7 +53,7 @@ tests/
 10. **Painel Admin CRUD Completo (`html/admin.html`):** cria/edita/despacha/cancela/exclui pedidos (acionando bot no despacho e confirmação), cadastra pratos + imagens (`/menu` e `/menu/:id/images`), peças unitárias (`/units`), clientes (`/users` sem expor senha) e endereços (`/addresses`).
 11. **Fluxo Dev Relatar Erro (`html/relatar-erro.html`):** valida exibição de `#btnRelatarErroDev` somente quando `errorReportsEnabled: true`, persistência/edição do perfil do aparelho em `/error-reports/my-device`, envio deslogado/logado e gestão no Painel Admin.
 12. **Destaques da Home + Upload de Imagem (`html/index.html` + `html/admin.html`):** destaca item no Admin, envia PNG válido (`/menu/:id/images/upload`) e valida exibição dinâmica na Home.
-13. **Perfil do Cliente (`html/perfil.html`):** garante ausência de `#menuUsuario`, botão **Voltar** para `index.html`, edição de nome (`PUT /users/:id`), preenchimento automático de CEP (`GET /cep/:cep`), criação de endereço e clique em **"Pedir novamente"** adicionando ao `shima_carrinho` e indo para `carrinho.html`.
+13. **Perfil do Cliente (`html/perfil.html`):** garante ausência de `#menuUsuario`, botão **Voltar** para `index.html`, exibição inicial dos dados em texto simples com CPF parcial, clique em **Editar dados** para alterar e salvar o nome (`PUT /users/:id`), abertura do modal `<dialog>` de endereços com preenchimento automático de CEP (`GET /cep/:cep`), criação de endereço e clique em **"Pedir novamente"** adicionando ao `shima_carrinho` e indo para `carrinho.html`.
 14. **Dashboard Admin + Loja Fechada + Encomenda:** abre a aba inicial `#aba_dashboard`, fecha o restaurante pelo Admin (`PUT /store/status`), simula pedido em Dinheiro bloqueado (`403 RESTAURANT_CLOSED`), mantém o carrinho, exibe aviso de horário variável e envia **encomenda** (`is_preorder: true`, `preorder_note`) criada como `Pendente`.
 
 ---
@@ -77,7 +79,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-041`
+### Catálogo `REG-001` a `REG-042`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -122,6 +124,19 @@ tests/
 | `REG-039` | Pagamento não oferecendo encomenda ao receber loja fechada, perdendo carrinho ou omitindo aviso de demanda | Com `storeOpen = false`, submeter pagamento exibe aviso de fechado + `#blocoEncomendaFechado` com texto sobre possível variação de horário devido à demanda do restaurante, mantendo `shima_carrinho` salvo. |
 | `REG-040` | Aba inicial do Dashboard Admin oculta ou usando `innerHTML` nos indicadores | Confirma `#aba_dashboard` visível por padrão (e `#aba_pedidos` oculta), renderização dos cards de pedidos do dia, formas de pagamento e combos populares com `_innerHTMLWrites === 0`. |
 | `REG-041` | Menu **Perfil** / **Pedidos** preso em cache antigo exibindo `"Perfil em breve."` ao clicar | Confirma `#btnMenuPerfil` (`href="perfil.html"`) e `#btnMenuPedidos` (`href="perfil.html#pedidos"`) convertidos para links `<a>` nativos em `index.html`, `cardapio.html`, `admin.html` e `relatar-erro.html`, ausência de `"em breve"` em `js/sessao.js` e cabeçalhos `Cache-Control: no-cache` (`@revalidate` no Caddy e `expires -1;` no Nginx) para HTML/CSS/JS na VPS. |
+| `REG-042` | Dados cadastrais em `perfil.html` expostos como formulário aberto por padrão, CPF exibido inteiro na leitura, seção **Meus Endereços** antes de pedidos/favoritos e formulário de endereço inline em vez de modal | Garante a ordem **Meus Dados -> Meus Pedidos -> Combos mais pedidos -> Meus Endereços**, dados em texto simples com CPF parcialmente oculto (`***.xxx.xxx-**`) até clicar em **Editar dados**, restauração no **Cancelar** sem `PUT`, retorno à leitura ao salvar, lista de endereços antes do modal `<dialog id="modalEnderecoPerfil">` com CEP automático e erros mantidos dentro do modal. |
+
+---
+
+## 5.1 Suíte da Esteira CI/CD (`tests/cicd.test.js`)
+
+Executável via `npm run test:cicd`, validando o script de deploy zero-downtime na VPS, a troca de branch `dev -> prod`, o workflow do GitHub Actions e a documentação `CICD.md`:
+
+- **`CICD-01` (Validação estrita de branch e anti-injection):** chamar `deploy/deploy-frontend-vps.sh` com `--help`, e depois executar com `DEPLOY_BRANCH` vazio, `feature/x`, `backend-dev` ou payloads de shell injection (`frontend-dev; rm -rf /`, `$(whoami)`) → `--help` sai com `0`; toda branch inválida encerra com erro antes de rodar qualquer comando externo, preservando o `HEAD`.
+- **`CICD-07` (Virada de branch `frontend-dev` → `main`):** executar o script com `DEPLOY_BRANCH=main` sobre um clone que estava em `frontend-dev` contendo arquivo local não rastreado → alterna para a branch `main` no commit de produção esperado e preserva os arquivos locais intactos.
+- **`CICD-08` (Deploy zero-downtime e rollback automático no smoke test):** simular deploy em `frontend-dev` (direto e via `bash -s`) com `deploy/verificar-vps.sh` retornando `0`, e outro deploy onde o smoke test falha → no sucesso, atualiza os arquivos **sem** reiniciar containers Docker e preserva arquivos locais; na falha, encerra com erro e restaura automaticamente o commit anterior.
+- **`CICD-09` (Auditoria e hardening de `.github/workflows/deploy-frontend.yml`):** verificar gatilho em `frontend-dev` e `workflow_dispatch`, `permissions: contents: read`, `concurrency` com `cancel-in-progress: false`, job `test` rodando `node --check` + `npm test`, `needs: [test]` no deploy, uso exclusivo de `secrets.*` + `known_hosts` com `StrictHostKeyChecking=yes` e ausência de interpolação insegura `${{ github.event.* }}`.
+- **`CICD-10` (Contrato da documentação `CICD.md` e referências):** confirmar que `CICD.md` traz nas primeiras 45 linhas o tutorial direto de troca de `frontend-dev`/`backend-dev` para `main`/`backend`, além de explicar a esteira, secrets e rollback, com links atualizados em `README.md`, `AGENTS.md` e `tests.md`.
 
 ---
 

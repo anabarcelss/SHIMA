@@ -50,7 +50,10 @@
 }
 
 .perfil__estado[hidden],
-.perfil__conteudo[hidden] {
+.perfil__conteudo[hidden],
+.perfil__form[hidden],
+.perfil__main section.perfil__bloco .perfil__dados__resumo[hidden],
+.perfil__btn[hidden] {
     display: none;
 }
 
@@ -101,13 +104,54 @@
     margin: 0;
 }
 
+.perfil__main section.perfil__bloco .perfil__bloco__cabecalho {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.perfil__main section.perfil__bloco .perfil__dados__resumo {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+}
+
+.perfil__main section.perfil__bloco .perfil__dado__item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background-color: var(--cor-de-fundo);
+    border: 1px solid rgba(244, 223, 131, 0.14);
+    border-radius: 8px;
+    padding: 12px 14px;
+    box-sizing: border-box;
+    min-width: 0;
+}
+
+.perfil__dado__rotulo {
+    font-family: Montserrat, sans-serif;
+    font-size: 0.76rem;
+    color: var(--branco-destaque);
+    opacity: 0.72;
+}
+
+.perfil__dado__valor {
+    font-size: 0.94rem;
+    font-weight: 500;
+    color: var(--branco-destaque);
+    overflow-wrap: anywhere;
+}
+
 .perfil__form {
     display: flex;
     flex-direction: column;
     gap: 12px;
 }
 
-.perfil__main section.perfil__bloco .perfil__grid {
+.perfil__main section.perfil__bloco .perfil__grid,
+.modal__endereco .perfil__grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 12px;
@@ -139,7 +183,8 @@
     grid-column: 1 / -1;
 }
 
-.perfil__main section.perfil__bloco .perfil__numero__grupo {
+.perfil__main section.perfil__bloco .perfil__numero__grupo,
+.modal__endereco .perfil__numero__grupo {
     display: flex;
     gap: 8px;
     align-items: stretch;
@@ -168,7 +213,8 @@
     font-weight: 600;
 }
 
-.perfil__main section.perfil__bloco .perfil__acoes {
+.perfil__main section.perfil__bloco .perfil__acoes,
+.modal__endereco .perfil__acoes {
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
@@ -181,6 +227,10 @@
     justify-content: center;
     gap: 8px;
     font-size: 0.88rem;
+    cursor: pointer;
+}
+
+.perfil__acoes .container__botao--secundario {
     cursor: pointer;
 }
 
@@ -290,6 +340,13 @@
     font-weight: 600;
 }
 
+.perfil__btn--pequeno {
+    padding: 5px 12px;
+    font-size: 0.78rem;
+    color: var(--dourado-texto);
+    border-color: rgba(244, 223, 131, 0.4);
+}
+
 .perfil__btn--perigo {
     border-color: rgba(242, 139, 130, 0.45);
     color: #f28b82;
@@ -309,6 +366,57 @@
     color: var(--branco-destaque);
     opacity: 0.75;
     margin: 0;
+}
+
+.modal__endereco {
+    background-color: var(--cor-de-fundo-baloes);
+    color: var(--branco-destaque);
+    border: 1px solid var(--dourado-texto);
+    border-radius: 12px;
+    padding: 20px;
+    width: calc(100% - 24px);
+    max-width: 580px;
+    max-height: 90vh;
+    overflow-y: auto;
+    box-sizing: border-box;
+    font-family: Poppins, sans-serif;
+}
+
+.modal__endereco::backdrop {
+    background-color: rgba(0, 0, 0, 0.8);
+}
+
+.modal__endereco__topo {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.modal__endereco__topo h3 {
+    color: var(--dourado-texto);
+    font-size: 1.08rem;
+    margin: 0;
+}
+
+.modal__endereco__fechar {
+    background: transparent;
+    color: var(--branco-destaque);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 6px;
+    width: 32px;
+    height: 32px;
+    font-size: 1.2rem;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#mensagemModalEndereco {
+    margin: 0 0 12px;
 }
 
 @media (max-width: 600px) {
@@ -332,9 +440,15 @@
         padding: 14px 12px;
     }
 
+    .perfil__main section.perfil__bloco .perfil__dados__resumo,
     .perfil__main section.perfil__bloco .perfil__grid,
-    .perfil__main section.perfil__bloco .perfil__lista {
+    .perfil__main section.perfil__bloco .perfil__lista,
+    .modal__endereco .perfil__grid {
         grid-template-columns: 1fr;
+    }
+
+    .modal__endereco {
+        padding: 16px 14px;
     }
 
     .perfil__acoes .container__botao_cardapio,

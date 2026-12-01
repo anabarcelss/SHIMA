@@ -4,10 +4,15 @@ const AddressServices = require("../services/AddressServices.js");
 const RefreshTokenServices = require("../services/RefreshTokenServices.js");
 const { EncryptPassword, ComparePassword } = require("../cfg/bcryptHash.js");
 const { generateToken } = require("../middlewares/jwToken.js");
+const { loadAuthenticatedUser } = require("../middlewares/authorize.js");
 const {
     getRefreshTokenFromRequest,
+    getAccessTokenFromRequest,
     setRefreshCookie,
     clearRefreshCookie,
+    setAccessCookie,
+    clearAccessCookie,
+    verifyCookieMutationOrigin,
 } = require("../middlewares/refreshToken.js");
 const { formatAddressSummary } = require("../middlewares/inputValidator.js");
 const BaseError = require("../errors/BaseError.js");
@@ -140,6 +145,7 @@ class CustomerController extends Controller {
                 rememberMe: Boolean(rememberMe),
             });
 
+            setAccessCookie(req, res, token);
             setRefreshCookie(req, res, refreshCreated.rawToken, refreshCreated.ttlMs);
             res.set("Cache-Control", "no-store");
             res.set("authorization", token);
@@ -159,18 +165,25 @@ class CustomerController extends Controller {
         }
     }
 
-    // Renova o access token JWT (15 min) rotacionando o cookie HttpOnly de refresh token com detecção de reuso
+    // Renova o access token JWT (15 min) rotacionando os cookies HttpOnly de acesso e refresh com detecção de reuso
     async refreshSession(req, res, next) {
         res.set("Cache-Control", "no-store");
         const rawToken = getRefreshTokenFromRequest(req);
         if (!rawToken) {
+            clearAccessCookie(req, res);
             clearRefreshCookie(req, res);
             return next(new BaseError("Refresh token ausente ou inválido.", 401));
+        }
+
+        const csrfErr = verifyCookieMutationOrigin(req);
+        if (csrfErr) {
+            return next(csrfErr);
         }
 
         try {
             const rotated = await refreshTokenServices.rotateToken(rawToken);
             if (!rotated.ok) {
+                clearAccessCookie(req, res);
                 clearRefreshCookie(req, res);
                 return next(new BaseError("Sessão expirada. Faça login novamente.", 401));
             }
@@ -178,6 +191,7 @@ class CustomerController extends Controller {
             const customer = await this.entityService.getRegistryById(rotated.customerId);
             if (!customer) {
                 await refreshTokenServices.revokeAllForCustomer(rotated.customerId);
+                clearAccessCookie(req, res);
                 clearRefreshCookie(req, res);
                 return next(new BaseError("Sessão expirada. Faça login novamente.", 401));
             }
@@ -188,6 +202,7 @@ class CustomerController extends Controller {
                 role: customer.role,
             });
 
+            setAccessCookie(req, res, token);
             setRefreshCookie(req, res, rotated.rawToken, rotated.ttlMs);
             res.set("authorization", token);
             return res.status(200).json({
@@ -206,14 +221,22 @@ class CustomerController extends Controller {
         }
     }
 
-    // Revoga o refresh token do cliente no banco e remove o cookie HttpOnly
+    // Revoga o refresh token do cliente no banco e remove os cookies HttpOnly de acesso e refresh
     async customerLogout(req, res, next) {
         res.set("Cache-Control", "no-store");
         try {
             const rawToken = getRefreshTokenFromRequest(req);
+            const rawAccess = getAccessTokenFromRequest(req);
+            if (rawToken || rawAccess) {
+                const csrfErr = verifyCookieMutationOrigin(req);
+                if (csrfErr) {
+                    return next(csrfErr);
+                }
+            }
             if (rawToken) {
                 await refreshTokenServices.revokeByRawToken(rawToken);
             }
+            clearAccessCookie(req, res);
             clearRefreshCookie(req, res);
             return res.status(200).json({ msg: "Logout realizado com sucesso" });
         } catch (erro) {
@@ -221,18 +244,23 @@ class CustomerController extends Controller {
         }
     }
 
-    // Garante confirmação da senha atual, unicidade de CPF, hash de senha e sincronia da tabela addresses ao atualizar cliente
+    // Garante confirmação da senha atual, unicidade de CPF/telefone, hash de senha, revogação de refresh tokens e sincronia da tabela addresses
     async updateData(req, res, next) {
         try {
-            if (req.body && (req.body.password || req.body.cpf /* || req.body.email */) && req.authUser?.role !== 'admin') {
+            if (
+                req.body &&
+                (req.body.password || req.body.cpf || req.body.phone /* || req.body.email */) &&
+                req.authUser?.role !== 'admin'
+            ) {
                 if (!req.body.currentPassword) {
                     return next(
                         new RequisicaoIncorreta(
-                            "A senha atual (currentPassword) é obrigatória para alterar CPF ou senha"
+                            "A senha atual (currentPassword) é obrigatória para alterar CPF, telefone ou senha"
                         )
                     );
                 }
                 const targetCustomer = await dataSource.Customer.findByPk(Number(req.params.id));
+
                 if (!targetCustomer) {
                     return next(new NotFound("Registro não encontrado"));
                 }
@@ -268,6 +296,9 @@ class CustomerController extends Controller {
                 }
             }
             const passwordChanged = Boolean(req.body && req.body.password);
+            const credentialChanged = Boolean(
+                req.body && (req.body.password || req.body.cpf || req.body.phone)
+            );
             if (passwordChanged) {
                 req.body.password = await EncryptPassword(req.body.password);
             }
@@ -320,7 +351,7 @@ class CustomerController extends Controller {
                         );
                     }
                     await this.entityService.updateRegistry(updateCustomerPayload, customerId, { transaction });
-                    if (passwordChanged) {
+                    if (credentialChanged) {
                         await refreshTokenServices.revokeAllForCustomer(customerId, { transaction });
                     }
                 });
@@ -328,7 +359,7 @@ class CustomerController extends Controller {
                 return res.status(200).json({ msg: "Alterado com sucesso", update: true });
             }
 
-            if (passwordChanged) {
+            if (credentialChanged) {
                 const customerId = Number(req.params.id);
                 const existing = await this.entityService.getRegistryById(customerId);
                 if (!existing) {
@@ -345,6 +376,49 @@ class CustomerController extends Controller {
             return super.updateData(req, res, next);
         } catch (erro) {
             next(erro);
+        }
+    }
+
+    // Exige currentPassword na auto-exclusão por cliente não-admin, revoga refresh tokens e limpa cookies HttpOnly
+    async deleteData(req, res, next) {
+        try {
+            const authUser = await loadAuthenticatedUser(req);
+            const targetId = Number(req.params.id);
+            const targetCustomer = await dataSource.Customer.findByPk(targetId);
+            if (!targetCustomer) {
+                return next(new NotFound(`ID ${targetId} não encontrado`));
+            }
+
+            if (authUser.role !== 'admin') {
+                if (!req.body || !req.body.currentPassword) {
+                    return next(
+                        new RequisicaoIncorreta(
+                            'A senha atual (currentPassword) é obrigatória para excluir a conta'
+                        )
+                    );
+                }
+                const validCurrent = await ComparePassword(
+                    req.body.currentPassword,
+                    targetCustomer.password
+                );
+                if (!validCurrent) {
+                    return next(new BaseError('Senha atual incorreta', 401));
+                }
+            }
+
+            await dataSource.sequelize.transaction(async (transaction) => {
+                await refreshTokenServices.revokeAllForCustomer(targetId, { transaction });
+                await dataSource.Customer.destroy({ where: { id: targetId }, transaction });
+            });
+
+            if (Number(authUser.id) === targetId) {
+                clearAccessCookie(req, res);
+                clearRefreshCookie(req, res);
+            }
+
+            return res.status(200).json({ msg: `ID ${targetId} deletado com sucesso` });
+        } catch (erro) {
+            return next(erro);
         }
     }
 }

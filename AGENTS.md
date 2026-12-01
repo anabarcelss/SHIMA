@@ -41,6 +41,7 @@ API REST para um restaurante de sushi ("Shimã Sushi"), com CRUD de **clientes**
 | Rodar apenas testes do Bot WhatsApp | `npm run test:bot` |
 | Rodar apenas testes de não-regressão | `npm run test:regression` |
 | Rodar apenas testes de validação | `npm run test:validation` |
+| Rodar apenas testes de hardening de segurança (sem MySQL) | `npm run test:security` |
 | Enviar pedido aleatório via CLI (WhatsApp) | `npm run test:random -- <numero>` |
 | Liberar pedido como Admin via CLI (WhatsApp) | `npm run test:dispatch -- <numero> [order_id]` |
 | Iniciar bot do WhatsApp | `node src/cfg/whatsappWeb.js` |
@@ -75,9 +76,10 @@ tests/
   runTests.js             # Orquestrador da bateria executado por `npm run test`
   api.test.js             # Bateria dos endpoints HTTP da API
   whatsappBot.test.js     # Bateria funcional do bot de WhatsApp
-  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos
+  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-031)
   inputValidation.test.js # Suíte de sanitização e validação de input
-  sendRandomOrder.js      # CLI executável para sortear e enviar pedido real do DB no WhatsApp
+  securityHardening.test.js # Suíte de hardening de segurança sem dependência de MySQL (AUD-01..AUD-16 e Q1-A..Q5)
+  sendRandomOrder.js      # CLI executável (dev local) para sortear e enviar pedido real do DB no WhatsApp
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp
 src/
   routes/                 # index.js agrega customer/order/menuItem/menuImage/unit/address routes e monta Swagger
@@ -88,8 +90,8 @@ src/
   migrations/             # Migrations do sequelize-cli (ordem por timestamp)
   seeders/                # Dados demo (customers, menu_items, units, orders)
   errors/                 # BaseError, NotFound (404), RequisicaoIncorreta (400)
-  middlewares/            # errorHandler, handler404, jwToken (JWT HS256/issuer), authorize (RBAC/IDOR), inputValidator, security (helmet/cors/trust proxy/rate limit)
-  cfg/                    # bcryptHash.js, validateEnv.js, dbAppAuth.js, botInternalAuth.js, botClient.js, gracefulShutdown.js, whatsappWeb.js; dbConnect.js (legado, mysql2 cru)
+  middlewares/            # errorHandler, handler404, jwToken (JWT HS256/issuer + cookie HttpOnly/anti-CSRF), refreshToken, authorize (RBAC/IDOR), inputValidator, security (helmet/cors/trust proxy/rate limit)
+  cfg/                    # bcryptHash.js, secretValidation.js, addonCatalog.js, validateEnv.js, dbAppAuth.js, botInternalAuth.js, botClient.js, gracefulShutdown.js, whatsappWeb.js
   botApp.js               # Servidor Express interno do container Bot (/internal/*)
   botServer.js            # Bootstrap HTTP + limpeza de locks Chromium do container Bot
   config/config.js        # Config do Sequelize lendo variáveis de ambiente (.env)
@@ -124,13 +126,13 @@ scripts/
 | Raiz | `GET /` | Pública | — |
 | Healthcheck | `GET /health` | Pública fora do rate limit (`Cache-Control: no-store`); valida `sequelize.authenticate()` (`200` / `503`) | — |
 | Documentação | `GET /api-docs`, `GET /api-docs.json` | Habilitada fora de `NODE_ENV=production` ou quando `ENABLE_SWAGGER=true`; ignorada com segurança quando `swagger-ui-express` (`devDependency`) não estiver instalada | — |
-| Auth | `/register`, `/login` | Públicas com `inputValidator`; `/login` responde `401` uniforme (anti-enumeração) | `Customer` / `customers` |
-| Clientes | `POST /users/`, `GET /users/`, `GET/PUT/DELETE /users/:id` | `POST /users/` é alias público de `/register`; demais exigem `tokenValidate`; `GET /users/` apenas `admin`; `/:id` exige dono ou `admin` (`requireSelfOrAdmin`); alterar CPF/senha exige `currentPassword` (exceto `admin`) | `Customer` / `Admin` / `customers` |
-| Endereços | `GET/POST /addresses/`, `GET/PUT/DELETE /addresses/:id` | `tokenValidate` em todas; `GET /addresses/` filtra pelo usuário autenticado (exceto `admin`); `/:id` exige dono ou `admin` (`requireAddressOwnerOrAdmin`) e sincroniza resumo em `customers.address` | `Address` / `addresses` |
+| Auth | `/register`, `/login`, `/refresh`, `/logout` | Públicas com `inputValidator`; `/login` responde `401` uniforme (anti-enumeração) e emite cookies `HttpOnly` (`shima_access_token` 15m e `shima_refresh_token` 7d/30d); `/refresh` e `/logout` aplicam validação anti-CSRF (`Origin`/`Sec-Fetch-Site`) | `Customer` / `customers`, `Refresh_token` / `refresh_tokens` |
+| Clientes | `POST /users/`, `GET /users/`, `GET/PUT/DELETE /users/:id` | `POST /users/` é alias público de `/register`; demais exigem `tokenValidate` (Bearer ou cookie `HttpOnly` `shima_access_token` com anti-CSRF); `GET /users/` apenas `admin`; `/:id` exige dono ou `admin` (`requireSelfOrAdmin`); alterar CPF, telefone (`phone`) ou senha e auto-excluir (`DELETE /users/:id`) exigem `currentPassword` (exceto `admin`), revogam refresh tokens e limpam cookies `HttpOnly` na auto-exclusão | `Customer` / `Admin` / `customers` |
+| Endereços | `GET/POST /addresses/`, `GET/PUT/DELETE /addresses/:id` | `tokenValidate` em todas; `GET /addresses/` filtra pelo usuário autenticado (exceto `admin`); `/:id` exige dono ou `admin` (`requireAddressOwnerOrAdmin`, retornando `403` uniforme anti-oracle para não-admin), propaga `customer_id: authUser.id` no `WHERE` de `update`/`destroy` (anti-TOCTOU) e sincroniza resumo em `customers.address` | `Address` / `addresses` |
 | Itens do cardápio | `GET /menu/`, `GET /menu/:id`, `GET /menu/:id/images`, `POST /menu/`, `POST /menu/:id/images`, `PUT/DELETE /menu/:id` | `GET` público (`/:id` com `validateIdParam`; `GET /menu/` e `GET /menu/:id` incluem `images` ordenadas por `is_primary DESC, id ASC`); `POST /menu/` aceita `images` ou `image_url` opcionais (auto-define a primeira imagem como `is_primary: true`); escrita exclusiva para `admin` (`requireRole('admin')`) + validação de input | `Menu_item` / `menu_items` |
-| Imagens do cardápio | `GET /menu-images/` (`?menu_item_id=`), `GET /menu-images/:id`, `POST /menu-images/`, `PUT/DELETE /menu-images/:id` | `GET` público (`/:id` com `validateIdParam`); escrita exclusiva para `admin` (`requireRole('admin')`) + validação estrita de URL (`http(s)` ou `/` sem traversal); define primeira imagem como `is_primary: true` e promove a mais antiga restante ao remover/desmarcar a principal | `Menu_image` / `menu_images` |
+| Imagens do cardápio | `GET /menu-images/` (`?menu_item_id=`), `GET /menu-images/:id`, `POST /menu-images/`, `PUT/DELETE /menu-images/:id` | `GET` público (`/:id` com `validateIdParam`); escrita exclusiva para `admin` (`requireRole('admin')`) + validação estrita de URL (extensão raster `.jpg/.jpeg/.png/.webp/.avif`, sem `.svg`/traversal e exigindo `https://` sem hosts privados em `APP_ENV=production`); define primeira imagem como `is_primary: true` e promove a mais antiga restante ao remover/desmarcar a principal | `Menu_image` / `menu_images` |
 | Peças unitárias | `GET /menu/pecas` e `GET /units/` (`?category=` / `?categoria=`), `GET /menu/pecas/:id` e `GET /units/:id`, `POST /menu/pecas` e `POST /units/`, `PUT/DELETE /menu/pecas/:id` e `PUT/DELETE /units/:id` | `/menu/pecas*` registradas antes de `/menu/:id` em `menuItemRoutes.js`; `GET` público (`/:id` com `validateIdParam`); escrita exclusiva para `admin` (`requireRole('admin')`); aceita `category`/`name`/`price` e aliases `categoria`/`nome`/`preco` com `inputValidator` | `Unit` / `units` |
-| Pedidos | `POST/GET /pedidos/`, `GET/PUT/DELETE /pedidos/:id`, `PATCH /pedidos/despachar-ultimo`, `PATCH /pedidos/:id/despachar` | `tokenValidate` em todas; `POST` vincula `customer_id` ao JWT, aceita `order_items` (multi-item) ou `order_items_id`, calcula `total_amount` no servidor e baixa `menu_items.stock` atomicamente (`LOCK.UPDATE`); `PUT` com `status: 'Cancelado'` restaura o estoque; `GET /pedidos/` filtra por dono (exceto `admin`); listagens aceitam `?page=` e `?limit=`; `PUT/DELETE/PATCH despacho` exclusivos `admin` (`GET /teste` removido) | `Order` / `orders`, `Order_item` / `order_items` |
+| Pedidos | `POST/GET /pedidos/`, `GET/PUT/DELETE /pedidos/:id`, `POST /pedidos/:id/acompanhar-whatsapp`, `PATCH /pedidos/despachar-ultimo`, `PATCH /pedidos/:id/despachar` | `tokenValidate` em todas; `POST` vincula `customer_id` (`NOT NULL`) ao JWT, aceita `order_items` (multi-item), `unit_items` (Monte seu Combo via `units`), `addons` (catálogo canônico `addonCatalog.js`) ou `order_items_id`, calcula `total_amount` integralmente no servidor e baixa `menu_items.stock` atomicamente (`LOCK.UPDATE`); `PUT` com `status: 'Cancelado'` restaura o estoque; `GET /pedidos/` filtra por dono (exceto `admin`); `/:id` usa `requireOrderOwnerOrAdmin` (`403` uniforme anti-oracle para não-admin); listagens aceitam `?page=` e `?limit=`; `PUT/DELETE/PATCH despacho` exclusivos `admin` (`requireRole('admin')` no router) | `Order` / `orders`, `Order_item` / `order_items` |
 
 ### Modelos e relações
 
@@ -170,7 +172,7 @@ scripts/
 ## Variáveis de ambiente (`.env`, não versionado)
 
 Consulte `.env.example`, `.env.production.example` e `docker.md` para referência. Chaves suportadas:
-`APP_ENV`, `PORT`, `APP_PORT`, `DOCKER_API_PORT`, `HTTP_PORT`, `HTTPS_PORT`, `DOMAIN`, `TRUST_PROXY`, `CORS_ORIGINS`, `RATE_LIMIT_MAX`, `WRITE_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_MAX`, `DB_HOST` (ou `HOST`), `DB_PORT`, `DB_USER` (ou `USERDB`), `DB_PASS` (ou `PASSWORD`), `DB_APP_USER`, `DB_APP_PASS`, `USE_DB_APP_USER`, `IS_MIGRATE_JOB`, `DB_NAME` (ou `DATABASE`), `DB_NAME_TEST`, `DB_NAME_PROD`, `MYSQL_ROOT_PASSWORD`, `SALTROUNDS` (inteiro 4..31), `JWTSECRET` (mínimo 32 caracteres), `BOT_INTERNAL_URL`, `BOT_INTERNAL_PORT`, `BOT_INTERNAL_TOKEN`, `BOT_HTTP_TIMEOUT_MS`, `BOT_SKIP_LOCK_CLEANUP`, `RUN_SEEDERS`, `SEED_USER_PASSWORD`, `SEED_ADMIN_PASSWORD`, `CHROME_EXECUTABLE_PATH`, `ENABLE_SWAGGER` (padrão `false` no Compose; controla exposição de `/api-docs` e `/api-docs.json`), `SHUTDOWN_TIMEOUT_MS`, `MYSQL_BUFFER_POOL_SIZE`, `BACKUP_DIR`, `BACKUP_RETENTION_DAYS`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_RCLONE_DEST`, `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_ACQUIRE_MS`, `DB_POOL_IDLE_MS`. Carregadas com `require("dotenv/config")` e validadas no boot por `src/cfg/validateEnv.js`.
+`APP_ENV`, `PORT`, `APP_PORT`, `DOCKER_API_PORT`, `HTTP_PORT`, `HTTPS_PORT`, `DOMAIN`, `FRONTEND_DOMAIN`, `FRONTEND_WWW_DOMAIN`, `FRONTEND_ROOT`, `TRUST_PROXY`, `CORS_ORIGINS`, `RATE_LIMIT_MAX`, `WRITE_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_MAX`, `DB_HOST` (ou `HOST`), `DB_PORT`, `DB_USER` (ou `USERDB`), `DB_PASS` (ou `PASSWORD`), `DB_APP_USER`, `DB_APP_PASS`, `USE_DB_APP_USER`, `IS_MIGRATE_JOB`, `DB_NAME` (ou `DATABASE`), `DB_NAME_TEST`, `DB_NAME_PROD`, `MYSQL_ROOT_PASSWORD`, `SALTROUNDS` (inteiro 4..31), `JWTSECRET` (mínimo 32 caracteres), `BOT_INTERNAL_URL`, `BOT_INTERNAL_PORT`, `BOT_INTERNAL_TOKEN`, `BOT_HTTP_TIMEOUT_MS`, `BOT_SKIP_LOCK_CLEANUP`, `RUN_SEEDERS`, `SEED_USER_PASSWORD`, `SEED_ADMIN_PASSWORD`, `CHROME_EXECUTABLE_PATH`, `ENABLE_SWAGGER` (padrão `false` no Compose; controla exposição de `/api-docs` e `/api-docs.json`), `SHUTDOWN_TIMEOUT_MS`, `MYSQL_BUFFER_POOL_SIZE`, `BACKUP_DIR`, `BACKUP_RETENTION_DAYS`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_RCLONE_DEST`, `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_ACQUIRE_MS`, `DB_POOL_IDLE_MS`. Carregadas com `require("dotenv/config")` e validadas no boot por `src/cfg/validateEnv.js`.
 
 > O Sequelize lê o `.env` dinamicamente através de `src/config/config.js` (nunca versione `src/config/config.json` com credenciais).
 
@@ -179,10 +181,11 @@ Consulte `.env.example`, `.env.production.example` e `docker.md` para referênci
 - **Nunca** commite `.env`, `src/config/config.json`, `.wwebjs_auth/` ou `.wwebjs_cache/`, nem exponha o conteúdo do `.env` em logs ou respostas.
 - `docker-compose.yml` expõe MySQL apenas em `127.0.0.1:3306` usando variáveis de ambiente; seeders usam variáveis de ambiente ou senhas aleatórias.
 - `CustomerServices` e `OrderServices` excluem `password` das consultas públicas (`attributes: { exclude: ['password'] }`); mantenha essa exclusão em qualquer nova consulta de cliente.
-- Toda rota autenticada usa `tokenValidate` (JWT `HS256` + `issuer: 'shima-api'`) combinado aos middlewares de `src/middlewares/authorize.js` (`requireRole`, `requireSelfOrAdmin`, `requireOrderOwnerOrAdmin`) que validam o papel atual do usuário no banco, prevenindo IDOR/BOLA.
-- O arquivo legado inseguro `src/cfg/jwtToken.js` foi removido.
+- Toda rota autenticada usa `tokenValidate` (JWT `HS256` + `issuer: 'shima-api'`, aceitando `Authorization: Bearer` ou cookie `HttpOnly` `shima_access_token` com proteção anti-CSRF) combinado aos middlewares de `src/middlewares/authorize.js` (`requireRole`, `requireSelfOrAdmin`, `requireOrderOwnerOrAdmin`, `requireAddressOwnerOrAdmin`) que validam o papel atual do usuário no banco, prevenindo IDOR/BOLA.
+- Os arquivos legados inseguros `src/cfg/jwtToken.js` e `src/cfg/dbConnect.js` foram removidos.
 
 ## Pendências conhecidas (contexto, não corrija sem pedir)
 
 - `scripts/seedUsers.js` ainda aponta para `POST /register` com campos legados (`age`, `number`).
-- `src/cfg/dbConnect.js` é legado e não é importado por ninguém.
+
+SEMPRE EXECUTAR SKILL /GRILL-ME

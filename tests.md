@@ -8,13 +8,14 @@ Documentação completa da estrutura de testes em `tests/`, dos comandos execut�
 
 ```text
 tests/
-├── runTests.js            # Orquestrador principal acionado por `npm run test`
-├── api.test.js            # Bateria automatizada dos endpoints HTTP da API (26 testes / 5 suítes)
-├── whatsappBot.test.js    # Bateria automatizada do Bot WhatsApp (11 testes / 5 suítes)
-├── regression.test.js     # Suíte de não-regressão do estado atual e bugs corrigidos (13 testes REG-001..REG-013)
-├── inputValidation.test.js# Suíte de sanitização e validação de input (13 testes / 6 suítes)
-├── sendRandomOrder.js     # Utilitário CLI executável: sorteia um pedido real do banco e envia no WhatsApp
-└── dispatchLastOrder.js   # Utilitário CLI executável: libera pedido para entrega como admin e notifica
+├── runTests.js              # Orquestrador principal acionado por `npm run test`
+├── api.test.js              # Bateria automatizada dos endpoints HTTP da API
+├── whatsappBot.test.js      # Bateria automatizada do Bot WhatsApp
+├── regression.test.js       # Suíte de não-regressão (REG-001..REG-031)
+├── inputValidation.test.js  # Suíte de sanitização e validação de input
+├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (AUD-01..AUD-16 e Q1-A..Q5 — 11 testes)
+├── sendRandomOrder.js       # Utilitário CLI (dev local): sorteia um pedido real do banco e envia no WhatsApp
+└── dispatchLastOrder.js     # Utilitário CLI executável: libera pedido para entrega como admin e notifica
 ```
 
 ---
@@ -40,11 +41,12 @@ tests/
 
 | Comando | O que executa | Envia WhatsApp real? | Código de saída esperado |
 |---|---|---|---|
-| `npm run test` | Bateria completa automatizada: `api.test.js` + `whatsappBot.test.js` + `regression.test.js` + `inputValidation.test.js` + validação CLI sem argumentos | Não | `0` (tudo passou) ou `1` (alguma falha) |
+| `npm run test` | Bateria completa automatizada: `api.test.js` + `whatsappBot.test.js` + `regression.test.js` + `inputValidation.test.js` + `securityHardening.test.js` + validação CLI sem argumentos | Não | `0` (tudo passou) ou `1` (alguma falha) |
 | `npm run test -- --api` (ou `npm run test:api`) | Apenas a suíte HTTP `tests/api.test.js` | Não | `0` ou `1` |
 | `npm run test -- --bot` (ou `npm run test:bot`) | Apenas a suíte funcional `tests/whatsappBot.test.js` | Não | `0` ou `1` |
 | `npm run test -- --regression` (ou `npm run test:regression`) | Apenas a suíte de não-regressão `tests/regression.test.js` | Não | `0` ou `1` |
 | `npm run test -- --validation` (ou `npm run test:validation`) | Apenas a suíte de sanitização e validação `tests/inputValidation.test.js` | Não | `0` ou `1` |
+| `npm run test -- --security` (ou `npm run test:security`) | Apenas a suíte isolada de hardening de segurança `tests/securityHardening.test.js` (**não exige MySQL**) | Não | `0` ou `1` |
 | `npm run test -- --random <numero>` (ou `npm run test:random -- <numero>`) | Executa `tests/sendRandomOrder.js <numero>` | Sim | `0` (enviado) ou `1` (erro/args inválidos) |
 | `npm run test -- --dispatch <numero> [id]` (ou `npm run test:dispatch -- <numero> [id]`) | Executa `tests/dispatchLastOrder.js <numero> [id]` como admin | Sim | `0` (enviado) ou `1` (erro/args inválidos) |
 | `npm run test -- <numero>` (ou `--all <numero>`) | Bateria automatizada completa + envio aleatório + despacho de um pedido temporário limpo ao final | Sim | `0` ou `1` |
@@ -181,7 +183,7 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 - **Novo Bug ou Vulnerabilidade = Novo Teste de Não-Regressão:** para cada bug ou falha corrigida, é obrigatório criar automaticamente um teste correspondente em `tests/regression.test.js` (ou na suíte pertinente em `tests/`).
 - **Portão de Continuidade:** o desenvolvimento só continua quando `npm run test` inteiro retornar código `0` com **0 falhas**.
 
-### Catálogo dos casos `REG-001` a `REG-026`
+### Catálogo dos casos `REG-001` a `REG-031`
 
 | ID | Bug / Estado Protegido | Resultado `PASS` | Possíveis Causas de Regressão (`FAIL`) |
 |---|---|---|---|
@@ -207,6 +209,26 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 | `REG-024` | Nova tabela `units` (peças unitárias / Monte seu Combo), 32 peças em 7 categorias e endpoints `/units/` com RBAC | Model `Unit`, colunas `['id', 'category', 'name', 'price', 'createdAt', 'updatedAt']` no MySQL, migration `20261129150000-create-units.js` em `SequelizeMeta`, exatidão dos 32 itens seedados (preço numérico `DECIMAL(10, 2)` convertido para `Number`), idempotência do seeder `20261129120004-seed-units.js`, `GET /units/` público (com filtro `?categoria=`) e bloqueio `401`/`403` na escrita. | Divergência nos 32 itens/preços, retorno de `price` como string em vez de número, duplicação ao rodar o seeder novamente ou ausência de proteção admin em `/units/`. |
 | `REG-025` | Rotas CRUD `/menu/pecas` e `/menu/pecas/:id` dentro de `menuItemRoutes.js` sem colidir com `/menu/:id` | `/menu/pecas` e `/menu/pecas/:id` declaradas antes de `/menu/:id` em `src/routes/menuItemRoutes.js`; `GET /menu/pecas` retorna apenas peças de `units` isoladas de `menu_items`, `GET /menu/` retorna apenas itens do cardápio e ciclo completo `POST` → `GET /:id` → `PUT /:id` → `DELETE /:id` respeita RBAC (`401`/`403` para não-admin). | Inversão de ordem capturando `"pecas"` em `/menu/:id` (`400 ID inválido`), vazamento entre `units` e `menu_items` ou falha de autorização nas rotas `/menu/pecas`. |
 | `REG-026` | Fase 3 — Pool Sequelize (`max: 15`, `min: 2`), índices compostos, paginação (`?page`/`?limit`) e baixa atômica multi-item (`order_items` + `LOCK.UPDATE`) | `pool` com `max: 15`/`min: 2`/`acquire: 30000`/`idle: 10000`, índices em `orders`/`menu_items`/`addresses`/`order_items`, paginação com `distinct: true` (`{ data, meta }`), preservação de array sem query, 2 compras concorrentes garantindo `1x 201` + `1x 400` sem overselling e restauração atômica de `stock` ao cancelar pedido (`PUT` `'Cancelado'`). | Uso do pool padrão (`max: 5`), ausência de índices, contagem inflada por `JOIN`, overselling sob concorrência ou falha ao restaurar estoque no cancelamento. |
+| `REG-030` | Hardening completo de auditoria (`AUD-01`..`AUD-16`): `orders.customer_id NOT NULL`, precificação server-side de `unit_items` + `addons`, `currentPassword` + revogação de refresh tokens ao alterar `phone`, `403` uniforme anti-oracle e RBAC no router de despacho | Migration `20261201100000-harden-orders-customer-not-null.js` registrada (`Null: 'NO'`); pedido com `unit_items` + `addons` ignora `total_amount` adulterado e calcula total no servidor; cliente comum recebe `403` uniforme em pedido inexistente ou alheio; despacho bloqueia não-admin no router (`403`); troca de `phone` sem `currentPassword` retorna `400` e com senha revoga refresh tokens (`401` em `/refresh`). | Permitir `customer_id NULL`, aceitar preço adulterado em combos/adicionais, reintroduzir oráculo `404`/`403` para não-admin ou permitir troca de `phone` sem confirmação de senha/revogação. |
+| `REG-031` | Cookie `HttpOnly` `shima_access_token` + anti-CSRF em mutações e auto-exclusão `DELETE /users/:id` com `currentPassword` | `POST /login` emite `shima_access_token` e `shima_refresh_token` (`HttpOnly`); `GET /users/:id` autentica pelo cookie; mutação com `Sec-Fetch-Site: cross-site` retorna `403`; `DELETE /users/:id` por cliente exige `currentPassword` (`400`/`401`/`200`), revoga refresh tokens e limpa ambos os cookies. | Permitir auto-exclusão sem senha, omitir cookie `HttpOnly` de acesso ou liberar CSRF cross-site em mutações por cookie. |
+
+---
+
+## 6.1 Suíte Isolada de Hardening de Segurança (`tests/securityHardening.test.js`)
+
+Executável via `npm run test:security` **sem necessidade de MySQL ativo**, cobrindo 12 grupos de asserções:
+1. **`AUD-07`:** rejeição de placeholders de `.env.example`, `.env.production.example`, strings repetidas (`'a'.repeat(64)`) e `MYSQL_ROOT_PASSWORD === DB_APP_PASS` em `validateEnv`, `dbAppAuth`, `botInternalAuth` e startup de `jwToken.js`.
+2. **`AUD-09`, `AUD-11`, `AUD-01` (Docker):** `APP_ENV: ${APP_ENV:-production}` nos serviços `migrate`/`bot`/`api`, healthcheck do MySQL com `MYSQL_PWD` (sem `-p` na linha de comando) e ausência de cópia de scripts de teste em `Dockerfile.api`/`Dockerfile.bot`.
+3. **`AUD-01` (Bot HTTP):** `POST /internal/send-random` retorna `403` quando `APP_ENV=production`.
+4. **`AUD-02` e `AUD-03`:** `Order.customer_id` com `allowNull: false`, migration registrada, `ADDON_CATALOG` canônico e `OrderController.createData` calculando `total_amount` de `unit_items` + `addons` ignorando `total_amount` do cliente.
+5. **`AUD-04` e `AUD-06`:** `requireRole('admin')` no router `/pedidos/.../despachar` (`403`) e `requireOrderOwnerOrAdmin`/`requireAddressOwnerOrAdmin` retornando `403` uniforme para não-admin (`404` mantido para `admin`).
+6. **`AUD-05`:** `PUT /users/:id` exigindo `currentPassword` (`400`) ao alterar `phone` e revogando refresh tokens.
+7. **`AUD-13`, `AUD-14` e `AUD-16`:** sanitização XSS iterativa (`javajavascript:script:`, `vbscript:`, `data:text/html`, tags truncadas), Helmet global sem `'unsafe-inline'` (restrito apenas a `/api-docs`), cabeçalhos defensivos no `Caddyfile` e `sanitizeWhatsAppField` contra spoofing de Markdown/quebras de linha.
+8. **`Q1-A` (Cookies `HttpOnly` + Anti-CSRF):** `setAccessCookie`/`getAccessTokenFromRequest`/`tokenValidate` autenticando pelo cookie `shima_access_token`, rejeitando `Sec-Fetch-Site: cross-site` e `Origin` externa com `403` em mutações por cookie e mantendo `Authorization: Bearer` funcional.
+9. **`Q2-B` (Auto-exclusão `DELETE /users/:id`):** `validateCustomerDeleteInput` + `CustomerController.deleteData` exigindo `currentPassword` para não-admin (`400`/`401`/`200`), revogando refresh tokens, limpando cookies `HttpOnly` na auto-exclusão e permitindo exclusão administrativa sem `currentPassword`.
+10. **`Q3-A` (Bot HTTP interno):** `botApp.js` bloqueando com `400` qualquer `phone`/`customerPhone`/`customer_phone` em `/internal/dispatch/:id`, `/internal/dispatch-last` e `/internal/send-order/:id` quando `APP_ENV=production`.
+11. **`Q4` e `Q5` (URLs de imagem, anti-TOCTOU e remoção de `dbConnect.js`):** `isValidMenuImageUrl` exigindo extensão raster (`.jpg/.jpeg/.png/.webp/.avif`), `https://` e hosts públicos em produção (bloqueando `.svg`, `/logout`, `169.254.169.254`, `10.*`, `localhost`), `AddressController.updateData`/`deleteData` incluindo `customer_id: authUser.id` no `WHERE` e ausência física de `src/cfg/dbConnect.js`.
+12. **Borda VPS Unificada (`/opt/SHIMA` + `/opt/SHIMA-FRONT`):** montagem somente-leitura `${FRONTEND_ROOT:-.}:/srv/frontend:ro` no `docker-compose.yml`, redirect `301` de `www` para `FRONTEND_DOMAIN`, `img-src 'self' https: data:`, `frame-ancestors 'none'`, bloqueio `404` em `/deploy/*` e `*.sh` no `Caddyfile` e variáveis `FRONTEND_DOMAIN`/`FRONTEND_WWW_DOMAIN`/`FRONTEND_ROOT` em `.env.production.example` e `scripts/generateEnvSecrets.js`.
 
 ---
 

@@ -34,9 +34,15 @@ module.exports = (sequelize, DataTypes) => {
     }
   }
   Order.init({
-    customer_id: DataTypes.INTEGER,
+    customer_id: {
+      type: DataTypes.INTEGER,
+      allowNull: false
+    },
     order_date: DataTypes.DATE,
-    order_items_id: DataTypes.INTEGER,
+    order_items_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true
+    },
     total_amount: DataTypes.FLOAT,
     status: {
       type: DataTypes.STRING,

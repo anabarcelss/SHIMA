@@ -48,7 +48,7 @@ module.exports = {
             tags: ['Imagens do Cardápio'],
             summary: 'Criar imagem de item do cardápio (Admin)',
             description:
-                'Cria uma imagem vinculada a um `menu_item_id` existente (exclusivo `admin`). Aceita `url` ou `image_url`, define automaticamente a primeira imagem do item como `is_primary: true` e garante apenas uma principal por item.',
+                'Cria uma imagem vinculada a um `menu_item_id` existente (exclusivo `admin`). Aceita `url` ou `image_url` com extensão raster permitida (`.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`, bloqueando `.svg`, path traversal e, em `APP_ENV=production`, exigindo `https://` sem hosts privados), define automaticamente a primeira imagem do item como `is_primary: true` e garante apenas uma principal por item.',
             security: [{ bearerAuth: [] }],
             requestBody: {
                 required: true,
@@ -101,7 +101,7 @@ module.exports = {
             tags: ['Imagens do Cardápio'],
             summary: 'Atualizar imagem do cardápio (Admin)',
             description:
-                'Atualiza `url`/`image_url`, `is_primary` ou `menu_item_id` (exclusivo `admin`). Mantém a integridade de imagem principal única e promove automaticamente a imagem mais antiga restante quando necessário.',
+                'Atualiza `url`/`image_url` (exigindo extensão raster `.jpg/.jpeg/.png/.webp/.avif`, sem `.svg`/traversal e com `https://` público em produção), `is_primary` ou `menu_item_id` (exclusivo `admin`). Mantém a integridade de imagem principal única e promove automaticamente a imagem mais antiga restante quando necessário.',
             security: [{ bearerAuth: [] }],
             parameters: [{ $ref: '#/components/parameters/IdParam' }],
             requestBody: {

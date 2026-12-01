@@ -9,6 +9,11 @@
 
     header {
         -Server
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
     }
 
     reverse_proxy api:3000 {
@@ -17,4 +22,44 @@
         health_interval 30s
         health_timeout 5s
     }
+}
+
+{$FRONTEND_WWW_DOMAIN:http://www.localhost:8080} {
+    header {
+        -Server
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    }
+
+    redir https://{$FRONTEND_DOMAIN:shimaoriental.tech}{uri} 301
+}
+
+{$FRONTEND_DOMAIN:http://localhost:8080} {
+    root * /srv/frontend
+    encode zstd gzip
+
+    header {
+        -Server
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Frame-Options "DENY"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data:; connect-src 'self' https://api.shimaoriental.tech https://viacep.com.br; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    }
+
+    @blocked {
+        path */.* /Backend/* /tests/* /docs/* /deploy/* /node_modules/* *.md *.json *.lock *.py *.sh *.yml *.yaml *.sql *.log *.bak *.old
+    }
+    respond @blocked 404
+
+    redir / /html/index.html 302
+
+    @allowed {
+        path /html/* /css/* /js/* /img/* /app.js
+    }
+    handle @allowed {
+        file_server
+    }
+
+    respond 404
 }

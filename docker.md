@@ -33,11 +33,11 @@ flowchart LR
 
 | Serviço (`compose`) | Nome do Container | Imagem / Dockerfile | Rede / Exposição | `depends_on` | `restart` | Finalidade |
 |---|---|---|---|---|---|---|
-| `mysql` | `mysql-container` | `mysql:latest` | `shima-net`<br>Host: `127.0.0.1:3306:3306` | — | `unless-stopped` | Banco relacional MySQL com persistência em `mysql-data`, `--innodb-buffer-pool-size=256M` e limite de `768M` RAM. |
+| `mysql` | `mysql-container` | `mysql:latest` | `shima-net`<br>Host: `127.0.0.1:3306:3306` | — | `unless-stopped` | Banco relacional MySQL com persistência em `mysql-data`, `--innodb-buffer-pool-size=256M`, healthcheck seguro via `MYSQL_PWD` (sem senha exposta na linha de comando) e limite de `768M` RAM. |
 | `migrate` | `shima-migrate` | `shima-api:latest` (`Dockerfile.api`) | `shima-net`<br>(sem portas) | `mysql` (`service_healthy`) | `"no"` | Container efêmero de inicialização (`256M` limite): aguarda o MySQL, roda `db:migrate`, provisiona `shima_app` (`SELECT/INSERT/UPDATE/DELETE`) e, se `RUN_SEEDERS=true`, aplica seeders. |
 | `bot` | `shima-bot` | `shima-bot:latest` (`Dockerfile.bot`) | `shima-net`<br>`expose: 3001` (somente rede interna) | `mysql` (`service_healthy`),<br>`migrate` (`service_completed_successfully`) | `unless-stopped` | Mantém `whatsapp-web.js` + Chromium (`/usr/bin/chromium`) conectado como `shima_app` (`1G` limite / `stop_grace_period: 15s`) e expõe `/internal/*` na porta `3001`. |
 | `api` | `shima-api` | `shima-api:latest` (`Dockerfile.api`) | `shima-net`<br>Host: `127.0.0.1:${DOCKER_API_PORT:-3000}:3000` | `mysql` (`service_healthy`),<br>`migrate` (`service_completed_successfully`),<br>`bot` (`service_healthy`) | `unless-stopped` | API Express 5 (`server.js`) com `init: true`, graceful shutdown (`stop_grace_period: 15s`), `GET /health` real, `trust proxy`, `helmet`, `cors`, rate limit (`300`/`100`/`15`), JWT, RBAC e limite `256M`. |
-| `caddy` | `shima-proxy` | `caddy:2-alpine` (`Caddyfile`) | `shima-net`<br>Host: `${HTTP_PORT:-80}:80`, `${HTTPS_PORT:-443}:443` | `api` (`service_healthy`) | `unless-stopped` | Reverse proxy (`128M` limite) com HTTPS automático (Let's Encrypt via `DOMAIN`), healthcheck ativo em `/health`, compressão `zstd`/`gzip` e remoção de `Server`. |
+| `caddy` | `shima-proxy` | `caddy:2-alpine` (`Caddyfile`) | `shima-net`<br>Host: `${HTTP_PORT:-80}:80`, `${HTTPS_PORT:-443}:443` | `api` (`service_healthy`) | `unless-stopped` | Reverse proxy (`128M` limite) com HTTPS automático (Let's Encrypt via `DOMAIN`), healthcheck ativo em `/health`, compressão `zstd`/`gzip`, remoção de `Server` e cabeçalhos defensivos (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`). |
 
 > **Rotação de logs em todos os 5 serviços:** o `docker-compose.yml` configura `driver: "json-file"` com `max-size: "10m"` e `max-file: "3"` (máximo de ~30 MB por container), evitando esgotamento de disco na VPS.
 
@@ -49,7 +49,7 @@ flowchart LR
   - Define `PUPPETEER_SKIP_DOWNLOAD=true` para não baixar binário de Chromium.
   - Executa `npm ci --include=dev` mantendo `swagger-ui-express` (que permanece em `devDependencies` conforme `REG-019`) disponível quando `ENABLE_SWAGGER=true`.
 - **Estágio `runtime`:**
-  - Copia `node_modules`, `package.json`, `package-lock.json`, `.sequelizerc`, `app.js`, `server.js`, `src/`, `scripts/` e os CLIs `tests/sendRandomOrder.js` e `tests/dispatchLastOrder.js`.
+  - Copia `node_modules`, `package.json`, `package-lock.json`, `.sequelizerc`, `app.js`, `server.js`, `src/` e `scripts/` (scripts CLI de teste como `tests/sendRandomOrder.js` e `tests/dispatchLastOrder.js` **não** são empacotados nas imagens de produção).
   - Executa como usuário não-privilegiado `USER node` na porta `3000`.
   - **`HEALTHCHECK`:** `fetch('http://127.0.0.1:' + (process.env.APP_PORT || 3000) + '/health')` a cada `30s`, validando conectividade real do MySQL (`sequelize.authenticate()`).
 
@@ -88,11 +88,14 @@ Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado; cons
 
 | Variável | Padrão / Fallback | Usada em | Descrição |
 |---|---|---|---|
-| `APP_ENV` | `local` (no Compose) | `api`, `bot`, `migrate` | Quando `production`, `validateEnv.js` exige `BOT_INTERNAL_TOKEN` explícito e distinto de `JWTSECRET`, `CORS_ORIGINS` preenchido, `DB_APP_PASS` explícito e proíbe conexão `root` fora do `migrate`. |
+| `APP_ENV` | `production` (no Compose; use `APP_ENV=local` no `.env` em dev) | `api`, `bot`, `migrate` | Quando `production`, `validateEnv.js` + `secretValidation.js` rejeitam placeholders/baixa entropia, exigem `BOT_INTERNAL_TOKEN` explícito e distinto de `JWTSECRET`, `CORS_ORIGINS` preenchido, `DB_APP_PASS` e `MYSQL_ROOT_PASSWORD` fortes e distintos, proíbem conexão `root` fora do `migrate` e bloqueiam `POST /internal/send-random` (`403`). |
 | `APP_PORT` | `3000` | `api` | Porta interna da API HTTP (`resolveServerPort` ignora `PORT=3306` legado). |
 | `DOCKER_API_PORT` | `${APP_PORT:-3000}` | `compose` (`api`) | Porta loopback (`127.0.0.1`) publicada no host para a `api`. |
 | `HTTP_PORT` / `HTTPS_PORT` | `80` / `443` | `compose` (`caddy`) | Portas públicas expostas pelo proxy reverso Caddy. |
-| `DOMAIN` | `:80` | `caddy` | Domínio público (ex.: `api.shimaoriental.tech`) para ativar HTTPS automático com Let's Encrypt; omitido usa `:80` local. |
+| `DOMAIN` | `:80` | `caddy` | Domínio público da API (ex.: `api.shimaoriental.tech`) para ativar HTTPS automático com Let's Encrypt; omitido usa `:80` local. |
+| `FRONTEND_DOMAIN` | `http://localhost:8080` | `caddy` | Domínio canônico do frontend estático em produção (ex.: `shimaoriental.tech`), servido de `/srv/frontend` com CSP estrita e redirect `/` → `/html/index.html`. |
+| `FRONTEND_WWW_DOMAIN` | `http://www.localhost:8080` | `caddy` | Domínio `www` (ex.: `www.shimaoriental.tech`) redirecionado (`301`) para `https://${FRONTEND_DOMAIN}` para não dividir `localStorage`. |
+| `FRONTEND_ROOT` | `.` (use `/opt/SHIMA-FRONT` na VPS) | `compose` (`caddy`) | Diretório do frontend montado como somente-leitura (`:ro`) em `/srv/frontend` dentro do container `shima-proxy`. |
 | `TRUST_PROXY` | `1` | `api` | Número de hops confiáveis de proxy reverso para o `express-rate-limit` (`1` = Caddy direto, `2` = Cloudflare + Caddy). Bloqueia `true` irrestrito. |
 | `CORS_ORIGINS` | Origens locais em `local`; obrigatório em `APP_ENV=production` | `api` | Whitelist separada por vírgula das origens de navegador permitidas (proíbe `*`). Origens fora da lista recebem `403`. |
 | `RATE_LIMIT_MAX` | `300` (`1000` em testes) | `api` | Limite geral de leitura/navegação por IP a cada 15 minutos. |
@@ -152,7 +155,7 @@ O container `api` **não importa** `src/cfg/whatsappWeb.js` nem `puppeteer`. Tod
 | `POST /internal/dispatch/:id` | `{ courierName?, delivererName?, estimatedTime?, forceResend?, ... }` | Valida `:id` inteiro positivo, aguarda/verifica bot pronto, atualiza `orders.status = 'Saiu para entrega'` e envia notificação WhatsApp ao cliente. | `200`, `400` (`:id` inválido, pedido já despachado/cancelado ou sem telefone), `401`, `403`, `404` (pedido ou WhatsApp inexistente), `413`, `503` (bot offline/aguardando QR), `504` |
 | `POST /internal/dispatch-last` | `{ phone?, courierName?, delivererName?, estimatedTime?, forceResend? }` | Despacha o último pedido `'Em preparo'` (maior `id`) para o telefone informado ou para o `Customer.phone` do pedido. | `200`, `400`, `401`, `403`, `404`, `413`, `503`, `504` |
 | `POST /internal/send-order/:id` | `{ phone?, estimatedTime?, deliveryFee?, addressNumber?, items?, subtotal?, ... }` | Busca o pedido `:id` no MySQL e envia a mensagem de confirmação (`formatOrderMessage`). | `200`, `400`, `401`, `403`, `404`, `413`, `503`, `504` |
-| `POST /internal/send-random` | `{ phone, ...appOrderData }` | Sorteia um pedido real existente na tabela `orders` e envia para `phone`. | `200`, `400` (`phone` ausente ou inválido), `401`, `403`, `404`, `413`, `503`, `504` |
+| `POST /internal/send-random` | `{ phone, ...appOrderData }` | **Desativado em `APP_ENV=production` (`403`).** Fora de produção, sorteia um pedido real existente na tabela `orders` e envia para `phone`. | `200`, `400` (`phone` ausente ou inválido), `401`, `403` (token inválido ou `APP_ENV=production`), `404`, `413`, `503`, `504` |
 | `POST /internal/send-text` | `{ phone, text }` | Envia mensagem textual simples normalizando DDD+55 e preservando `@lid` / `@c.us`. | `200`, `400`, `401`, `403`, `404`, `413`, `503`, `504` |
 
 > Rotas desconhecidas no `botApp.js` passam por `handler404` e `errorHandler`, preservando o contrato padrão `{ "msg": "...", "status": <código> }`.
@@ -223,7 +226,7 @@ docker compose exec -T api node -e "const {createBotClient}=require('./src/cfg/b
 
 ### Passo a passo rápido de Deploy em VPS (Fase 1)
 
-1. **Aponte o DNS** do domínio (ex.: `api.shimaoriental.tech`) para o IP público da VPS (`Registro A`).
+1. **Aponte o DNS** dos domínios (`api.shimaoriental.tech`, `shimaoriental.tech` e `www.shimaoriental.tech`) para o IP público da VPS (`Registro A`).
 2. **Configure o firewall (UFW)** liberando apenas SSH, HTTP e HTTPS:
    ```bash
    sudo ufw default deny incoming
@@ -234,17 +237,18 @@ docker compose exec -T api node -e "const {createBotClient}=require('./src/cfg/b
    sudo ufw allow 443/udp
    sudo ufw enable
    ```
-3. **Gere o `.env` de produção** com segredos fortes e independentes:
+3. **Gere ou ajuste o `.env` de produção** com segredos fortes e independentes (em VPS já em produção, preserve as senhas atuais e apenas adicione `FRONTEND_DOMAIN`, `FRONTEND_WWW_DOMAIN`, `FRONTEND_ROOT=/opt/SHIMA-FRONT` e `CORS_ORIGINS`):
    ```bash
    npm run env:generate -- --output .env
-   # Confira DOMAIN (api.shimaoriental.tech), CORS_ORIGINS (https://shimaoriental.tech,https://www.shimaoriental.tech) e TRUST_PROXY (1 para Caddy direto; 2 se usar Cloudflare na frente)
+   # Confira DOMAIN (api.shimaoriental.tech), FRONTEND_DOMAIN (shimaoriental.tech), FRONTEND_WWW_DOMAIN (www.shimaoriental.tech), FRONTEND_ROOT (/opt/SHIMA-FRONT), CORS_ORIGINS (https://shimaoriental.tech,https://www.shimaoriental.tech) e TRUST_PROXY (1 para Caddy direto; 2 se usar Cloudflare na frente)
    ```
-4. **Suba a stack e autentique o WhatsApp:**
+4. **Suba ou reinicie a stack e autentique o WhatsApp:**
    ```bash
+   docker compose down
    docker compose up -d --build
    docker compose logs -f bot
    ```
-   O Caddy emitirá e renovará automaticamente o certificado TLS Let's Encrypt assim que o domínio responder na porta `80`/`443`.
+   O Caddy emitirá e renovará automaticamente os certificados TLS Let's Encrypt de `api.shimaoriental.tech`, `shimaoriental.tech` e `www.shimaoriental.tech` assim que os domínios responderem na porta `80`/`443`. Para integrar `/opt/SHIMA` e `/opt/SHIMA-FRONT` automaticamente na VPS, execute `sudo bash /opt/SHIMA-FRONT/deploy/integrar-vps.sh` e valide com `sudo bash /opt/SHIMA-FRONT/deploy/verificar-vps.sh`.
 
 ### Backup diário automatizado, restauração e Graceful Shutdown (Fase 2)
 

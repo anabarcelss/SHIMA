@@ -1,6 +1,5 @@
 const crypto = require('crypto');
-
-const INVALID_SAMPLE_PASSWORDS = new Set(['troque_esta_senha', 'troque_esta_senha_app']);
+const { isWeakOrPlaceholderSecret } = require('./secretValidation.js');
 
 /**
  * Resolve e valida o nome do usuário MySQL dedicado de menor privilégio para a API e o Bot.
@@ -32,9 +31,9 @@ function resolveDbAppPassword(env = process.env) {
     const raw = env.DB_APP_PASS !== undefined ? String(env.DB_APP_PASS).trim() : '';
 
     if (raw !== '') {
-        if (raw.length < 16 || INVALID_SAMPLE_PASSWORDS.has(raw.toLowerCase())) {
+        if (isWeakOrPlaceholderSecret(raw, { minLength: 16 })) {
             throw new Error(
-                'Configuração inválida: DB_APP_PASS deve ter pelo menos 16 caracteres e não usar valor de exemplo.'
+                'Configuração inválida: DB_APP_PASS deve ter pelo menos 16 caracteres aleatórios e não usar valor de exemplo.'
             );
         }
         return raw;

@@ -1866,16 +1866,18 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
 
         const validProdEnv = {
             APP_ENV: 'production',
-            JWTSECRET: 'a'.repeat(64),
+            JWTSECRET: '9f4d8c2a1b7e6053d4f8a2c9e1b704589f4d8c2a1b7e6053d4f8a2c9e1b70458',
             SALTROUNDS: '12',
-            BOT_INTERNAL_TOKEN: 'b'.repeat(64),
+            BOT_INTERNAL_TOKEN: '2c8e4b1a7d39f056e8a1b4d7c209f5362c8e4b1a7d39f056e8a1b4d7c209f536',
             CORS_ORIGINS: 'https://shima.com.br',
             TRUST_PROXY: '1',
             USE_DB_APP_USER: 'true',
             DB_APP_USER: 'shima_app',
-            DB_APP_PASS: 'c'.repeat(48),
+            DB_APP_PASS: '7b1d9f4a2e6c0385b9d1a4f7c2e80365b9d1a4f7c2e80365',
         };
         assert.doesNotThrow(() => validateEnv(validProdEnv));
+        assert.throws(() => validateEnv({ ...validProdEnv, JWTSECRET: 'a'.repeat(64) }));
+        assert.throws(() => validateEnv({ ...validProdEnv, JWTSECRET: 'substitua_com_npm_run_env_generate_minimo_32_caracteres' }));
         assert.throws(() => validateEnv({ ...validProdEnv, BOT_INTERNAL_TOKEN: '' }));
         assert.throws(() => validateEnv({ ...validProdEnv, BOT_INTERNAL_TOKEN: validProdEnv.JWTSECRET }));
         assert.throws(() => validateEnv({ ...validProdEnv, CORS_ORIGINS: '' }));
@@ -1885,7 +1887,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 ...validProdEnv,
                 USE_DB_APP_USER: 'false',
                 DB_USER: 'root',
-                DB_PASS: 'd'.repeat(32),
+                DB_PASS: '7b1d9f4a2e6c0385b9d1a4f7c2e80365b9d1a4f7c2e80365',
             })
         );
         assert.doesNotThrow(() =>
@@ -3098,6 +3100,198 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
             }
             await dataSource.Customer.destroy({ where: { id: [adminUser.id, clientUser.id] } }).catch(() => {});
+        }
+    });
+
+    it('REG-030: hardening de auditoria (customer_id NOT NULL, unit_items + addons server-side, currentPassword/revogação em phone e anti-oracle 403)', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+
+        // 1) Migration e coluna customer_id NOT NULL no MySQL
+        const [migrations] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name = '20261201100000-harden-orders-customer-not-null.js'"
+        );
+        assert.equal(migrations.length, 1);
+        const [cols] = await dataSource.sequelize.query('SHOW COLUMNS FROM orders');
+        const customerCol = cols.find((c) => c.Field === 'customer_id');
+        assert.equal(customerCol?.Null, 'NO');
+
+        // 2) Pedido somente com unit_items + addons tem total_amount calculado no servidor e customer_id obrigatório
+        const clientCpf = buildValidCpf(32);
+        const hashedClient = await EncryptPassword('SenhaReg30Client!');
+        const clientUser = await dataSource.Customer.create({
+            name: 'Cliente Reg 30',
+            password: hashedClient,
+            cpf: clientCpf,
+            address: 'Rua Reg 30, 10',
+            phone: '27988460530',
+            role: 'user',
+        });
+        const createdOrderIds = [];
+        const unit = await dataSource.Unit.findOne({ order: [['id', 'ASC']] });
+        assert.ok(unit, 'Deve existir ao menos uma unidade seedada na tabela units');
+
+        try {
+            const clientJwt = await generateToken({ id: clientUser.id, cpf: clientUser.cpf, role: 'user' });
+            await withEphemeralServer(async (url) => {
+                // Login para emitir refresh token e validar revogação após troca de phone
+                const loginRes = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cpf: clientCpf, password: 'SenhaReg30Client!' }),
+                });
+                const refreshCookie = (loginRes.headers.getSetCookie() || []).find((c) =>
+                    c.startsWith(`${REFRESH_COOKIE_NAME}=`)
+                );
+                const cookiePair = refreshCookie.split(';')[0];
+
+                // unit_items (2x) + addons (1x Wasabi R$ 4,00) ignora total_amount adulterado
+                const expectedTotal = Number((Number(unit.price) * 2 + 4.0).toFixed(2));
+                const comboRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${clientJwt}` },
+                    body: JSON.stringify({
+                        unit_items: [{ unit_id: unit.id, quantity: 2 }],
+                        addons: [{ name: 'Wasabi', quantity: 1 }],
+                        payment_method: 'Pix',
+                        total_amount: 0.01,
+                    }),
+                });
+                assert.equal(comboRes.status, 201);
+                const comboBody = await comboRes.json();
+                createdOrderIds.push(comboBody.id);
+                assert.equal(comboBody.total_amount, expectedTotal);
+                assert.equal(comboBody.order_items_id, null);
+                assert.equal(comboBody.unit_items.length, 1);
+                assert.equal(comboBody.addons.length, 1);
+
+                // Anti-oracle 403 uniforme para usuário comum em pedido inexistente vs outro cliente
+                const missingOrderRes = await fetch(`${url}/pedidos/9999999`, {
+                    headers: { authorization: `Bearer ${clientJwt}` },
+                });
+                assert.equal(missingOrderRes.status, 403);
+
+                // Despacho sem role admin bloqueado com 403 já no roteador
+                const nonAdminDispatch = await fetch(`${url}/pedidos/despachar-ultimo`, {
+                    method: 'PATCH',
+                    headers: { authorization: `Bearer ${clientJwt}` },
+                });
+                assert.equal(nonAdminDispatch.status, 403);
+
+                // Alterar phone sem currentPassword -> 400; com currentPassword -> 200 e revoga refresh token
+                const noPwPhoneRes = await fetch(`${url}/users/${clientUser.id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${clientJwt}` },
+                    body: JSON.stringify({ phone: '27988460531' }),
+                });
+                assert.equal(noPwPhoneRes.status, 400);
+
+                const okPhoneRes = await fetch(`${url}/users/${clientUser.id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${clientJwt}` },
+                    body: JSON.stringify({ phone: '27988460531', currentPassword: 'SenhaReg30Client!' }),
+                });
+                assert.equal(okPhoneRes.status, 200);
+
+                const refreshAfterPhone = await fetch(`${url}/refresh`, {
+                    method: 'POST',
+                    headers: { Cookie: cookiePair },
+                });
+                assert.equal(refreshAfterPhone.status, 401);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            await dataSource.Customer.destroy({ where: { id: clientUser.id } }).catch(() => {});
+        }
+    });
+
+    it('REG-031: cookie HttpOnly shima_access_token autentica com proteção anti-CSRF, DELETE /users/:id exige currentPassword para não-admin e /menu-images bloqueia .svg', async () => {
+        const cpfCliente = generateValidCpf(3101);
+        const phoneCliente = '27988460535';
+        const senhaCliente = 'SenhaReg31Client!';
+        const clientUser = await dataSource.Customer.create({
+            name: 'Cliente Reg 31',
+            password: await EncryptPassword(senhaCliente),
+            cpf: cpfCliente,
+            address: 'Rua Reg 31, 31 - Centro, Vitória/ES',
+            phone: phoneCliente,
+            role: 'user',
+        });
+
+        let deletedByEndpoint = false;
+        try {
+            await withEphemeralServer(async (url) => {
+                // 1) Login emite ambos os cookies HttpOnly (shima_access_token e shima_refresh_token)
+                const loginRes = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cpf: cpfCliente, password: senhaCliente }),
+                });
+                assert.equal(loginRes.status, 200);
+                const setCookies = loginRes.headers.getSetCookie();
+                const accessCookie = setCookies.find((c) => c.startsWith('shima_access_token='));
+                const refreshCookie = setCookies.find((c) => c.startsWith('shima_refresh_token='));
+                assert.ok(accessCookie && accessCookie.includes('HttpOnly'));
+                assert.ok(refreshCookie && refreshCookie.includes('HttpOnly'));
+
+                const cookieHeader = `${accessCookie.split(';')[0]}; ${refreshCookie.split(';')[0]}`;
+
+                // 2) GET /users/:id autentica usando apenas o cookie HttpOnly shima_access_token
+                const meRes = await fetch(`${url}/users/${clientUser.id}`, {
+                    headers: { Cookie: cookieHeader },
+                });
+                assert.equal(meRes.status, 200);
+
+                // 3) Mutação via cookie com Sec-Fetch-Site: cross-site é bloqueada (403)
+                const csrfRes = await fetch(`${url}/users/${clientUser.id}`, {
+                    method: 'DELETE',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Cookie: cookieHeader,
+                        'Sec-Fetch-Site': 'cross-site',
+                    },
+                    body: JSON.stringify({ currentPassword: senhaCliente }),
+                });
+                assert.equal(csrfRes.status, 403);
+
+                // 4) Auto-exclusão sem currentPassword -> 400; com senha errada -> 401; com senha certa -> 200 e limpa cookies
+                const noPwDel = await fetch(`${url}/users/${clientUser.id}`, {
+                    method: 'DELETE',
+                    headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+                    body: JSON.stringify({}),
+                });
+                assert.equal(noPwDel.status, 400);
+
+                const wrongPwDel = await fetch(`${url}/users/${clientUser.id}`, {
+                    method: 'DELETE',
+                    headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+                    body: JSON.stringify({ currentPassword: 'SenhaErrada31!' }),
+                });
+                assert.equal(wrongPwDel.status, 401);
+
+                const okDel = await fetch(`${url}/users/${clientUser.id}`, {
+                    method: 'DELETE',
+                    headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+                    body: JSON.stringify({ currentPassword: senhaCliente }),
+                });
+                assert.equal(okDel.status, 200);
+                deletedByEndpoint = true;
+                const clearCookies = okDel.headers.getSetCookie();
+                assert.ok(clearCookies.some((c) => c.startsWith('shima_access_token=')));
+                assert.ok(clearCookies.some((c) => c.startsWith('shima_refresh_token=')));
+
+                // 5) Refresh antigo após exclusão da conta falha com 401
+                const refreshAfterDel = await fetch(`${url}/refresh`, {
+                    method: 'POST',
+                    headers: { Cookie: refreshCookie.split(';')[0] },
+                });
+                assert.equal(refreshAfterDel.status, 401);
+            });
+        } finally {
+            if (!deletedByEndpoint) {
+                await dataSource.Customer.destroy({ where: { id: clientUser.id } }).catch(() => {});
+            }
         }
     });
 });

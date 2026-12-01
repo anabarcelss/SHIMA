@@ -357,11 +357,19 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
             assert.equal(dupCpf.status, 400);
             assert.equal(dupCpf.data.msg, 'CPF já cadastrado');
 
-            // Telefone já pertencente a outro usuário -> 400
+            // Trocar telefone sem currentPassword -> 400
+            const phoneNoPw = await apiRequest(`/users/${sanitizedUserId}`, {
+                method: 'PUT',
+                token: userToken,
+                body: { phone: '(27) 99999-8888' },
+            });
+            assert.equal(phoneNoPw.status, 400);
+
+            // Telefone já pertencente a outro usuário (com currentPassword válida) -> 400
             const dupPhone = await apiRequest(`/users/${sanitizedUserId}`, {
                 method: 'PUT',
                 token: userToken,
-                body: { phone: '+55 (27) 98846-0598' },
+                body: { phone: '+55 (27) 98846-0598', currentPassword: passwordValid },
             });
             assert.equal(dupPhone.status, 400);
             assert.equal(dupPhone.data.msg, 'Telefone já cadastrado');
@@ -373,6 +381,7 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
                 body: {
                     name: '<b>João Atualizado</b>',
                     phone: '(27) 99999-8888',
+                    currentPassword: passwordValid,
                     role: 'admin',
                 },
             });

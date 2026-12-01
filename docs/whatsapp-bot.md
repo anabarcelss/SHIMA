@@ -49,6 +49,7 @@ const {
     sendTextMessage,
     formatOrderMessage,
     formatDispatchMessage,
+    sanitizeWhatsAppField,
     waitUntilBotReady,
     disconnectBot,
 } = require('../cfg/whatsappWeb.js');
@@ -74,7 +75,7 @@ Busca o pedido no MySQL pelo ID informado (via `OrderServices.getOrderWithDetail
 
 | Campo | Tipo | Padrão / Fallback | Descrição |
 |---|---|---|---|
-| `phone` / `customerPhone` / `customer_phone` | `string` | `order.Customer.phone` | Número de destino no WhatsApp (aceita DDD + número com 10/11 dígitos, DDI `55...` ou JID `@c.us`/`@lid`). |
+| `phone` / `customerPhone` / `customer_phone` | `string` | `order.Customer.phone` | Número de destino no WhatsApp (somente fora de `APP_ENV=production`; em produção qualquer sobrescrita é rejeitada com `400` em `botApp.js` e ignorada em `whatsappWeb.js`, enviando exclusivamente para `order.Customer.phone` persistido no MySQL). |
 | `customerName` / `customer_name` | `string` | `order.Customer.name` ou `'Cliente'` | Nome exibido na mensagem. |
 | `address` | `string` | `order.Customer.address` ou `'Não informado'` | Endereço de entrega. |
 | `addressNumber` / `numero` | `string \| number` | — | Número ou complemento anexado ao endereço (`", Nº <valor>"`) caso ainda não conste em `address`. |
@@ -131,13 +132,15 @@ Obrigado pela preferência! Em breve seu pedido sairá para entrega. 🥢
 
 ### `sendRandomCustomerOrder(phone, appOrderData = {})`
 
+> **Restrição de produção:** bloqueada com `BaseError` (`403`) quando `APP_ENV=production` para impedir vazamento acidental de dados reais de clientes.
+
 Busca todos os `id`s cadastrados na tabela `orders` (`OrderServices.getAllOrderIds()`), sorteia um `id` existente via `crypto.randomInt` e envia os dados reais daquele pedido no banco para o número informado.
 
 - **Parâmetros:**
   - `phone` (`string`): número ou JID de destino no WhatsApp.
   - `appOrderData` (`object`, opcional): dados complementares opcionais mesclados no envio.
 - **Retorno:** mesmo objeto retornado por `sendCustomerOrder`.
-- **Erros:** `NotFound` (`404`) se não houver pedidos na tabela `orders` ou o número não estiver no WhatsApp; demais erros de `sendCustomerOrder`.
+- **Erros:** `BaseError` (`403`) em `APP_ENV=production`; `NotFound` (`404`) se não houver pedidos na tabela `orders` ou o número não estiver no WhatsApp; demais erros de `sendCustomerOrder`.
 
 ---
 
@@ -178,6 +181,12 @@ Envia uma mensagem de texto avulsa para o número informado, normalizando telefo
   - `text` (`string`): conteúdo textual não vazio.
 - **Retorno:** `Promise<{ chatId, message, sentMessage }>`
 - **Erros:** `RequisicaoIncorreta` (`400`) para texto/telefone vazio ou inválido; `NotFound` (`404`) se o número não existir no WhatsApp; `BaseError` (`503`) se o bot não estiver pronto.
+
+---
+
+### `sanitizeWhatsAppField(value)`
+
+Neutraliza campos livres controlados pelo usuário (`notes`, `customerName`, `address`, `courierName`, nome de itens, etc.) antes de interpolá-los nos templates do WhatsApp: remove caracteres de controle, converte quebras de linha (`\r`/`\n`) em espaços (impedindo injeção de linhas falsas como totais ou status forjados) e remove delimitadores de formatação Markdown do WhatsApp (`*`, `~`, `` ` `` e `_` em bordas de palavra, preservando `_` interno de identificadores).
 
 ---
 

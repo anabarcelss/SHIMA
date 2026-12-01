@@ -1,5 +1,6 @@
 const { resolveBotInternalUrl } = require('./botInternalAuth.js');
 const { resolveDbAppUser, resolveDbAppPassword } = require('./dbAppAuth.js');
+const { assertStrongSecret, isWeakOrPlaceholderSecret } = require('./secretValidation.js');
 const {
     resolveTrustProxy,
     parseCorsOrigins,
@@ -8,12 +9,7 @@ const {
 
 // Valida variáveis de ambiente essenciais no boot para falhar rápido caso estejam ausentes ou fracas
 function validateEnv(env = process.env) {
-    const jwtSecret = env.JWTSECRET;
-    if (typeof jwtSecret !== 'string' || jwtSecret.length < 32) {
-        throw new Error(
-            'Configuração inválida: JWTSECRET deve estar definido com pelo menos 32 caracteres.'
-        );
-    }
+    const jwtSecret = assertStrongSecret(env.JWTSECRET, 'JWTSECRET', { minLength: 32 });
 
     const rounds = Number(env.SALTROUNDS);
     if (!Number.isInteger(rounds) || rounds < 4 || rounds > 31) {
@@ -24,10 +20,8 @@ function validateEnv(env = process.env) {
 
     const rawBotToken =
         env.BOT_INTERNAL_TOKEN !== undefined ? String(env.BOT_INTERNAL_TOKEN).trim() : '';
-    if (rawBotToken !== '' && rawBotToken.length < 32) {
-        throw new Error(
-            'Configuração inválida: BOT_INTERNAL_TOKEN deve ter pelo menos 32 caracteres.'
-        );
+    if (rawBotToken !== '') {
+        assertStrongSecret(rawBotToken, 'BOT_INTERNAL_TOKEN', { minLength: 32 });
     }
 
     if (env.BOT_INTERNAL_URL !== undefined && String(env.BOT_INTERNAL_URL).trim() !== '') {
@@ -39,16 +33,17 @@ function validateEnv(env = process.env) {
     resolveRateLimits(env);
 
     const useDbAppUser = String(env.USE_DB_APP_USER || '').trim().toLowerCase() === 'true';
+    let resolvedAppPass = null;
     if (useDbAppUser) {
         resolveDbAppUser(env);
-        resolveDbAppPassword(env);
+        resolvedAppPass = resolveDbAppPassword(env);
     }
 
     const appEnv = String(env.APP_ENV || '').trim().toLowerCase();
     if (appEnv === 'production') {
-        if (rawBotToken.length < 32) {
+        if (isWeakOrPlaceholderSecret(rawBotToken, { minLength: 32 })) {
             throw new Error(
-                'Configuração inválida de produção: BOT_INTERNAL_TOKEN explícito (>= 32 caracteres) é obrigatório quando APP_ENV=production.'
+                'Configuração inválida de produção: BOT_INTERNAL_TOKEN explícito (>= 32 caracteres aleatórios) é obrigatório quando APP_ENV=production.'
             );
         }
         if (rawBotToken === jwtSecret) {
@@ -62,7 +57,20 @@ function validateEnv(env = process.env) {
             );
         }
 
+        const rawMysqlRootPass =
+            env.MYSQL_ROOT_PASSWORD !== undefined ? String(env.MYSQL_ROOT_PASSWORD).trim() : '';
         const isMigrateJob = String(env.IS_MIGRATE_JOB || '').trim().toLowerCase() === 'true';
+
+        if (rawMysqlRootPass !== '' || isMigrateJob) {
+            const effectiveRootPass = rawMysqlRootPass || String(env.DB_PASS ?? env.PASSWORD ?? '').trim();
+            assertStrongSecret(effectiveRootPass, 'MYSQL_ROOT_PASSWORD', { minLength: 16 });
+            if (resolvedAppPass && effectiveRootPass === resolvedAppPass) {
+                throw new Error(
+                    'Configuração insegura de produção: MYSQL_ROOT_PASSWORD deve ser distinta de DB_APP_PASS.'
+                );
+            }
+        }
+
         if (!isMigrateJob) {
             const effectiveDbUser = useDbAppUser
                 ? resolveDbAppUser(env)
@@ -76,11 +84,7 @@ function validateEnv(env = process.env) {
                 resolveDbAppPassword(env);
             } else {
                 const rawDbPass = String(env.DB_PASS ?? env.PASSWORD ?? '').trim();
-                if (rawDbPass.length < 16 || rawDbPass.toLowerCase() === 'troque_esta_senha') {
-                    throw new Error(
-                        'Configuração inválida de produção: senha do usuário MySQL deve ter pelo menos 16 caracteres.'
-                    );
-                }
+                assertStrongSecret(rawDbPass, 'DB_PASS', { minLength: 16 });
             }
         }
     }

@@ -19,6 +19,21 @@ function sanitizeOptionalBody(rawBody) {
     return stripDangerousKeys(rawBody);
 }
 
+function hasPhoneOverride(body) {
+    return (
+        body.phone !== undefined ||
+        body.customerPhone !== undefined ||
+        body.customer_phone !== undefined
+    );
+}
+
+function assertNoPhoneOverrideInProduction(body, env) {
+    const appEnv = String((env && env.APP_ENV) || '').trim().toLowerCase();
+    if (appEnv === 'production' && hasPhoneOverride(body)) {
+        throw new RequisicaoIncorreta('Não é permitido sobrescrever o telefone do cliente em produção.');
+    }
+}
+
 /**
  * Monta a aplicação Express interna do container do Bot WhatsApp (/internal/*).
  * @param {object} [options]
@@ -108,6 +123,7 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
     app.post('/internal/dispatch/:id', requireInternalToken, validateIdParam, async (req, res, next) => {
         try {
             const body = sanitizeOptionalBody(req.body);
+            assertNoPhoneOverrideInProduction(body, env);
             await ensureBotReady();
             const result = await resolvedWhatsapp.dispatchOrderForDelivery(req.params.id, {
                 ...body,
@@ -127,6 +143,7 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
     app.post('/internal/dispatch-last', requireInternalToken, async (req, res, next) => {
         try {
             const body = sanitizeOptionalBody(req.body);
+            assertNoPhoneOverrideInProduction(body, env);
             await ensureBotReady();
             const hasPhone = typeof body.phone === 'string' && body.phone.trim() !== '';
             const result = hasPhone
@@ -152,6 +169,7 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
     app.post('/internal/send-order/:id', requireInternalToken, validateIdParam, async (req, res, next) => {
         try {
             const body = sanitizeOptionalBody(req.body);
+            assertNoPhoneOverrideInProduction(body, env);
             await ensureBotReady();
             const result = await resolvedWhatsapp.sendCustomerOrder(req.params.id, body);
             return res.status(200).json({
@@ -166,6 +184,15 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
 
     app.post('/internal/send-random', requireInternalToken, async (req, res, next) => {
         try {
+            const appEnv = String(env.APP_ENV || '').trim().toLowerCase();
+            if (appEnv === 'production') {
+                return next(
+                    new BaseError(
+                        'Endpoint de teste /internal/send-random desativado em produção.',
+                        403
+                    )
+                );
+            }
             const body = sanitizeOptionalBody(req.body);
             if (typeof body.phone !== 'string' || body.phone.trim() === '') {
                 return next(new RequisicaoIncorreta('Telefone do destinatário não informado.'));

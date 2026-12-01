@@ -106,12 +106,24 @@ class AddressController extends Controller {
             return next(new RequisicaoIncorreta());
         }
         try {
+            const authUser = await loadAuthenticatedUser(req);
             const existing = await this.entityService.getRegistryById(id);
             if (!existing) {
                 return next(new NotFound('Registro não encontrado'));
             }
+            const whereClause =
+                authUser.role === 'admin'
+                    ? { id }
+                    : { id, customer_id: Number(authUser.id) };
+
             await dataSource.sequelize.transaction(async (transaction) => {
-                await this.entityService.updateRegistry(updatePayload, id, { transaction });
+                const updated = await this.entityService.updateRegistry(updatePayload, id, {
+                    where: whereClause,
+                    transaction,
+                });
+                if (!updated && authUser.role !== 'admin') {
+                    throw new BaseError('Acesso negado a endereço de outro cliente.', 403);
+                }
                 await this._syncCustomerAddressSummary(existing.customer_id, transaction);
             });
             return res.status(200).json({ msg: 'Alterado com sucesso', update: true });
@@ -123,12 +135,24 @@ class AddressController extends Controller {
     async deleteData(req, res, next) {
         const id = Number(req.params.id);
         try {
+            const authUser = await loadAuthenticatedUser(req);
             const existing = await this.entityService.getRegistryById(id);
             if (!existing) {
                 return next(new NotFound(`ID ${id} não encontrado`));
             }
+            const whereClause =
+                authUser.role === 'admin'
+                    ? { id }
+                    : { id, customer_id: Number(authUser.id) };
+
             await dataSource.sequelize.transaction(async (transaction) => {
-                await dataSource.Address.destroy({ where: { id }, transaction });
+                const deletedCount = await dataSource.Address.destroy({
+                    where: whereClause,
+                    transaction,
+                });
+                if (deletedCount === 0 && authUser.role !== 'admin') {
+                    throw new BaseError('Acesso negado a endereço de outro cliente.', 403);
+                }
                 await this._syncCustomerAddressSummary(existing.customer_id, transaction);
             });
             return res.status(200).json({ msg: `ID ${id} deletado com sucesso` });

@@ -15,8 +15,8 @@ const orderController = new OrderController();
 
 routes.post("/pedidos/", tokenValidate, validateCreateOrderInput, (req, res, next) => orderController.createData(req, res, next));
 routes.get("/pedidos/", tokenValidate, validatePaginationQuery, (req, res, next) => orderController.getAll(req, res, next));
-routes.patch('/pedidos/despachar-ultimo', tokenValidate, validateDispatchOrderInput, (req, res, next) => orderController.dispatchLastOrder(req, res, next));
-routes.patch('/pedidos/:id/despachar', tokenValidate, validateIdParam, validateDispatchOrderInput, (req, res, next) => orderController.dispatchOrderById(req, res, next));
+routes.patch('/pedidos/despachar-ultimo', tokenValidate, requireRole('admin'), validateDispatchOrderInput, (req, res, next) => orderController.dispatchLastOrder(req, res, next));
+routes.patch('/pedidos/:id/despachar', tokenValidate, validateIdParam, requireRole('admin'), validateDispatchOrderInput, (req, res, next) => orderController.dispatchOrderById(req, res, next));
 routes.post('/pedidos/:id/acompanhar-whatsapp', tokenValidate, validateIdParam, requireOrderOwnerOrAdmin, (req, res, next) => orderController.trackOrderViaWhatsApp(req, res, next));
 routes.get("/pedidos/:id", tokenValidate, validateIdParam, requireOrderOwnerOrAdmin, (req, res, next) => orderController.getById(req, res, next));
 routes.put('/pedidos/:id', tokenValidate, validateIdParam, requireRole('admin'), validateUpdateOrderInput, (req, res, next) => orderController.updateData(req, res, next));

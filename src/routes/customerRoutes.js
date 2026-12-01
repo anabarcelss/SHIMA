@@ -9,6 +9,7 @@ const {
     validateRegisterInput,
     validateLoginInput,
     validateCustomerUpdateInput,
+    validateCustomerDeleteInput,
 } = require("../middlewares/inputValidator.js");
 
 const routes = express.Router();
@@ -24,6 +25,6 @@ routes.post("/users/", authLimiter, validateRegisterInput, (req, res, next) => c
 routes.get("/users/", tokenValidate, requireRole('admin'), validatePaginationQuery, (req, res, next) => customerController.getAll(req, res, next));
 routes.get("/users/:id", tokenValidate, validateIdParam, requireSelfOrAdmin, (req, res, next) => customerController.getById(req, res, next));
 routes.put('/users/:id', tokenValidate, validateIdParam, requireSelfOrAdmin, validateCustomerUpdateInput, (req, res, next) => customerController.updateData(req, res, next));
-routes.delete('/users/:id', tokenValidate, validateIdParam, requireSelfOrAdmin, (req, res, next) => customerController.deleteData(req, res, next));
+routes.delete('/users/:id', tokenValidate, validateIdParam, requireSelfOrAdmin, validateCustomerDeleteInput, (req, res, next) => customerController.deleteData(req, res, next));
 
 module.exports = routes;

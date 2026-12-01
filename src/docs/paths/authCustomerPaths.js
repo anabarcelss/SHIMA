@@ -99,7 +99,7 @@ module.exports = {
             tags: ['Autenticação'],
             summary: 'Autenticar cliente via CPF ou telefone/WhatsApp e senha',
             description:
-                'Valida CPF ou telefone/WhatsApp (normalizando DDI 55) e senha com proteção anti-enumeração (tempo equalizado com hash dummy e resposta `401` uniforme). Retorna o token JWT HS256 válido por 15 minutos no corpo e no header `authorization`, emite o cookie `HttpOnly` `shima_refresh_token` (7 dias por padrão ou 30 dias quando `rememberMe: true`) e retorna os dados públicos do cliente (`user`).',
+                'Valida CPF ou telefone/WhatsApp (normalizando DDI 55) e senha com proteção anti-enumeração (tempo equalizado com hash dummy e resposta `401` uniforme). Retorna o token JWT HS256 válido por 15 minutos no corpo e no header `authorization`, emite os cookies `HttpOnly` `shima_access_token` (15 minutos) e `shima_refresh_token` (7 dias por padrão ou 30 dias quando `rememberMe: true`) e retorna os dados públicos do cliente (`user`).',
             requestBody: {
                 required: true,
                 content: {
@@ -147,10 +147,10 @@ module.exports = {
             tags: ['Autenticação'],
             summary: 'Renovar access token JWT via cookie HttpOnly de refresh',
             description:
-                'Lê o cookie `HttpOnly` `shima_refresh_token`, valida sua integridade/expiração/revogação em transação com bloqueio, rotaciona o refresh token com detecção de reuso (revogando todas as sessões ativas do cliente em caso de replay) e retorna um novo JWT HS256 válido por 15 minutos.',
+                'Lê o cookie `HttpOnly` `shima_refresh_token` (com validação anti-CSRF via `Origin`/`Sec-Fetch-Site`), valida sua integridade/expiração/revogação em transação com bloqueio, rotaciona o refresh token com detecção de reuso (revogando todas as sessões ativas do cliente em caso de replay) e emite um novo JWT HS256 válido por 15 minutos no cookie `HttpOnly` `shima_access_token`, no corpo e no header `authorization`.',
             responses: {
                 200: {
-                    description: 'Access token renovado e cookie de refresh rotacionado.',
+                    description: 'Access token renovado e cookies HttpOnly atualizados.',
                     headers: {
                         authorization: {
                             description: 'Novo token JWT gerado.',
@@ -164,6 +164,7 @@ module.exports = {
                     },
                 },
                 401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
                 429: { $ref: '#/components/responses/TooManyRequests' },
                 500: { $ref: '#/components/responses/InternalServerError' },
             },
@@ -172,9 +173,9 @@ module.exports = {
     '/logout': {
         post: {
             tags: ['Autenticação'],
-            summary: 'Encerrar sessão revogando o cookie HttpOnly de refresh',
+            summary: 'Encerrar sessão revogando os cookies HttpOnly',
             description:
-                'Revoga o registro correspondente ao cookie `HttpOnly` `shima_refresh_token` no banco de dados (quando presente) e limpa o cookie no navegador.',
+                'Revoga o registro correspondente ao cookie `HttpOnly` `shima_refresh_token` no banco de dados (com proteção anti-CSRF quando cookies estiverem presentes) e limpa os cookies `HttpOnly` `shima_access_token` e `shima_refresh_token` no navegador.',
             responses: {
                 200: {
                     description: 'Sessão encerrada com sucesso.',
@@ -184,6 +185,7 @@ module.exports = {
                         },
                     },
                 },
+                403: { $ref: '#/components/responses/Forbidden' },
                 429: { $ref: '#/components/responses/TooManyRequests' },
                 500: { $ref: '#/components/responses/InternalServerError' },
             },
@@ -268,7 +270,7 @@ module.exports = {
             tags: ['Clientes'],
             summary: 'Atualizar dados do cliente',
             description:
-                'Atualiza dados do próprio cliente ou de qualquer cliente quando autenticado como `admin`. Clientes comuns (`user`) devem informar `currentPassword` para alterar `cpf` ou `password`. Atualizações de endereço (objeto `address` ou campos planos) sincronizam a tabela `addresses` e o resumo `customers.address`.',
+                'Atualiza dados do próprio cliente ou de qualquer cliente quando autenticado como `admin`. Clientes comuns (`user`) devem informar `currentPassword` para alterar `cpf`, `phone` ou `password` (e qualquer troca dessas credenciais revoga os refresh tokens ativos). Atualizações de endereço (objeto `address` ou campos planos) sincronizam a tabela `addresses` e o resumo `customers.address`.',
             security: [{ bearerAuth: [] }],
             parameters: [{ $ref: '#/components/parameters/IdParam' }],
             requestBody: {
@@ -278,10 +280,11 @@ module.exports = {
                         schema: { $ref: '#/components/schemas/UpdateCustomerRequest' },
                         examples: {
                             atualizacaoBasica: {
-                                summary: 'Atualizar nome e telefone',
+                                summary: 'Atualizar nome e telefone (exige currentPassword para não-admin)',
                                 value: {
                                     name: 'João da Silva Junior',
                                     phone: '27999998888',
+                                    currentPassword: 'SenhaForte123!',
                                 },
                             },
                             trocaSenha: {
@@ -326,9 +329,17 @@ module.exports = {
             tags: ['Clientes'],
             summary: 'Excluir cliente por ID',
             description:
-                'Remove o cadastro do cliente (apenas próprio usuário ou `admin`). Retorna `409` caso existam pedidos vinculados ao cliente.',
+                'Remove o cadastro do cliente (apenas próprio usuário ou `admin`), revogando seus refresh tokens em transação. Clientes comuns (`role !== "admin"`) devem informar `currentPassword` no corpo da requisição (caso contrário retorna `400`/`401`), e em auto-exclusão os cookies `HttpOnly` (`shima_access_token` e `shima_refresh_token`) são limpos na resposta. Retorna `409` caso existam pedidos vinculados ao cliente.',
             security: [{ bearerAuth: [] }],
             parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            requestBody: {
+                required: false,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/DeleteCustomerRequest' },
+                    },
+                },
+            },
             responses: {
                 200: {
                     description: 'Cliente excluído com sucesso.',

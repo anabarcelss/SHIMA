@@ -47,7 +47,7 @@ module.exports = {
             tags: ['Cardápio'],
             summary: 'Criar item do cardápio (Admin)',
             description:
-                'Cria um novo item no cardápio (exclusivo `admin`). Aceita imagens opcionais via `images` (array de URLs ou objetos, máx. 20) ou `image_url` (string única); se nenhuma imagem tiver `is_primary: true`, a primeira é marcada automaticamente como principal.',
+                'Cria um novo item no cardápio (exclusivo `admin`). Aceita imagens opcionais via `images` (array de URLs ou objetos, máx. 20) ou `image_url` (string única) com extensão raster (`.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`; em produção exige `https://` sem hosts privados); se nenhuma imagem tiver `is_primary: true`, a primeira é marcada automaticamente como principal.',
             security: [{ bearerAuth: [] }],
             requestBody: {
                 required: true,
@@ -216,7 +216,7 @@ module.exports = {
             tags: ['Cardápio', 'Imagens do Cardápio'],
             summary: 'Adicionar imagem a um item do cardápio (Admin)',
             description:
-                'Adiciona uma nova imagem vinculada ao item `{id}` (exclusivo `admin`). A primeira imagem do item é marcada automaticamente com `is_primary: true`; enviar `is_primary: true` desmarca a principal anterior.',
+                'Adiciona uma nova imagem vinculada ao item `{id}` (exclusivo `admin`), exigindo extensão raster (`.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`; em produção exige `https://` sem hosts privados). A primeira imagem do item é marcada automaticamente com `is_primary: true`; enviar `is_primary: true` desmarca a principal anterior.',
             security: [{ bearerAuth: [] }],
             parameters: [{ $ref: '#/components/parameters/IdParam' }],
             requestBody: {

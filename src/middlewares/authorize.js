@@ -57,9 +57,13 @@ async function requireOrderOwnerOrAdmin(req, res, next) {
             attributes: ['id', 'customer_id'],
         });
         if (!order) {
-            return next(new NotFound('Registro não encontrado'));
+            if (user.role === 'admin') {
+                return next(new NotFound('Registro não encontrado'));
+            }
+            return next(new BaseError('Acesso negado a pedido de outro cliente.', 403));
         }
         if (user.role === 'admin' || Number(order.customer_id) === Number(user.id)) {
+            req.authorizedOrder = order;
             return next();
         }
         return next(new BaseError('Acesso negado a pedido de outro cliente.', 403));
@@ -76,9 +80,13 @@ async function requireAddressOwnerOrAdmin(req, res, next) {
             attributes: ['id', 'customer_id'],
         });
         if (!address) {
-            return next(new NotFound('Registro não encontrado'));
+            if (user.role === 'admin') {
+                return next(new NotFound('Registro não encontrado'));
+            }
+            return next(new BaseError('Acesso negado a endereço de outro cliente.', 403));
         }
         if (user.role === 'admin' || Number(address.customer_id) === Number(user.id)) {
+            req.authorizedAddress = address;
             return next();
         }
         return next(new BaseError('Acesso negado a endereço de outro cliente.', 403));

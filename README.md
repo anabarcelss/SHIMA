@@ -26,11 +26,14 @@ npm run env:generate -- --output .env.production
 # 5. Rodar bateria automatizada de testes no host (contra o MySQL em 127.0.0.1:3306)
 npm run test
 
+# 5.1. Rodar apenas a suíte de hardening de segurança (sem dependência de MySQL)
+npm run test:security
+
 # 6. Gerar backup consistente do MySQL e validar restauração ponta a ponta
 npm run db:backup
 npm run db:backup:verify
 
-# 7. Enviar um pedido aleatório real ou simular liberação de entrega pelo admin via WhatsApp
-docker compose exec api npm run test:random -- 27988460599
-docker compose exec api npm run test:dispatch -- 27988460599
+# 7. (Somente em desenvolvimento local, fora de APP_ENV=production) Enviar pedido aleatório ou simular despacho via CLI no host
+npm run test:random -- 27988460599
+npm run test:dispatch -- 27988460599
 ```

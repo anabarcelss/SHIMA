@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { isWeakOrPlaceholderSecret } = require('./secretValidation.js');
 
 const CHROMIUM_LOCK_FILES = [
     'SingletonLock',
@@ -20,22 +21,29 @@ function resolveBotInternalToken(env = process.env) {
         env.BOT_INTERNAL_TOKEN !== undefined ? String(env.BOT_INTERNAL_TOKEN).trim() : '';
 
     if (raw !== '') {
-        if (raw.length < 32) {
+        if (isWeakOrPlaceholderSecret(raw, { minLength: 32 })) {
             throw new Error(
-                'Configuração inválida: BOT_INTERNAL_TOKEN deve ter pelo menos 32 caracteres.'
+                'Configuração inválida: BOT_INTERNAL_TOKEN deve ter pelo menos 32 caracteres aleatórios e não usar valor de exemplo.'
             );
         }
         return raw;
     }
 
-    const jwtSecret = env.JWTSECRET;
-    if (typeof jwtSecret !== 'string' || jwtSecret.length < 32) {
+    const appEnv = String(env.APP_ENV || '').trim().toLowerCase();
+    if (appEnv === 'production') {
         throw new Error(
-            'Configuração inválida: JWTSECRET (>= 32 chars) ou BOT_INTERNAL_TOKEN é obrigatório para autenticar o serviço do Bot.'
+            'Configuração inválida de produção: BOT_INTERNAL_TOKEN explícito (>= 32 caracteres) é obrigatório quando APP_ENV=production.'
         );
     }
 
-    return crypto.createHmac('sha256', jwtSecret).update('shima-bot-internal-v1').digest('hex');
+    const jwtSecret = env.JWTSECRET;
+    if (isWeakOrPlaceholderSecret(jwtSecret, { minLength: 32 })) {
+        throw new Error(
+            'Configuração inválida: JWTSECRET (>= 32 chars forte) ou BOT_INTERNAL_TOKEN é obrigatório para autenticar o serviço do Bot.'
+        );
+    }
+
+    return crypto.createHmac('sha256', jwtSecret.trim()).update('shima-bot-internal-v1').digest('hex');
 }
 
 /**

@@ -12,11 +12,12 @@ function printHelp() {
 Bateria de Testes — Shimã Sushi API & Bot WhatsApp
 
 Uso:
-  npm run test                             Executa toda a bateria automatizada (API + Bot + Não-Regressão + Validação + CLI)
+  npm run test                             Executa toda a bateria automatizada (API + Bot + Não-Regressão + Validação + Segurança + CLI)
   npm run test -- --api                    Executa apenas a bateria dos endpoints da API (tests/api.test.js)
   npm run test -- --bot                    Executa apenas a bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)
   npm run test -- --regression             Executa apenas a suíte de não-regressão (tests/regression.test.js)
   npm run test -- --validation             Executa apenas a suíte de sanitização e validação (tests/inputValidation.test.js)
+  npm run test -- --security               Executa apenas a suíte de hardening de segurança sem MySQL (tests/securityHardening.test.js)
   npm run test -- --random <numero>        Executa tests/sendRandomOrder.js enviando pedido aleatório real no WhatsApp
   npm run test -- --dispatch <numero> [id] Executa tests/dispatchLastOrder.js liberando entrega pelo admin no WhatsApp
   npm run test -- <numero>                 Executa bateria automatizada + teste real no WhatsApp para <numero>
@@ -70,6 +71,13 @@ function runAutomatedSuite() {
     results.push({
         name: 'Sanitização e Validação (tests/inputValidation.test.js)',
         ok: valRes.status === 0,
+    });
+
+    console.log('\n[5/6] Executando suíte de hardening de segurança (tests/securityHardening.test.js)...');
+    const secRes = runNodeScript(['--test', path.join(__dirname, 'securityHardening.test.js')]);
+    results.push({
+        name: 'Hardening de Segurança (tests/securityHardening.test.js)',
+        ok: secRes.status === 0,
     });
 
     let cliOk = false;
@@ -165,6 +173,11 @@ async function main() {
 
     if (firstArg === '--validation') {
         const res = runNodeScript(['--test', path.join(__dirname, 'inputValidation.test.js')]);
+        process.exit(res.status ?? 1);
+    }
+
+    if (firstArg === '--security') {
+        const res = runNodeScript(['--test', path.join(__dirname, 'securityHardening.test.js')]);
         process.exit(res.status ?? 1);
     }
 

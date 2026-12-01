@@ -140,11 +140,36 @@ function resolveRateLimits(env = process.env, { isTest = isTestRunner } = {}) {
 }
 
 /**
- * Middleware Helmet configurado com CSP compatível com Swagger UI e cabeçalhos endurecidos para API.
+ * Middleware Helmet endurecido para respostas JSON da API (sem 'unsafe-inline').
  * @param {object} [overrides={}] Sobrescritas opcionais
  */
 function createHelmetMiddleware(overrides = {}) {
     return helmet({
+        contentSecurityPolicy: {
+            directives: {
+                defaultSrc: ["'self'"],
+                scriptSrc: ["'self'"],
+                styleSrc: ["'self'"],
+                imgSrc: ["'self'", 'data:', 'https:'],
+                connectSrc: ["'self'"],
+                frameAncestors: ["'none'"],
+                objectSrc: ["'none'"],
+                baseUri: ["'self'"],
+                formAction: ["'self'"],
+            },
+        },
+        crossOriginResourcePolicy: { policy: 'cross-origin' },
+        hsts: { maxAge: 31536000, includeSubDomains: true },
+        referrerPolicy: { policy: 'no-referrer' },
+        ...overrides,
+    });
+}
+
+/**
+ * Middleware Helmet aplicado exclusivamente na rota /api-docs quando Swagger UI está ativo.
+ */
+function createSwaggerHelmetMiddleware() {
+    return createHelmetMiddleware({
         contentSecurityPolicy: {
             directives: {
                 defaultSrc: ["'self'"],
@@ -156,10 +181,6 @@ function createHelmetMiddleware(overrides = {}) {
                 objectSrc: ["'none'"],
             },
         },
-        crossOriginResourcePolicy: { policy: 'cross-origin' },
-        hsts: { maxAge: 31536000, includeSubDomains: true },
-        referrerPolicy: { policy: 'no-referrer' },
-        ...overrides,
     });
 }
 
@@ -295,6 +316,7 @@ module.exports = {
     parseCorsOrigins,
     resolveRateLimits,
     createHelmetMiddleware,
+    createSwaggerHelmetMiddleware,
     createCorsMiddleware,
     createLimiter,
     createWriteLimiter,

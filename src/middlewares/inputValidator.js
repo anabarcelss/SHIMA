@@ -1,4 +1,5 @@
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
+const { resolveCanonicalAddon } = require('../cfg/addonCatalog.js');
 
 const DEFAULT_PAGE_LIMIT = 20;
 const MAX_PAGE_LIMIT = 100;
@@ -59,15 +60,27 @@ function stripDangerousKeys(obj) {
     return clean;
 }
 
-// Normaliza Unicode, remove bytes nulos, tags HTML/script e espaços excedentes
+// Normaliza Unicode, remove bytes nulos, tags HTML/script (completas ou truncadas) e protocolos perigosos em loop até estabilizar
 function sanitizeText(value) {
     if (typeof value !== 'string') return '';
-    return value
+    let current = value
         .normalize('NFC')
-        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
-        .replace(/<[^>]*>/g, ' ')
-        .replace(/javascript:/gi, '')
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+
+    for (let i = 0; i < 8; i++) {
+        const next = current
+            .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<[^>]*>/g, ' ')
+            .replace(/<[a-zA-Z!/][^>]*$/g, ' ')
+            .replace(/(?:(?:javascript|vbscript)\s*:|data\s*:\s*text\/html)/gi, '');
+        if (next === current) {
+            break;
+        }
+        current = next;
+    }
+
+    return current
+        .replace(/[<>]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 }
@@ -651,6 +664,90 @@ function extractValidatedOrderItemsList(rawItems) {
     return { items };
 }
 
+// Valida e normaliza a lista de peças unitárias do combo personalizado (unit_id + quantity)
+function extractValidatedUnitItemsList(rawUnits) {
+    if (!Array.isArray(rawUnits) || rawUnits.length === 0 || rawUnits.length > MAX_ORDER_ITEMS_PER_ORDER) {
+        return { error: `unit_items deve ser uma lista com 1 a ${MAX_ORDER_ITEMS_PER_ORDER} itens` };
+    }
+
+    const items = [];
+    for (const entry of rawUnits) {
+        if (!isPlainObject(entry)) {
+            return { error: 'Item de unit_items inválido' };
+        }
+        const cleanEntry = stripDangerousKeys(entry);
+        if (!isValidPositiveInt(cleanEntry.unit_id)) {
+            return { error: 'unit_id do item do combo deve ser um inteiro positivo' };
+        }
+
+        const qtyKeys = ['quantity', 'qty'].filter((key) => cleanEntry[key] !== undefined);
+        let parsedQty = 1;
+        if (qtyKeys.length > 0) {
+            const parsedQtys = [];
+            for (const key of qtyKeys) {
+                if (!isValidPositiveInt(cleanEntry[key]) || Number(String(cleanEntry[key]).trim()) > 10000) {
+                    return { error: 'Quantidade da peça unitária inválida' };
+                }
+                parsedQtys.push(Number(String(cleanEntry[key]).trim()));
+            }
+            if (parsedQtys.length > 1 && parsedQtys[0] !== parsedQtys[1]) {
+                return { error: 'Conflito entre quantity e qty na peça unitária' };
+            }
+            parsedQty = parsedQtys[0];
+        }
+
+        items.push({
+            unit_id: Number(String(cleanEntry.unit_id).trim()),
+            quantity: parsedQty,
+        });
+    }
+
+    return { items };
+}
+
+// Valida e normaliza a lista de adicionais contra o catálogo canônico do servidor
+function extractValidatedAddonsList(rawAddons) {
+    if (!Array.isArray(rawAddons) || rawAddons.length === 0 || rawAddons.length > MAX_ORDER_ITEMS_PER_ORDER) {
+        return { error: `addons deve ser uma lista com 1 a ${MAX_ORDER_ITEMS_PER_ORDER} itens` };
+    }
+
+    const items = [];
+    for (const entry of rawAddons) {
+        if (!isPlainObject(entry)) {
+            return { error: 'Item de addons inválido' };
+        }
+        const cleanEntry = stripDangerousKeys(entry);
+        const sanitizedName = typeof cleanEntry.name === 'string' ? sanitizeText(cleanEntry.name) : '';
+        const canonical = resolveCanonicalAddon(sanitizedName);
+        if (!canonical) {
+            return { error: 'Adicional inválido ou não disponível no cardápio' };
+        }
+
+        const qtyKeys = ['quantity', 'qty'].filter((key) => cleanEntry[key] !== undefined);
+        let parsedQty = 1;
+        if (qtyKeys.length > 0) {
+            const parsedQtys = [];
+            for (const key of qtyKeys) {
+                if (!isValidPositiveInt(cleanEntry[key]) || Number(String(cleanEntry[key]).trim()) > 10000) {
+                    return { error: 'Quantidade do adicional inválida' };
+                }
+                parsedQtys.push(Number(String(cleanEntry[key]).trim()));
+            }
+            if (parsedQtys.length > 1 && parsedQtys[0] !== parsedQtys[1]) {
+                return { error: 'Conflito entre quantity e qty no adicional' };
+            }
+            parsedQty = parsedQtys[0];
+        }
+
+        items.push({
+            name: canonical.name,
+            quantity: parsedQty,
+        });
+    }
+
+    return { items };
+}
+
 // Sanitiza e valida os campos base do model Order (usado em criação e atualização)
 function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
     const cleaned = {};
@@ -666,6 +763,22 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
     if (requireAllCoreFields) {
         if (raw.order_items !== undefined && raw.order_items_id !== undefined) {
             return { error: 'Informe apenas order_items ou order_items_id na criação do pedido' };
+        }
+
+        if (raw.unit_items !== undefined) {
+            const { items: unitItems, error: unitError } = extractValidatedUnitItemsList(raw.unit_items);
+            if (unitError) {
+                return { error: unitError };
+            }
+            cleaned.unit_items = unitItems;
+        }
+
+        if (raw.addons !== undefined) {
+            const { items: addonsList, error: addonsError } = extractValidatedAddonsList(raw.addons);
+            if (addonsError) {
+                return { error: addonsError };
+            }
+            cleaned.addons = addonsList;
         }
 
         if (raw.order_items !== undefined) {
@@ -692,11 +805,16 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
             cleaned.order_items = items;
             cleaned.order_items_id = items[0].menu_item_id;
             usedItemsAsOrderItems = true;
-        } else {
+        } else if (raw.order_items_id !== undefined) {
             if (!isValidPositiveInt(raw.order_items_id)) {
                 return { error: 'order_items_id deve ser um inteiro positivo' };
             }
             cleaned.order_items_id = Number(String(raw.order_items_id).trim());
+        } else if (cleaned.unit_items && cleaned.unit_items.length > 0) {
+            cleaned.order_items = [];
+            cleaned.order_items_id = null;
+        } else {
+            return { error: 'order_items_id deve ser um inteiro positivo' };
         }
     } else if (raw.order_items_id !== undefined) {
         if (!isValidPositiveInt(raw.order_items_id)) {
@@ -985,8 +1103,46 @@ function sanitizeImageUrl(value) {
         .trim();
 }
 
-// Aceita apenas URLs http(s) ou caminhos relativos iniciados por / sem path traversal ou caracteres inseguros
-function isValidMenuImageUrl(url) {
+const RASTER_IMAGE_EXT_REGEX = /\.(jpe?g|png|webp|avif)$/i;
+
+function isPrivateOrInternalHost(hostname, { allowLocalLoopback = false } = {}) {
+    if (typeof hostname !== 'string' || !hostname.trim()) return true;
+    const rawHost = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    if (!rawHost) return true;
+
+    const isLoopback =
+        rawHost === 'localhost' ||
+        rawHost.endsWith('.localhost') ||
+        rawHost === '::1' ||
+        rawHost === '0:0:0:0:0:0:0:1' ||
+        /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(rawHost);
+    if (isLoopback) {
+        return !allowLocalLoopback;
+    }
+
+    if (rawHost === '0.0.0.0' || rawHost === '::' || rawHost === '0:0:0:0:0:0:0:0') {
+        return true;
+    }
+    if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(rawHost)) return true;
+    if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(rawHost)) return true;
+    if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(rawHost)) return true;
+    if (/^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(rawHost)) return true;
+    if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(rawHost)) return true;
+    if (/^fe[89ab][0-9a-f]:/i.test(rawHost)) return true;
+    if (/^f[cd][0-9a-f]{2}:/i.test(rawHost)) return true;
+    if (rawHost.startsWith('::ffff:')) {
+        const mapped = rawHost.slice(7);
+        return isPrivateOrInternalHost(mapped, { allowLocalLoopback });
+    }
+    // Bloqueia nomes internos sem domínio público (ex.: bot, mysql, api, redis)
+    if (!rawHost.includes('.') && !rawHost.includes(':')) {
+        return true;
+    }
+    return false;
+}
+
+// Aceita apenas imagens raster (.jpg/.jpeg/.png/.webp/.avif) em caminho / seguro ou URL externa válida
+function isValidMenuImageUrl(url, env = process.env) {
     if (typeof url !== 'string' || url.length < 4 || url.length > 2048) return false;
     if (/[\s<>"'`\\]/.test(url)) return false;
 
@@ -1000,15 +1156,28 @@ function isValidMenuImageUrl(url) {
             const decodedPath = decodeURIComponent(pathOnly);
             if (/[\x00-\x1F\x7F\\]/.test(decodedPath)) return false;
             if (decodedPath.split('/').some((seg) => seg === '.' || seg === '..')) return false;
+            return RASTER_IMAGE_EXT_REGEX.test(decodedPath);
         } catch (_) {
             return false;
         }
-        return true;
     }
 
     try {
         const parsed = new URL(url);
-        return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+        if (parsed.username || parsed.password) return false;
+        const isProd = String((env && env.APP_ENV) || '').trim().toLowerCase() === 'production';
+        if (isProd) {
+            if (parsed.protocol !== 'https:') return false;
+            if (isPrivateOrInternalHost(parsed.hostname, { allowLocalLoopback: false })) return false;
+        } else {
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+            if (isPrivateOrInternalHost(parsed.hostname, { allowLocalLoopback: true })) return false;
+        }
+
+        const decodedPathname = decodeURIComponent(parsed.pathname || '');
+        if (/[\x00-\x1F\x7F\\]/.test(decodedPathname)) return false;
+        if (decodedPathname.split('/').some((seg) => seg === '.' || seg === '..')) return false;
+        return RASTER_IMAGE_EXT_REGEX.test(decodedPathname);
     } catch (_) {
         return false;
     }
@@ -1543,6 +1712,34 @@ function validatePaginationQuery(req, res, next) {
     return next();
 }
 
+// Valida e sanitiza o corpo opcional de DELETE /users/:id ({ currentPassword? })
+function validateCustomerDeleteInput(req, res, next) {
+    if (req.body === undefined || req.body === null) {
+        req.body = {};
+        return next();
+    }
+    if (typeof req.body !== 'object' || Array.isArray(req.body)) {
+        return next(new RequisicaoIncorreta('Corpo da requisição deve ser um objeto JSON válido'));
+    }
+
+    const raw = stripDangerousKeys(req.body);
+    if (raw.currentPassword !== undefined) {
+        if (
+            typeof raw.currentPassword !== 'string' ||
+            raw.currentPassword.length === 0 ||
+            raw.currentPassword.includes('\0') ||
+            Buffer.byteLength(raw.currentPassword, 'utf8') > 72
+        ) {
+            return next(new RequisicaoIncorreta('A senha atual informada é inválida'));
+        }
+        req.body = { currentPassword: raw.currentPassword };
+        return next();
+    }
+
+    req.body = {};
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     DEFAULT_PAGE_LIMIT,
@@ -1564,6 +1761,7 @@ module.exports = {
     validateRegisterInput,
     validateLoginInput,
     validateCustomerUpdateInput,
+    validateCustomerDeleteInput,
     validateCreateAddressInput,
     validateUpdateAddressInput,
     validateCreateOrderInput,

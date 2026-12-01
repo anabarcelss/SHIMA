@@ -5,6 +5,7 @@ const NotFound = require("../errors/NotFound.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const { loadAuthenticatedUser } = require("../middlewares/authorize.js");
 const { normalizePaymentMethod, ALLOWED_PAYMENT_METHODS } = require("../middlewares/inputValidator.js");
+const { resolveCanonicalAddon } = require("../cfg/addonCatalog.js");
 const { createBotClient } = require("../cfg/botClient.js");
 const dataSource = require("../models");
 
@@ -39,12 +40,14 @@ class OrderController extends Controller {
         }
     }
 
-    // Vincula o pedido ao JWT, calcula total_amount no servidor, cria order_items e baixa estoque atomicamente (LOCK.UPDATE)
+    // Vincula o pedido ao JWT, calcula total_amount no servidor (menu_items + unit_items + addons), cria order_items e baixa estoque atomicamente (LOCK.UPDATE)
     async createData(req, res, next) {
         try {
             const authUser = await loadAuthenticatedUser(req);
             const hasMultiItems = Array.isArray(req.body?.order_items) && req.body.order_items.length > 0;
-            if (!req.body || (!req.body.order_items_id && !hasMultiItems)) {
+            const hasLegacyItemId = Boolean(req.body?.order_items_id);
+            const hasUnitItems = Array.isArray(req.body?.unit_items) && req.body.unit_items.length > 0;
+            if (!req.body || (!hasLegacyItemId && !hasMultiItems && !hasUnitItems)) {
                 return next(new RequisicaoIncorreta("Dados para criação não fornecidos"));
             }
 
@@ -66,17 +69,41 @@ class OrderController extends Controller {
                     ? Number(req.body.customer_id)
                     : Number(authUser.id);
 
-            const requestedItems = hasMultiItems
-                ? req.body.order_items.map((item) => ({
+            let requestedItems = [];
+            if (hasMultiItems) {
+                requestedItems = req.body.order_items.map((item) => ({
                     menu_item_id: Number(item.menu_item_id),
                     quantity: Number(item.quantity ?? 1),
-                }))
-                : [
+                }));
+            } else if (hasLegacyItemId) {
+                requestedItems = [
                     {
                         menu_item_id: Number(req.body.order_items_id),
                         quantity: Number(req.body.quantity ?? 1),
                     },
                 ];
+            }
+
+            const requestedUnitItems = hasUnitItems
+                ? req.body.unit_items.map((u) => ({
+                    unit_id: Number(u.unit_id),
+                    quantity: Number(u.quantity ?? 1),
+                }))
+                : [];
+
+            const requestedAddons = Array.isArray(req.body?.addons)
+                ? req.body.addons
+                    .map((a) => {
+                        const canonical = resolveCanonicalAddon(a?.name);
+                        if (!canonical) return null;
+                        return {
+                            name: canonical.name,
+                            price: canonical.price,
+                            quantity: Number(a.quantity ?? 1),
+                        };
+                    })
+                    .filter(Boolean)
+                : [];
 
             const qtyByMenuId = new Map();
             for (const item of requestedItems) {
@@ -87,6 +114,15 @@ class OrderController extends Controller {
             }
             // Ordena IDs em ordem crescente ao aplicar LOCK.UPDATE para evitar deadlocks entre requisições concorrentes
             const uniqueMenuItemIds = Array.from(qtyByMenuId.keys()).sort((a, b) => a - b);
+
+            const qtyByUnitId = new Map();
+            for (const unit of requestedUnitItems) {
+                qtyByUnitId.set(
+                    unit.unit_id,
+                    (qtyByUnitId.get(unit.unit_id) || 0) + unit.quantity
+                );
+            }
+            const uniqueUnitIds = Array.from(qtyByUnitId.keys()).sort((a, b) => a - b);
 
             const rawPayment =
                 req.body.payment_method !== undefined
@@ -109,18 +145,35 @@ class OrderController extends Controller {
                     attributes: ['id'],
                     transaction,
                 });
-                const lockedMenuItems = await dataSource.Menu_item.findAll({
-                    where: { id: uniqueMenuItemIds },
-                    order: [['id', 'ASC']],
-                    lock: transaction.LOCK.UPDATE,
-                    transaction,
-                });
+                const lockedMenuItems =
+                    uniqueMenuItemIds.length > 0
+                        ? await dataSource.Menu_item.findAll({
+                            where: { id: uniqueMenuItemIds },
+                            order: [['id', 'ASC']],
+                            lock: transaction.LOCK.UPDATE,
+                            transaction,
+                        })
+                        : [];
 
                 if (!customer || lockedMenuItems.length !== uniqueMenuItemIds.length) {
                     throw new RequisicaoIncorreta("Cliente ou item do cardápio não encontrado");
                 }
 
+                const loadedUnits =
+                    uniqueUnitIds.length > 0
+                        ? await dataSource.Unit.findAll({
+                            where: { id: uniqueUnitIds },
+                            order: [['id', 'ASC']],
+                            transaction,
+                        })
+                        : [];
+
+                if (loadedUnits.length !== uniqueUnitIds.length) {
+                    throw new RequisicaoIncorreta("Peça unitária do combo não encontrada");
+                }
+
                 const menuItemById = new Map(lockedMenuItems.map((item) => [Number(item.id), item]));
+                const unitById = new Map(loadedUnits.map((unit) => [Number(unit.id), unit]));
 
                 for (const [menuId, totalQty] of qtyByMenuId.entries()) {
                     const menuItem = menuItemById.get(menuId);
@@ -160,6 +213,55 @@ class OrderController extends Controller {
                     });
                 }
 
+                const resolvedUnitItems = [];
+                for (const reqUnit of requestedUnitItems) {
+                    const unit = unitById.get(reqUnit.unit_id);
+                    const unitPrice = Number(Number(unit.price).toFixed(2));
+                    const subtotal = Number((unitPrice * reqUnit.quantity).toFixed(2));
+                    serverTotalAmount = Number((serverTotalAmount + subtotal).toFixed(2));
+                    resolvedUnitItems.push({
+                        unit_id: Number(unit.id),
+                        name: unit.name,
+                        category: unit.category,
+                        quantity: reqUnit.quantity,
+                        unit_price: unitPrice,
+                        subtotal,
+                    });
+                }
+
+                const resolvedAddons = [];
+                for (const reqAddon of requestedAddons) {
+                    const unitPrice = Number(Number(reqAddon.price).toFixed(2));
+                    const subtotal = Number((unitPrice * reqAddon.quantity).toFixed(2));
+                    serverTotalAmount = Number((serverTotalAmount + subtotal).toFixed(2));
+                    resolvedAddons.push({
+                        name: reqAddon.name,
+                        quantity: reqAddon.quantity,
+                        unit_price: unitPrice,
+                        subtotal,
+                    });
+                }
+
+                if (serverTotalAmount <= 0) {
+                    throw new RequisicaoIncorreta("Valor total do pedido inválido");
+                }
+
+                let resolvedNotes = req.body.notes ?? null;
+                if (!resolvedNotes && (resolvedUnitItems.length > 0 || resolvedAddons.length > 0)) {
+                    const autoParts = [];
+                    if (resolvedUnitItems.length > 0) {
+                        autoParts.push(
+                            `Combo Personalizado (Peças: ${resolvedUnitItems.map((u) => `${u.quantity}x ${u.name}`).join(', ')})`
+                        );
+                    }
+                    if (resolvedAddons.length > 0) {
+                        autoParts.push(
+                            `Adicionais: ${resolvedAddons.map((a) => `${a.quantity}x ${a.name}`).join(', ')}`
+                        );
+                    }
+                    resolvedNotes = autoParts.join(' | ').slice(0, 1000);
+                }
+
                 let initialStatus = AUTO_ACCEPTED_PAYMENT_METHODS.has(resolvedPaymentMethod)
                     ? 'Confirmado'
                     : 'Pendente';
@@ -171,19 +273,25 @@ class OrderController extends Controller {
                     {
                         customer_id: targetCustomerId,
                         order_date: new Date(),
-                        order_items_id: Number(requestedItems[0].menu_item_id),
+                        order_items_id:
+                            requestedItems.length > 0
+                                ? Number(requestedItems[0].menu_item_id)
+                                : null,
                         total_amount: serverTotalAmount,
                         status: initialStatus,
                         payment_method: resolvedPaymentMethod,
-                        notes: req.body.notes ?? null,
+                        notes: resolvedNotes,
                     },
                     { transaction }
                 );
 
-                const createdItems = await dataSource.Order_item.bulkCreate(
-                    orderItemPayloads.map((row) => ({ ...row, order_id: newOrder.id })),
-                    { transaction }
-                );
+                const createdItems =
+                    orderItemPayloads.length > 0
+                        ? await dataSource.Order_item.bulkCreate(
+                            orderItemPayloads.map((row) => ({ ...row, order_id: newOrder.id })),
+                            { transaction }
+                        )
+                        : [];
 
                 return {
                     ...newOrder.toJSON(),
@@ -196,6 +304,8 @@ class OrderController extends Controller {
                                 : null,
                         };
                     }),
+                    unit_items: resolvedUnitItems,
+                    addons: resolvedAddons,
                 };
             });
 

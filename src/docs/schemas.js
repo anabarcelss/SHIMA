@@ -6,7 +6,7 @@ const securitySchemes = {
         scheme: 'bearer',
         bearerFormat: 'JWT',
         description:
-            'Token JWT (HS256, issuer "shima-api", expiração de 15 minutos) obtido em POST /login. O middleware tokenValidate aceita "Bearer <token>" ou "<token>" puro no cabeçalho Authorization.',
+            'Token JWT (HS256, issuer "shima-api", expiração de 15 minutos) obtido em POST /login. O middleware tokenValidate aceita "Bearer <token>" no cabeçalho Authorization ou o cookie HttpOnly `shima_access_token` (`SameSite=Lax`, `Secure` em produção, com proteção anti-CSRF via `Origin`/`Sec-Fetch-Site` em mutações).',
     },
 };
 
@@ -499,7 +499,7 @@ const schemas = {
         type: 'object',
         minProperties: 1,
         description:
-            'Atualização parcial do cliente. Usuários não-admin precisam enviar `currentPassword` sempre que alterarem `cpf` ou `password`. Endereço pode ser atualizado via objeto `address` ou campos planos na raiz (`CEP`/`cep`, `estado`, `rua`, `numero_casa`, `bairro`, `cidade`, `referencia`). Tentativas de alterar `role` ou `id` são ignoradas.',
+            'Atualização parcial do cliente. Usuários não-admin precisam enviar `currentPassword` sempre que alterarem `cpf`, `phone` ou `password` (qualquer alteração dessas credenciais revoga os refresh tokens ativos). Endereço pode ser atualizado via objeto `address` ou campos planos na raiz (`CEP`/`cep`, `estado`, `rua`, `numero_casa`, `bairro`, `cidade`, `referencia`). Tentativas de alterar `role` ou `id` são ignoradas.',
         properties: {
             name: { type: 'string', minLength: 2, maxLength: 120, example: 'João da Silva Atualizado' },
             cpf: { type: 'string', example: '52998224725' },
@@ -514,7 +514,7 @@ const schemas = {
             currentPassword: {
                 type: 'string',
                 maxLength: 72,
-                description: 'Obrigatória para usuários não-admin ao alterar `cpf` ou `password`.',
+                description: 'Obrigatória para usuários não-admin ao alterar `cpf`, `phone` ou `password`.',
                 example: 'SenhaForte123!',
             },
             address: { $ref: '#/components/schemas/AddressPartialInput' },
@@ -534,6 +534,19 @@ const schemas = {
             referencia: { type: 'string', nullable: true, maxLength: 255, example: 'Casa 2' },
         },
     },
+    DeleteCustomerRequest: {
+        type: 'object',
+        description:
+            'Confirmação de senha atual obrigatória para auto-exclusão por clientes não-admin (`role !== "admin"`). Opcional para administradores.',
+        properties: {
+            currentPassword: {
+                type: 'string',
+                minLength: 1,
+                maxLength: 72,
+                example: 'SenhaForte123!',
+            },
+        },
+    },
     MenuImage: {
         type: 'object',
         properties: {
@@ -542,7 +555,8 @@ const schemas = {
             url: {
                 type: 'string',
                 maxLength: 2048,
-                description: 'URL http(s) ou caminho relativo iniciado por "/".',
+                description:
+                    'URL externa com extensão raster (.jpg, .jpeg, .png, .webp ou .avif; obrigatoriamente https:// sem hosts privados em APP_ENV=production) ou caminho relativo seguro iniciado por "/".',
                 example: 'https://cdn.example.com/combo-salmao.jpg',
             },
             is_primary: {
@@ -650,7 +664,8 @@ const schemas = {
                 type: 'string',
                 minLength: 4,
                 maxLength: 2048,
-                description: 'URL http(s) válida ou caminho relativo iniciado por "/" (sem path traversal).',
+                description:
+                    'URL com extensão raster (.jpg, .jpeg, .png, .webp ou .avif; obrigatoriamente https:// sem hosts privados em produção) ou caminho relativo iniciado por "/" sem path traversal.',
                 example: 'https://cdn.example.com/sashimi-1.jpg',
             },
             image_url: {
@@ -760,8 +775,54 @@ const schemas = {
                 description: 'Lista detalhada de itens do pedido gravados em `order_items`.',
                 items: { $ref: '#/components/schemas/OrderItem' },
             },
+            unit_items: {
+                type: 'array',
+                description: 'Peças unitárias ("Monte seu Combo") precificadas no servidor pela tabela `units`.',
+                items: { $ref: '#/components/schemas/OrderUnitItem' },
+            },
+            addons: {
+                type: 'array',
+                description: 'Adicionais precificados no servidor pelo catálogo canônico.',
+                items: { $ref: '#/components/schemas/OrderAddonItem' },
+            },
             createdAt: { type: 'string', format: 'date-time' },
             updatedAt: { type: 'string', format: 'date-time' },
+        },
+    },
+    UnitItemInput: {
+        type: 'object',
+        required: ['unit_id'],
+        properties: {
+            unit_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 1 },
+            quantity: { type: 'integer', minimum: 1, maximum: 10000, default: 1, example: 4 },
+        },
+    },
+    AddonInput: {
+        type: 'object',
+        required: ['name'],
+        properties: {
+            name: { type: 'string', example: 'Molho tarê' },
+            quantity: { type: 'integer', minimum: 1, maximum: 10000, default: 1, example: 2 },
+        },
+    },
+    OrderUnitItem: {
+        type: 'object',
+        properties: {
+            unit_id: { type: 'integer', example: 1 },
+            name: { type: 'string', example: 'Niguiri Salmão' },
+            category: { type: 'string', example: 'Sushi' },
+            quantity: { type: 'integer', example: 4 },
+            unit_price: { type: 'number', format: 'float', example: 7.5 },
+            subtotal: { type: 'number', format: 'float', example: 30 },
+        },
+    },
+    OrderAddonItem: {
+        type: 'object',
+        properties: {
+            name: { type: 'string', example: 'Molho tarê' },
+            quantity: { type: 'integer', example: 2 },
+            unit_price: { type: 'number', format: 'float', example: 3 },
+            subtotal: { type: 'number', format: 'float', example: 6 },
         },
     },
     OrderAppItemInput: {
@@ -783,7 +844,7 @@ const schemas = {
     CreateOrderRequest: {
         type: 'object',
         description:
-            'Criação de pedido com baixa atômica de estoque (`LOCK.UPDATE`). Aceita `order_items` (lista de `{ menu_item_id, quantity }`) ou o formato legado `{ order_items_id, quantity }`. `total_amount` é calculado no servidor e o `status` inicial é definido conforme pagamento: `"Confirmado"` para Dinheiro/Cartão/Voucher e `"Pendente"` para Pix.',
+            'Criação de pedido com baixa atômica de estoque (`LOCK.UPDATE`). Aceita `order_items` (lista de `{ menu_item_id, quantity }`), `unit_items` (peças de "Monte seu Combo" precificadas pela tabela `units`), `addons` (adicionais do catálogo canônico do servidor) ou o formato legado `{ order_items_id, quantity }`. `total_amount` é sempre calculado no servidor e o `status` inicial é definido conforme pagamento: `"Confirmado"` para Dinheiro/Cartão/Voucher e `"Pendente"` para Pix.',
         properties: {
             order_items: {
                 type: 'array',
@@ -791,6 +852,20 @@ const schemas = {
                 maxItems: 50,
                 description: 'Lista de itens do pedido (baixa estoque atomicamente na transação).',
                 items: { $ref: '#/components/schemas/OrderItemInput' },
+            },
+            unit_items: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 50,
+                description: 'Lista de peças unitárias ("Monte seu Combo") precificadas no servidor pela tabela `units`.',
+                items: { $ref: '#/components/schemas/UnitItemInput' },
+            },
+            addons: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 50,
+                description: 'Lista de adicionais válidos precificados pelo catálogo canônico do servidor.',
+                items: { $ref: '#/components/schemas/AddonInput' },
             },
             order_items_id: {
                 type: 'integer',

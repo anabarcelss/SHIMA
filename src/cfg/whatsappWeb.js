@@ -161,16 +161,27 @@ async function resolveWhatsAppChatId(rawPhone) {
     return numberId._serialized || numberId.$1 || `${digits}@c.us`;
 }
 
+function sanitizeWhatsAppField(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/[*~`]+/g, '')
+        .replace(/(?:^|(?<=[\s(\[{"'.,;:!?]))_+|_+(?=$|[\s)\]}"'.,;:!?])/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
 // Monta a lista de itens combinando dados detalhados do app e o Menu_item associado ao Order
 function formatOrderItems(order, appOrderData = {}) {
     if (Array.isArray(appOrderData.items) && appOrderData.items.length > 0) {
         return appOrderData.items
             .map((item) => {
                 if (typeof item === 'string') {
-                    return `• ${item.trim()}`;
+                    return `• ${sanitizeWhatsAppField(item)}`;
                 }
                 const qty = item.quantity ?? item.qty ?? 1;
-                const name = item.name || item.title || 'Item';
+                const name = sanitizeWhatsAppField(item.name || item.title || 'Item') || 'Item';
                 const unitPrice = item.price ?? item.unitPrice;
                 const priceSuffix = unitPrice != null ? ` (${formatCurrency(unitPrice)})` : '';
                 return `• ${qty}x ${name}${priceSuffix}`;
@@ -179,7 +190,7 @@ function formatOrderItems(order, appOrderData = {}) {
     }
 
     if (typeof appOrderData.items === 'string' && appOrderData.items.trim()) {
-        return `• ${appOrderData.items.trim()}`;
+        return `• ${sanitizeWhatsAppField(appOrderData.items)}`;
     }
 
     if (Array.isArray(order.order_items) && order.order_items.length > 0) {
@@ -190,7 +201,7 @@ function formatOrderItems(order, appOrderData = {}) {
                     order.order_items.length === 1 && appOrderData.quantity !== undefined
                         ? appOrderData.quantity
                         : (item.quantity ?? 1);
-                const name = item.name || menu.name || 'Item';
+                const name = sanitizeWhatsAppField(item.name || menu.name || 'Item') || 'Item';
                 const unitPrice = item.unit_price ?? menu.price;
                 const priceSuffix = unitPrice != null ? ` (${formatCurrency(unitPrice)})` : '';
                 return `• ${qty}x ${name}${priceSuffix}`;
@@ -209,9 +220,10 @@ function formatOrderItems(order, appOrderData = {}) {
             }
         }
         const qty = appOrderData.quantity ?? inferredQty;
+        const itemName = sanitizeWhatsAppField(order.Menu_item.name || 'Item') || 'Item';
         const itemPrice =
             order.Menu_item.price != null ? ` (${formatCurrency(order.Menu_item.price)})` : '';
-        return `• ${qty}x ${order.Menu_item.name}${itemPrice}`;
+        return `• ${qty}x ${itemName}${itemPrice}`;
     }
 
     return '• Itens conforme pedido';
@@ -221,7 +233,8 @@ function formatOrderItems(order, appOrderData = {}) {
 function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a 60 minutos') {
     const customer = order.Customer || {};
     const customerName =
-        extraData.customerName || extraData.customer_name || customer.name || 'Cliente';
+        sanitizeWhatsAppField(extraData.customerName || extraData.customer_name || customer.name) ||
+        'Cliente';
     const rawPhone =
         extraData.phone ||
         extraData.customerPhone ||
@@ -229,11 +242,10 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         customer.phone;
     const formattedPhone = formatPhoneDisplay(rawPhone);
 
-    const baseAddress = String(
-        extraData.address || customer.address || 'Não informado'
-    ).trim();
+    const baseAddress =
+        sanitizeWhatsAppField(extraData.address || customer.address) || 'Não informado';
     const addressNumber = extraData.addressNumber ?? extraData.numero;
-    const numberText = addressNumber != null ? String(addressNumber).trim() : '';
+    const numberText = addressNumber != null ? sanitizeWhatsAppField(addressNumber) : '';
     const fullAddress =
         numberText && !baseAddress.includes(numberText)
             ? `${baseAddress}, Nº ${numberText}`
@@ -246,7 +258,7 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
     if (typeof rawEstimated === 'number' && Number.isFinite(rawEstimated)) {
         estimatedTime = `${rawEstimated} minutos`;
     } else if (typeof rawEstimated === 'string' && rawEstimated.trim()) {
-        estimatedTime = rawEstimated.trim();
+        estimatedTime = sanitizeWhatsAppField(rawEstimated) || defaultEstimatedTime;
     }
 
     const rawItemsPrice =
@@ -268,10 +280,11 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         extraData.payment_method ?? extraData.paymentMethod ?? order.payment_method;
     const paymentMethod =
         typeof rawPaymentMethod === 'string' && rawPaymentMethod.trim()
-            ? rawPaymentMethod.trim()
+            ? sanitizeWhatsAppField(rawPaymentMethod)
             : null;
-    const orderStatus = String(extraData.status || order.status || 'Confirmado').trim();
-    const notes = String(extraData.notes ?? order.notes ?? '').trim();
+    const orderStatus =
+        sanitizeWhatsAppField(extraData.status || order.status || 'Confirmado') || 'Confirmado';
+    const notes = sanitizeWhatsAppField(extraData.notes ?? order.notes ?? '');
 
     return {
         customerName,
@@ -357,7 +370,9 @@ function formatDispatchMessage(order, dispatchData = {}) {
         notes,
     } = extractOrderSummary(order, dispatchData, '20 a 30 minutos');
     const dispatchTime = formatOrderDate(dispatchData.dispatchedAt || new Date());
-    const courierName = (dispatchData.courierName || dispatchData.delivererName || '').trim();
+    const courierName = sanitizeWhatsAppField(
+        dispatchData.courierName || dispatchData.delivererName || ''
+    );
     const courierLine = courierName ? `\n🏍️ *Entregador:* ${courierName}` : '';
     const paymentLine = paymentMethod ? `\n💳 *Forma de pagamento:* ${paymentMethod}` : '';
     const notesSection = notes ? `\n\n📝 *Observações / Detalhes:*\n${notes}` : '';
@@ -410,11 +425,15 @@ async function sendCustomerOrder(orderInput, appOrderData = {}) {
         throw new NotFound(`Pedido #${orderId} não encontrado.`);
     }
 
-    const rawPhone =
-        mergedAppData.phone ||
-        mergedAppData.customerPhone ||
-        mergedAppData.customer_phone ||
-        order.Customer?.phone;
+    const isProdEnv = String(process.env.APP_ENV || '').trim().toLowerCase() === 'production';
+    const rawPhone = isProdEnv
+        ? order.Customer?.phone
+        : (
+              mergedAppData.phone ||
+              mergedAppData.customerPhone ||
+              mergedAppData.customer_phone ||
+              order.Customer?.phone
+          );
     if (!rawPhone) {
         throw new RequisicaoIncorreta(
             'Telefone do cliente não encontrado para envio no WhatsApp.'
@@ -447,6 +466,12 @@ async function sendCustomerOrder(orderInput, appOrderData = {}) {
  * @returns {Promise<{orderId: number, chatId: string, message: string, sentMessage: object}>}
  */
 async function sendRandomCustomerOrder(phone, appOrderData = {}) {
+    if (String(process.env.APP_ENV || '').trim().toLowerCase() === 'production') {
+        throw new BaseError(
+            'Envio aleatório de pedidos de clientes reais é proibido em produção.',
+            403
+        );
+    }
     const orderIds = await orderServices.getAllOrderIds();
     if (!orderIds || orderIds.length === 0) {
         throw new NotFound('Nenhum pedido encontrado na tabela orders.');
@@ -513,11 +538,15 @@ async function dispatchOrderForDelivery(orderInput, dispatchData = {}) {
         );
     }
 
-    const rawPhone =
-        mergedData.phone ||
-        mergedData.customerPhone ||
-        mergedData.customer_phone ||
-        existingOrder.Customer?.phone;
+    const isProdEnv = String(process.env.APP_ENV || '').trim().toLowerCase() === 'production';
+    const rawPhone = isProdEnv
+        ? existingOrder.Customer?.phone
+        : (
+              mergedData.phone ||
+              mergedData.customerPhone ||
+              mergedData.customer_phone ||
+              existingOrder.Customer?.phone
+          );
     if (!rawPhone) {
         throw new RequisicaoIncorreta(
             'Telefone do cliente não encontrado para envio no WhatsApp.'
@@ -788,6 +817,7 @@ module.exports = {
     sendTextMessage,
     formatOrderMessage,
     formatDispatchMessage,
+    sanitizeWhatsAppField,
     waitUntilBotReady,
     disconnectBot,
     isWaitingQr: () => isQrPending,

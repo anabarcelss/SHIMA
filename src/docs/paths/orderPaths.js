@@ -6,7 +6,7 @@ module.exports = {
             tags: ['Pedidos'],
             summary: 'Criar novo pedido',
             description:
-                'Cria um pedido vinculado ao cliente autenticado (apenas `admin` pode informar `customer_id` de outro cliente). O `total_amount` é sempre calculado no servidor (`Menu_item.price * quantity`); o `status` inicial é definido em `"Confirmado"` para Dinheiro/Cartão/Voucher e `"Pendente"` para `"Pix"`.',
+                'Cria um pedido vinculado ao cliente autenticado (apenas `admin` pode informar `customer_id` de outro cliente). Aceita `order_items`/`order_items_id` (cardápio), `unit_items` (peças unitárias da tabela `units`) e `addons` (adicionais do catálogo canônico). O `total_amount` é sempre calculado integralmente no servidor; o `status` inicial é definido em `"Confirmado"` para Dinheiro/Cartão/Voucher e `"Pendente"` para `"Pix"`.',
             security: [{ bearerAuth: [] }],
             requestBody: {
                 required: true,
@@ -19,6 +19,17 @@ module.exports = {
                                 value: {
                                     order_items_id: 1,
                                     quantity: 2,
+                                    payment_method: 'Pix',
+                                },
+                            },
+                            pedidoComboPersonalizado: {
+                                summary: 'Monte seu Combo (unit_items + addons precificados no servidor)',
+                                value: {
+                                    unit_items: [
+                                        { unit_id: 1, quantity: 4 },
+                                        { unit_id: 2, quantity: 2 },
+                                    ],
+                                    addons: [{ name: 'Molho tarê', quantity: 1 }],
                                     payment_method: 'Pix',
                                 },
                             },

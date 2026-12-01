@@ -1,5 +1,6 @@
 // Montagem condicional do Swagger UI / OpenAPI JSON sem quebrar ambientes --omit=dev
 const swaggerSpec = require('./swaggerSpec.js');
+const { createSwaggerHelmetMiddleware } = require('../middlewares/security.js');
 
 /**
  * Determina se a documentação Swagger deve ser exposta no ambiente atual.
@@ -45,6 +46,7 @@ function mountSwagger(app, { env = process.env, loader = require } = {}) {
 
     app.use(
         '/api-docs',
+        createSwaggerHelmetMiddleware(),
         swaggerUi.serve,
         swaggerUi.setup(swaggerSpec, {
             customSiteTitle: 'Shimã Sushi API — Documentação Swagger',

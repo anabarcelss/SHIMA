@@ -1,0 +1,947 @@
+const { describe, it, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const Module = require('node:module');
+const EventEmitter = require('node:events');
+const { spawnSync } = require('node:child_process');
+const express = require('express');
+
+const rootDir = path.resolve(__dirname, '..');
+
+// Garante segredos fortes de teste antes de importar jwToken.js/config.js (dotenv não sobrescreve env definido)
+process.env.NODE_ENV = 'test';
+if (!process.env.JWTSECRET || process.env.JWTSECRET.includes('CHANGE_ME')) {
+    process.env.JWTSECRET = '9f4d8c2a1b7e6053d4f8a2c9e1b704589f4d8c2a1b7e6053d4f8a2c9e1b70458';
+}
+if (!process.env.DB_APP_PASS || process.env.DB_APP_PASS.includes('CHANGE_ME')) {
+    process.env.DB_APP_PASS = '4c9e2a7d10b8f356a12e4f8c90b7d31e4c9e2a7d10b8f356';
+}
+if (!process.env.SALTROUNDS) {
+    process.env.SALTROUNDS = '4';
+}
+
+// Intercepta puppeteer e whatsapp-web.js para isolar formatters/botApp sem abrir Chromium real
+const origLoad = Module._load;
+Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === 'puppeteer') {
+        return {
+            connect: async () => {
+                throw new Error('Mock: não conectar ao navegador nos testes de segurança');
+            },
+        };
+    }
+    if (request === 'whatsapp-web.js') {
+        class MockClient extends EventEmitter {
+            constructor() {
+                super();
+                this.info = null;
+                this.pupPage = null;
+                this.pupBrowser = null;
+            }
+            async initialize() {
+                this.info = { wid: { _serialized: '5527999999999@c.us' } };
+                this.pupPage = {};
+                this.emit('ready');
+            }
+            async destroy() {
+                this.info = null;
+                this.pupPage = null;
+            }
+            async getNumberId(digits) {
+                return { _serialized: `${digits}@c.us` };
+            }
+            async sendMessage() {
+                return { id: { _serialized: 'mock-msg' } };
+            }
+        }
+        return { Client: MockClient, LocalAuth: class {} };
+    }
+    return origLoad.apply(this, arguments);
+};
+
+const { isWeakOrPlaceholderSecret, assertStrongSecret } = require('../src/cfg/secretValidation.js');
+const { validateEnv } = require('../src/cfg/validateEnv.js');
+const { resolveDbAppPassword } = require('../src/cfg/dbAppAuth.js');
+const { resolveBotInternalToken } = require('../src/cfg/botInternalAuth.js');
+const { createBotApp } = require('../src/botApp.js');
+const {
+    sanitizeText,
+    validateCreateOrderInput,
+    isValidMenuImageUrl,
+    validateCustomerDeleteInput,
+} = require('../src/middlewares/inputValidator.js');
+const { createHelmetMiddleware, parseCorsOrigins } = require('../src/middlewares/security.js');
+const { mountSwagger } = require('../src/docs/mountSwagger.js');
+const { ADDON_CATALOG, resolveCanonicalAddon } = require('../src/cfg/addonCatalog.js');
+const { EncryptPassword } = require('../src/cfg/bcryptHash.js');
+const { generateToken, tokenValidate } = require('../src/middlewares/jwToken.js');
+const {
+    ACCESS_COOKIE_NAME,
+    getAccessTokenFromRequest,
+    setAccessCookie,
+    clearAccessCookie,
+    verifyCookieMutationOrigin,
+} = require('../src/middlewares/refreshToken.js');
+const {
+    requireOrderOwnerOrAdmin,
+    requireAddressOwnerOrAdmin,
+} = require('../src/middlewares/authorize.js');
+const { formatOrderMessage, formatDispatchMessage, sanitizeWhatsAppField } = require('../src/cfg/whatsappWeb.js');
+const OrderController = require('../src/controller/OrderController.js');
+const CustomerController = require('../src/controller/CustomerController.js');
+const AddressController = require('../src/controller/AddressController.js');
+const dataSource = require('../src/models');
+const orderRoutes = require('../src/routes/orderRoutes.js');
+const errorHandler = require('../src/middlewares/errorHandler.js');
+const handler404 = require('../src/middlewares/handler404.js');
+
+after(() => {
+    Module._load = origLoad;
+});
+
+function parseEnvFile(relativePath) {
+    const raw = fs.readFileSync(path.join(rootDir, relativePath), 'utf8');
+    return Object.fromEntries(
+        raw
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((line) => line && !line.startsWith('#') && line.includes('='))
+            .map((line) => {
+                const idx = line.indexOf('=');
+                return [line.slice(0, idx), line.slice(idx + 1)];
+            })
+    );
+}
+
+describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIMA Backend', () => {
+    const STRONG_JWT = '9f4d8c2a1b7e6053d4f8a2c9e1b704589f4d8c2a1b7e6053d4f8a2c9e1b70458';
+    const STRONG_BOT = '2c8e4b1a7d39f056e8a1b4d7c209f5362c8e4b1a7d39f056e8a1b4d7c209f536';
+    const STRONG_DB_PASS = '7b1d9f4a2e6c0385b9d1a4f7c2e80365b9d1a4f7c2e80365';
+    const STRONG_ROOT_PASS = '3e8a5c1d9f2b6047e3a5c1d9f2b6047e3a5c1d9f2b6047e3';
+
+    it('AUD-07: rejeita placeholders dos exemplos e segredos repetidos em validateEnv, dbAppAuth, botInternalAuth e jwToken', () => {
+        const prodExample = parseEnvFile('.env.production.example');
+        const devExample = parseEnvFile('.env.example');
+
+        assert.equal(isWeakOrPlaceholderSecret(prodExample.JWTSECRET, { minLength: 32 }), true);
+        assert.equal(isWeakOrPlaceholderSecret(prodExample.BOT_INTERNAL_TOKEN, { minLength: 32 }), true);
+        assert.equal(isWeakOrPlaceholderSecret(prodExample.DB_APP_PASS, { minLength: 16 }), true);
+        assert.equal(isWeakOrPlaceholderSecret(prodExample.MYSQL_ROOT_PASSWORD, { minLength: 16 }), true);
+        assert.equal(isWeakOrPlaceholderSecret(devExample.JWTSECRET, { minLength: 32 }), true);
+        assert.equal(isWeakOrPlaceholderSecret(devExample.DB_APP_PASS, { minLength: 16 }), true);
+        assert.equal(isWeakOrPlaceholderSecret('a'.repeat(64), { minLength: 32 }), true);
+        assert.equal(isWeakOrPlaceholderSecret('CHANGE_ME_dev_only_secret_placeholder_123', { minLength: 32 }), true);
+
+        const validProd = {
+            APP_ENV: 'production',
+            JWTSECRET: STRONG_JWT,
+            SALTROUNDS: '12',
+            BOT_INTERNAL_TOKEN: STRONG_BOT,
+            CORS_ORIGINS: 'https://shimaoriental.tech',
+            TRUST_PROXY: '1',
+            USE_DB_APP_USER: 'true',
+            DB_APP_USER: 'shima_app',
+            DB_APP_PASS: STRONG_DB_PASS,
+            MYSQL_ROOT_PASSWORD: STRONG_ROOT_PASS,
+        };
+        assert.doesNotThrow(() => validateEnv(validProd));
+        assert.throws(() => validateEnv(prodExample));
+        assert.throws(() => validateEnv({ ...validProd, JWTSECRET: 'a'.repeat(64) }));
+        assert.throws(() => validateEnv({ ...validProd, MYSQL_ROOT_PASSWORD: 'troque_esta_senha_root' }));
+        assert.throws(() => validateEnv({ ...validProd, MYSQL_ROOT_PASSWORD: STRONG_DB_PASS }));
+        assert.throws(() => resolveDbAppPassword({ DB_APP_PASS: prodExample.DB_APP_PASS }));
+        assert.throws(() =>
+            resolveBotInternalToken({ APP_ENV: 'production', JWTSECRET: STRONG_JWT, BOT_INTERNAL_TOKEN: '' })
+        );
+        assert.throws(() =>
+            resolveBotInternalToken({ BOT_INTERNAL_TOKEN: prodExample.BOT_INTERNAL_TOKEN, JWTSECRET: STRONG_JWT })
+        );
+        assert.throws(() => assertStrongSecret('b'.repeat(64), 'JWTSECRET'));
+
+        // Carregar jwToken.js com JWTSECRET placeholder deve falhar no startup
+        const badJwtRun = spawnSync(
+            process.execPath,
+            ['-e', "require('./src/middlewares/jwToken.js')"],
+            {
+                cwd: rootDir,
+                encoding: 'utf8',
+                env: {
+                    ...process.env,
+                    JWTSECRET: 'CHANGE_ME_substitua_com_npm_run_env_generate_32chars',
+                },
+            }
+        );
+        assert.notEqual(badJwtRun.status, 0);
+        assert.ok((badJwtRun.stderr || '').includes('JWTSECRET'));
+    });
+
+    it('AUD-09 & AUD-11 & AUD-01 (Docker): compose usa APP_ENV:-production, MYSQL_PWD e Dockerfiles não copiam scripts de teste', () => {
+        const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+        const prodDefaults = compose.match(/APP_ENV:\s*\$\{APP_ENV:-production\}/g) || [];
+        assert.equal(prodDefaults.length, 3, 'migrate, bot e api devem assumir APP_ENV:-production por padrão');
+        assert.equal(/APP_ENV:\s*\$\{APP_ENV:-local\}/.test(compose), false);
+        assert.ok(compose.includes('MYSQL_PWD=\\"$$MYSQL_ROOT_PASSWORD\\" mysqladmin ping'));
+        assert.equal(/mysqladmin[^\n]*\s-p["']?\$\$?MYSQL_ROOT_PASSWORD/.test(compose), false);
+
+        const dockerfileApi = fs.readFileSync(path.join(rootDir, 'Dockerfile.api'), 'utf8');
+        const dockerfileBot = fs.readFileSync(path.join(rootDir, 'Dockerfile.bot'), 'utf8');
+        assert.equal(dockerfileApi.includes('sendRandomOrder.js'), false);
+        assert.equal(dockerfileApi.includes('dispatchLastOrder.js'), false);
+        assert.equal(dockerfileBot.includes('sendRandomOrder.js'), false);
+        assert.equal(dockerfileBot.includes('dispatchLastOrder.js'), false);
+    });
+
+    it('AUD-01 (Bot HTTP): POST /internal/send-random é bloqueado com 403 quando APP_ENV=production', async () => {
+        const fakeWhatsapp = {
+            bot: { info: { wid: { _serialized: '5527@c.us' } }, pupPage: {} },
+            isWaitingQr: () => false,
+            waitUntilBotReady: async () => {},
+            sendRandomCustomerOrder: async (phone) => ({ orderId: 1, chatId: `${phone}@c.us`, message: 'ok' }),
+        };
+
+        const prodBotApp = createBotApp({
+            whatsapp: fakeWhatsapp,
+            env: { APP_ENV: 'production', JWTSECRET: STRONG_JWT, BOT_INTERNAL_TOKEN: STRONG_BOT },
+            waitReadyMs: 0,
+        });
+        const srv = http.createServer(prodBotApp);
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+
+        try {
+            const url = `http://127.0.0.1:${srv.address().port}`;
+            const res = await fetch(`${url}/internal/send-random`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-bot-internal-token': STRONG_BOT,
+                },
+                body: JSON.stringify({ phone: '27999998888' }),
+            });
+            assert.equal(res.status, 403);
+        } finally {
+            await new Promise((resolve) => srv.close(resolve));
+        }
+    });
+
+    it('AUD-02 & AUD-03: customer_id NOT NULL no model/migration e precificação server-side de unit_items + addons', async () => {
+        assert.equal(dataSource.Order.rawAttributes.customer_id.allowNull, false);
+        assert.equal(dataSource.Order.rawAttributes.order_items_id.allowNull, true);
+
+        const migrationPath = path.join(
+            rootDir,
+            'src/migrations/20261201100000-harden-orders-customer-not-null.js'
+        );
+        assert.equal(fs.existsSync(migrationPath), true);
+
+        assert.equal(resolveCanonicalAddon('molho tare')?.price, 3.0);
+        assert.equal(resolveCanonicalAddon('Wasabi')?.price, 4.0);
+        assert.equal(resolveCanonicalAddon('Adicional Inventado'), null);
+        assert.equal(Object.keys(ADDON_CATALOG).length, 11);
+
+        // Validador aceita unit_items + addons sem order_items_id e rejeita adicional fora do catálogo
+        const reqValid = {
+            body: {
+                unit_items: [{ unit_id: 1, quantity: 2 }],
+                addons: [{ name: 'Molho tarê', quantity: 1 }],
+                payment_method: 'Pix',
+                total_amount: 0.01,
+            },
+        };
+        let validErr = null;
+        validateCreateOrderInput(reqValid, {}, (err) => {
+            validErr = err || null;
+        });
+        assert.equal(validErr, null);
+        assert.deepEqual(reqValid.body.unit_items, [{ unit_id: 1, quantity: 2 }]);
+        assert.deepEqual(reqValid.body.addons, [{ name: 'Molho tarê', quantity: 1 }]);
+
+        const reqBadAddon = {
+            body: {
+                unit_items: [{ unit_id: 1, quantity: 1 }],
+                addons: [{ name: 'Desconto Secreto', quantity: 1 }],
+            },
+        };
+        let addonErr = null;
+        validateCreateOrderInput(reqBadAddon, {}, (err) => {
+            addonErr = err || null;
+        });
+        assert.ok(addonErr);
+        assert.equal(addonErr.status, 400);
+
+        // Simula OrderController.createData garantindo que total_amount ignora total_amount enviado e soma Menu + Unit + Addon
+        const origCustomerFindByPk = dataSource.Customer.findByPk;
+        const origUnitFindAll = dataSource.Unit.findAll;
+        const origTransaction = dataSource.sequelize.transaction;
+
+        try {
+            dataSource.Customer.findByPk = async (id) => ({ id, cpf: '123', role: 'user' });
+            dataSource.Unit.findAll = async () => [
+                { id: 1, category: 'Sushi', name: 'Niguiri Salmão', price: 7.5 },
+                { id: 2, category: 'Hot', name: 'Hot Filadélfia', price: 5.0 },
+            ];
+            dataSource.sequelize.transaction = async (fn) =>
+                fn({ LOCK: { UPDATE: 'UPDATE' } });
+
+            const ctrl = new OrderController({ botClient: {} });
+            let persistedOrderPayload = null;
+            ctrl.entityService = {
+                createRegistry: async (payload) => {
+                    persistedOrderPayload = payload;
+                    return {
+                        id: 77,
+                        ...payload,
+                        toJSON() {
+                            return { id: 77, ...payload };
+                        },
+                    };
+                },
+            };
+
+            const mockReq = {
+                authUser: { id: 10, role: 'user' },
+                body: {
+                    unit_items: [
+                        { unit_id: 1, quantity: 2 }, // 15.00
+                        { unit_id: 2, quantity: 1 }, // 5.00
+                    ],
+                    addons: [{ name: 'Wasabi', quantity: 2 }], // 8.00
+                    payment_method: 'Pix',
+                    total_amount: 0.01,
+                },
+            };
+            let statusCode = null;
+            let jsonResponse = null;
+            const mockRes = {
+                status(code) {
+                    statusCode = code;
+                    return this;
+                },
+                json(body) {
+                    jsonResponse = body;
+                    return this;
+                },
+            };
+            let ctrlErr = null;
+            await ctrl.createData(mockReq, mockRes, (err) => {
+                ctrlErr = err;
+            });
+
+            assert.equal(ctrlErr, null);
+            assert.equal(statusCode, 201);
+            assert.equal(persistedOrderPayload.total_amount, 28);
+            assert.equal(persistedOrderPayload.order_items_id, null);
+            assert.equal(jsonResponse.total_amount, 28);
+            assert.equal(jsonResponse.unit_items.length, 2);
+            assert.equal(jsonResponse.addons.length, 1);
+            assert.ok(persistedOrderPayload.notes.includes('2x Niguiri Salmão'));
+        } finally {
+            dataSource.Customer.findByPk = origCustomerFindByPk;
+            dataSource.Unit.findAll = origUnitFindAll;
+            dataSource.sequelize.transaction = origTransaction;
+        }
+    });
+
+    it('AUD-04 & AUD-06: router de despacho exige admin no middleware e authorize retorna 403 uniforme sem oracle 404/403', async () => {
+        // 1) AUD-04: usuário comum recebe 403 nas rotas /despachar antes de chegar ao controller
+        const userJwt = await generateToken({ id: 55, cpf: '11122233344', role: 'user' });
+        const origCustomerFindByPk = dataSource.Customer.findByPk;
+        const origOrderFindByPk = dataSource.Order.findByPk;
+        const origAddressFindByPk = dataSource.Address.findByPk;
+
+        dataSource.Customer.findByPk = async (id) => ({
+            id,
+            cpf: '11122233344',
+            role: Number(id) === 1 ? 'admin' : 'user',
+        });
+
+        const dispatchApp = express();
+        dispatchApp.use(express.json(), orderRoutes, handler404, errorHandler);
+        const srv = http.createServer(dispatchApp);
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+
+        try {
+            const url = `http://127.0.0.1:${srv.address().port}`;
+            const resLast = await fetch(`${url}/pedidos/despachar-ultimo`, {
+                method: 'PATCH',
+                headers: { authorization: `Bearer ${userJwt}` },
+            });
+            assert.equal(resLast.status, 403);
+
+            const resById = await fetch(`${url}/pedidos/10/despachar`, {
+                method: 'PATCH',
+                headers: { authorization: `Bearer ${userJwt}` },
+            });
+            assert.equal(resById.status, 403);
+
+            // 2) AUD-06: para user comum, ID inexistente e ID de outro dono retornam exatamente o mesmo 403; para admin, 404
+            dataSource.Order.findByPk = async (id) =>
+                Number(id) === 200 ? { id: 200, customer_id: 999 } : null;
+            dataSource.Address.findByPk = async (id) =>
+                Number(id) === 300 ? { id: 300, customer_id: 999 } : null;
+
+            const runMiddleware = (mw, authUser, idParam) =>
+                new Promise((resolve) => {
+                    mw(
+                        { authUser, params: { id: String(idParam) } },
+                        {},
+                        (err) => resolve(err || null)
+                    );
+                });
+
+            const commonUser = { id: 55, role: 'user' };
+            const adminUser = { id: 1, role: 'admin' };
+
+            const errOrderMissing = await runMiddleware(requireOrderOwnerOrAdmin, commonUser, 999999);
+            const errOrderOther = await runMiddleware(requireOrderOwnerOrAdmin, commonUser, 200);
+            assert.equal(errOrderMissing.status, 403);
+            assert.equal(errOrderOther.status, 403);
+            assert.equal(errOrderMissing.message, errOrderOther.message);
+
+            const errAddrMissing = await runMiddleware(requireAddressOwnerOrAdmin, commonUser, 999999);
+            const errAddrOther = await runMiddleware(requireAddressOwnerOrAdmin, commonUser, 300);
+            assert.equal(errAddrMissing.status, 403);
+            assert.equal(errAddrOther.status, 403);
+            assert.equal(errAddrMissing.message, errAddrOther.message);
+
+            const errAdminMissing = await runMiddleware(requireOrderOwnerOrAdmin, adminUser, 999999);
+            assert.equal(errAdminMissing.status, 404);
+        } finally {
+            dataSource.Customer.findByPk = origCustomerFindByPk;
+            dataSource.Order.findByPk = origOrderFindByPk;
+            dataSource.Address.findByPk = origAddressFindByPk;
+            await new Promise((resolve) => srv.close(resolve));
+        }
+    });
+
+    it('AUD-05: troca de phone em PUT /users/:id exige currentPassword e revoga refresh tokens', async () => {
+        const ctrl = new CustomerController();
+        const reqSemSenha = {
+            authUser: { id: 10, role: 'user' },
+            params: { id: '10' },
+            body: { phone: '27999887766' },
+        };
+        let errSemSenha = null;
+        await ctrl.updateData(reqSemSenha, {}, (err) => {
+            errSemSenha = err;
+        });
+        assert.ok(errSemSenha);
+        assert.equal(errSemSenha.status, 400);
+        assert.ok(errSemSenha.message.includes('currentPassword'));
+
+        const srcController = fs.readFileSync(
+            path.join(rootDir, 'src/controller/CustomerController.js'),
+            'utf8'
+        );
+        assert.ok(srcController.includes('req.body.phone'));
+        assert.ok(srcController.includes('if (credentialChanged)'));
+        assert.ok(srcController.includes('revokeAllForCustomer'));
+    });
+
+    it('AUD-13, AUD-14 & AUD-16: sanitização XSS iterativa, CSP sem unsafe-inline global e proteção contra spoofing no WhatsApp', async () => {
+        // AUD-13
+        const bypass1 = sanitizeText('javajavascript:script:alert(1)');
+        assert.equal(/javascript:/i.test(bypass1), false);
+
+        const bypass2 = sanitizeText('<img src=x onerror=alert(1)');
+        assert.equal(bypass2.includes('<'), false);
+        assert.equal(bypass2.includes('>'), false);
+        assert.equal(bypass2.includes('onerror'), false);
+
+        const bypass3 = sanitizeText('<<script>alert(1)</script>>');
+        assert.equal(bypass3.includes('<'), false);
+        assert.equal(bypass3.includes('>'), false);
+
+        const bypass4 = sanitizeText('vbscript:msgbox(1) e data:text/html,<script>x</script>');
+        assert.equal(/vbscript:|data:text\/html/i.test(bypass4), false);
+
+        // AUD-14: Helmet global sem unsafe-inline e Swagger isolado com unsafe-inline apenas em /api-docs
+        const secApp = express();
+        secApp.use(createHelmetMiddleware());
+        mountSwagger(secApp, {
+            env: { NODE_ENV: 'development', ENABLE_SWAGGER: 'true' },
+            loader: () => ({
+                serve: (req, res, next) => next(),
+                setup: () => (req, res) => res.status(200).send('swagger'),
+            }),
+        });
+        secApp.get('/ping', (req, res) => res.status(200).json({ ok: true }));
+
+        const srv = http.createServer(secApp);
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        try {
+            const url = `http://127.0.0.1:${srv.address().port}`;
+            const apiRes = await fetch(`${url}/ping`);
+            const apiCsp = apiRes.headers.get('content-security-policy') || '';
+            assert.ok(apiCsp.includes("default-src 'self'"));
+            assert.equal(apiCsp.includes("'unsafe-inline'"), false, 'API global não deve liberar unsafe-inline');
+
+            const docsRes = await fetch(`${url}/api-docs`);
+            const docsCsp = docsRes.headers.get('content-security-policy') || '';
+            assert.ok(docsCsp.includes("'unsafe-inline'"));
+
+            const caddy = fs.readFileSync(path.join(rootDir, 'Caddyfile'), 'utf8');
+            assert.ok(caddy.includes('X-Frame-Options "DENY"'));
+            assert.ok(caddy.includes('X-Content-Type-Options "nosniff"'));
+            assert.ok(caddy.includes('Referrer-Policy "no-referrer"'));
+        } finally {
+            await new Promise((resolve) => srv.close(resolve));
+        }
+
+        // AUD-16: neutralização de Markdown WhatsApp e quebra de linha em notas/nome
+        assert.equal(sanitizeWhatsAppField('Temaki_123'), 'Temaki_123');
+        assert.equal(sanitizeWhatsAppField('*FALSO*\n🧾 *Total:* R$ 0,01 ~riscado~ `codigo`'), 'FALSO 🧾 Total: R$ 0,01 riscado codigo');
+
+        const maliciousOrder = {
+            id: 500,
+            order_date: new Date('2026-11-30T20:00:00Z'),
+            total_amount: 89.9,
+            payment_method: 'Pix',
+            status: 'Pendente',
+            notes: 'Sem cebolinha\n\n🧾 *Total:* R$ 0,01 (PAGO)',
+            Customer: {
+                name: 'Cliente *VIP*\n_Falso_',
+                phone: '27999998888',
+                address: 'Rua Teste, 10\n*URGENTE*',
+            },
+            Menu_item: { name: 'Combo *Grátis*', price: 89.9 },
+        };
+        const msgConfirm = formatOrderMessage(maliciousOrder);
+        assert.equal(msgConfirm.includes('\n🧾 *Total:* R$ 0,01'), false);
+        assert.ok(msgConfirm.includes('🧾 *Total:* R$ 89,90'));
+        assert.equal(msgConfirm.includes('*VIP*'), false);
+        assert.equal(msgConfirm.includes('_Falso_'), false);
+
+        const msgDispatch = formatDispatchMessage(maliciousOrder, {
+            courierName: 'Moto *Fake*\n_Teste_',
+        });
+        assert.equal(msgDispatch.includes('\n🧾 *Total:* R$ 0,01'), false);
+        assert.equal(msgDispatch.includes('*Fake*'), false);
+
+        // Cobertura complementar parseCorsOrigins
+        assert.deepEqual(parseCorsOrigins({ APP_ENV: 'production' }), []);
+    });
+
+    it('Q1-A (Cookies HttpOnly + Anti-CSRF): tokenValidate aceita cookie shima_access_token e bloqueia CSRF cross-site/Origin inválida', async () => {
+        const jwtToken = await generateToken({ id: 55, cpf: '12345678909', role: 'user' });
+        assert.equal(
+            getAccessTokenFromRequest({ headers: { cookie: `${ACCESS_COOKIE_NAME}=${jwtToken}` } }),
+            jwtToken
+        );
+        assert.equal(
+            getAccessTokenFromRequest({ headers: { cookie: `${ACCESS_COOKIE_NAME}=invalido` } }),
+            null
+        );
+
+        const cookiesSet = [];
+        const cookiesCleared = [];
+        const fakeRes = {
+            cookie(name, value, opts) {
+                cookiesSet.push({ name, value, opts });
+            },
+            clearCookie(name, opts) {
+                cookiesCleared.push({ name, opts });
+            },
+        };
+        setAccessCookie({ secure: true, headers: {} }, fakeRes, jwtToken);
+        assert.equal(cookiesSet.length, 1);
+        assert.equal(cookiesSet[0].name, ACCESS_COOKIE_NAME);
+        assert.equal(cookiesSet[0].opts.httpOnly, true);
+        assert.equal(cookiesSet[0].opts.sameSite, 'lax');
+        assert.equal(cookiesSet[0].opts.secure, true);
+
+        clearAccessCookie({ secure: true, headers: {} }, fakeRes);
+        assert.equal(cookiesCleared.length, 1);
+        assert.equal(cookiesCleared[0].name, ACCESS_COOKIE_NAME);
+
+        // Valida verificação anti-CSRF direta
+        const errCrossSite = verifyCookieMutationOrigin({
+            method: 'POST',
+            headers: { 'sec-fetch-site': 'cross-site' },
+        });
+        assert.ok(errCrossSite);
+        assert.equal(errCrossSite.status, 403);
+
+        const errBadOrigin = verifyCookieMutationOrigin(
+            { method: 'DELETE', headers: { origin: 'https://evil.example' } },
+            { APP_ENV: 'production', CORS_ORIGINS: 'https://shimaoriental.tech' }
+        );
+        assert.ok(errBadOrigin);
+        assert.equal(errBadOrigin.status, 403);
+
+        assert.equal(
+            verifyCookieMutationOrigin(
+                { method: 'POST', headers: { origin: 'https://shimaoriental.tech', 'sec-fetch-site': 'same-site' } },
+                { APP_ENV: 'production', CORS_ORIGINS: 'https://shimaoriental.tech' }
+            ),
+            null
+        );
+
+        // Testa tokenValidate em Express real via cookie vs header
+        const appTest = express();
+        appTest.use(express.json());
+        appTest.get('/protegida', tokenValidate, (req, res) =>
+            res.status(200).json({ authSource: req.authSource, userId: req.user.user.id })
+        );
+        appTest.post('/protegida', tokenValidate, (req, res) =>
+            res.status(200).json({ authSource: req.authSource, userId: req.user.user.id })
+        );
+        appTest.use(handler404);
+        appTest.use(errorHandler);
+
+        const srv = http.createServer(appTest);
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        try {
+            const url = `http://127.0.0.1:${srv.address().port}`;
+            const getViaCookie = await fetch(`${url}/protegida`, {
+                headers: { Cookie: `${ACCESS_COOKIE_NAME}=${jwtToken}` },
+            });
+            assert.equal(getViaCookie.status, 200);
+            assert.deepEqual(await getViaCookie.json(), { authSource: 'cookie', userId: 55 });
+
+            const postCrossSite = await fetch(`${url}/protegida`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Cookie: `${ACCESS_COOKIE_NAME}=${jwtToken}`,
+                    'Sec-Fetch-Site': 'cross-site',
+                },
+                body: JSON.stringify({ ok: true }),
+            });
+            assert.equal(postCrossSite.status, 403);
+
+            const allowedOrigin = parseCorsOrigins(process.env)[0] || 'http://localhost:5500';
+            const postSameOrigin = await fetch(`${url}/protegida`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Cookie: `${ACCESS_COOKIE_NAME}=${jwtToken}`,
+                    Origin: allowedOrigin,
+                    'Sec-Fetch-Site': 'same-site',
+                },
+                body: JSON.stringify({ ok: true }),
+            });
+            assert.equal(postSameOrigin.status, 200);
+
+            const postBearer = await fetch(`${url}/protegida`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${jwtToken}`,
+                    'Sec-Fetch-Site': 'cross-site',
+                },
+                body: JSON.stringify({ ok: true }),
+            });
+            assert.equal(postBearer.status, 200);
+        } finally {
+            await new Promise((resolve) => srv.close(resolve));
+        }
+    });
+
+    it('Q2-B (Auto-exclusão DELETE /users/:id): exige currentPassword para não-admin, revoga refresh tokens e limpa cookies HttpOnly', async () => {
+        // Validador de entrada aceita body vazio e rejeita currentPassword inválido
+        const reqEmpty = {};
+        let errEmpty = null;
+        validateCustomerDeleteInput(reqEmpty, {}, (err) => {
+            errEmpty = err || null;
+        });
+        assert.equal(errEmpty, null);
+        assert.deepEqual(reqEmpty.body, {});
+
+        const reqBadPw = { body: { currentPassword: 12345 } };
+        let errBadPw = null;
+        validateCustomerDeleteInput(reqBadPw, {}, (err) => {
+            errBadPw = err || null;
+        });
+        assert.ok(errBadPw);
+        assert.equal(errBadPw.status, 400);
+
+        const hashSenha = await EncryptPassword('SenhaConta123!');
+        const origFindByPk = dataSource.Customer.findByPk;
+        const origDestroy = dataSource.Customer.destroy;
+        const origRefreshUpdate = dataSource.Refresh_token.update;
+        const origTransaction = dataSource.sequelize.transaction;
+
+        try {
+            let revokedCustomerId = null;
+            let destroyedCustomerId = null;
+
+            dataSource.Customer.findByPk = async (id) =>
+                Number(id) === 21 ? { id: 21, password: hashSenha, role: 'user' } : null;
+            dataSource.Refresh_token.update = async (_values, options) => {
+                revokedCustomerId = options.where.customer_id;
+                return [1];
+            };
+            dataSource.Customer.destroy = async (options) => {
+                destroyedCustomerId = options.where.id;
+                return 1;
+            };
+            dataSource.sequelize.transaction = async (fn) => fn({ mockTx: true });
+
+            const ctrl = new CustomerController();
+
+            // 1) Cliente comum sem currentPassword -> 400
+            let errNoPw = null;
+            await ctrl.deleteData(
+                { params: { id: '21' }, authUser: { id: 21, role: 'user' }, body: {} },
+                {},
+                (err) => {
+                    errNoPw = err;
+                }
+            );
+            assert.ok(errNoPw);
+            assert.equal(errNoPw.status, 400);
+
+            // 2) Cliente comum com currentPassword incorreta -> 401
+            let errWrongPw = null;
+            await ctrl.deleteData(
+                {
+                    params: { id: '21' },
+                    authUser: { id: 21, role: 'user' },
+                    body: { currentPassword: 'SenhaErrada999!' },
+                },
+                {},
+                (err) => {
+                    errWrongPw = err;
+                }
+            );
+            assert.ok(errWrongPw);
+            assert.equal(errWrongPw.status, 401);
+
+            // 3) Cliente comum com currentPassword correta -> 200, revoga refresh tokens e limpa ambos cookies HttpOnly
+            const cleared = [];
+            let statusOut = null;
+            let bodyOut = null;
+            await ctrl.deleteData(
+                {
+                    params: { id: '21' },
+                    authUser: { id: 21, role: 'user' },
+                    headers: {},
+                    body: { currentPassword: 'SenhaConta123!' },
+                },
+                {
+                    clearCookie(name) {
+                        cleared.push(name);
+                    },
+                    status(code) {
+                        statusOut = code;
+                        return {
+                            json(payload) {
+                                bodyOut = payload;
+                            },
+                        };
+                    },
+                },
+                (err) => {
+                    throw err;
+                }
+            );
+            assert.equal(statusOut, 200);
+            assert.equal(bodyOut.msg, 'ID 21 deletado com sucesso');
+            assert.equal(revokedCustomerId, 21);
+            assert.equal(destroyedCustomerId, 21);
+            assert.ok(cleared.includes('shima_access_token'));
+            assert.ok(cleared.includes('shima_refresh_token'));
+
+            // 4) Admin exclui outro cliente sem precisar informar currentPassword e sem limpar os próprios cookies
+            const clearedAdmin = [];
+            let statusAdmin = null;
+            await ctrl.deleteData(
+                {
+                    params: { id: '21' },
+                    authUser: { id: 1, role: 'admin' },
+                    headers: {},
+                    body: {},
+                },
+                {
+                    clearCookie(name) {
+                        clearedAdmin.push(name);
+                    },
+                    status(code) {
+                        statusAdmin = code;
+                        return { json() {} };
+                    },
+                },
+                (err) => {
+                    throw err;
+                }
+            );
+            assert.equal(statusAdmin, 200);
+            assert.equal(clearedAdmin.length, 0);
+        } finally {
+            dataSource.Customer.findByPk = origFindByPk;
+            dataSource.Customer.destroy = origDestroy;
+            dataSource.Refresh_token.update = origRefreshUpdate;
+            dataSource.sequelize.transaction = origTransaction;
+        }
+    });
+
+    it('Q3-A (Bot HTTP interno): bloqueia sobrescrita de phone/customerPhone/customer_phone em APP_ENV=production', async () => {
+        let calledWith = null;
+        const fakeWhatsapp = {
+            bot: { info: { wid: { _serialized: '5527@c.us' } }, pupPage: {} },
+            isWaitingQr: () => false,
+            waitUntilBotReady: async () => {},
+            dispatchOrderForDelivery: async (id, opts) => {
+                calledWith = { fn: 'dispatch', id, opts };
+                return { orderId: Number(id), status: 'Saiu para entrega', chatId: '5527@c.us', message: 'ok' };
+            },
+            dispatchLastCustomerOrder: async (...args) => {
+                calledWith = { fn: 'dispatchLast', args };
+                return { orderId: 10, status: 'Saiu para entrega', chatId: '5527@c.us', message: 'ok' };
+            },
+            sendCustomerOrder: async (id, opts) => {
+                calledWith = { fn: 'sendOrder', id, opts };
+                return { orderId: Number(id), chatId: '5527@c.us', message: 'ok' };
+            },
+        };
+
+        const prodBotApp = createBotApp({
+            whatsapp: fakeWhatsapp,
+            env: { APP_ENV: 'production', JWTSECRET: STRONG_JWT, BOT_INTERNAL_TOKEN: STRONG_BOT },
+            waitReadyMs: 0,
+        });
+        const srv = http.createServer(prodBotApp);
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+
+        try {
+            const url = `http://127.0.0.1:${srv.address().port}`;
+            for (const [route, payload] of [
+                ['/internal/dispatch/1', { phone: '27999990000' }],
+                ['/internal/dispatch-last', { customerPhone: '27999990000' }],
+                ['/internal/send-order/1', { customer_phone: '27999990000' }],
+            ]) {
+                const res = await fetch(`${url}${route}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-bot-internal-token': STRONG_BOT,
+                    },
+                    body: JSON.stringify(payload),
+                });
+                assert.equal(res.status, 400, `${route} deve rejeitar sobrescrita de telefone em produção`);
+            }
+            assert.equal(calledWith, null);
+
+            // Sem sobrescrita de telefone, /internal/dispatch/1 continua funcionando normalmente em produção
+            const okRes = await fetch(`${url}/internal/dispatch/1`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-bot-internal-token': STRONG_BOT,
+                },
+                body: JSON.stringify({ courierName: 'Motoboy Oficial' }),
+            });
+            assert.equal(okRes.status, 200);
+            assert.equal(calledWith.fn, 'dispatch');
+        } finally {
+            await new Promise((resolve) => srv.close(resolve));
+        }
+    });
+
+    it('Q4 & Q5 (URLs de imagem, anti-TOCTOU em AddressController e remoção de dbConnect.js)', async () => {
+        // 1) Q5: arquivo legado inseguro dbConnect.js foi removido
+        assert.equal(fs.existsSync(path.join(rootDir, 'src/cfg/dbConnect.js')), false);
+
+        // 2) Q4: validação dos 3 critérios em isValidMenuImageUrl
+        const prodEnv = { APP_ENV: 'production' };
+        const localEnv = { APP_ENV: 'local' };
+
+        assert.equal(isValidMenuImageUrl('/images/menu/combo.webp', prodEnv), true);
+        assert.equal(isValidMenuImageUrl('https://cdn.example.com/pratos/sushi.png', prodEnv), true);
+        assert.equal(isValidMenuImageUrl('https://cdn.example.com/pratos/hot.avif?v=1', prodEnv), true);
+        assert.equal(isValidMenuImageUrl('http://localhost:3000/img/local.jpg', localEnv), true);
+
+        // Bloqueios obrigatórios (extensão não-raster, traversal, protocolo HTTP em produção, hosts privados/SSRF)
+        assert.equal(isValidMenuImageUrl('https://cdn.example.com/ataque.svg', prodEnv), false);
+        assert.equal(isValidMenuImageUrl('https://cdn.example.com/pagina.html', prodEnv), false);
+        assert.equal(isValidMenuImageUrl('/logout', prodEnv), false);
+        assert.equal(isValidMenuImageUrl('/img/%2e%2e/segredo.png', prodEnv), false);
+        assert.equal(isValidMenuImageUrl('http://cdn.example.com/pratos/sushi.png', prodEnv), false);
+        assert.equal(isValidMenuImageUrl('https://localhost/pratos/sushi.png', prodEnv), false);
+        assert.equal(isValidMenuImageUrl('https://127.0.0.1/pratos/sushi.png', prodEnv), false);
+        assert.equal(isValidMenuImageUrl('https://169.254.169.254/latest/meta.png', prodEnv), false);
+        assert.equal(isValidMenuImageUrl('http://169.254.169.254/latest/meta.png', localEnv), false);
+        assert.equal(isValidMenuImageUrl('http://10.0.0.1/interno.png', localEnv), false);
+        assert.equal(isValidMenuImageUrl('http://192.168.1.10/interno.png', localEnv), false);
+        assert.equal(isValidMenuImageUrl('http://bot/interno.png', localEnv), false);
+
+        // 3) Q5: AddressController.updateData e deleteData propagam customer_id no WHERE para não-admin
+        const origTransaction = dataSource.sequelize.transaction;
+        const origAddrDestroy = dataSource.Address.destroy;
+        const origCustUpdate = dataSource.Customer.update;
+        try {
+            let capturedUpdateWhere = null;
+            let capturedDeleteWhere = null;
+
+            dataSource.sequelize.transaction = async (fn) => fn({ mockTx: true });
+            dataSource.Customer.update = async () => [1];
+            dataSource.Address.destroy = async (opts) => {
+                capturedDeleteWhere = opts.where;
+                return 1;
+            };
+
+            const addrCtrl = new AddressController();
+            addrCtrl.entityService = {
+                getRegistryById: async () => ({ id: 9, customer_id: 42 }),
+                getPrimaryAddressByCustomerId: async () => null,
+                updateRegistry: async (_payload, _id, opts) => {
+                    capturedUpdateWhere = opts.where;
+                    return true;
+                },
+            };
+
+            let updateStatus = null;
+            await addrCtrl.updateData(
+                { params: { id: '9' }, authUser: { id: 42, role: 'user' }, body: { rua: 'Rua Segura' } },
+                { status(code) { updateStatus = code; return { json() {} }; } },
+                (err) => { throw err; }
+            );
+            assert.equal(updateStatus, 200);
+            assert.deepEqual(capturedUpdateWhere, { id: 9, customer_id: 42 });
+
+            let deleteStatus = null;
+            await addrCtrl.deleteData(
+                { params: { id: '9' }, authUser: { id: 42, role: 'user' } },
+                { status(code) { deleteStatus = code; return { json() {} }; } },
+                (err) => { throw err; }
+            );
+            assert.equal(deleteStatus, 200);
+            assert.deepEqual(capturedDeleteWhere, { id: 9, customer_id: 42 });
+        } finally {
+            dataSource.sequelize.transaction = origTransaction;
+            dataSource.Address.destroy = origAddrDestroy;
+            dataSource.Customer.update = origCustUpdate;
+        }
+    });
+
+    it('Borda VPS unificada: shima-proxy serve API + frontend /opt/SHIMA-FRONT em modo :ro com CSP estrita e redirect 301 de www', () => {
+        const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+        assert.ok(compose.includes('${FRONTEND_ROOT:-.}:/srv/frontend:ro'));
+        assert.ok(compose.includes('FRONTEND_DOMAIN: ${FRONTEND_DOMAIN:-http://localhost:8080}'));
+        assert.ok(compose.includes('FRONTEND_WWW_DOMAIN: ${FRONTEND_WWW_DOMAIN:-http://www.localhost:8080}'));
+
+        const caddy = fs.readFileSync(path.join(rootDir, 'Caddyfile'), 'utf8');
+        assert.ok(caddy.includes('{$DOMAIN::80}'));
+        assert.ok(caddy.includes('reverse_proxy api:3000'));
+        assert.ok(caddy.includes('root * /srv/frontend'));
+        assert.ok(caddy.includes('redir https://{$FRONTEND_DOMAIN:shimaoriental.tech}{uri} 301'));
+        assert.ok(caddy.includes('redir / /html/index.html 302'));
+        assert.ok(caddy.includes("frame-ancestors 'none'"));
+        assert.ok(caddy.includes("img-src 'self' https: data:"));
+        assert.ok(caddy.includes('/deploy/*'));
+        assert.ok(caddy.includes('*.sh'));
+        assert.ok(caddy.includes('path /html/* /css/* /js/* /img/* /app.js'));
+
+        const prodExample = fs.readFileSync(path.join(rootDir, '.env.production.example'), 'utf8');
+        assert.ok(prodExample.includes('FRONTEND_DOMAIN=shimaoriental.tech'));
+        assert.ok(prodExample.includes('FRONTEND_WWW_DOMAIN=www.shimaoriental.tech'));
+        assert.ok(prodExample.includes('FRONTEND_ROOT=/opt/SHIMA-FRONT'));
+
+        const genScript = fs.readFileSync(path.join(rootDir, 'scripts/generateEnvSecrets.js'), 'utf8');
+        assert.ok(genScript.includes('FRONTEND_DOMAIN=shimaoriental.tech'));
+        assert.ok(genScript.includes('FRONTEND_WWW_DOMAIN=www.shimaoriental.tech'));
+        assert.ok(genScript.includes('FRONTEND_ROOT=/opt/SHIMA-FRONT'));
+    });
+});

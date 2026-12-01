@@ -1,11 +1,13 @@
 const jwt = require("jsonwebtoken");
 require("dotenv/config");
 const BaseError = require("../errors/BaseError.js");
+const { assertStrongSecret } = require("../cfg/secretValidation.js");
+const {
+    getAccessTokenFromRequest,
+    verifyCookieMutationOrigin,
+} = require("./refreshToken.js");
 
-const secret = process.env.JWTSECRET;
-if (!secret || secret.length < 32) {
-    throw new Error("Configuração inválida: JWTSECRET deve possuir ao menos 32 caracteres.");
-}
+const secret = assertStrongSecret(process.env.JWTSECRET, "JWTSECRET", { minLength: 32 });
 
 async function generateToken(user) {
     const token = jwt.sign({ user }, secret, {
@@ -16,14 +18,28 @@ async function generateToken(user) {
     return token;
 }
 
-// Valida o token JWT encaminhando erros de autenticação ao middleware errorHandler
+// Valida o token JWT (Authorization header ou cookie HttpOnly shima_access_token) com proteção anti-CSRF
 async function tokenValidate(req, res, next) {
-    const token = req.headers['authorization'];
-    if (!token) {
-        return next(new BaseError('Acesso negado.', 401));
+    const authHeader = req.headers['authorization'];
+    let rawToken = null;
+
+    if (authHeader) {
+        rawToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : authHeader;
+        req.authSource = 'header';
+    } else {
+        const cookieToken = getAccessTokenFromRequest(req);
+        if (!cookieToken) {
+            return next(new BaseError('Acesso negado.', 401));
+        }
+        const csrfErr = verifyCookieMutationOrigin(req);
+        if (csrfErr) {
+            return next(csrfErr);
+        }
+        rawToken = cookieToken;
+        req.authSource = 'cookie';
     }
+
     try {
-        const rawToken = token.startsWith("Bearer ") ? token.slice(7) : token;
         const decoded = jwt.verify(rawToken, secret, {
             algorithms: ['HS256'],
             issuer: 'shima-api',

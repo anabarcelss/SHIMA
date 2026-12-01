@@ -38,14 +38,13 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-RUN mkdir -p /app/.wwebjs_auth /app/.wwebjs_cache /app/tests \
-    && chown -R node:node /app/.wwebjs_auth /app/.wwebjs_cache /app/tests
+RUN mkdir -p /app/.wwebjs_auth /app/.wwebjs_cache \
+    && chown -R node:node /app/.wwebjs_auth /app/.wwebjs_cache
 
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json package-lock.json .sequelizerc ./
 COPY --chown=node:node src ./src
 COPY --chown=node:node scripts/bot-entrypoint.sh ./scripts/bot-entrypoint.sh
-COPY --chown=node:node tests/sendRandomOrder.js tests/dispatchLastOrder.js ./tests/
 RUN chmod +x /app/scripts/bot-entrypoint.sh
 
 EXPOSE 3001

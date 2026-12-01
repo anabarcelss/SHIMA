@@ -5,7 +5,10 @@ const puppeteer = require('puppeteer');
 const qrcode = require('qrcode-terminal');
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const OrderServices = require('../services/OrderServices.js');
-const { cleanStaleChromiumLocks } = require('./botInternalAuth.js');
+const {
+    cleanStaleChromiumLocks,
+    cleanVolatileChromiumCaches,
+} = require('./botInternalAuth.js');
 const BaseError = require('../errors/BaseError.js');
 const NotFound = require('../errors/NotFound.js');
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
@@ -138,6 +141,11 @@ const bot = new Client({
             '--disable-backgrounding-occluded-windows',
             '--disable-ipc-flooding-protection',
             '--no-first-run',
+            '--disk-cache-size=52428800',
+            '--media-cache-size=16777216',
+            '--disable-component-update',
+            '--disable-site-isolation-trials',
+            '--js-flags=--max-old-space-size=512',
         ],
     },
 });
@@ -201,8 +209,11 @@ function recoverFrozenBrowser(reason) {
 
         try {
             cleanStaleChromiumLocks(authDataPath);
+            if (process.env.BOT_SKIP_CACHE_CLEANUP !== 'true') {
+                cleanVolatileChromiumCaches(authDataPath);
+            }
         } catch (_) {
-            // Ignora erro de limpeza de locks
+            // Ignora erro de limpeza de locks e caches voláteis
         }
 
         await bot.initialize();
@@ -299,8 +310,11 @@ function scheduleReconnect(reason) {
         console.log('[WhatsApp] Tentando reinicializar cliente após desconexão...');
         try {
             cleanStaleChromiumLocks(authDataPath);
+            if (process.env.BOT_SKIP_CACHE_CLEANUP !== 'true') {
+                cleanVolatileChromiumCaches(authDataPath);
+            }
         } catch (_) {
-            // Ignora erro de limpeza de locks
+            // Ignora erro de limpeza de locks e caches voláteis
         }
         initPromise = bot.initialize().catch((err) => {
             lastError = String((err && err.message) || err || 'Erro ao reinicializar WhatsApp');
@@ -1385,6 +1399,13 @@ process.once('SIGTERM', gracefulShutdown);
 async function startBot() {
     const attached = await tryAttachExistingBrowser();
     if (!attached) {
+        if (!isTestRunner && process.env.BOT_SKIP_CACHE_CLEANUP !== 'true') {
+            try {
+                cleanVolatileChromiumCaches(authDataPath);
+            } catch (_) {
+                // Ignora erro de limpeza de caches voláteis no boot local
+            }
+        }
         await bot.initialize();
     }
 }

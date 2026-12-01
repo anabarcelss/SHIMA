@@ -60,6 +60,8 @@ function buildProductionEnvContent(secrets) {
         `BOT_INTERNAL_TOKEN=${secrets.botInternalToken}`,
         'BOT_INTERNAL_PORT=3001',
         'BOT_HTTP_TIMEOUT_MS=45000',
+        'BOT_MEMORY_LIMIT=3G',
+        'BOT_SKIP_CACHE_CLEANUP=false',
         '',
         '# Seeders (mantenha false em producao)',
         'RUN_SEEDERS=false',

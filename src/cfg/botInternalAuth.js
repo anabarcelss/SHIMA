@@ -10,6 +10,30 @@ const CHROMIUM_LOCK_FILES = [
     'DevToolsActivePort',
 ];
 
+// Pastas de cache descartáveis na raiz de cada sessão do Chromium (nunca incluem dados de login)
+const VOLATILE_CHROMIUM_SESSION_DIRS = [
+    'component_crx_cache',
+    'WasmTtsEngine',
+    'OnDeviceHeadSuggestModel',
+    'GrShaderCache',
+    'ShaderCache',
+    'GraphiteDawnCache',
+    'Crashpad',
+];
+
+// Pastas de cache descartáveis dentro de Default/ (preservam IndexedDB, Local Storage, Session Storage e Cookies)
+const VOLATILE_CHROMIUM_DEFAULT_DIRS = [
+    'Cache',
+    'Code Cache',
+    'GPUCache',
+    'DawnCache',
+    'DawnWebGPUCache',
+    'DawnGraphiteCache',
+    path.join('Service Worker', 'CacheStorage'),
+    path.join('Service Worker', 'ScriptCache'),
+    'blob_storage',
+];
+
 /**
  * Resolve o token interno compartilhado entre a API e o servidor HTTP do Bot.
  * Se BOT_INTERNAL_TOKEN não estiver definido, deriva uma chave determinística via HMAC-SHA256 do JWTSECRET.
@@ -170,11 +194,61 @@ function cleanStaleChromiumLocks(authDir) {
     return removed;
 }
 
+/**
+ * Remove apenas diretórios de cache voláteis acumulados pelo Chromium em .wwebjs_auth/session-*,
+ * preservando integralmente os dados de autenticação do WhatsApp (IndexedDB, Local Storage,
+ * Session Storage, Sessions e Cookies) para evitar pressão de memória/page cache sem deslogar.
+ * @param {string} authDir Diretório raiz de autenticação (.wwebjs_auth)
+ * @returns {string[]} Lista dos caminhos de cache removidos
+ */
+function cleanVolatileChromiumCaches(authDir) {
+    if (!authDir || !fs.existsSync(authDir)) {
+        return [];
+    }
+
+    let entries;
+    try {
+        entries = fs.readdirSync(authDir, { withFileTypes: true });
+    } catch (_) {
+        return [];
+    }
+
+    const removed = [];
+    for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+
+        const sessionDir = path.resolve(authDir, entry.name);
+        const sessionPrefix = `${sessionDir}${path.sep}`;
+        const targets = [
+            ...VOLATILE_CHROMIUM_SESSION_DIRS.map((rel) => path.resolve(sessionDir, rel)),
+            ...VOLATILE_CHROMIUM_DEFAULT_DIRS.map((rel) => path.resolve(sessionDir, 'Default', rel)),
+        ];
+
+        for (const targetPath of targets) {
+            if (!targetPath.startsWith(sessionPrefix)) {
+                continue;
+            }
+            try {
+                fs.lstatSync(targetPath);
+            } catch (_) {
+                continue;
+            }
+            fs.rmSync(targetPath, { recursive: true, force: true });
+            removed.push(targetPath);
+        }
+    }
+
+    return removed;
+}
+
 module.exports = {
     CHROMIUM_LOCK_FILES,
+    VOLATILE_CHROMIUM_SESSION_DIRS,
+    VOLATILE_CHROMIUM_DEFAULT_DIRS,
     resolveBotInternalToken,
     verifyBotInternalToken,
     resolveBotPort,
     resolveBotInternalUrl,
     cleanStaleChromiumLocks,
+    cleanVolatileChromiumCaches,
 };

@@ -100,6 +100,8 @@ services:
       WHATSAPP_SEND_TIMEOUT_MS: ${WHATSAPP_SEND_TIMEOUT_MS:-15000}
       WHATSAPP_CHATID_CACHE_TTL_MS: ${WHATSAPP_CHATID_CACHE_TTL_MS:-600000}
       PUPPETEER_PROTOCOL_TIMEOUT_MS: ${PUPPETEER_PROTOCOL_TIMEOUT_MS:-120000}
+      BOT_SKIP_LOCK_CLEANUP: ${BOT_SKIP_LOCK_CLEANUP:-false}
+      BOT_SKIP_CACHE_CLEANUP: ${BOT_SKIP_CACHE_CLEANUP:-false}
       CHROME_EXECUTABLE_PATH: /usr/bin/chromium
     expose:
       - "3001"
@@ -120,9 +122,9 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: ${BOT_MEMORY_LIMIT:-3G}
         reservations:
-          memory: 384M
+          memory: 1G
     logging:
       driver: "json-file"
       options:

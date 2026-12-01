@@ -77,9 +77,9 @@ tests/
   runTests.js             # Orquestrador da bateria executado por `npm run test`
   api.test.js             # Bateria dos endpoints HTTP da API
   whatsappBot.test.js     # Bateria funcional do bot de WhatsApp
-  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-037)
+  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-038)
   inputValidation.test.js # Suíte de sanitização e validação de input
-  securityHardening.test.js # Suíte de hardening de segurança e migration Entradas/Bebidas sem dependência de MySQL (AUD-01..AUD-16, Q1-A..Q5)
+  securityHardening.test.js # Suíte de hardening de segurança e regressões sem dependência de MySQL (AUD-01..AUD-16, Q1-A..Q5, REG-033/035/037/038)
   sendRandomOrder.js      # CLI executável (dev local) para sortear e enviar pedido real do DB no WhatsApp
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp
 src/
@@ -94,7 +94,7 @@ src/
   middlewares/            # errorHandler, handler404, jwToken (JWT HS256/issuer + cookie HttpOnly/anti-CSRF), refreshToken, authorize (RBAC/IDOR), inputValidator, security (helmet/cors/trust proxy/rate limit)
   cfg/                    # bcryptHash.js, secretValidation.js, addonCatalog.js, validateEnv.js, dbAppAuth.js, botInternalAuth.js, botClient.js, gracefulShutdown.js, whatsappWeb.js
   botApp.js               # Servidor Express interno do container Bot (/internal/*)
-  botServer.js            # Bootstrap HTTP + limpeza de locks Chromium do container Bot
+  botServer.js            # Bootstrap HTTP + limpeza de locks e caches voláteis Chromium do container Bot
   config/config.js        # Config do Sequelize lendo variáveis de ambiente (.env)
 scripts/
   docker-migrate.js       # Aguarda MySQL (falha rápida em 1045), roda db:migrate, provisiona shima_app e roda seeders sob demanda
@@ -176,7 +176,7 @@ scripts/
 ## Variáveis de ambiente (`.env`, não versionado)
 
 Consulte `.env.example`, `.env.production.example` e `docker.md` para referência. Chaves suportadas:
-`APP_ENV`, `PORT`, `APP_PORT`, `DOCKER_API_PORT`, `HTTP_PORT`, `HTTPS_PORT`, `DOMAIN`, `FRONTEND_DOMAIN`, `FRONTEND_WWW_DOMAIN`, `FRONTEND_ROOT`, `TRUST_PROXY`, `CORS_ORIGINS`, `RATE_LIMIT_MAX`, `WRITE_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_MAX`, `DB_HOST` (ou `HOST`), `DB_PORT`, `DB_USER` (ou `USERDB`), `DB_PASS` (ou `PASSWORD`), `DB_APP_USER`, `DB_APP_PASS`, `USE_DB_APP_USER`, `IS_MIGRATE_JOB`, `DB_NAME` (ou `DATABASE`), `DB_NAME_TEST`, `DB_NAME_PROD`, `MYSQL_ROOT_PASSWORD`, `SALTROUNDS` (inteiro 4..31), `JWTSECRET` (mínimo 32 caracteres), `BOT_INTERNAL_URL`, `BOT_INTERNAL_PORT`, `BOT_INTERNAL_TOKEN`, `BOT_HTTP_TIMEOUT_MS`, `BOT_SKIP_LOCK_CLEANUP`, `RUN_SEEDERS`, `SEED_USER_PASSWORD`, `SEED_ADMIN_PASSWORD`, `CHROME_EXECUTABLE_PATH`, `ENABLE_SWAGGER` (padrão `false` no Compose; controla exposição de `/api-docs` e `/api-docs.json`), `SHUTDOWN_TIMEOUT_MS`, `MYSQL_BUFFER_POOL_SIZE`, `BACKUP_DIR`, `BACKUP_RETENTION_DAYS`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_RCLONE_DEST`, `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_ACQUIRE_MS`, `DB_POOL_IDLE_MS`. Carregadas com `require("dotenv/config")` e validadas no boot por `src/cfg/validateEnv.js`.
+`APP_ENV`, `PORT`, `APP_PORT`, `DOCKER_API_PORT`, `HTTP_PORT`, `HTTPS_PORT`, `DOMAIN`, `FRONTEND_DOMAIN`, `FRONTEND_WWW_DOMAIN`, `FRONTEND_ROOT`, `TRUST_PROXY`, `CORS_ORIGINS`, `RATE_LIMIT_MAX`, `WRITE_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_MAX`, `DB_HOST` (ou `HOST`), `DB_PORT`, `DB_USER` (ou `USERDB`), `DB_PASS` (ou `PASSWORD`), `DB_APP_USER`, `DB_APP_PASS`, `USE_DB_APP_USER`, `IS_MIGRATE_JOB`, `DB_NAME` (ou `DATABASE`), `DB_NAME_TEST`, `DB_NAME_PROD`, `MYSQL_ROOT_PASSWORD`, `SALTROUNDS` (inteiro 4..31), `JWTSECRET` (mínimo 32 caracteres), `BOT_INTERNAL_URL`, `BOT_INTERNAL_PORT`, `BOT_INTERNAL_TOKEN`, `BOT_HTTP_TIMEOUT_MS`, `BOT_MEMORY_LIMIT`, `BOT_SKIP_LOCK_CLEANUP`, `BOT_SKIP_CACHE_CLEANUP`, `RUN_SEEDERS`, `SEED_USER_PASSWORD`, `SEED_ADMIN_PASSWORD`, `CHROME_EXECUTABLE_PATH`, `ENABLE_SWAGGER` (padrão `false` no Compose; controla exposição de `/api-docs` e `/api-docs.json`), `SHUTDOWN_TIMEOUT_MS`, `MYSQL_BUFFER_POOL_SIZE`, `BACKUP_DIR`, `BACKUP_RETENTION_DAYS`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ENDPOINT`, `BACKUP_RCLONE_DEST`, `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_ACQUIRE_MS`, `DB_POOL_IDLE_MS`. Carregadas com `require("dotenv/config")` e validadas no boot por `src/cfg/validateEnv.js`.
 
 > O Sequelize lê o `.env` dinamicamente através de `src/config/config.js` (nunca versione `src/config/config.json` com credenciais).
 

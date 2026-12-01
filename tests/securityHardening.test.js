@@ -34,8 +34,10 @@ Module._load = function patchedLoad(request, parent, isMain) {
     }
     if (request === 'whatsapp-web.js') {
         class MockClient extends EventEmitter {
-            constructor() {
+            constructor(options = {}) {
                 super();
+                this.options = options;
+                this.authStrategy = options.authStrategy;
                 this.info = null;
                 this.pupPage = null;
                 this.pupBrowser = null;
@@ -1366,5 +1368,130 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
 
         const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
         assert.equal(pkg.scripts['db:sync-root'], 'bash ./scripts/sync-mysql-root.sh');
+    });
+
+    it('REG-038 (sem MySQL): cleanVolatileChromiumCaches preserva sessão WhatsApp, flags de contenção de RAM/cache no Chromium e limite BOT_MEMORY_LIMIT:-3G', () => {
+        const os = require('node:os');
+        const { cleanVolatileChromiumCaches } = require('../src/cfg/botInternalAuth.js');
+        assert.equal(typeof cleanVolatileChromiumCaches, 'function');
+
+        // 1) Teste 1 — Limpeza segura de caches voláteis preserva 100% da autenticação do WhatsApp
+        assert.deepEqual(
+            cleanVolatileChromiumCaches(path.join(os.tmpdir(), `shima-nao-existe-${Date.now()}`)),
+            []
+        );
+
+        const tmpAuthDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shima-volatile-cache-'));
+        try {
+            const sessionDir = path.join(tmpAuthDir, 'session-shima');
+            const volatileFiles = [
+                'Default/Cache/data_0',
+                'Default/Code Cache/js/index',
+                'Default/GPUCache/data_1',
+                'Default/DawnCache/pipeline',
+                'Default/Service Worker/CacheStorage/sw-bundle',
+                'Default/Service Worker/ScriptCache/sw-script',
+                'component_crx_cache/ext.crx',
+                'WasmTtsEngine/model.bin',
+                'OnDeviceHeadSuggestModel/tl.model',
+                'GrShaderCache/shader',
+            ];
+            const volatileDirs = [
+                'Default/Cache',
+                'Default/Code Cache',
+                'Default/GPUCache',
+                'Default/DawnCache',
+                'Default/Service Worker/CacheStorage',
+                'Default/Service Worker/ScriptCache',
+                'component_crx_cache',
+                'WasmTtsEngine',
+                'OnDeviceHeadSuggestModel',
+                'GrShaderCache',
+            ];
+            const protectedSessionFiles = [
+                ['Default/IndexedDB/https_web.whatsapp.com_0.indexeddb.leveldb/wa.ldb', 'WA_SESSION_DATA'],
+                ['Default/Local Storage/leveldb/0001.ldb', 'WA_LOCAL_STORAGE'],
+                ['Default/Session Storage/0001.log', 'WA_SESSION_STORAGE'],
+                ['Default/Cookies', 'WA_COOKIES'],
+                ['Default/Network/Cookies', 'WA_NET_COOKIES'],
+            ];
+
+            for (const rel of volatileFiles) {
+                const full = path.join(sessionDir, rel);
+                fs.mkdirSync(path.dirname(full), { recursive: true });
+                fs.writeFileSync(full, 'cache-descartavel', 'utf8');
+            }
+            for (const [rel, content] of protectedSessionFiles) {
+                const full = path.join(sessionDir, rel);
+                fs.mkdirSync(path.dirname(full), { recursive: true });
+                fs.writeFileSync(full, content, 'utf8');
+            }
+
+            const removed = cleanVolatileChromiumCaches(tmpAuthDir);
+            assert.ok(Array.isArray(removed));
+            assert.equal(removed.length, volatileDirs.length);
+
+            for (const relDir of volatileDirs) {
+                assert.equal(
+                    fs.existsSync(path.join(sessionDir, relDir)),
+                    false,
+                    `Diretório de cache volátil deveria ter sido removido: ${relDir}`
+                );
+            }
+            for (const [rel, expectedContent] of protectedSessionFiles) {
+                const full = path.join(sessionDir, rel);
+                assert.equal(fs.existsSync(full), true, `Arquivo de sessão deve ser preservado: ${rel}`);
+                assert.equal(fs.readFileSync(full, 'utf8'), expectedContent);
+            }
+        } finally {
+            fs.rmSync(tmpAuthDir, { recursive: true, force: true });
+        }
+
+        // 2) Teste 2 — Flags de contenção de RAM e cache no Chromium (whatsappWeb.js)
+        const whatsappMod = require('../src/cfg/whatsappWeb.js');
+        const puppeteerArgs = whatsappMod.bot?.options?.puppeteer?.args || [];
+        for (const expectedArg of [
+            '--no-sandbox',
+            '--disable-dev-shm-usage',
+            '--disk-cache-size=52428800',
+            '--media-cache-size=16777216',
+            '--disable-component-update',
+            '--disable-site-isolation-trials',
+            '--js-flags=--max-old-space-size=512',
+        ]) {
+            assert.ok(
+                puppeteerArgs.includes(expectedArg),
+                `bot.options.puppeteer.args deve incluir ${expectedArg}`
+            );
+        }
+
+        // 3) Teste 3 — Limite 3G no docker-compose.yml (preservando 1G p/ REG-023), templates e boot/recuperação
+        const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+        const botBlock = compose.split('\n  api:')[0].split('\n  bot:')[1] || '';
+        assert.ok(botBlock.includes('memory: ${BOT_MEMORY_LIMIT:-3G}'));
+        assert.ok(botBlock.includes('memory: 1G'));
+        assert.ok(botBlock.includes('BOT_SKIP_CACHE_CLEANUP: ${BOT_SKIP_CACHE_CLEANUP:-false}'));
+
+        const prodExample = fs.readFileSync(path.join(rootDir, '.env.production.example'), 'utf8');
+        assert.ok(prodExample.includes('BOT_MEMORY_LIMIT=3G'));
+        assert.ok(prodExample.includes('BOT_SKIP_CACHE_CLEANUP=false'));
+
+        const genRes = spawnSync(
+            process.execPath,
+            [path.join(rootDir, 'scripts/generateEnvSecrets.js')],
+            { cwd: rootDir, encoding: 'utf8' }
+        );
+        assert.equal(genRes.status, 0);
+        assert.ok(genRes.stdout.includes('BOT_MEMORY_LIMIT=3G'));
+        assert.ok(genRes.stdout.includes('BOT_SKIP_CACHE_CLEANUP=false'));
+
+        const botServerSource = fs.readFileSync(path.join(rootDir, 'src/botServer.js'), 'utf8');
+        assert.ok(botServerSource.includes('cleanVolatileChromiumCaches'));
+        assert.ok(botServerSource.includes("process.env.BOT_SKIP_CACHE_CLEANUP !== 'true'"));
+
+        const waSource = fs.readFileSync(path.join(rootDir, 'src/cfg/whatsappWeb.js'), 'utf8');
+        assert.ok(waSource.includes('cleanVolatileChromiumCaches'));
+        assert.ok(waSource.includes('BOT_SKIP_CACHE_CLEANUP'));
+        assert.match(waSource, /if\s*\(\s*!attached\s*\)\s*\{[\s\S]*cleanVolatileChromiumCaches/);
     });
 });

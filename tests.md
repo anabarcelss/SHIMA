@@ -11,9 +11,9 @@ tests/
 ├── runTests.js              # Orquestrador principal acionado por `npm run test`
 ├── api.test.js              # Bateria automatizada dos endpoints HTTP da API
 ├── whatsappBot.test.js      # Bateria automatizada do Bot WhatsApp
-├── regression.test.js       # Suíte de não-regressão (REG-001..REG-032)
+├── regression.test.js       # Suíte de não-regressão (REG-001..REG-038)
 ├── inputValidation.test.js  # Suíte de sanitização e validação de input
-├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (AUD-01..AUD-16, Q1-A..Q5 e migration de Entradas/Bebidas — 13 testes)
+├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (AUD-01..AUD-16, Q1-A..Q5 e REG-033/035/037/038 — 19 testes)
 ├── sendRandomOrder.js       # Utilitário CLI (dev local): sorteia um pedido real do banco e envia no WhatsApp
 └── dispatchLastOrder.js     # Utilitário CLI executável: libera pedido para entrega como admin e notifica
 ```
@@ -183,7 +183,7 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 - **Novo Bug ou Vulnerabilidade = Novo Teste de Não-Regressão:** para cada bug ou falha corrigida, é obrigatório criar automaticamente um teste correspondente em `tests/regression.test.js` (ou na suíte pertinente em `tests/`).
 - **Portão de Continuidade:** o desenvolvimento só continua quando `npm run test` inteiro retornar código `0` com **0 falhas**.
 
-### Catálogo dos casos `REG-001` a `REG-037`
+### Catálogo dos casos `REG-001` a `REG-038`
 
 | ID | Bug / Estado Protegido | Resultado `PASS` | Possíveis Causas de Regressão (`FAIL`) |
 |---|---|---|---|
@@ -217,12 +217,13 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 | `REG-036` | Destaques da Home (`is_featured`/`featured_order` em `menu_items`, `GET /menu/?featured=true`) e upload seguro de imagens (`POST /menu/:id/images/upload` com magic bytes e limpeza em disco) | Migration `20261201160000-add-featured-to-menu-items.js` registrada; upload bloqueia anônimo (`401`) e SVG disfarçado (`400`), aceita PNG/JPG/WEBP/AVIF (`201`) servindo em `/uploads/menu/...` com `X-Content-Type-Options: nosniff`, `GET /menu/?featured=true` retorna itens destacados com imagem principal e `DELETE /menu-images/:id` remove o arquivo físico do disco (`404`). | Aceitar arquivos não-raster, expor path traversal ou manter arquivos órfãos após exclusão. |
 | `REG-035` | Cliques rápidos seguidos no despacho de pedidos (fila FIFO), sincronização offline (`loading_screen` 96%/99%) sem reiniciar Chromium por falso positivo, watchdog inteligente, cache TTL de `getNumberId` e isolamento de falhas | 4 despachos disparados simultaneamente executam um por vez na ordem de chegada (concorrência máxima `1`) sem `Target closed`; quando o bot já está `CONNECTED` e sincronizando (`loading_screen` 96%/99%), o despacho conclui sem chamar `bot.getState()` nem destruir o navegador; o watchdog adia a checagem enquanto há sync ativo (`sync_in_progress`) ou fila ocupada (`queue_busy`); dois envios seguidos para o mesmo telefone reutilizam o `chatId` em cache (`1` chamada a `getNumberId`) e a desconexão limpa o cache; falha no 1º item da fila mantém seu status `'Em preparo'` e não impede o 2º item de ser despachado normalmente. | Executar múltiplos `sendMessage`/`getNumberId` em paralelo no Chromium, reiniciar o navegador durante `loading_screen`, deixar cache obsoleto após `disconnected` ou travar a fila inteira quando um envio falha. |
 | `REG-037` | Falha rápida no `docker-migrate.js` quando a senha do `.env` diverge do volume `mysql-data` (`ER_ACCESS_DENIED_ERROR` / `1045`) e script seguro `db:sync-root` | Em `ER_ACCESS_DENIED_ERROR` (`1045`), `waitForDatabase` interrompe após `2` tentativas orientando usar `MYSQL_ROOT_PASSWORD` e `npm run db:sync-root`; erros transitórios (`ECONNREFUSED`) continuam tentando até o MySQL responder; `scripts/sync-mysql-root.sh` usa `--skip-grant-tables --skip-networking`, não usa `down -v`, responde `--help` com código `0` e está registrado em `package.json` (`db:sync-root`). | Esperar 30 ciclos em erro de senha divergente, desistir cedo em `ECONNREFUSED` durante boot lento ou apagar volumes (`down -v`) durante recuperação. |
+| `REG-038` | Travamento do `shima-bot` após `99%` (`504` em `getNumberId` e timeout no watchdog) por estouro de memória/page cache no Chromium | **Cenário 1 (Limpeza segura de cache):** recebe uma pasta de teste simulando `.wwebjs_auth/session-shima` com 10 pastas descartáveis (cache HTTP, Code Cache, GPU/Dawn, cache de Service Worker e componentes extras) e 5 arquivos críticos da conta conectada (`IndexedDB`, `Local Storage`, `Session Storage` e `Cookies`); retorna a lista dos 10 caches removidos, apaga todas as pastas descartáveis e preserva intacto todo o login do WhatsApp. **Cenário 2 (Flags de contenção):** inspeciona `bot.options.puppeteer.args` e confirma as flags de limite de cache em disco (`50 MB`), mídia (`16 MB`), heap JS (`512 MB`), bloqueio de atualização de componentes e site isolation. **Cenário 3 (Limite 3G e integração no boot):** confirma que o `docker-compose.yml` usa `BOT_MEMORY_LIMIT:-3G` com reserva `1G` (compatível com `REG-023`), que `.env.production.example` e `generateEnvSecrets.js` definem `BOT_MEMORY_LIMIT=3G` e `BOT_SKIP_CACHE_CLEANUP=false`, e que `botServer.js` e `whatsappWeb.js` limpam o cache respeitando `BOT_SKIP_CACHE_CLEANUP` sem tocar em instâncias anexadas por CLI. | Voltar o limite fixo de `1G` no container `bot`, apagar pastas de autenticação do WhatsApp durante a limpeza, remover flags de teto de cache/memória do Puppeteer ou limpar cache enquanto um script CLI se conecta ao navegador ativo. |
 
 ---
 
 ## 6.1 Suíte Isolada de Hardening de Segurança (`tests/securityHardening.test.js`)
 
-Executável via `npm run test:security` **sem necessidade de MySQL ativo**, cobrindo 18 grupos de asserções:
+Executável via `npm run test:security` **sem necessidade de MySQL ativo**, cobrindo 19 grupos de asserções:
 1. **`AUD-07`:** rejeição de placeholders de `.env.example`, `.env.production.example`, strings repetidas (`'a'.repeat(64)`) e `MYSQL_ROOT_PASSWORD === DB_APP_PASS` em `validateEnv`, `dbAppAuth`, `botInternalAuth` e startup de `jwToken.js`.
 2. **`AUD-09`, `AUD-11`, `AUD-01` (Docker):** `APP_ENV: ${APP_ENV:-production}` nos serviços `migrate`/`bot`/`api`, healthcheck do MySQL com `MYSQL_PWD` (sem `-p` na linha de comando) e ausência de cópia de scripts de teste em `Dockerfile.api`/`Dockerfile.bot`.
 3. **`AUD-01` (Bot HTTP):** `POST /internal/send-random` retorna `403` quando `APP_ENV=production`.
@@ -241,6 +242,7 @@ Executável via `npm run test:security` **sem necessidade de MySQL ativo**, cobr
 16. **`REG-035 (sem MySQL)`:** valida fila serializada FIFO (`concorrência === 1`), envio sem bloqueio em `getState` durante `loading_screen`, watchdog anti-falso-positivo, cache TTL de `getNumberId` com invalidação em `disconnected` e isolamento de falhas na fila.
 17. **Upload seguro de imagens (`/menu/:id/images/upload`):** valida detecção por *magic bytes* reais (JPG/PNG/WEBP/AVIF), rejeição de SVG/HTML disfarçados e remoção segura restrita a `/uploads/menu/`.
 18. **`REG-037 (sem MySQL)`:** valida falha rápida de `scripts/docker-migrate.js` em `ER_ACCESS_DENIED_ERROR` (`1045`), preservação das tentativas em `ECONNREFUSED` e segurança do script `scripts/sync-mysql-root.sh` (`npm run db:sync-root`).
+19. **`REG-038 (sem MySQL)`:** valida a limpeza segura de caches descartáveis do Chromium preservando o login do WhatsApp (`IndexedDB`, `Local Storage`, `Session Storage` e `Cookies`), as flags de limite de memória/cache no Puppeteer e a configuração de `BOT_MEMORY_LIMIT:-3G` no Docker e templates de produção.
 
 ---
 

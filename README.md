@@ -6,7 +6,7 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 
 - **Página inicial ([html/index.html](html/index.html) + [js/sessao.js](js/sessao.js)):**
   - Vitrine institucional, seção **"DESTAQUES"** (alimentada dinamicamente por `GET /menu/?featured=true` com os combos marcados no Painel Admin e sua foto principal — mantendo os 3 cards padrão como fallback) e rodapé com links externos protegidos (`rel="noopener noreferrer"`).
-  - **Menu do usuário logado / acesso no topo:** quando deslogado, exibe no topo da Home o botão compacto **"Pedir agora"** apontando para `login.html` (enquanto `cardapio.html` exibe **"Já possui uma conta? Entre agora"** + **"Primeira vez? Cadastre-se"**); quando logado, valida a sessão em `GET /users/:id` e troca pelo botão com o **nome do cliente** no topo, abrindo dropdown com **Perfil** (`perfil.html`), **Pedidos** (`perfil.html#pedidos`), **Painel Admin** (se admin) e **Sair**.
+  - **Menu do usuário logado / acesso no topo:** quando deslogado, exibe no topo da Home o botão compacto **"Pedir agora"** apontando para `login.html` (enquanto `cardapio.html` exibe **"Já possui uma conta? Entre agora"** + **"Primeira vez? Cadastre-se"**); quando logado, valida a sessão em `GET /users/:id` e troca pelo botão com o **nome do cliente** no topo, abrindo dropdown com links nativos `<a>` para **Perfil** (`perfil.html`) e **Pedidos** (`perfil.html#pedidos`), **Painel Admin** (se admin) e **Sair**.
   - **Favicon multiplataforma:** [favicon.ico](favicon.ico) multi-resolução na raiz + selo transparente (`img/shima_selo_transparente.png?v=2` com `type="image/png"`) e `apple-touch-icon` em todas as 9 páginas HTML, além da liberação explícita de `/favicon.ico` no Nginx/Caddy da VPS (evitando bloqueio por `nosniff` ou `404`).
   - **Navegação direta ao cardápio e login no checkout:**
     - **"Acesse o cardápio"** (`cardapio.html`) e os cards da seção **Destaques** abrem diretamente o cardápio na seção correspondente mesmo sem login.
@@ -72,7 +72,7 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 - **Anti-XSS estrito:** ZERO uso de `innerHTML` em todos os scripts (cards de `/menu`, `/units`, carrinho, pagamento, menu do usuário e Painel Admin são criados com `document.createElement` + `textContent`).
 - **Validação de imagens no cliente (`js/cardapio.js`):** `resolverUrlImagem` rejeita `..`, `\`, `%2e%2e`, `%5c`, arquivos não-raster (`.svg`, `.html`, rotas internas como `/logout`) e hosts privados/HTTP inseguro em produção, aceitando apenas `.jpg`, `.jpeg`, `.png`, `.webp` e `.avif`.
 - **Anti-Open Redirect:** parâmetros `?redirect=` aceitam apenas páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`, `relatar-erro.html`, `perfil.html`) e `#âncora` simples.
-- **CSP e Referrer:** todas as 9 páginas possuem `<meta http-equiv="Content-Security-Policy">` estrita (sem `'unsafe-inline'`, sem `'unsafe-eval'`) e `<meta name="referrer" content="no-referrer">`. Em produção na VPS, os cabeçalhos HTTP (`frame-ancestors 'none'`, `X-Frame-Options: DENY`, `HSTS`, `X-Content-Type-Options: nosniff`) e o bloqueio de arquivos não-públicos (`.git`, `.env*`, `Backend/`, `tests/`, `docs/`, `deploy/`, `*.md`, `package*.json`) ficam em [deploy/nginx-frontend.conf](deploy/nginx-frontend.conf) e [deploy/Caddyfile.frontend](deploy/Caddyfile.frontend), liberando explicitamente `/favicon.ico`.
+- **CSP e Referrer:** todas as 9 páginas possuem `<meta http-equiv="Content-Security-Policy">` estrita (sem `'unsafe-inline'`, sem `'unsafe-eval'`) e `<meta name="referrer" content="no-referrer">`. Em produção na VPS, os cabeçalhos HTTP (`frame-ancestors 'none'`, `X-Frame-Options: DENY`, `HSTS`, `X-Content-Type-Options: nosniff`, além de `Cache-Control: no-cache` para HTML/CSS/JS via `@revalidate` / `expires -1;` para evitar scripts antigos em cache) e o bloqueio de arquivos não-públicos (`.git`, `.env*`, `Backend/`, `tests/`, `docs/`, `deploy/`, `*.md`, `package*.json`) ficam em [deploy/nginx-frontend.conf](deploy/nginx-frontend.conf) e [deploy/Caddyfile.frontend](deploy/Caddyfile.frontend), liberando explicitamente `/favicon.ico`.
 - **Whitelist de origem da API (`js/api.js`):** `window.SHIMA_API_URL` aceita somente `https://api.shimaoriental.tech`, `http://localhost:*` ou `http://127.0.0.1:*` (sem credenciais, path ou query); em hosts externos/HTTPS desconhecidos, o fallback padrão é `https://api.shimaoriental.tech` (nunca `http://localhost:3000`).
 - **Privacidade e Variáveis de Ambiente:** `shima_usuario` armazena apenas `{ id, name }` (`role` e tokens nunca são gravados no `localStorage`); mensagens de erro, bot WhatsApp e logs nunca expõem senha, CPF ou erros técnicos da API ao cliente final. Consulte [.env.example](.env.example) (apenas variáveis públicas de deploy; segredos residem exclusivamente no backend).
 
@@ -104,9 +104,9 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 Requer apenas **Node.js** nativo:
 
 ```bash
-npm test                  # Roda integração + não-regressão + segurança/XSS (62 testes)
+npm test                  # Roda integração + não-regressão + segurança/XSS (63 testes)
 npm run test:integration  # Roda apenas testes de integração (14 testes)
-npm run test:regression   # Roda apenas casos REG-001..REG-040 (40 testes)
+npm run test:regression   # Roda apenas casos REG-001..REG-041 (41 testes)
 npm run test:security     # Roda auditoria e testes SEC-001..SEC-008 (8 testes)
 npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (3 testes)
 ```

@@ -12,7 +12,7 @@ Os testes rodam com módulos nativos do **Node.js** (`node:test`, `node:assert/s
 tests/
 ├── runTests.js                  # Orquestrador CLI acionado por `npm test`
 ├── integration.test.js          # Fluxos ponta a ponta (14 testes: cadastro, login, refresh 15m, perfil, cardápio/carrinho/pagamento, admin, loja fechada/encomenda)
-├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-040)
+├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-041)
 ├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-008)
 ├── liveBackend.test.js          # Integração ao vivo contra Backend/SHIMA (ou ../shima) com Express + MySQL
 └── helpers/
@@ -77,7 +77,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-040`
+### Catálogo `REG-001` a `REG-041`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -121,6 +121,7 @@ tests/
 | `REG-038` | `Pedir novamente` liberado em combo com estoque zerado ou falha ao excluir endereço em `perfil.html` | Garante botão desabilitado `"Indisponível"` em combo favorito com `stock: 0` e exclusão funcional de endereço em `DELETE /addresses/:id`. |
 | `REG-039` | Pagamento não oferecendo encomenda ao receber loja fechada, perdendo carrinho ou omitindo aviso de demanda | Com `storeOpen = false`, submeter pagamento exibe aviso de fechado + `#blocoEncomendaFechado` com texto sobre possível variação de horário devido à demanda do restaurante, mantendo `shima_carrinho` salvo. |
 | `REG-040` | Aba inicial do Dashboard Admin oculta ou usando `innerHTML` nos indicadores | Confirma `#aba_dashboard` visível por padrão (e `#aba_pedidos` oculta), renderização dos cards de pedidos do dia, formas de pagamento e combos populares com `_innerHTMLWrites === 0`. |
+| `REG-041` | Menu **Perfil** / **Pedidos** preso em cache antigo exibindo `"Perfil em breve."` ao clicar | Confirma `#btnMenuPerfil` (`href="perfil.html"`) e `#btnMenuPedidos` (`href="perfil.html#pedidos"`) convertidos para links `<a>` nativos em `index.html`, `cardapio.html`, `admin.html` e `relatar-erro.html`, ausência de `"em breve"` em `js/sessao.js` e cabeçalhos `Cache-Control: no-cache` (`@revalidate` no Caddy e `expires -1;` no Nginx) para HTML/CSS/JS na VPS. |
 
 ---
 

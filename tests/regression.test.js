@@ -1783,4 +1783,33 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(adminPage.document.querySelector('#dashboardPagamentos').textContent.includes('Cartão Débito'))
         assert.ok(adminPage.document.querySelector('#dashboardCombosPopulares').textContent.includes('Combo Salmão Individual'))
     })
+
+    it('REG-041: menu Perfil/Pedidos usa links <a href="perfil.html"> resistentes a cache antigo, sem "em breve" em sessao.js e com no-cache no deploy VPS', async () => {
+        const paginasComMenu = ['html/index.html', 'html/cardapio.html', 'html/admin.html', 'html/relatar-erro.html']
+        for (const pagina of paginasComMenu) {
+            const page = loadHtmlPage(pagina, { apiUrl: mockServer.url })
+            const elPerfil = page.document.querySelector('#btnMenuPerfil')
+            const elPedidos = page.document.querySelector('#btnMenuPedidos')
+            assert.ok(elPerfil, `${pagina} deve possuir #btnMenuPerfil`)
+            assert.ok(elPedidos, `${pagina} deve possuir #btnMenuPedidos`)
+            assert.equal(elPerfil.tagName, 'A', `${pagina}: #btnMenuPerfil deve ser link <a>`)
+            assert.equal(elPedidos.tagName, 'A', `${pagina}: #btnMenuPedidos deve ser link <a>`)
+            assert.equal(elPerfil.getAttribute('href'), 'perfil.html')
+            assert.equal(elPedidos.getAttribute('href'), 'perfil.html#pedidos')
+        }
+
+        const sessaoJs = fs.readFileSync(path.join(ROOT_DIR, 'js/sessao.js'), 'utf8')
+        assert.equal(/em breve/i.test(sessaoJs), false, 'js/sessao.js não pode conter mensagem "em breve"')
+        assert.ok(sessaoJs.includes("'perfil.html'"))
+        assert.ok(sessaoJs.includes("'perfil.html#pedidos'"))
+
+        const caddyFront = fs.readFileSync(path.join(ROOT_DIR, 'deploy/Caddyfile.frontend'), 'utf8')
+        assert.ok(caddyFront.includes('@revalidate'))
+        assert.ok(caddyFront.includes('/html/* /css/* /js/* /app.js'))
+        assert.ok(caddyFront.includes('header @revalidate Cache-Control "no-cache"'))
+
+        const nginxFront = fs.readFileSync(path.join(ROOT_DIR, 'deploy/nginx-frontend.conf'), 'utf8')
+        assert.ok(nginxFront.includes('location ~ ^/(html|css|js)/'))
+        assert.ok(nginxFront.includes('expires -1;'))
+    })
 })

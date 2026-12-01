@@ -31,6 +31,12 @@ www.{$FRONTEND_DOMAIN:shimaoriental.tech} {
 
     redir / /html/index.html 302
 
+    # Força revalidação de páginas e scripts após deploys mantendo cache condicional (ETag)
+    @revalidate {
+        path /html/* /css/* /js/* /app.js
+    }
+    header @revalidate Cache-Control "no-cache"
+
     @allowed {
         path /html/* /css/* /js/* /img/* /app.js /favicon.ico
     }

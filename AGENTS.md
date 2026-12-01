@@ -129,7 +129,7 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
 SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-040 / SEC-001..SEC-008
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-041 / SEC-001..SEC-008
 ├── favicon.ico               # Ícone multi-resolução (16/32/48/64px) servido na raiz para compatibilidade com VPS
 ├── .env.example              # Template de variáveis públicas de deploy (nunca versionar .env com segredos)
 ├── package.json              # Scripts de teste usando Node.js nativo
@@ -178,7 +178,7 @@ SHIMA/
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
     ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (14 testes)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-040
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-041
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-008)
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (3 testes)
     └── helpers/

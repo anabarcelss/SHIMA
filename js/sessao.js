@@ -292,14 +292,20 @@ if (BTN_USUARIO && DROPDOWN_USUARIO) {
 }
 
 if (BTN_PERFIL) {
-    BTN_PERFIL.addEventListener('click', () => {
+    BTN_PERFIL.addEventListener('click', (evento) => {
+        if (evento && typeof evento.preventDefault === 'function') {
+            evento.preventDefault()
+        }
         fecharDropdown()
         window.location.assign('perfil.html')
     })
 }
 
 if (BTN_PEDIDOS) {
-    BTN_PEDIDOS.addEventListener('click', () => {
+    BTN_PEDIDOS.addEventListener('click', (evento) => {
+        if (evento && typeof evento.preventDefault === 'function') {
+            evento.preventDefault()
+        }
         fecharDropdown()
         window.location.assign('perfil.html#pedidos')
     })

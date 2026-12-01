@@ -314,11 +314,17 @@ class OrderController extends Controller {
                     resolvedNotes = autoParts.join(' | ').slice(0, 1000);
                 }
 
+                const isPreorder = Boolean(req.body.is_preorder);
+                const preorderNote = isPreorder ? (req.body.preorder_note ?? null) : null;
+
                 let initialStatus = AUTO_ACCEPTED_PAYMENT_METHODS.has(resolvedPaymentMethod)
                     ? 'Confirmado'
                     : 'Pendente';
                 if (authUser.role === 'admin' && req.body.status) {
                     initialStatus = req.body.status;
+                } else if (isPreorder) {
+                    // Encomendas passam obrigatoriamente pela avaliação/confirmação do admin
+                    initialStatus = 'Pendente';
                 }
 
                 const newOrder = await this.entityService.createRegistry(
@@ -337,6 +343,8 @@ class OrderController extends Controller {
                         status: initialStatus,
                         payment_method: resolvedPaymentMethod,
                         notes: resolvedNotes,
+                        is_preorder: isPreorder,
+                        preorder_note: preorderNote,
                     },
                     { transaction }
                 );
@@ -509,6 +517,18 @@ class OrderController extends Controller {
                 status: result.status,
                 chatId: result.chatId,
             });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Retorna indicadores do dashboard administrativo (apenas admin)
+    async getDashboard(req, res, next) {
+        try {
+            await this._ensureAdmin(req);
+            res.set("Cache-Control", "no-store");
+            const metrics = await this.entityService.getDashboardMetrics(req.dashboardFilter || {});
+            return res.status(200).json(metrics);
         } catch (erro) {
             return next(erro);
         }

@@ -1103,12 +1103,12 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         }
     });
 
-    it('REG-018: seeder oficial do cardápio SHIMA (42 itens em 7 categorias) deve ser idempotente, respeitar limites de validação e responder no GET /menu/', async () => {
+    it('REG-018: seeder oficial do cardápio SHIMA (46 itens em 8 categorias) deve ser idempotente, respeitar limites de validação e responder no GET /menu/', async () => {
         const menuSeeder = require('../src/seeders/20261129120002-seed-menu-items.js');
         const { MENU_ITEMS } = menuSeeder;
 
-        assert.equal(MENU_ITEMS.length, 42);
-        assert.equal(new Set(MENU_ITEMS.map((item) => item.name)).size, 42, 'Nomes do cardápio devem ser únicos');
+        assert.equal(MENU_ITEMS.length, 46);
+        assert.equal(new Set(MENU_ITEMS.map((item) => item.name)).size, 46, 'Nomes do cardápio devem ser únicos');
         assert.deepEqual(
             MENU_ITEMS.map((item) => item.price),
             [
@@ -1123,6 +1123,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 12, 12, 7, 7,
                 12, 7, 7, 7, 7,
                 4, 3, 10, 10, 8, 12,
+                76, 76, 74, 45,
             ]
         );
         assert.deepEqual(
@@ -1139,6 +1140,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 1, 1, 1, 1,
                 1, 1, 1, 1, 1,
                 1, 1, 1, 1, 1, 1,
+                40, 40, 40, 20,
             ]
         );
 
@@ -1150,7 +1152,8 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             'Combos Simples': 4,
             'Combos Classic': 4,
             'Combos Premium': 4,
-            Yakisoba: 12,
+            Yakisoba: 9,
+            Promoções: 7,
             Temaki: 2,
             Entradas: 1,
             Bebidas: 15,
@@ -1182,7 +1185,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 where: { name: expectedNames },
                 order: [['id', 'ASC']],
             });
-            assert.equal(dbItems.length, 42, 'Execuções repetidas do seeder não devem duplicar itens');
+            assert.equal(dbItems.length, 46, 'Execuções repetidas do seeder não devem duplicar itens');
 
             await withEphemeralServer(async (url) => {
                 const res = await fetch(`${url}/menu/`);
@@ -4335,6 +4338,688 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 await dataSource.Customer.destroy({
                     where: { id: [regAdminId, regOtherId].filter(Boolean) },
                 }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-040: Caddyfile libera /favicon.ico na whitelist pública mantendo caminhos sensíveis bloqueados com 404', () => {
+        const caddyfile = fs.readFileSync(path.join(rootDir, 'Caddyfile'), 'utf8');
+        const allowedMatch = caddyfile.match(/@allowed\s*\{[\s\S]*?\}/);
+        assert.ok(allowedMatch, 'Caddyfile deve definir @allowed');
+        assert.ok(allowedMatch[0].includes('/favicon.ico'), '@allowed deve incluir /favicon.ico');
+        assert.ok(caddyfile.includes('@blocked'));
+        assert.ok(caddyfile.includes('/tests/*'));
+        assert.ok(caddyfile.includes('/deploy/*'));
+        assert.ok(caddyfile.includes('*.sql'));
+        assert.ok(caddyfile.includes('respond @blocked 404'));
+    });
+
+    it('REG-041: migration 20261201180000-sync-promocoes-menu.js sincroniza categoria Promoções (4 novos combos + 3 Yakisobas + 10 Hot) com idempotência e preservando stock', async () => {
+        const promoMigration = require('../src/migrations/20261201180000-sync-promocoes-menu.js');
+        const { TARGET_ITEMS } = promoMigration;
+
+        assert.equal(TARGET_ITEMS.length, 7);
+        const byName = new Map(TARGET_ITEMS.map((item) => [item.name, item]));
+        assert.equal(byName.get('Combo Diário de 40 Peças 1')?.price, 76);
+        assert.equal(byName.get('Combo Diário de 40 Peças 1')?.quantity, 40);
+        assert.ok(byName.get('Combo Diário de 40 Peças 1')?.ingredients.includes('5 Sushi Kani'));
+        assert.equal(byName.get('Combo Diário de 40 Peças 2')?.price, 76);
+        assert.equal(byName.get('Combo Diário de 40 Peças 2')?.quantity, 40);
+        assert.equal(byName.get('Combo Diário de Hots (40 peças)')?.price, 74);
+        assert.equal(byName.get('Combo Diário de Hots (40 peças)')?.ingredients, '40 Hot Philadelphia');
+        assert.equal(byName.get('Combo Diário de Hots Pequeno (20 peças)')?.price, 45);
+        assert.equal(byName.get('Combo Diário de Hots Pequeno (20 peças)')?.ingredients, '20 Hot Philadelphia');
+        assert.equal(byName.get('Yakisoba Médio + 10 Hot Philadelphia')?.category, 'Promoções');
+        assert.equal(byName.get('Yakisoba Grande + 10 Hot Philadelphia')?.category, 'Promoções');
+        assert.equal(byName.get('Yakisoba Família + 10 Hot Philadelphia')?.category, 'Promoções');
+
+        const queryInterface = dataSource.sequelize.getQueryInterface();
+        await promoMigration.up(queryInterface, dataSource.Sequelize);
+        await promoMigration.up(queryInterface, dataSource.Sequelize);
+
+        const promoItems = await dataSource.Menu_item.findAll({
+            where: { name: TARGET_ITEMS.map((i) => i.name) },
+            order: [['id', 'ASC']],
+        });
+        assert.equal(promoItems.length, 7);
+        for (const row of promoItems) {
+            assert.equal(row.category, 'Promoções');
+        }
+    });
+
+    it('REG-042: admin pode zerar estoque em PUT /menu/:id bloqueando pedido (400) e cliente com estoque positivo abate -1 por item', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const regAdminCpf = buildValidCpf(420);
+        const hashedPw = await EncryptPassword('StockReg123!');
+        let regAdminId = null;
+        let stockMenuId = null;
+        const createdOrderIds = [];
+
+        try {
+            const admin = await dataSource.Customer.create({
+                name: 'Admin Estoque Reg',
+                password: hashedPw,
+                cpf: regAdminCpf,
+                address: 'Rua Admin Estoque, 1',
+                phone: `2799${String(Date.now()).slice(-7)}`,
+                role: 'admin',
+            });
+            regAdminId = admin.id;
+
+            const item = await dataSource.Menu_item.create({
+                name: `Combo Estoque ${uniqueSuffix}`,
+                category: 'Promoções',
+                ingredients: 'Hot Philadelphia',
+                price: 45,
+                description: 'Item teste estoque',
+                quantity: 20,
+                stock: 5,
+            });
+            stockMenuId = item.id;
+
+            const adminJwt = await generateToken({ id: admin.id, cpf: admin.cpf, role: 'admin' });
+            const userJwt = await generateToken({ id: tempCustomerId, cpf: tempCustomerCpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // Admin zera estoque para 0
+                const zeroRes = await fetch(`${url}/menu/${stockMenuId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ stock: 0 }),
+                });
+                assert.equal(zeroRes.status, 200);
+
+                // Cliente tenta pedir item zerado -> 400 sem criar pedido
+                const failOrder = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({ order_items: [{ menu_item_id: stockMenuId, quantity: 1 }], payment_method: 'Pix' }),
+                });
+                assert.equal(failOrder.status, 400);
+                const failBody = await failOrder.json();
+                assert.ok(failBody.msg.includes('Disponível: 0, solicitado: 1'));
+
+                // Admin repõe estoque para 3
+                const restockRes = await fetch(`${url}/menu/${stockMenuId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ stock: 3 }),
+                });
+                assert.equal(restockRes.status, 200);
+
+                // Pedido 1 (qty 1): stock 3 -> 2
+                const ok1 = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({ order_items: [{ menu_item_id: stockMenuId, quantity: 1 }], payment_method: 'Pix' }),
+                });
+                assert.equal(ok1.status, 201);
+                createdOrderIds.push((await ok1.json()).id);
+                assert.equal((await dataSource.Menu_item.findByPk(stockMenuId)).stock, 2);
+
+                // Pedido 2 (qty 2): stock 2 -> 0
+                const ok2 = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({ order_items: [{ menu_item_id: stockMenuId, quantity: 2 }], payment_method: 'Pix' }),
+                });
+                assert.equal(ok2.status, 201);
+                createdOrderIds.push((await ok2.json()).id);
+                assert.equal((await dataSource.Menu_item.findByPk(stockMenuId)).stock, 0);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (stockMenuId) {
+                await dataSource.Menu_item.destroy({ where: { id: stockMenuId } }).catch(() => {});
+            }
+            if (regAdminId) {
+                await dataSource.Customer.destroy({ where: { id: regAdminId } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-043: abrir/fechar restaurante (/store/status + /app-config) e middleware exclusivo bloqueiam pedidos de cliente sem travar outras rotas nem admin', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const regAdminCpf = buildValidCpf(430);
+        const hashedPw = await EncryptPassword('StoreReg123!');
+        let regAdminId = null;
+        const createdOrderIds = [];
+        const createdAddrIds = [];
+
+        try {
+            const admin = await dataSource.Customer.create({
+                name: 'Admin Loja Reg',
+                password: hashedPw,
+                cpf: regAdminCpf,
+                address: 'Rua Loja, 1',
+                phone: `2799${String(Date.now() + 100).slice(-7)}`,
+                role: 'admin',
+            });
+            regAdminId = admin.id;
+            const adminJwt = await generateToken({ id: admin.id, cpf: admin.cpf, role: 'admin' });
+            const userJwt = await generateToken({ id: tempCustomerId, cpf: tempCustomerCpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // Cliente comum não pode fechar a loja (403)
+                const userCloseRes = await fetch(`${url}/store/status`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({ is_open: false }),
+                });
+                assert.equal(userCloseRes.status, 403);
+
+                // Admin fecha o restaurante
+                const adminCloseRes = await fetch(`${url}/store/status`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_open: false }),
+                });
+                assert.equal(adminCloseRes.status, 200);
+                const closedStatus = await adminCloseRes.json();
+                assert.equal(closedStatus.is_open, false);
+
+                // GET /store/status e GET /app-config refletem restaurante fechado
+                const statusRes = await fetch(`${url}/store/status`);
+                assert.equal(statusRes.status, 200);
+                assert.equal((await statusRes.json()).is_open, false);
+
+                const cfgRes = await fetch(`${url}/app-config`);
+                assert.equal(cfgRes.status, 200);
+                assert.equal((await cfgRes.json()).restaurantOpen, false);
+
+                const beforeStock = (await dataSource.Menu_item.findByPk(tempMenuItemId)).stock;
+
+                // Cliente tenta pedido normal com loja fechada -> 403 RESTAURANT_CLOSED sem mexer no estoque
+                const blockedOrderRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items: [{ menu_item_id: tempMenuItemId, quantity: 1 }],
+                        payment_method: 'Dinheiro',
+                    }),
+                });
+                assert.equal(blockedOrderRes.status, 403);
+                const blockedBody = await blockedOrderRes.json();
+                assert.equal(blockedBody.code, 'RESTAURANT_CLOSED');
+                assert.equal(blockedBody.restaurant_open, false);
+                assert.equal(blockedBody.can_preorder, true);
+                assert.equal((await dataSource.Menu_item.findByPk(tempMenuItemId)).stock, beforeStock);
+
+                // Rotas que NÃO enviam pedido continuam funcionando normalmente com loja fechada
+                assert.equal((await fetch(`${url}/menu/`)).status, 200);
+                assert.equal((await fetch(`${url}/pedidos/`, { headers: { authorization: `Bearer ${userJwt}` } })).status, 200);
+                assert.equal((await fetch(`${url}/users/${tempCustomerId}`, { headers: { authorization: `Bearer ${userJwt}` } })).status, 200);
+                const addrCreate = await fetch(`${url}/addresses/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        name: 'Loja Fechada End',
+                        CEP: '29010000',
+                        estado: 'ES',
+                        rua: 'Rua Normal',
+                        numero_casa: '12',
+                        bairro: 'Centro',
+                        cidade: 'Vitória',
+                    }),
+                });
+                assert.equal(addrCreate.status, 201);
+                createdAddrIds.push((await addrCreate.json()).id);
+
+                // Admin consegue registrar pedido manual mesmo com loja fechada
+                const adminOrderRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        customer_id: tempCustomerId,
+                        order_items: [{ menu_item_id: tempMenuItemId, quantity: 1 }],
+                        payment_method: 'Dinheiro',
+                    }),
+                });
+                assert.equal(adminOrderRes.status, 201);
+                createdOrderIds.push((await adminOrderRes.json()).id);
+            });
+        } finally {
+            await dataSource.Store_setting.update({ is_open: true, closed_message: null }, { where: { id: 1 } }).catch(() => {});
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdAddrIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: createdAddrIds } }).catch(() => {});
+            }
+            if (regAdminId) {
+                await dataSource.Customer.destroy({ where: { id: regAdminId } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-044: encomenda com restaurante fechado nasce Pendente mesmo em Dinheiro/Cartão, abate e restaura estoque e normaliza ao reabrir', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const regAdminCpf = buildValidCpf(440);
+        const hashedPw = await EncryptPassword('PreorderReg123!');
+        let regAdminId = null;
+        let promoMenuId = null;
+        const createdOrderIds = [];
+
+        try {
+            const admin = await dataSource.Customer.create({
+                name: 'Admin Encomenda Reg',
+                password: hashedPw,
+                cpf: regAdminCpf,
+                address: 'Rua Encomenda, 1',
+                phone: `2799${String(Date.now() + 200).slice(-7)}`,
+                role: 'admin',
+            });
+            regAdminId = admin.id;
+            const item = await dataSource.Menu_item.create({
+                name: `Combo Encomenda ${uniqueSuffix}`,
+                category: 'Promoções',
+                ingredients: 'Hot Philadelphia',
+                price: 76,
+                description: 'Combo encomenda teste',
+                quantity: 40,
+                stock: 5,
+            });
+            promoMenuId = item.id;
+
+            const adminJwt = await generateToken({ id: admin.id, cpf: admin.cpf, role: 'admin' });
+            const userJwt = await generateToken({ id: tempCustomerId, cpf: tempCustomerCpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // Fecha restaurante
+                await fetch(`${url}/store/status`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_open: false }),
+                });
+
+                // Encomenda em Dinheiro -> 201 com status 'Pendente' e is_preorder: true
+                const preDinheiroRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items: [{ menu_item_id: promoMenuId, quantity: 1 }],
+                        payment_method: 'Dinheiro',
+                        is_preorder: true,
+                        preorder_note: 'Para amanhã às 19h',
+                    }),
+                });
+                assert.equal(preDinheiroRes.status, 201);
+                const preDinheiro = await preDinheiroRes.json();
+                createdOrderIds.push(preDinheiro.id);
+                assert.equal(preDinheiro.is_preorder, true);
+                assert.equal(preDinheiro.preorder_note, 'Para amanhã às 19h');
+                assert.equal(preDinheiro.status, 'Pendente');
+                assert.equal((await dataSource.Menu_item.findByPk(promoMenuId)).stock, 4);
+
+                // Encomenda em Cartão Crédito -> também nasce 'Pendente'
+                const preCartaoRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items: [{ menu_item_id: promoMenuId, quantity: 1 }],
+                        payment_method: 'Cartão Crédito',
+                        is_preorder: true,
+                    }),
+                });
+                assert.equal(preCartaoRes.status, 201);
+                const preCartao = await preCartaoRes.json();
+                createdOrderIds.push(preCartao.id);
+                assert.equal(preCartao.is_preorder, true);
+                assert.equal(preCartao.status, 'Pendente');
+                assert.equal((await dataSource.Menu_item.findByPk(promoMenuId)).stock, 3);
+
+                // Cancelar encomenda 2 restaura estoque (3 -> 4)
+                const cancelPreRes = await fetch(`${url}/pedidos/${preCartao.id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ status: 'Cancelado' }),
+                });
+                assert.equal(cancelPreRes.status, 200);
+                assert.equal((await dataSource.Menu_item.findByPk(promoMenuId)).stock, 4);
+
+                // Admin aprova encomenda 1 -> Confirmado
+                const confirmPreRes = await fetch(`${url}/pedidos/${preDinheiro.id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ status: 'Confirmado' }),
+                });
+                assert.equal(confirmPreRes.status, 200);
+
+                // Admin reabre restaurante -> pedido normal em Dinheiro volta a ser Confirmado automaticamente
+                const reopenRes = await fetch(`${url}/store/status`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_open: true }),
+                });
+                assert.equal(reopenRes.status, 200);
+
+                const normalOrderRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items: [{ menu_item_id: promoMenuId, quantity: 1 }],
+                        payment_method: 'Dinheiro',
+                    }),
+                });
+                assert.equal(normalOrderRes.status, 201);
+                const normalOrder = await normalOrderRes.json();
+                createdOrderIds.push(normalOrder.id);
+                assert.equal(normalOrder.is_preorder, false);
+                assert.equal(normalOrder.status, 'Confirmado');
+            });
+        } finally {
+            await dataSource.Store_setting.update({ is_open: true, closed_message: null }, { where: { id: 1 } }).catch(() => {});
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (promoMenuId) {
+                await dataSource.Menu_item.destroy({ where: { id: promoMenuId } }).catch(() => {});
+            }
+            if (regAdminId) {
+                await dataSource.Customer.destroy({ where: { id: regAdminId } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-045: GET /users/:id/profile-summary protege contra IDOR (401/403), exclui cancelados dos combos favoritos e traz pedidos e endereços', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const profileCpf = buildValidCpf(450);
+        const otherCpf = buildValidCpf(451);
+        const hashedPw = await EncryptPassword('PerfilReg123!');
+        let profileUserId = null;
+        let otherUserId = null;
+        const createdMenuIds = [];
+        const createdOrderIds = [];
+
+        try {
+            const user = await dataSource.Customer.create({
+                name: 'Cliente Perfil Reg',
+                password: hashedPw,
+                cpf: profileCpf,
+                address: 'Rua Perfil, 10',
+                phone: `2799${String(Date.now() + 300).slice(-7)}`,
+                role: 'user',
+            });
+            profileUserId = user.id;
+
+            const other = await dataSource.Customer.create({
+                name: 'Outro Cliente Reg',
+                password: hashedPw,
+                cpf: otherCpf,
+                address: 'Rua Outro, 20',
+                phone: `2799${String(Date.now() + 400).slice(-7)}`,
+                role: 'user',
+            });
+            otherUserId = other.id;
+
+            await dataSource.Address.create({
+                customer_id: profileUserId,
+                name: 'Casa',
+                CEP: '29010000',
+                estado: 'ES',
+                rua: 'Rua Perfil',
+                numero_casa: '10',
+                bairro: 'Centro',
+                cidade: 'Vitória',
+            });
+
+            const comboA = await dataSource.Menu_item.create({
+                name: `Combo Favorito A ${uniqueSuffix}`,
+                category: 'Promoções',
+                ingredients: 'Hot',
+                price: 74,
+                description: 'Favorito A',
+                quantity: 40,
+                stock: 20,
+            });
+            const comboB = await dataSource.Menu_item.create({
+                name: `Combo Favorito B ${uniqueSuffix}`,
+                category: 'Combos Simples',
+                ingredients: 'Sushi',
+                price: 45,
+                description: 'Favorito B',
+                quantity: 20,
+                stock: 20,
+            });
+            const comboCancelado = await dataSource.Menu_item.create({
+                name: `Combo Cancelado C ${uniqueSuffix}`,
+                category: 'Combos Classic',
+                ingredients: 'Sashimi',
+                price: 70,
+                description: 'Cancelado C',
+                quantity: 30,
+                stock: 20,
+            });
+            createdMenuIds.push(comboA.id, comboB.id, comboCancelado.id);
+
+            const userJwt = await generateToken({ id: profileUserId, cpf: profileCpf, role: 'user' });
+            const otherJwt = await generateToken({ id: otherUserId, cpf: otherCpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // Cria 2 pedidos válidos (2x Combo A, 1x Combo B) + 1 cancelado direto no banco (5x Combo C)
+                const r1 = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({ order_items: [{ menu_item_id: comboA.id, quantity: 2 }], payment_method: 'Pix' }),
+                });
+                assert.equal(r1.status, 201);
+                createdOrderIds.push((await r1.json()).id);
+
+                const r2 = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({ order_items: [{ menu_item_id: comboB.id, quantity: 1 }], payment_method: 'Dinheiro' }),
+                });
+                assert.equal(r2.status, 201);
+                createdOrderIds.push((await r2.json()).id);
+
+                const canceledOrder = await dataSource.Order.create({
+                    customer_id: profileUserId,
+                    order_date: new Date(),
+                    order_items_id: comboCancelado.id,
+                    total_amount: 350,
+                    status: 'Cancelado',
+                    payment_method: 'Pix',
+                });
+                createdOrderIds.push(canceledOrder.id);
+                await dataSource.Order_item.create({
+                    order_id: canceledOrder.id,
+                    menu_item_id: comboCancelado.id,
+                    quantity: 5,
+                    unit_price: 70,
+                    subtotal: 350,
+                });
+
+                // 401 sem token e 403 para outro usuário
+                assert.equal((await fetch(`${url}/users/${profileUserId}/profile-summary`)).status, 401);
+                assert.equal(
+                    (await fetch(`${url}/users/${profileUserId}/profile-summary`, {
+                        headers: { authorization: `Bearer ${otherJwt}` },
+                    })).status,
+                    403
+                );
+
+                // 200 dono da conta
+                const summaryRes = await fetch(`${url}/users/${profileUserId}/profile-summary`, {
+                    headers: { authorization: `Bearer ${userJwt}` },
+                });
+                assert.equal(summaryRes.status, 200);
+                const summary = await summaryRes.json();
+                assert.equal(summary.user.id, profileUserId);
+                assert.equal(summary.user.password, undefined);
+                assert.equal(summary.addresses.length, 1);
+                assert.equal(summary.orders.length, 3);
+                assert.ok(summary.orders[0].id > summary.orders[1].id);
+                assert.equal(summary.favorite_combos.length, 2);
+                assert.equal(summary.favorite_combos[0].menu_item_id, comboA.id);
+                assert.equal(summary.favorite_combos[0].total_quantity, 2);
+                assert.equal(summary.favorite_combos[1].menu_item_id, comboB.id);
+                assert.equal(summary.favorite_combos[1].total_quantity, 1);
+                assert.equal(
+                    summary.favorite_combos.some((f) => f.menu_item_id === comboCancelado.id),
+                    false
+                );
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (profileUserId || otherUserId) {
+                await dataSource.Customer.destroy({
+                    where: { id: [profileUserId, otherUserId].filter(Boolean) },
+                }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-046: GET /pedidos/dashboard retorna métricas do dia (Brasília), soma total, formas de pagamento, combos populares e filtros com RBAC admin', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const regAdminCpf = buildValidCpf(460);
+        const hashedPw = await EncryptPassword('DashReg123!');
+        let regAdminId = null;
+        let dashMenu1Id = null;
+        let dashMenu2Id = null;
+        const createdOrderIds = [];
+
+        try {
+            const admin = await dataSource.Customer.create({
+                name: 'Admin Dashboard Reg',
+                password: hashedPw,
+                cpf: regAdminCpf,
+                address: 'Rua Dash, 1',
+                phone: `2799${String(Date.now() + 500).slice(-7)}`,
+                role: 'admin',
+            });
+            regAdminId = admin.id;
+
+            const item1 = await dataSource.Menu_item.create({
+                name: `Combo Dash 1 ${uniqueSuffix}`,
+                category: 'Promoções',
+                ingredients: 'Hot',
+                price: 76,
+                description: 'Dash 1',
+                quantity: 40,
+                stock: 50,
+            });
+            const item2 = await dataSource.Menu_item.create({
+                name: `Combo Dash 2 ${uniqueSuffix}`,
+                category: 'Combos Simples',
+                ingredients: 'Sushi',
+                price: 45,
+                description: 'Dash 2',
+                quantity: 20,
+                stock: 50,
+            });
+            dashMenu1Id = item1.id;
+            dashMenu2Id = item2.id;
+
+            const now = new Date();
+            const o1 = await dataSource.Order.create({
+                customer_id: tempCustomerId,
+                order_date: now,
+                order_items_id: dashMenu1Id,
+                total_amount: 152,
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+            });
+            await dataSource.Order_item.create({
+                order_id: o1.id,
+                menu_item_id: dashMenu1Id,
+                quantity: 2,
+                unit_price: 76,
+                subtotal: 152,
+            });
+            const o2 = await dataSource.Order.create({
+                customer_id: tempCustomerId,
+                order_date: now,
+                order_items_id: dashMenu2Id,
+                total_amount: 45,
+                status: 'Pendente',
+                payment_method: 'Pix',
+                is_preorder: true,
+            });
+            await dataSource.Order_item.create({
+                order_id: o2.id,
+                menu_item_id: dashMenu2Id,
+                quantity: 1,
+                unit_price: 45,
+                subtotal: 45,
+            });
+            const oCanceled = await dataSource.Order.create({
+                customer_id: tempCustomerId,
+                order_date: now,
+                order_items_id: dashMenu2Id,
+                total_amount: 90,
+                status: 'Cancelado',
+                payment_method: 'Cartão Crédito',
+            });
+            await dataSource.Order_item.create({
+                order_id: oCanceled.id,
+                menu_item_id: dashMenu2Id,
+                quantity: 2,
+                unit_price: 45,
+                subtotal: 90,
+            });
+            createdOrderIds.push(o1.id, o2.id, oCanceled.id);
+
+            const adminJwt = await generateToken({ id: admin.id, cpf: admin.cpf, role: 'admin' });
+            const userJwt = await generateToken({ id: tempCustomerId, cpf: tempCustomerCpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                assert.equal((await fetch(`${url}/pedidos/dashboard`)).status, 401);
+                assert.equal(
+                    (await fetch(`${url}/pedidos/dashboard`, { headers: { authorization: `Bearer ${userJwt}` } })).status,
+                    403
+                );
+                assert.equal(
+                    (await fetch(`${url}/pedidos/dashboard?period=invalido`, { headers: { authorization: `Bearer ${adminJwt}` } })).status,
+                    400
+                );
+                assert.equal(
+                    (await fetch(`${url}/pedidos/dashboard?date=99-99-9999`, { headers: { authorization: `Bearer ${adminJwt}` } })).status,
+                    400
+                );
+
+                const resToday = await fetch(`${url}/pedidos/dashboard?period=today`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(resToday.status, 200);
+                const dash = await resToday.json();
+
+                assert.ok(dash.today && dash.period);
+                assert.equal(typeof dash.restaurant_open, 'boolean');
+                assert.ok(dash.today.valid_orders >= 2);
+                assert.ok(dash.today.canceled_orders >= 1);
+                assert.ok(dash.today.pending_orders >= 1);
+                assert.ok(dash.today.preorder_count >= 1);
+                assert.ok(dash.today.total_revenue >= 197);
+                assert.ok(Array.isArray(dash.payment_methods));
+                assert.ok(dash.payment_methods.some((p) => p.method === 'Dinheiro' && p.count >= 1));
+                assert.ok(Array.isArray(dash.popular_combos));
+                const foundItem1 = dash.popular_combos.find((c) => c.menu_item_id === dashMenu1Id);
+                const foundItem2 = dash.popular_combos.find((c) => c.menu_item_id === dashMenu2Id);
+                assert.ok(foundItem1 && foundItem1.total_quantity >= 2);
+                assert.ok(foundItem2 && foundItem2.total_quantity === 1);
+
+                const resAll = await fetch(`${url}/pedidos/dashboard?period=all`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(resAll.status, 200);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (dashMenu1Id || dashMenu2Id) {
+                await dataSource.Menu_item.destroy({ where: { id: [dashMenu1Id, dashMenu2Id].filter(Boolean) } }).catch(() => {});
+            }
+            if (regAdminId) {
+                await dataSource.Customer.destroy({ where: { id: regAdminId } }).catch(() => {});
             }
         }
     });

@@ -1,7 +1,41 @@
 const { Op } = require("sequelize");
 const Services = require("./Services.js");
+const StoreSettingServices = require("./StoreSettingServices.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const dataSource = require("../models");
+
+const storeSettingServices = new StoreSettingServices();
+
+const BRT_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+});
+
+function toBrtDateString(value) {
+    const dt = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(dt.getTime())) return null;
+    return BRT_FORMATTER.format(dt);
+}
+
+function addDaysToDateString(dateStr, deltaDays) {
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const utc = new Date(Date.UTC(year, month - 1, day + deltaDays));
+    return utc.toISOString().slice(0, 10);
+}
+
+function getBrtRangeBounds(startDateStr, endDateStr) {
+    return {
+        start: startDateStr ? new Date(`${startDateStr}T00:00:00.000-03:00`) : null,
+        end: endDateStr ? new Date(`${endDateStr}T23:59:59.999-03:00`) : null,
+    };
+}
+
+function roundMoney(value) {
+    const num = Number(value || 0);
+    return Number.isFinite(num) ? Number(num.toFixed(2)) : 0;
+}
 
 const CUSTOMER_PUBLIC_INCLUDE = {
     model: dataSource.Customer,
@@ -43,6 +77,8 @@ class OrderServices extends Services {
                 'status',
                 'payment_method',
                 'notes',
+                'is_preorder',
+                'preorder_note',
             ],
             updateFields: [
                 'customer_id',
@@ -56,6 +92,8 @@ class OrderServices extends Services {
                 'status',
                 'payment_method',
                 'notes',
+                'is_preorder',
+                'preorder_note',
             ],
         });
     }
@@ -140,6 +178,211 @@ class OrderServices extends Services {
 
         await order.update({ status: 'Saiu para entrega' });
         return { order, alreadyDispatched: false };
+    }
+
+    // Lista pedidos do cliente do mais recente ao mais antigo com itens detalhados e endereço para a tela de Perfil
+    async getOrdersForProfile(customerId) {
+        return dataSource[this.model].findAll({
+            where: { customer_id: Number(customerId) },
+            include: [
+                ADDRESS_PUBLIC_INCLUDE,
+                {
+                    model: dataSource.Menu_item,
+                    attributes: ['id', 'name', 'category', 'price', 'stock', 'quantity'],
+                },
+                ORDER_ITEMS_INCLUDE,
+            ],
+            order: [['id', 'DESC']],
+        });
+    }
+
+    // Calcula os indicadores operacionais e financeiros do restaurante (Horário de Brasília)
+    async getDashboardMetrics({ period = 'today', date = null } = {}) {
+        const todayStr = toBrtDateString(new Date());
+        const todayBounds = getBrtRangeBounds(todayStr, todayStr);
+
+        let startStr = todayStr;
+        let endStr = todayStr;
+        let filterLabel = 'Hoje';
+        let effectivePeriod = period;
+
+        if (date) {
+            startStr = date;
+            endStr = date;
+            filterLabel = `Data ${date}`;
+            effectivePeriod = 'date';
+        } else if (period === '7d') {
+            startStr = addDaysToDateString(todayStr, -6);
+            filterLabel = 'Últimos 7 dias';
+        } else if (period === '30d') {
+            startStr = addDaysToDateString(todayStr, -29);
+            filterLabel = 'Últimos 30 dias';
+        } else if (period === 'all') {
+            startStr = null;
+            endStr = null;
+            filterLabel = 'Todo o período';
+        }
+
+        const periodBounds = getBrtRangeBounds(startStr, endStr);
+        const [allOrders, storeStatus] = await Promise.all([
+            dataSource[this.model].findAll({
+                include: [
+                    {
+                        model: dataSource.Menu_item,
+                        attributes: ['id', 'name', 'category', 'price'],
+                    },
+                    ORDER_ITEMS_INCLUDE,
+                ],
+                order: [['id', 'ASC']],
+            }),
+            storeSettingServices.getStoreStatus(),
+        ]);
+
+        const buildBucketSummary = () => ({
+            valid_orders: 0,
+            total_revenue: 0,
+            total_delivery_fees: 0,
+            average_ticket: 0,
+            pending_orders: 0,
+            pending_revenue: 0,
+            preorder_count: 0,
+            canceled_orders: 0,
+        });
+
+        const todaySummary = buildBucketSummary();
+        const periodSummary = buildBucketSummary();
+        const paymentMap = new Map();
+        const comboMap = new Map();
+
+        const accumulateSummary = (bucket, order) => {
+            if (order.status === 'Cancelado') {
+                bucket.canceled_orders += 1;
+                return false;
+            }
+            const amount = Number(order.total_amount || 0);
+            const fee = Number(order.delivery_fee || 0);
+            bucket.valid_orders += 1;
+            bucket.total_revenue = roundMoney(bucket.total_revenue + amount);
+            bucket.total_delivery_fees = roundMoney(bucket.total_delivery_fees + fee);
+            if (order.status === 'Pendente') {
+                bucket.pending_orders += 1;
+                bucket.pending_revenue = roundMoney(bucket.pending_revenue + amount);
+            }
+            if (order.is_preorder) {
+                bucket.preorder_count += 1;
+            }
+            return true;
+        };
+
+        for (const order of allOrders) {
+            const rawDate = order.order_date || order.createdAt;
+            const orderDate = rawDate instanceof Date ? rawDate : new Date(rawDate);
+            if (Number.isNaN(orderDate.getTime())) continue;
+
+            if (orderDate >= todayBounds.start && orderDate <= todayBounds.end) {
+                accumulateSummary(todaySummary, order);
+            }
+
+            const inSelectedPeriod =
+                !periodBounds.start ||
+                !periodBounds.end ||
+                (orderDate >= periodBounds.start && orderDate <= periodBounds.end);
+
+            if (!inSelectedPeriod) continue;
+
+            const isValid = accumulateSummary(periodSummary, order);
+            if (!isValid) continue;
+
+            const method = order.payment_method || 'Não informado';
+            const payEntry = paymentMap.get(method) || { method, count: 0, total: 0 };
+            payEntry.count += 1;
+            payEntry.total = roundMoney(payEntry.total + Number(order.total_amount || 0));
+            paymentMap.set(method, payEntry);
+
+            const orderItems = Array.isArray(order.order_items) ? order.order_items : [];
+            const seenMenuInOrder = new Set();
+
+            if (orderItems.length > 0) {
+                for (const oi of orderItems) {
+                    const menuId = Number(oi.menu_item_id);
+                    if (!menuId) continue;
+                    const menu = oi.menuItem || {};
+                    const current = comboMap.get(menuId) || {
+                        menu_item_id: menuId,
+                        name: menu.name || `Item #${menuId}`,
+                        category: menu.category || 'Cardápio',
+                        total_quantity: 0,
+                        order_count: 0,
+                        total_revenue: 0,
+                    };
+                    const qty = Number(oi.quantity || 1);
+                    const sub = Number(oi.subtotal || Number(oi.unit_price || 0) * qty);
+                    current.total_quantity += qty;
+                    current.total_revenue = roundMoney(current.total_revenue + sub);
+                    if (!seenMenuInOrder.has(menuId)) {
+                        current.order_count += 1;
+                        seenMenuInOrder.add(menuId);
+                    }
+                    comboMap.set(menuId, current);
+                }
+            } else if (order.order_items_id) {
+                const menuId = Number(order.order_items_id);
+                const menu = order.Menu_item || {};
+                const current = comboMap.get(menuId) || {
+                    menu_item_id: menuId,
+                    name: menu.name || `Item #${menuId}`,
+                    category: menu.category || 'Cardápio',
+                    total_quantity: 0,
+                    order_count: 0,
+                    total_revenue: 0,
+                };
+                const itemSubtotal = Math.max(0, Number(order.total_amount || 0) - Number(order.delivery_fee || 0));
+                current.total_quantity += 1;
+                current.order_count += 1;
+                current.total_revenue = roundMoney(current.total_revenue + itemSubtotal);
+                comboMap.set(menuId, current);
+            }
+        }
+
+        todaySummary.average_ticket =
+            todaySummary.valid_orders > 0
+                ? roundMoney(todaySummary.total_revenue / todaySummary.valid_orders)
+                : 0;
+        periodSummary.average_ticket =
+            periodSummary.valid_orders > 0
+                ? roundMoney(periodSummary.total_revenue / periodSummary.valid_orders)
+                : 0;
+
+        const paymentMethods = Array.from(paymentMap.values())
+            .sort((a, b) => b.count - a.count || b.total - a.total)
+            .map((entry) => ({
+                ...entry,
+                percentage:
+                    periodSummary.valid_orders > 0
+                        ? Number(((entry.count / periodSummary.valid_orders) * 100).toFixed(1))
+                        : 0,
+            }));
+
+        const popularCombos = Array.from(comboMap.values())
+            .sort((a, b) => b.total_quantity - a.total_quantity || b.total_revenue - a.total_revenue)
+            .slice(0, 10);
+
+        return {
+            restaurant_open: Boolean(storeStatus.is_open),
+            today: {
+                date_brt: todayStr,
+                ...todaySummary,
+            },
+            period: {
+                filter: effectivePeriod,
+                label: filterLabel,
+                start_date_brt: startStr,
+                end_date_brt: endStr,
+                ...periodSummary,
+            },
+            payment_methods: paymentMethods,
+            popular_combos: popularCombos,
+        };
     }
 }
 

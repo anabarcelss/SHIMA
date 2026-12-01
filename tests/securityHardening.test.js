@@ -952,7 +952,7 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         const { MENU_ITEMS } = menuSeeder;
         const { TARGET_ITEMS } = syncMigration;
 
-        assert.equal(MENU_ITEMS.length, 42);
+        assert.equal(MENU_ITEMS.length, 46);
         assert.equal(TARGET_ITEMS.length, 16);
 
         const entradas = TARGET_ITEMS.filter((i) => i.category === 'Entradas');
@@ -1686,5 +1686,148 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
                 }),
             (err) => err.status === 503 && err.message.includes('ViaCEP temporariamente indisponível')
         );
+    });
+
+    it('Migration idempotente 20261201180000-sync-promocoes-menu.js move Yakisobas + 10 Hot para Promoções e insere os 4 combos diários preservando stock', async () => {
+        const promoMigration = require('../src/migrations/20261201180000-sync-promocoes-menu.js');
+        const { TARGET_ITEMS } = promoMigration;
+        assert.equal(TARGET_ITEMS.length, 7);
+
+        let nextId = 1;
+        const dbRows = [
+            {
+                id: nextId++,
+                name: 'Yakisoba Médio + 10 Hot Philadelphia',
+                category: 'Yakisoba',
+                price: 49,
+                quantity: 1,
+                stock: 19,
+            },
+            {
+                id: nextId++,
+                name: 'Yakisoba Grande + 10 Hot Philadelphia',
+                category: 'Yakisoba',
+                price: 61,
+                quantity: 1,
+                stock: 14,
+            },
+            {
+                id: nextId++,
+                name: 'Yakisoba Família + 10 Hot Philadelphia',
+                category: 'Yakisoba',
+                price: 83,
+                quantity: 1,
+                stock: 8,
+            },
+        ];
+        const bulkInsertCalls = [];
+
+        const mockQueryInterface = {
+            sequelize: {
+                async query(sql) {
+                    if (sql.includes('SELECT id, name, category FROM menu_items')) {
+                        return [dbRows.map((r) => ({ id: r.id, name: r.name, category: r.category }))];
+                    }
+                    return [[]];
+                },
+            },
+            async bulkInsert(table, rows) {
+                assert.equal(table, 'menu_items');
+                bulkInsertCalls.push(rows);
+                for (const row of rows) {
+                    dbRows.push({ id: nextId++, ...row });
+                }
+            },
+            async bulkUpdate(table, values, where) {
+                assert.equal(table, 'menu_items');
+                assert.equal(Object.prototype.hasOwnProperty.call(values, 'stock'), false);
+                const target = dbRows.find((r) => r.id === where.id);
+                if (target) Object.assign(target, values);
+            },
+        };
+
+        await promoMigration.up(mockQueryInterface);
+        assert.equal(bulkInsertCalls.length, 1);
+        assert.equal(bulkInsertCalls[0].length, 4);
+        assert.equal(dbRows.length, 7);
+        assert.equal(dbRows[0].category, 'Promoções');
+        assert.equal(dbRows[0].stock, 19);
+
+        await promoMigration.up(mockQueryInterface);
+        assert.equal(bulkInsertCalls.length, 1);
+        assert.equal(dbRows.length, 7);
+    });
+
+    it('Validadores e middleware storeStatus: validateStoreStatusInput, validateDashboardQuery, is_preorder/preorder_note e checkStoreOpenForOrder', () => {
+        const {
+            validateStoreStatusInput,
+            validateDashboardQuery,
+            validateCreateOrderInput,
+        } = require('../src/middlewares/inputValidator.js');
+        const { createCheckStoreOpenForOrder } = require('../src/middlewares/storeStatus.js');
+
+        const runMiddleware = (mw, req) =>
+            new Promise((resolve) => {
+                mw(req, {}, (err) => resolve({ req, err: err || null }));
+            });
+
+        return (async () => {
+            const badStore = await runMiddleware(validateStoreStatusInput, { body: { is_open: 'sim' } });
+            assert.equal(badStore.err?.status, 400);
+
+            const okStore = await runMiddleware(validateStoreStatusInput, {
+                body: { is_open: false, closed_message: '<b>Voltamos às 18h30</b>' },
+            });
+            assert.equal(okStore.err, null);
+            assert.equal(okStore.req.body.is_open, false);
+            assert.equal(okStore.req.body.closed_message, 'Voltamos às 18h30');
+
+            const badPeriod = await runMiddleware(validateDashboardQuery, { query: { period: 'semana' } });
+            assert.equal(badPeriod.err?.status, 400);
+
+            const badDate = await runMiddleware(validateDashboardQuery, { query: { date: '2026-99-99' } });
+            assert.equal(badDate.err?.status, 400);
+
+            const okDash = await runMiddleware(validateDashboardQuery, {
+                query: { period: '7d', date: '2026-12-01' },
+            });
+            assert.equal(okDash.err, null);
+            assert.equal(okDash.req.dashboardFilter.period, '7d');
+            assert.equal(okDash.req.dashboardFilter.date, '2026-12-01');
+
+            const badPreorder = await runMiddleware(validateCreateOrderInput, {
+                body: { order_items_id: 1, is_preorder: 'sim' },
+            });
+            assert.equal(badPreorder.err?.status, 400);
+
+            const badPreNote = await runMiddleware(validateCreateOrderInput, {
+                body: { order_items_id: 1, is_preorder: true, preorder_note: 'x'.repeat(256) },
+            });
+            assert.equal(badPreNote.err?.status, 400);
+
+            const closedMw = createCheckStoreOpenForOrder({
+                getStatusFn: async () => ({ is_open: false }),
+                loadUserFn: async (req) => req.mockAuthUser,
+            });
+
+            const blockedUser = await runMiddleware(closedMw, {
+                mockAuthUser: { id: 1, role: 'user' },
+                body: { order_items_id: 1 },
+            });
+            assert.equal(blockedUser.err?.status, 403);
+            assert.equal(blockedUser.err?.code, 'RESTAURANT_CLOSED');
+
+            const allowedPreorder = await runMiddleware(closedMw, {
+                mockAuthUser: { id: 1, role: 'user' },
+                body: { order_items_id: 1, is_preorder: true },
+            });
+            assert.equal(allowedPreorder.err, null);
+
+            const allowedAdmin = await runMiddleware(closedMw, {
+                mockAuthUser: { id: 2, role: 'admin' },
+                body: { order_items_id: 1 },
+            });
+            assert.equal(allowedAdmin.err, null);
+        })();
     });
 });

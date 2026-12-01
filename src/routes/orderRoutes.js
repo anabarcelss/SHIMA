@@ -2,19 +2,22 @@ const express = require("express");
 const OrderController = require('../controller/OrderController.js');
 const { tokenValidate } = require("../middlewares/jwToken.js");
 const { requireRole, requireOrderOwnerOrAdmin } = require("../middlewares/authorize.js");
+const { checkStoreOpenForOrder } = require("../middlewares/storeStatus.js");
 const {
     validateIdParam,
     validatePaginationQuery,
     validateCreateOrderInput,
     validateUpdateOrderInput,
     validateDispatchOrderInput,
+    validateDashboardQuery,
 } = require("../middlewares/inputValidator.js");
 
 const routes = express.Router();
 const orderController = new OrderController();
 
-routes.post("/pedidos/", tokenValidate, validateCreateOrderInput, (req, res, next) => orderController.createData(req, res, next));
+routes.post("/pedidos/", tokenValidate, validateCreateOrderInput, checkStoreOpenForOrder, (req, res, next) => orderController.createData(req, res, next));
 routes.get("/pedidos/", tokenValidate, validatePaginationQuery, (req, res, next) => orderController.getAll(req, res, next));
+routes.get('/pedidos/dashboard', tokenValidate, requireRole('admin'), validateDashboardQuery, (req, res, next) => orderController.getDashboard(req, res, next));
 routes.patch('/pedidos/despachar-ultimo', tokenValidate, requireRole('admin'), validateDispatchOrderInput, (req, res, next) => orderController.dispatchLastOrder(req, res, next));
 routes.patch('/pedidos/:id/despachar', tokenValidate, validateIdParam, requireRole('admin'), validateDispatchOrderInput, (req, res, next) => orderController.dispatchOrderById(req, res, next));
 routes.post('/pedidos/:id/acompanhar-whatsapp', tokenValidate, validateIdParam, requireOrderOwnerOrAdmin, (req, res, next) => orderController.trackOrderViaWhatsApp(req, res, next));

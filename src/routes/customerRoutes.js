@@ -23,6 +23,7 @@ routes.post('/refresh', authLimiter, (req, res, next) => customerController.refr
 routes.post('/logout', authLimiter, (req, res, next) => customerController.customerLogout(req, res, next));
 routes.post("/users/", authLimiter, validateRegisterInput, (req, res, next) => customerController.registerCustomer(req, res, next));
 routes.get("/users/", tokenValidate, requireRole('admin'), validatePaginationQuery, (req, res, next) => customerController.getAll(req, res, next));
+routes.get("/users/:id/profile-summary", tokenValidate, validateIdParam, requireSelfOrAdmin, (req, res, next) => customerController.getProfileSummary(req, res, next));
 routes.get("/users/:id", tokenValidate, validateIdParam, requireSelfOrAdmin, (req, res, next) => customerController.getById(req, res, next));
 routes.put('/users/:id', tokenValidate, validateIdParam, requireSelfOrAdmin, validateCustomerUpdateInput, (req, res, next) => customerController.updateData(req, res, next));
 routes.delete('/users/:id', tokenValidate, validateIdParam, requireSelfOrAdmin, validateCustomerDeleteInput, (req, res, next) => customerController.deleteData(req, res, next));

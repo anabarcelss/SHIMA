@@ -33,7 +33,8 @@ if ! gzip -t "$TMP_FILE"; then
     exit 1
 fi
 
-if ! gzip -dc "$TMP_FILE" | head -n 50 | grep -q "MySQL dump"; then
+HEADER_SAMPLE="$(gzip -dc "$TMP_FILE" 2>/dev/null | head -n 50 || true)"
+if [[ "$HEADER_SAMPLE" != *"MySQL dump"* ]]; then
     echo "[Backup] Erro: cabeçalho 'MySQL dump' não encontrado no backup gerado." >&2
     exit 1
 fi

@@ -8,6 +8,14 @@ API REST em Node.js (CommonJS, Express 5, Sequelize 6 e MySQL) para gestão de c
 - [Bot do WhatsApp (`whatsappWeb.js`) — Guia de uso e referência das funções](docs/whatsapp-bot.md)
 - [Bateria de Testes (`tests/`) — Endpoints da API, Bot WhatsApp e resultados possíveis](tests.md)
 
+## Recursos Principais Recentes
+
+- **Cardápio e Categoria `Promoções`:** 46 itens distribuídos em 8 categorias (`Promoções`, `Combos Simples`, `Combos Classic`, `Combos Premium`, `Yakisoba`, `Temaki`, `Entradas` e `Bebidas`), incluindo os novos **Combo Diário de 40 Peças 1** (`R$ 76,00`), **Combo Diário de 40 Peças 2** (`R$ 76,00`), **Combo Diário de Hots (40 peças)** (`R$ 74,00`), **Combo Diário de Hots Pequeno (20 peças)** (`R$ 45,00`) e os 3 combinados **Yakisoba + 10 Hot Philadelphia** movidos para `Promoções`.
+- **Controle e Baixa Automática de Estoque:** o admin pode zerar ou repor `stock` em `PUT /menu/:id`; cada pedido validado em `POST /pedidos/` reduz o estoque de forma atômica (`-quantity`) com `LOCK.UPDATE` no MySQL e restaura automaticamente ao cancelar (`PUT /pedidos/:id` com `status: 'Cancelado'`).
+- **Abertura e Fechamento do Restaurante + Encomendas:** rotas `GET/PUT /store/status` persistidas na tabela `store_settings` e flag `restaurantOpen` em `GET /app-config`. O middleware exclusivo `checkStoreOpenForOrder` (`src/middlewares/storeStatus.js`) atua **apenas** nas rotas de envio de pedido do cliente (`POST /pedidos/`), bloqueando pedidos comuns quando fechado (`403 RESTAURANT_CLOSED`) sem travar cardápio, login, perfil ou pedidos manuais do admin, e permitindo enviar **encomendas** (`is_preorder: true` + `preorder_note`), que sempre iniciam com status `Pendente` para aprovação do restaurante mesmo em Dinheiro ou Cartão.
+- **Perfil do Cliente e Dashboard Admin:** `GET /users/:id/profile-summary` retorna dados públicos do cliente, endereços, pedidos realizados e combos mais pedidos (excluindo cancelados); `GET /pedidos/dashboard` consolida indicadores do dia e do período no Horário de Brasília (`America/Sao_Paulo`), formas de pagamento e combos populares.
+- **Servir `/favicon.ico` e Backups Seguros:** `Caddyfile` libera `/favicon.ico` na whitelist pública e `scripts/backup-mysql.sh` evita falso positivo de `SIGPIPE` ao validar o cabeçalho do dump comprimido.
+
 ## Início rápido
 
 ```bash

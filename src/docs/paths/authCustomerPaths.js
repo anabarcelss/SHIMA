@@ -241,6 +241,26 @@ module.exports = {
             },
         },
     },
+    '/users/{id}/profile-summary': {
+        get: {
+            tags: ['Clientes'],
+            summary: 'Resumo completo do perfil do cliente',
+            description:
+                'Retorna os dados públicos do cliente (sem `password`), seus endereços cadastrados (`addresses`), histórico completo de pedidos (`orders` em ordem decrescente) e ranking dos combos mais pedidos (`favorite_combos`, excluindo cancelados). Permitido ao próprio usuário ou `admin`.',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: {
+                    description: 'Resumo de perfil retornado com sucesso.',
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
     '/users/{id}': {
         get: {
             tags: ['Clientes'],

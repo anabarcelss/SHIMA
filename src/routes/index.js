@@ -9,9 +9,13 @@ const unitRoutes = require("./unitRoutes.js");
 const addressRoutes = require("./addressRoutes.js");
 const deliveryFeeRoutes = require("./deliveryFeeRoutes.js");
 const errorReportRoutes = require("./errorReportRoutes.js");
+const storeSettingRoutes = require("./storeSettingRoutes.js");
+const StoreSettingServices = require("../services/StoreSettingServices.js");
 const { mountSwagger } = require("../docs/mountSwagger.js");
 const { getPublicAppConfig } = require("../cfg/devFeatures.js");
 const { UPLOADS_MENU_DIR, ensureUploadsMenuDir } = require("../cfg/imageUpload.js");
+
+const storeSettingServices = new StoreSettingServices();
 
 /**
  * Monta o endpoint de healthcheck GET /health fora do rate limit,
@@ -69,9 +73,19 @@ const routes = (app) => {
   app.route ("/").get((req, res) => {
     res.status(200).send("Shimã Sushi API");
   });
-  app.get("/app-config", (req, res) => {
+  app.get("/app-config", async (req, res) => {
     res.set("Cache-Control", "no-store");
-    res.status(200).json(getPublicAppConfig(process.env));
+    let restaurantOpen = true;
+    try {
+      const storeStatus = await storeSettingServices.getStoreStatus();
+      restaurantOpen = Boolean(storeStatus && storeStatus.is_open);
+    } catch (_err) {
+      restaurantOpen = true;
+    }
+    res.status(200).json({
+      ...getPublicAppConfig(process.env),
+      restaurantOpen,
+    });
   });
   ensureUploadsMenuDir();
   app.use(
@@ -87,8 +101,8 @@ const routes = (app) => {
     })
   );
   mountSwagger(app);
-  // Anexadas orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, deliveryFeeRoutes e errorReportRoutes junto de customerRoutes com limite explícito de JSON (16kb)
-  app.use(express.json({ limit: "16kb" }), customerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, deliveryFeeRoutes, errorReportRoutes);
+  // Anexadas orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, deliveryFeeRoutes, errorReportRoutes e storeSettingRoutes junto de customerRoutes com limite explícito de JSON (16kb)
+  app.use(express.json({ limit: "16kb" }), customerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, deliveryFeeRoutes, errorReportRoutes, storeSettingRoutes);
 };
 
 routes.mountHealthRoute = mountHealthRoute;

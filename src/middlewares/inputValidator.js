@@ -934,6 +934,27 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         }
     }
 
+    if (raw.is_preorder !== undefined) {
+        if (typeof raw.is_preorder !== 'boolean') {
+            return { error: 'Campo is_preorder deve ser booleano (true ou false)' };
+        }
+        cleaned.is_preorder = raw.is_preorder;
+    }
+
+    if (raw.preorder_note !== undefined) {
+        if (raw.preorder_note === null) {
+            cleaned.preorder_note = null;
+        } else if (typeof raw.preorder_note !== 'string') {
+            return { error: 'Formato inválido para o campo preorder_note' };
+        } else {
+            const noteSanitized = sanitizeText(raw.preorder_note);
+            if (noteSanitized.length > 255) {
+                return { error: 'Observação da encomenda inválida: máximo de 255 caracteres' };
+            }
+            cleaned.preorder_note = noteSanitized || null;
+        }
+    }
+
     const paymentKeys = ['payment_method', 'paymentMethod'].filter((key) => raw[key] !== undefined);
     if (paymentKeys.length > 0) {
         const normalizedValues = [];
@@ -2301,11 +2322,96 @@ function validateUpdateDeliveryFeeInput(req, res, next) {
     return next();
 }
 
+const ALLOWED_DASHBOARD_PERIODS = ['today', '7d', '30d', 'all'];
+
+// Sanitiza e valida atualização de abertura/fechamento do restaurante (PUT /store/status)
+function validateStoreStatusInput(req, res, next) {
+    if (!isPlainObject(req.body) || Object.keys(req.body).length === 0) {
+        return next(new RequisicaoIncorreta('Dados para atualização do status do restaurante não fornecidos'));
+    }
+
+    const raw = stripDangerousKeys(req.body);
+    if (typeof raw.is_open !== 'boolean') {
+        return next(new RequisicaoIncorreta('Campo is_open deve ser booleano (true ou false)'));
+    }
+
+    const cleaned = { is_open: raw.is_open };
+    if (raw.closed_message !== undefined) {
+        if (raw.closed_message === null) {
+            cleaned.closed_message = null;
+        } else if (typeof raw.closed_message !== 'string') {
+            return next(new RequisicaoIncorreta('Formato inválido para o campo closed_message'));
+        } else {
+            const msgSanitized = sanitizeText(raw.closed_message);
+            if (msgSanitized.length > 255) {
+                return next(new RequisicaoIncorreta('Mensagem de fechamento inválida: máximo de 255 caracteres'));
+            }
+            cleaned.closed_message = msgSanitized || null;
+        }
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+function isValidCalendarDateString(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return false;
+    }
+    const [year, month, day] = value.split('-').map(Number);
+    if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+        return false;
+    }
+    const dt = new Date(Date.UTC(year, month - 1, day));
+    return (
+        dt.getUTCFullYear() === year &&
+        dt.getUTCMonth() === month - 1 &&
+        dt.getUTCDate() === day
+    );
+}
+
+// Valida filtros do dashboard administrativo (GET /pedidos/dashboard?period=...&date=YYYY-MM-DD)
+function validateDashboardQuery(req, res, next) {
+    const query = req.query || {};
+    let period = 'today';
+
+    if (query.period !== undefined) {
+        if (typeof query.period !== 'string') {
+            return next(new RequisicaoIncorreta('Parâmetro period inválido'));
+        }
+        const normalizedPeriod = sanitizeText(query.period).toLowerCase();
+        if (!ALLOWED_DASHBOARD_PERIODS.includes(normalizedPeriod)) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Parâmetro period inválido. Opções permitidas: ${ALLOWED_DASHBOARD_PERIODS.join(', ')}`
+                )
+            );
+        }
+        period = normalizedPeriod;
+    }
+
+    let date = null;
+    if (query.date !== undefined && String(query.date).trim() !== '') {
+        if (typeof query.date !== 'string') {
+            return next(new RequisicaoIncorreta('Parâmetro date inválido: use o formato YYYY-MM-DD'));
+        }
+        const dateClean = sanitizeText(query.date);
+        if (!isValidCalendarDateString(dateClean)) {
+            return next(new RequisicaoIncorreta('Parâmetro date inválido: use o formato YYYY-MM-DD'));
+        }
+        date = dateClean;
+    }
+
+    req.dashboardFilter = { period, date };
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     ALLOWED_ERROR_REPORT_TYPES,
     ALLOWED_CONNECTION_TYPES,
     ALLOWED_ERROR_REPORT_STATUSES,
+    ALLOWED_DASHBOARD_PERIODS,
     DEFAULT_PAGE_LIMIT,
     MAX_PAGE_LIMIT,
     stripDangerousKeys,
@@ -2349,6 +2455,8 @@ module.exports = {
     validateDeliveryFeeQuery,
     validateCreateDeliveryFeeInput,
     validateUpdateDeliveryFeeInput,
+    validateStoreStatusInput,
+    validateDashboardQuery,
     validateDeviceProfileInput,
     validateCreateErrorReportInput,
     validateUpdateErrorReportInput,

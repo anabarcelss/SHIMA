@@ -921,6 +921,10 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
     const orderStatus =
         sanitizeWhatsAppField(extraData.status || order.status || 'Confirmado') || 'Confirmado';
     const notes = sanitizeWhatsAppField(extraData.notes ?? order.notes ?? '');
+    const isPreorder = Boolean(extraData.is_preorder ?? order.is_preorder);
+    const preorderNote = sanitizeWhatsAppField(
+        extraData.preorder_note ?? order.preorder_note ?? ''
+    );
 
     return {
         customerName,
@@ -935,6 +939,8 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         paymentMethod,
         orderStatus,
         notes,
+        isPreorder,
+        preorderNote,
     };
 }
 
@@ -965,18 +971,23 @@ function formatOrderMessage(order, appOrderData = {}) {
         paymentMethod,
         orderStatus,
         notes,
+        isPreorder,
+        preorderNote,
     } = extractOrderSummary(order, appOrderData, '40 a 50 minutos');
     const orderTime = formatOrderDate(
         appOrderData.orderDate || appOrderData.order_date || order.order_date || order.createdAt
     );
     const paymentLine = paymentMethod ? `\n💳 *Forma de pagamento:* ${paymentMethod}` : '';
+    const preorderLine = isPreorder
+        ? `\n🗓️ *Modalidade:* Encomenda${preorderNote ? ` (${preorderNote})` : ''}`
+        : '';
     const notesSection = notes ? `\n\n📝 *Observações / Detalhes:*\n${notes}` : '';
 
     return [
         ORDER_HEADER,
         '',
         `📋 *Número do pedido:* #${order.id}`,
-        `📌 *Status:* ${orderStatus}`,
+        `📌 *Status:* ${orderStatus}${preorderLine}`,
         `👤 *Cliente:* ${customerName}`,
         `📞 *Número do cliente:* ${formattedPhone}`,
         `📍 *Endereço:* ${fullAddress}`,

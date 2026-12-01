@@ -845,6 +845,18 @@ const schemas = {
                 description: 'Adicionais, peças personalizadas, observações e troco.',
                 example: 'Sem cebolinha; Troco para R$ 100,00',
             },
+            is_preorder: {
+                type: 'boolean',
+                description: 'Indica se o pedido foi enviado como encomenda com o restaurante fechado (aguarda confirmação do admin).',
+                example: false,
+            },
+            preorder_note: {
+                type: 'string',
+                nullable: true,
+                maxLength: 255,
+                description: 'Observação opcional de dia/horário desejado para a encomenda.',
+                example: 'Para amanhã às 19h30',
+            },
             order_items: {
                 type: 'array',
                 description: 'Lista detalhada de itens do pedido gravados em `order_items`.',
@@ -970,6 +982,19 @@ const schemas = {
                 maxLength: 1000,
                 description: 'Observações do pedido (adicionais, peças de Monte seu Combo, observação, troco).',
                 example: 'Sem gergelim; Troco para R$ 100,00',
+            },
+            is_preorder: {
+                type: 'boolean',
+                default: false,
+                description: 'Quando `true`, registra o pedido como encomenda (obrigatório quando o restaurante está fechado; inicia como `"Pendente"` mesmo em Dinheiro ou Cartão).',
+                example: false,
+            },
+            preorder_note: {
+                type: 'string',
+                nullable: true,
+                maxLength: 255,
+                description: 'Dia/horário desejado opcional para encomenda.',
+                example: 'Amanhã às 19h',
             },
             customer_id: {
                 type: 'integer',

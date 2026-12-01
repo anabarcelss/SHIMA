@@ -1,6 +1,7 @@
 const Controller = require('./Controller.js');
 const CustomerServices = require("../services/CustomerServices.js");
 const AddressServices = require("../services/AddressServices.js");
+const OrderServices = require("../services/OrderServices.js");
 const RefreshTokenServices = require("../services/RefreshTokenServices.js");
 const { EncryptPassword, ComparePassword } = require("../cfg/bcryptHash.js");
 const { generateToken } = require("../middlewares/jwToken.js");
@@ -22,6 +23,7 @@ const dataSource = require("../models");
 
 const customerServices = new CustomerServices();
 const addressServices = new AddressServices();
+const orderServices = new OrderServices();
 const refreshTokenServices = new RefreshTokenServices();
 let dummyHashPromise = null;
 
@@ -242,6 +244,113 @@ class CustomerController extends Controller {
             return res.status(200).json({ msg: "Logout realizado com sucesso" });
         } catch (erro) {
             next(erro);
+        }
+    }
+
+    // Retorna resumo completo do perfil do cliente (dados públicos, endereços, pedidos e combos favoritos)
+    async getProfileSummary(req, res, next) {
+        try {
+            const targetId = Number(req.params.id);
+            const customer = await this.entityService.getRegistryById(targetId);
+            if (!customer) {
+                return next(new NotFound('Registro não encontrado'));
+            }
+
+            const orders = await orderServices.getOrdersForProfile(targetId);
+            const comboStats = new Map();
+
+            for (const order of orders) {
+                if (order.status === 'Cancelado') continue;
+
+                const orderItems = Array.isArray(order.order_items) ? order.order_items : [];
+                const seenInOrder = new Set();
+
+                if (orderItems.length > 0) {
+                    for (const oi of orderItems) {
+                        const menuId = Number(oi.menu_item_id);
+                        if (!menuId) continue;
+                        const existing = comboStats.get(menuId) || {
+                            menu_item_id: menuId,
+                            total_quantity: 0,
+                            order_count: 0,
+                        };
+                        existing.total_quantity += Number(oi.quantity || 1);
+                        if (!seenInOrder.has(menuId)) {
+                            existing.order_count += 1;
+                            seenInOrder.add(menuId);
+                        }
+                        comboStats.set(menuId, existing);
+                    }
+                } else if (order.order_items_id) {
+                    const menuId = Number(order.order_items_id);
+                    const existing = comboStats.get(menuId) || {
+                        menu_item_id: menuId,
+                        total_quantity: 0,
+                        order_count: 0,
+                    };
+                    existing.total_quantity += 1;
+                    existing.order_count += 1;
+                    comboStats.set(menuId, existing);
+                }
+            }
+
+            const topEntries = Array.from(comboStats.values())
+                .sort(
+                    (a, b) =>
+                        b.total_quantity - a.total_quantity ||
+                        b.order_count - a.order_count ||
+                        a.menu_item_id - b.menu_item_id
+                )
+                .slice(0, 5);
+
+            const menuIds = topEntries.map((entry) => entry.menu_item_id);
+            const menuRows =
+                menuIds.length > 0
+                    ? await dataSource.Menu_item.findAll({
+                        where: { id: menuIds },
+                        include: [
+                            {
+                                model: dataSource.Menu_image,
+                                as: 'images',
+                                separate: true,
+                                order: [['is_primary', 'DESC'], ['id', 'ASC']],
+                            },
+                        ],
+                    })
+                    : [];
+            const menuById = new Map(menuRows.map((m) => [Number(m.id), m.toJSON()]));
+
+            const favoriteCombos = topEntries
+                .map((entry) => {
+                    const menu = menuById.get(entry.menu_item_id);
+                    if (!menu) return null;
+                    return {
+                        menu_item_id: entry.menu_item_id,
+                        name: menu.name,
+                        category: menu.category,
+                        price: menu.price,
+                        stock: menu.stock,
+                        quantity: menu.quantity,
+                        images: menu.images || [],
+                        total_quantity: entry.total_quantity,
+                        order_count: entry.order_count,
+                    };
+                })
+                .filter(Boolean);
+
+            const userJson = customer.toJSON();
+            const addresses = Array.isArray(userJson.addresses) ? userJson.addresses : [];
+            const ordersJson = orders.map((o) => o.toJSON());
+
+            res.set('Cache-Control', 'no-store');
+            return res.status(200).json({
+                user: userJson,
+                addresses,
+                orders: ordersJson,
+                favorite_combos: favoriteCombos,
+            });
+        } catch (erro) {
+            return next(erro);
         }
     }
 

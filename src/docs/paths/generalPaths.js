@@ -40,11 +40,67 @@ module.exports = {
                                     isDevelopment: { type: 'boolean', example: true },
                                     errorReportsEnabled: { type: 'boolean', example: true },
                                     swaggerEnabled: { type: 'boolean', example: true },
+                                    restaurantOpen: { type: 'boolean', example: true },
                                 },
                             },
                         },
                     },
                 },
+            },
+        },
+    },
+    '/store/status': {
+        get: {
+            tags: ['Geral'],
+            summary: 'Consultar se o restaurante está aberto ou fechado',
+            description: 'Retorna o estado atual de atendimento do restaurante (`is_open`) e eventual mensagem de fechamento.',
+            responses: {
+                200: {
+                    description: 'Estado atual do restaurante.',
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                properties: {
+                                    id: { type: 'integer', example: 1 },
+                                    is_open: { type: 'boolean', example: true },
+                                    closed_message: { type: 'string', nullable: true, example: null },
+                                },
+                            },
+                        },
+                    },
+                },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        put: {
+            tags: ['Geral'],
+            summary: 'Abrir ou fechar o restaurante (Admin)',
+            description: 'Atualiza o status operacional do restaurante (`is_open`). Quando fechado, o middleware exclusivo de envio de pedidos bloqueia pedidos normais de clientes com 403 (`RESTAURANT_CLOSED`), liberando apenas encomendas (`is_preorder: true`) para avaliação do admin.',
+            security: [{ bearerAuth: [] }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            required: ['is_open'],
+                            properties: {
+                                is_open: { type: 'boolean', example: false },
+                                closed_message: { type: 'string', nullable: true, maxLength: 255, example: 'Voltamos às 18h30.' },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Status atualizado com sucesso.',
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                500: { $ref: '#/components/responses/InternalServerError' },
             },
         },
     },

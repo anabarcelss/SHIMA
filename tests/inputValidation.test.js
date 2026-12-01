@@ -1045,5 +1045,46 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
                 assert.equal(res.status, 400, `Esperava 400 para nome do endereço: ${JSON.stringify(body)}`);
             }
         });
+
+        it('deve validar entradas de is_preorder, preorder_note, /store/status e /pedidos/dashboard', async () => {
+            const badPreorderPayloads = [
+                { order_items_id: menuItemId, is_preorder: 'sim' },
+                { order_items_id: menuItemId, is_preorder: 123 },
+                { order_items_id: menuItemId, is_preorder: true, preorder_note: ['lista'] },
+                { order_items_id: menuItemId, is_preorder: true, preorder_note: 'a'.repeat(256) },
+            ];
+            for (const body of badPreorderPayloads) {
+                const res = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para encomenda inválida: ${JSON.stringify(body)}`);
+            }
+
+            const badStorePayloads = [
+                {},
+                { is_open: 'false' },
+                { is_open: 1 },
+                { is_open: false, closed_message: 'a'.repeat(256) },
+            ];
+            for (const body of badStorePayloads) {
+                const res = await apiRequest('/store/status', {
+                    method: 'PUT',
+                    token: adminToken,
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para /store/status: ${JSON.stringify(body)}`);
+            }
+
+            assert.equal(
+                (await apiRequest('/pedidos/dashboard?period=bimestral', { token: adminToken })).status,
+                400
+            );
+            assert.equal(
+                (await apiRequest('/pedidos/dashboard?date=2026-13-45', { token: adminToken })).status,
+                400
+            );
+        });
     });
 });

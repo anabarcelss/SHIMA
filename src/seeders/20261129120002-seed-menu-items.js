@@ -1,6 +1,6 @@
 'use strict';
 
-// Cardápio oficial SHIMA (42 itens): Combos Simples, Combos Classic, Combos Premium, Yakisoba, Temaki, Entradas e Bebidas
+// Cardápio oficial SHIMA (46 itens): Combos Simples, Combos Classic, Combos Premium, Yakisoba, Promoções, Temaki, Entradas e Bebidas
 const MENU_ITEMS = [
   // COMBOS SIMPLES
   {
@@ -146,7 +146,7 @@ const MENU_ITEMS = [
   },
   {
     name: 'Yakisoba Médio + 10 Hot Philadelphia',
-    category: 'Yakisoba',
+    category: 'Promoções',
     ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura, molho especial da casa (frango, carne ou misto) e 10 Hot Philadelphia (contém molho de ostra)',
     price: 49.0,
     description: 'Macarrão salteado com brócolis, couve-flor, repolho, cenoura e molho especial da casa, no sabor à sua escolha (frango, carne ou misto). Acompanha 10 unidades de Hot Philadelphia. Alérgicos: contém molho de ostra.',
@@ -184,7 +184,7 @@ const MENU_ITEMS = [
   },
   {
     name: 'Yakisoba Grande + 10 Hot Philadelphia',
-    category: 'Yakisoba',
+    category: 'Promoções',
     ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura, molho especial da casa (frango, carne ou misto) e 10 Hot Philadelphia (contém molho de ostra)',
     price: 61.0,
     description: 'Macarrão salteado com brócolis, couve-flor, repolho, cenoura e molho especial da casa, no sabor à sua escolha (frango, carne ou misto). Acompanha 10 unidades de Hot Philadelphia. Alérgicos: contém molho de ostra.',
@@ -222,7 +222,7 @@ const MENU_ITEMS = [
   },
   {
     name: 'Yakisoba Família + 10 Hot Philadelphia',
-    category: 'Yakisoba',
+    category: 'Promoções',
     ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura, molho especial da casa (frango, carne ou misto) e 10 Hot Philadelphia (contém molho de ostra)',
     price: 83.0,
     description: 'Macarrão salteado com brócolis, couve-flor, repolho, cenoura e molho especial da casa, no sabor à sua escolha (frango, carne ou misto). Acompanha 10 unidades de Hot Philadelphia. Alérgicos: contém molho de ostra.',
@@ -395,6 +395,44 @@ const MENU_ITEMS = [
     price: 12.0,
     description: 'Suco de laranja 100% natural preparado na hora, 500ml.',
     quantity: 1,
+    stock: 50,
+  },
+
+  // PROMOÇÕES DIÁRIAS
+  {
+    name: 'Combo Diário de 40 Peças 1',
+    category: 'Promoções',
+    ingredients: '5 Sushi Salmão, 5 Sushi Kani, 10 Maki Salmão, 10 Uramaki Skin, 10 Hot Salmão',
+    price: 76.0,
+    description: 'Combo Diário de 40 Peças 1: 5 Sushi Salmão, 5 Sushi Kani, 10 Maki Salmão, 10 Uramaki Skin e 10 Hot Salmão.',
+    quantity: 40,
+    stock: 50,
+  },
+  {
+    name: 'Combo Diário de 40 Peças 2',
+    category: 'Promoções',
+    ingredients: '10 Uramaki Califórnia, 10 Maki Salmão, 10 Hot Skin, 10 Hot Salmão',
+    price: 76.0,
+    description: 'Combo Diário de 40 Peças 2: 10 Uramaki Califórnia, 10 Maki Salmão, 10 Hot Skin e 10 Hot Salmão.',
+    quantity: 40,
+    stock: 50,
+  },
+  {
+    name: 'Combo Diário de Hots (40 peças)',
+    category: 'Promoções',
+    ingredients: '40 Hot Philadelphia',
+    price: 74.0,
+    description: 'Combo Diário de Hots com 40 peças de Hot Philadelphia.',
+    quantity: 40,
+    stock: 50,
+  },
+  {
+    name: 'Combo Diário de Hots Pequeno (20 peças)',
+    category: 'Promoções',
+    ingredients: '20 Hot Philadelphia',
+    price: 45.0,
+    description: 'Combo Diário de Hots Pequeno com 20 peças de Hot Philadelphia.',
+    quantity: 20,
     stock: 50,
   },
 ];

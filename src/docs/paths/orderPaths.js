@@ -110,6 +110,40 @@ module.exports = {
             },
         },
     },
+    '/pedidos/dashboard': {
+        get: {
+            tags: ['Pedidos'],
+            summary: 'Dashboard gerencial do restaurante (Admin)',
+            description:
+                'Retorna métricas consolidadas (Horário de Brasília): quantidade de pedidos do dia, soma total de pedidos, ticket médio, pedidos pendentes e cancelados, distribuição por formas de pagamento e combos/itens mais populares. Exclusivo `admin`.',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                {
+                    name: 'period',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', enum: ['today', '7d', '30d', 'all'], default: 'today' },
+                    description: 'Janela de análise para totais, formas de pagamento e ranking de combos.',
+                },
+                {
+                    name: 'date',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', format: 'date', example: '2026-12-01' },
+                    description: 'Data específica no formato YYYY-MM-DD (Horário de Brasília).',
+                },
+            ],
+            responses: {
+                200: {
+                    description: 'Métricas do dashboard administrativo.',
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
     '/pedidos/despachar-ultimo': {
         patch: {
             tags: ['Pedidos'],

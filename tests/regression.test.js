@@ -1896,6 +1896,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 IS_MIGRATE_JOB: 'true',
                 USE_DB_APP_USER: 'false',
                 DB_USER: 'root',
+                MYSQL_ROOT_PASSWORD: 'RootProdStrong#2026!9a8b7c',
             })
         );
 
@@ -2765,7 +2766,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                         'Content-Type': 'application/json',
                         authorization: `Bearer ${loginDdd55Json.token}`,
                     },
-                    body: JSON.stringify({ phone: phoneA }),
+                    body: JSON.stringify({ phone: phoneA, currentPassword: 'SenhaPhone123!' }),
                 });
                 assert.equal(dupPhonePut.status, 400);
                 assert.equal((await dupPhonePut.json()).msg, 'Telefone já cadastrado');
@@ -3131,6 +3132,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         assert.ok(unit, 'Deve existir ao menos uma unidade seedada na tabela units');
 
         try {
+            const { REFRESH_COOKIE_NAME } = require('../src/middlewares/refreshToken.js');
             const clientJwt = await generateToken({ id: clientUser.id, cpf: clientUser.cpf, role: 'user' });
             await withEphemeralServer(async (url) => {
                 // Login para emitir refresh token e validar revogação após troca de phone
@@ -3207,7 +3209,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
     });
 
     it('REG-031: cookie HttpOnly shima_access_token autentica com proteção anti-CSRF, DELETE /users/:id exige currentPassword para não-admin e /menu-images bloqueia .svg', async () => {
-        const cpfCliente = generateValidCpf(3101);
+        const cpfCliente = buildValidCpf(3101);
         const phoneCliente = '27988460535';
         const senhaCliente = 'SenhaReg31Client!';
         const clientUser = await dataSource.Customer.create({
@@ -3331,5 +3333,284 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             assert.ok(bebidas.some((item) => item.name === 'H2OH! Limão 500ml' && Number(item.price) === 10));
             assert.ok(bebidas.some((item) => item.name === 'H2OH! Limoneto 500ml' && Number(item.price) === 10));
         });
+    });
+
+    it('REG-033: bot WhatsApp evita 504 por Chromium congelado (Runtime.callFunctionOn), valida sessão/página, preserva status do pedido se envio falhar e alinha timeouts no Compose', async () => {
+        const http = require('node:http');
+        const { createBotApp } = require('../src/botApp.js');
+        const { resolveBotInternalToken } = require('../src/cfg/botInternalAuth.js');
+
+        // 1) Puppeteer configurado com protocolTimeout e flags anti-throttling/anti-freeze
+        assert.ok(
+            Number(bot.options?.puppeteer?.protocolTimeout) >= 60000,
+            'protocolTimeout do Puppeteer deve estar configurado (>= 60000ms)'
+        );
+        for (const flag of [
+            '--disable-gpu',
+            '--disable-software-rasterizer',
+            '--disable-background-timer-throttling',
+            '--disable-renderer-backgrounding',
+            '--disable-backgrounding-occluded-windows',
+            '--disable-ipc-flooding-protection',
+        ]) {
+            assert.ok(
+                Array.isArray(bot.options?.puppeteer?.args) &&
+                    bot.options.puppeteer.args.includes(flag),
+                `puppeteer.args deve incluir ${flag}`
+            );
+        }
+
+        // 2) docker-compose.yml propaga timeouts alinhados entre api (45s) e bot
+        const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+        for (const expectedEnv of [
+            'BOT_HTTP_TIMEOUT_MS: ${BOT_HTTP_TIMEOUT_MS:-45000}',
+            'BOT_WAIT_READY_MS: ${BOT_WAIT_READY_MS:-8000}',
+            'WHATSAPP_LOOKUP_TIMEOUT_MS: ${WHATSAPP_LOOKUP_TIMEOUT_MS:-12000}',
+            'WHATSAPP_SEND_TIMEOUT_MS: ${WHATSAPP_SEND_TIMEOUT_MS:-15000}',
+            'PUPPETEER_PROTOCOL_TIMEOUT_MS: ${PUPPETEER_PROTOCOL_TIMEOUT_MS:-120000}',
+        ]) {
+            assert.ok(
+                compose.includes(expectedEnv),
+                `docker-compose.yml deve propagar ${expectedEnv}`
+            );
+        }
+
+        // 3) Se sendMessage falhar com Runtime.callFunctionOn timed out ou estourar WHATSAPP_SEND_TIMEOUT_MS,
+        //    o pedido NÃO deve ficar preso como 'Saiu para entrega' no MySQL
+        const order = await dataSource.Order.create({
+            customer_id: tempCustomerId,
+            order_date: new Date(),
+            order_items_id: tempMenuItemId,
+            total_amount: 55.0,
+            status: 'Em preparo',
+        });
+
+        const origSendMessage = bot.sendMessage;
+        const origGetNumberId = bot.getNumberId;
+        const origGetState = bot.getState;
+        const origPupPage = bot.pupPage;
+        const origInfo = bot.info;
+        const prevSendTimeout = process.env.WHATSAPP_SEND_TIMEOUT_MS;
+        const prevLookupTimeout = process.env.WHATSAPP_LOOKUP_TIMEOUT_MS;
+        const prevStateTimeout = process.env.WHATSAPP_STATE_TIMEOUT_MS;
+
+        try {
+            // 3a) Erro real reportado: Runtime.callFunctionOn timed out -> 503 e pedido permanece 'Em preparo'
+            bot.sendMessage = async () => {
+                throw new Error(
+                    "Runtime.callFunctionOn timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed."
+                );
+            };
+            await assert.rejects(
+                () => dispatchOrderForDelivery(order.id, { adminRole: 'admin' }),
+                (err) => err.status === 503
+            );
+            const afterRuntimeErr = await dataSource.Order.findByPk(order.id);
+            assert.equal(afterRuntimeErr.status, 'Em preparo');
+
+            // 3b) sendMessage travado além de WHATSAPP_SEND_TIMEOUT_MS -> 504 controlado e pedido permanece 'Em preparo'
+            process.env.WHATSAPP_SEND_TIMEOUT_MS = '60';
+            bot.sendMessage = () => new Promise(() => {});
+            await assert.rejects(
+                () => dispatchOrderForDelivery(order.id, { adminRole: 'admin' }),
+                (err) => err.status === 504
+            );
+            const afterSendTimeout = await dataSource.Order.findByPk(order.id);
+            assert.equal(afterSendTimeout.status, 'Em preparo');
+
+            // 3c) Página fechada (pupPage.isClosed() === true) -> 503 imediato
+            bot.sendMessage = origSendMessage;
+            bot.pupPage = { isClosed: () => true };
+            await assert.rejects(
+                () => dispatchOrderForDelivery(order.id, { adminRole: 'admin' }),
+                (err) => err.status === 503
+            );
+            bot.pupPage = origPupPage;
+
+            // 3d) Sessão em CONFLICT ou getState() travado -> 503 imediato (não pendura até 504)
+            bot.getState = async () => 'CONFLICT';
+            await assert.rejects(
+                () => dispatchOrderForDelivery(order.id, { adminRole: 'admin' }),
+                (err) => err.status === 503
+            );
+
+            process.env.WHATSAPP_STATE_TIMEOUT_MS = '50';
+            bot.getState = () => new Promise(() => {});
+            await assert.rejects(
+                () => dispatchOrderForDelivery(order.id, { adminRole: 'admin' }),
+                (err) => err.status === 503
+            );
+
+            // 3e) Fallback para JID próprio quando getNumberId dá timeout enviando para o próprio número do bot
+            bot.getState = async () => 'CONNECTED';
+            process.env.WHATSAPP_SEND_TIMEOUT_MS = '2000';
+            process.env.WHATSAPP_LOOKUP_TIMEOUT_MS = '50';
+            bot.info = { wid: { user: '5527988460599', _serialized: '5527988460599@c.us' } };
+            bot.getNumberId = () => new Promise(() => {});
+
+            const selfFallbackRes = await dispatchOrderForDelivery(order.id, {
+                adminRole: 'admin',
+                phone: '27988460599',
+            });
+            assert.equal(selfFallbackRes.status, 'Saiu para entrega');
+            assert.equal(selfFallbackRes.chatId, '5527988460599@c.us');
+
+            const afterSuccess = await dataSource.Order.findByPk(order.id);
+            assert.equal(afterSuccess.status, 'Saiu para entrega');
+
+            // 4) botApp converte 504 de waitUntilBotReady em 503 e rejeita página fechada com 503
+            const testEnv = {
+                JWTSECRET: 'segredo-reg033-bot-timeout-teste-com-mais-de-32-caracteres',
+            };
+            const token = resolveBotInternalToken(testEnv);
+            const stuckWhatsapp = {
+                bot: { info: { wid: { _serialized: '5527988460599@c.us' } }, pupPage: { isClosed: () => true } },
+                isWaitingQr: () => false,
+                waitUntilBotReady: async () => {
+                    throw new BaseError('Tempo esgotado aguardando o WhatsApp ficar pronto.', 504);
+                },
+                dispatchOrderForDelivery: async () => {
+                    throw new Error('Não deve chamar dispatch quando página está fechada');
+                },
+                getBotDiagnostics: () => ({
+                    botReady: false,
+                    authenticated: true,
+                    qrPending: false,
+                    pageClosed: true,
+                    waState: 'RECOVERING',
+                    readyAt: null,
+                    lastError: 'Runtime.callFunctionOn timed out',
+                }),
+            };
+            const botApp = createBotApp({ whatsapp: stuckWhatsapp, env: testEnv, waitReadyMs: 50 });
+            const botServer = http.createServer(botApp);
+            await new Promise((resolve) => botServer.listen(0, '127.0.0.1', resolve));
+            try {
+                const baseUrl = `http://127.0.0.1:${botServer.address().port}`;
+                const healthRes = await fetch(`${baseUrl}/internal/health`, {
+                    headers: { 'x-bot-internal-token': token },
+                });
+                assert.equal(healthRes.status, 200);
+                const healthJson = await healthRes.json();
+                assert.equal(healthJson.botReady, false);
+                assert.equal(healthJson.pageClosed, true);
+                assert.equal(healthJson.waState, 'RECOVERING');
+
+                const dispatchRes = await fetch(`${baseUrl}/internal/dispatch/${order.id}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-bot-internal-token': token,
+                    },
+                    body: JSON.stringify({}),
+                });
+                assert.equal(dispatchRes.status, 503);
+            } finally {
+                await new Promise((resolve) => botServer.close(resolve));
+            }
+        } finally {
+            bot.sendMessage = origSendMessage;
+            bot.getNumberId = origGetNumberId;
+            bot.getState = origGetState;
+            bot.pupPage = origPupPage;
+            bot.info = origInfo;
+            if (prevSendTimeout === undefined) delete process.env.WHATSAPP_SEND_TIMEOUT_MS;
+            else process.env.WHATSAPP_SEND_TIMEOUT_MS = prevSendTimeout;
+            if (prevLookupTimeout === undefined) delete process.env.WHATSAPP_LOOKUP_TIMEOUT_MS;
+            else process.env.WHATSAPP_LOOKUP_TIMEOUT_MS = prevLookupTimeout;
+            if (prevStateTimeout === undefined) delete process.env.WHATSAPP_STATE_TIMEOUT_MS;
+            else process.env.WHATSAPP_STATE_TIMEOUT_MS = prevStateTimeout;
+            await dataSource.Order.destroy({ where: { id: order.id } }).catch(() => {});
+        }
+    });
+
+    it('REG-034: tabelas customer_device_profiles e error_reports sincronizadas, perfil salvo 1x por cliente, relatos com IDs distintos e bloqueio em APP_ENV=production', async () => {
+        const [metaRows] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name IN ('20261201150000-create-customer-device-profiles.js', '20261201150500-create-error-reports.js')"
+        );
+        assert.equal(metaRows.length, 2, 'As migrations de customer_device_profiles e error_reports devem estar em SequelizeMeta');
+
+        const cpfCliente = buildValidCpf(3401);
+        const customer = await dataSource.Customer.create({
+            name: 'Cliente Reg 34',
+            password: await EncryptPassword('SenhaReg34!'),
+            cpf: cpfCliente,
+            address: 'Rua Reg 34, 34 - Centro, Vitória/ES',
+            phone: '27988460534',
+            role: 'user',
+        });
+
+        const createdReportIds = [];
+        try {
+            const { generateToken } = require('../src/middlewares/jwToken.js');
+            const token = await generateToken({ id: customer.id, cpf: customer.cpf, role: 'user' });
+            await withEphemeralServer(async (url) => {
+                // 1) /app-config em dev ativa relatos de erro
+                const cfgRes = await fetch(`${url}/app-config`);
+                assert.equal(cfgRes.status, 200);
+                const cfgJson = await cfgRes.json();
+                assert.equal(cfgJson.isDevelopment, true);
+                assert.equal(cfgJson.errorReportsEnabled, true);
+
+                // 2) Primeiro relato salva perfil de dispositivo no customer_id
+                const rep1 = await fetch(`${url}/error-reports/`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({
+                        error_type: 'Login',
+                        comment: 'Demorou para redirecionar após entrar com WhatsApp.',
+                        device_type: 'Android - Xiaomi Redmi Note 13',
+                        connection_type: 'Wi-Fi',
+                        carrier_or_provider: 'Vivo Fibra',
+                    }),
+                });
+                assert.equal(rep1.status, 201);
+                const rep1Json = await rep1.json();
+                createdReportIds.push(rep1Json.report.id);
+
+                // 3) Segundo relato omite dispositivo e reaproveita o perfil salvo com novo ID
+                const rep2 = await fetch(`${url}/error-reports/`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        authorization: `Bearer ${token}`,
+                    },
+                    body: JSON.stringify({
+                        error_type: 'WhatsApp',
+                        comment: 'Não abriu o resumo no WhatsApp.',
+                    }),
+                });
+                assert.equal(rep2.status, 201);
+                const rep2Json = await rep2.json();
+                createdReportIds.push(rep2Json.report.id);
+                assert.notEqual(rep2Json.report.id, rep1Json.report.id);
+                assert.equal(rep2Json.report.device_profile_id, rep1Json.report.device_profile_id);
+                assert.equal(rep2Json.report.device_type, 'Android - Xiaomi Redmi Note 13');
+                assert.equal(rep2Json.report.connection_type, 'Wi-Fi');
+                assert.equal(rep2Json.report.carrier_or_provider, 'Vivo Fibra');
+
+                // 4) Em APP_ENV=production a rota de relatos retorna 404
+                const prevAppEnv = process.env.APP_ENV;
+                process.env.APP_ENV = 'production';
+                try {
+                    const blocked = await fetch(`${url}/error-reports/my-device`, {
+                        headers: { authorization: `Bearer ${token}` },
+                    });
+                    assert.equal(blocked.status, 404);
+                } finally {
+                    if (prevAppEnv === undefined) delete process.env.APP_ENV;
+                    else process.env.APP_ENV = prevAppEnv;
+                }
+            });
+        } finally {
+            if (createdReportIds.length > 0) {
+                await dataSource.Error_report.destroy({ where: { id: createdReportIds } }).catch(() => {});
+            }
+            await dataSource.Customer_device_profile.destroy({ where: { customer_id: customer.id } }).catch(() => {});
+            await dataSource.Customer.destroy({ where: { id: customer.id } }).catch(() => {});
+        }
     });
 });

@@ -5,6 +5,7 @@ const puppeteer = require('puppeteer');
 const qrcode = require('qrcode-terminal');
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const OrderServices = require('../services/OrderServices.js');
+const { cleanStaleChromiumLocks } = require('./botInternalAuth.js');
 const BaseError = require('../errors/BaseError.js');
 const NotFound = require('../errors/NotFound.js');
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
@@ -12,10 +13,42 @@ const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
 const orderServices = new OrderServices();
 
 const BOT_SIGNATURE_PREFIX = '🍣 *Shimã Sushi';
+const isTestRunner =
+    process.env.NODE_ENV === 'test' ||
+    Boolean(process.env.NODE_TEST_CONTEXT) ||
+    process.execArgv.includes('--test');
+
+const DISCONNECTED_WA_STATES = new Set([
+    'CONFLICT',
+    'UNPAIRED',
+    'UNPAIRED_IDLE',
+    'UNLAUNCHED',
+    'PROXYBLOCK',
+    'SMB_TOS_BLOCK',
+    'TOS_BLOCK',
+]);
+
+function parsePositiveIntEnv(name, fallback) {
+    const raw = process.env[name];
+    if (raw === undefined || raw === null || String(raw).trim() === '') {
+        return fallback;
+    }
+    const parsed = Number.parseInt(String(raw), 10);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 let isBotReady = false;
 let isQrPending = false;
 let isAttachedBrowser = false;
+let isShuttingDown = false;
+let isRecovering = false;
+let consecutiveTimeouts = 0;
 let initPromise = null;
+let reconnectTimer = null;
+let watchdogTimer = null;
+let lastState = 'INITIALIZING';
+let lastError = null;
+let readyAt = null;
 
 // Usa o Chrome/Chromium do sistema quando disponível ou delega para o Chromium do Puppeteer
 const chromeExecutablePath =
@@ -43,13 +76,166 @@ const bot = new Client({
     puppeteer: {
         headless: true,
         executablePath: chromeExecutablePath,
+        protocolTimeout: parsePositiveIntEnv('PUPPETEER_PROTOCOL_TIMEOUT_MS', 120000),
         args: [
             '--no-sandbox',
             '--disable-setuid-sandbox',
             '--disable-dev-shm-usage',
+            '--disable-gpu',
+            '--disable-software-rasterizer',
+            '--disable-extensions',
+            '--disable-background-timer-throttling',
+            '--disable-renderer-backgrounding',
+            '--disable-backgrounding-occluded-windows',
+            '--disable-ipc-flooding-protection',
+            '--no-first-run',
         ],
     },
 });
+
+function clearReconnectTimer() {
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+}
+
+function stopSessionWatchdog() {
+    if (watchdogTimer) {
+        clearInterval(watchdogTimer);
+        watchdogTimer = null;
+    }
+}
+
+function isPupPageAlive() {
+    if (!bot || !bot.pupPage) return false;
+    if (typeof bot.pupPage.isClosed === 'function') {
+        try {
+            if (bot.pupPage.isClosed()) return false;
+        } catch (_) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Reinicia o Chromium congelado (ex.: Runtime.callFunctionOn timed out) preservando a sessão LocalAuth
+function recoverFrozenBrowser(reason) {
+    if (isTestRunner || isShuttingDown || isAttachedBrowser || isRecovering) {
+        return;
+    }
+    isRecovering = true;
+    isBotReady = false;
+    isQrPending = false;
+    consecutiveTimeouts = 0;
+    lastState = 'RECOVERING';
+    lastError = String(reason || 'Chromium sem resposta');
+    clearReconnectTimer();
+
+    console.warn(`[WhatsApp] Navegador congelado detectado (${lastError}). Reiniciando Chromium...`);
+
+    initPromise = (async () => {
+        try {
+            bot.info = null;
+            await withOperationTimeout(
+                bot.destroy(),
+                8000,
+                'Timeout ao encerrar instância travada do Chromium.',
+                503
+            ).catch(() => {});
+        } catch (_) {
+            // Ignora erro de encerramento do processo congelado
+        }
+
+        try {
+            cleanStaleChromiumLocks(authDataPath);
+        } catch (_) {
+            // Ignora erro de limpeza de locks
+        }
+
+        await bot.initialize();
+    })()
+        .catch((err) => {
+            lastError = String((err && err.message) || err || 'Erro ao recuperar navegador WhatsApp');
+            console.error('[WhatsApp] Falha na recuperação automática do Chromium:', err);
+            scheduleReconnect('RECOVERY_RETRY');
+        })
+        .finally(() => {
+            isRecovering = false;
+        });
+}
+
+function startSessionWatchdog() {
+    if (isTestRunner || isShuttingDown || isAttachedBrowser || watchdogTimer) {
+        return;
+    }
+    const intervalMs = parsePositiveIntEnv('WHATSAPP_WATCHDOG_INTERVAL_MS', 60000);
+    let missedChecks = 0;
+    watchdogTimer = setInterval(async () => {
+        if (isShuttingDown || isRecovering || isQrPending || !bot || !bot.info) {
+            missedChecks = 0;
+            return;
+        }
+        if (!isPupPageAlive()) {
+            missedChecks = 0;
+            recoverFrozenBrowser('Página do Chromium fechada inesperadamente');
+            return;
+        }
+        if (typeof bot.getState !== 'function') {
+            return;
+        }
+        try {
+            const state = await withOperationTimeout(
+                bot.getState(),
+                6000,
+                'Watchdog timeout em bot.getState()',
+                503
+            );
+            missedChecks = 0;
+            lastState = String(state || 'UNKNOWN');
+            if (lastState === 'CONNECTED') {
+                isBotReady = true;
+            }
+        } catch (err) {
+            missedChecks += 1;
+            const errMsg = String((err && err.message) || err || 'Watchdog falhou');
+            console.warn(`[WhatsApp] Watchdog falhou (${missedChecks}/2): ${errMsg}`);
+            if (missedChecks >= 2) {
+                missedChecks = 0;
+                recoverFrozenBrowser(errMsg);
+            }
+        }
+    }, intervalMs);
+    if (typeof watchdogTimer.unref === 'function') {
+        watchdogTimer.unref();
+    }
+}
+
+function scheduleReconnect(reason) {
+    if (isTestRunner || isShuttingDown || isAttachedBrowser || reconnectTimer || isRecovering) {
+        return;
+    }
+    const delayMs = parsePositiveIntEnv('WHATSAPP_RECONNECT_DELAY_MS', 5000);
+    console.warn(`[WhatsApp] Agendando reconexão automática em ${delayMs}ms (motivo: ${reason})...`);
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (isShuttingDown || isBotReady || isRecovering) return;
+        console.log('[WhatsApp] Tentando reinicializar cliente após desconexão...');
+        try {
+            cleanStaleChromiumLocks(authDataPath);
+        } catch (_) {
+            // Ignora erro de limpeza de locks
+        }
+        initPromise = bot.initialize().catch((err) => {
+            lastError = String((err && err.message) || err || 'Erro ao reinicializar WhatsApp');
+            console.error('[WhatsApp] Falha ao reinicializar cliente:', err);
+            scheduleReconnect('INIT_RETRY');
+        });
+    }, delayMs);
+    if (typeof reconnectTimer.unref === 'function') {
+        reconnectTimer.unref();
+    }
+}
 
 console.log('Iniciando cliente do WhatsApp...');
 
@@ -59,29 +245,67 @@ bot.on('loading_screen', (percent, message) => {
 
 bot.on('qr', (qr) => {
     isQrPending = true;
+    isBotReady = false;
+    consecutiveTimeouts = 0;
+    lastState = 'QR_PENDING';
     console.log('Escaneie este QR Code com o WhatsApp no celular:');
     qrcode.generate(qr, { small: true });
 });
 
 bot.on('authenticated', () => {
     isQrPending = false;
+    lastState = 'AUTHENTICATED';
+    lastError = null;
+    startSessionWatchdog();
     console.log('Cliente do WhatsApp autenticado.');
 });
 
 bot.on('ready', () => {
     isQrPending = false;
     isBotReady = true;
+    consecutiveTimeouts = 0;
+    lastState = 'CONNECTED';
+    lastError = null;
+    readyAt = new Date().toISOString();
+    clearReconnectTimer();
+    startSessionWatchdog();
     console.log('Cliente do WhatsApp está pronto!');
 });
 
+bot.on('change_state', (state) => {
+    const normalizedState = String(state || 'UNKNOWN');
+    lastState = normalizedState;
+    if (!isTestRunner) {
+        console.log(`[WhatsApp] Estado da sessão alterado: ${normalizedState}`);
+    }
+    if (normalizedState === 'CONNECTED' && bot.info && isPupPageAlive()) {
+        isBotReady = true;
+        isQrPending = false;
+        lastError = null;
+    } else if (DISCONNECTED_WA_STATES.has(normalizedState)) {
+        isBotReady = false;
+        lastError = `Sessão em estado ${normalizedState}`;
+    }
+});
+
 bot.on('auth_failure', (error) => {
+    isBotReady = false;
+    isQrPending = false;
+    lastState = 'AUTH_FAILURE';
+    lastError = String(error || 'Falha na autenticação');
     console.error('Falha na autenticação do WhatsApp:', error);
 });
 
 bot.on('disconnected', (reason) => {
     isQrPending = false;
     isBotReady = false;
+    lastState = String(reason || 'DISCONNECTED');
+    lastError = `Desconectado: ${lastState}`;
     console.error('Cliente do WhatsApp desconectado:', reason);
+    if (!isTestRunner) {
+        bot.info = null;
+        scheduleReconnect(lastState);
+    }
 });
 
 const TEST_REPLY = '🍣 Olá! Bot do Shimã Sushi online e funcionando!';
@@ -133,8 +357,111 @@ function formatPhoneDisplay(rawPhone) {
     return clean || 'Não informado';
 }
 
-// Normaliza o telefone do cliente e valida se existe conta ativa no WhatsApp
-async function resolveWhatsAppChatId(rawPhone) {
+// Executa operação assíncrona do Puppeteer/WhatsApp com timeout explícito (evita travamentos indefinidos)
+async function withOperationTimeout(operationPromise, timeoutMs, message, statusCode = 504) {
+    let timer = null;
+    try {
+        return await Promise.race([
+            Promise.resolve(operationPromise),
+            new Promise((_, reject) => {
+                timer = setTimeout(() => {
+                    reject(new BaseError(message, statusCode));
+                }, timeoutMs);
+            }),
+        ]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+function isPuppeteerSessionError(err) {
+    const msg = String((err && err.message) || err || '');
+    return /target closed|session closed|execution context was destroyed|detached frame|protocol error|protocoltimeout|runtime\.callfunctionon|browser has disconnected|timed out/i.test(
+        msg
+    );
+}
+
+// Valida se o cliente e a aba do Chromium realmente estão conectados antes de consultar/enviar
+async function ensureBotSessionReady() {
+    if (!bot || !bot.info || !isPupPageAlive()) {
+        throw new BaseError(
+            'Cliente do WhatsApp ainda não está pronto para enviar mensagens.',
+            503
+        );
+    }
+
+    if (typeof bot.getState === 'function') {
+        const stateTimeoutMs = parsePositiveIntEnv('WHATSAPP_STATE_TIMEOUT_MS', 4000);
+        let state;
+        try {
+            state = await withOperationTimeout(
+                bot.getState(),
+                stateTimeoutMs,
+                'Sessão do WhatsApp não respondeu à verificação de estado.',
+                503
+            );
+        } catch (err) {
+            isBotReady = false;
+            lastError = String((err && err.message) || err || 'Falha ao consultar estado do WhatsApp');
+            if (!isTestRunner) {
+                console.error('[WhatsApp] Falha na verificação de estado da sessão:', lastError);
+            }
+            recoverFrozenBrowser(`Falha em getState: ${lastError}`);
+            if (err instanceof BaseError) {
+                throw err;
+            }
+            throw new BaseError(
+                'Sessão do WhatsApp indisponível ou navegador congelado; reiniciando conexão automaticamente.',
+                503
+            );
+        }
+
+        const normalizedState = state ? String(state) : 'UNKNOWN';
+        lastState = normalizedState;
+        if (normalizedState !== 'CONNECTED') {
+            isBotReady = false;
+            lastError = `Sessão não conectada (${normalizedState})`;
+            if (!isTestRunner) {
+                console.warn(`[WhatsApp] Bloqueando envio: sessão em estado ${normalizedState}`);
+            }
+            throw new BaseError(
+                `Cliente do WhatsApp não está conectado no momento (estado: ${normalizedState}).`,
+                503
+            );
+        }
+        isBotReady = true;
+        isQrPending = false;
+        consecutiveTimeouts = 0;
+        lastError = null;
+    }
+}
+
+function getBotDiagnostics() {
+    const pageAlive = isPupPageAlive();
+    const authenticated = Boolean(bot && bot.info);
+    return {
+        botReady: Boolean(authenticated && pageAlive && (isBotReady || lastState === 'CONNECTED')),
+        authenticated,
+        qrPending: Boolean(isQrPending),
+        pageClosed: Boolean(bot && bot.pupPage && !pageAlive),
+        waState: lastState,
+        readyAt,
+        lastError,
+    };
+}
+
+function getConnectedOwnJidIfMatching(digits) {
+    const ownWid = (bot && bot.info && (bot.info.wid || bot.info.me)) || null;
+    if (!ownWid) return null;
+    const ownUser = String(ownWid.user || '').replace(/\D/g, '');
+    if (ownUser && ownUser === digits) {
+        return ownWid._serialized || `${digits}@c.us`;
+    }
+    return null;
+}
+
+// Normaliza o telefone do cliente e valida se existe conta ativa no WhatsApp com timeout e fallback seguro
+async function resolveWhatsAppChatId(rawPhone, { lookupTimeoutMs } = {}) {
     const phoneText = String(rawPhone || '').trim();
     if (!phoneText) {
         throw new RequisicaoIncorreta('Telefone do cliente não informado.');
@@ -151,7 +478,54 @@ async function resolveWhatsAppChatId(rawPhone) {
         digits = `55${digits}`;
     }
 
-    const numberId = await bot.getNumberId(digits);
+    const effectiveLookupTimeoutMs =
+        lookupTimeoutMs ?? parsePositiveIntEnv('WHATSAPP_LOOKUP_TIMEOUT_MS', 12000);
+    const startedAt = Date.now();
+    let numberId;
+    try {
+        numberId = await withOperationTimeout(
+            bot.getNumberId(digits),
+            effectiveLookupTimeoutMs,
+            'Tempo esgotado ao validar o número no WhatsApp. Tente novamente em instantes.',
+            504
+        );
+    } catch (err) {
+        const elapsedMs = Date.now() - startedAt;
+        const ownJid = getConnectedOwnJidIfMatching(digits);
+        if (err instanceof BaseError && err.status === 504 && ownJid) {
+            if (!isTestRunner) {
+                console.warn(
+                    `[WhatsApp] Timeout em getNumberId após ${elapsedMs}ms; usando JID próprio conectado (${ownJid}).`
+                );
+            }
+            return ownJid;
+        }
+        lastError = String((err && err.message) || err || 'Erro em getNumberId');
+        if (!isTestRunner) {
+            console.error(`[WhatsApp] Falha em getNumberId após ${elapsedMs}ms:`, lastError);
+        }
+        if (err instanceof BaseError && err.status === 504) {
+            consecutiveTimeouts += 1;
+            if (consecutiveTimeouts >= 2) {
+                recoverFrozenBrowser(`Timeouts consecutivos em getNumberId (${elapsedMs}ms)`);
+            }
+            throw err;
+        }
+        if (err instanceof BaseError) {
+            throw err;
+        }
+        if (isPuppeteerSessionError(err)) {
+            isBotReady = false;
+            recoverFrozenBrowser(lastError);
+            throw new BaseError(
+                'Sessão do WhatsApp ficou sem resposta ao validar o número e está sendo reiniciada. Tente novamente em alguns segundos.',
+                503
+            );
+        }
+        throw err;
+    }
+
+    consecutiveTimeouts = 0;
     if (!numberId) {
         throw new NotFound(`O número ${rawPhone} não possui conta ativa no WhatsApp.`);
     }
@@ -159,6 +533,48 @@ async function resolveWhatsAppChatId(rawPhone) {
         return numberId;
     }
     return numberId._serialized || numberId.$1 || `${digits}@c.us`;
+}
+
+// Envia mensagem no WhatsApp com timeout explícito e tratamento de falhas de sessão Puppeteer
+async function sendWhatsAppMessage(chatId, messageText, { sendTimeoutMs } = {}) {
+    const effectiveSendTimeoutMs =
+        sendTimeoutMs ?? parsePositiveIntEnv('WHATSAPP_SEND_TIMEOUT_MS', 15000);
+    const startedAt = Date.now();
+    try {
+        const sent = await withOperationTimeout(
+            bot.sendMessage(chatId, messageText, { sendSeen: false }),
+            effectiveSendTimeoutMs,
+            'Tempo esgotado ao enviar mensagem pelo WhatsApp. Tente novamente em instantes.',
+            504
+        );
+        consecutiveTimeouts = 0;
+        return sent;
+    } catch (err) {
+        const elapsedMs = Date.now() - startedAt;
+        lastError = String((err && err.message) || err || 'Erro em sendMessage');
+        if (!isTestRunner) {
+            console.error(`[WhatsApp] Falha em sendMessage após ${elapsedMs}ms:`, lastError);
+        }
+        if (err instanceof BaseError && err.status === 504) {
+            consecutiveTimeouts += 1;
+            if (consecutiveTimeouts >= 2) {
+                recoverFrozenBrowser(`Timeouts consecutivos em sendMessage (${elapsedMs}ms)`);
+            }
+            throw err;
+        }
+        if (err instanceof BaseError) {
+            throw err;
+        }
+        if (isPuppeteerSessionError(err)) {
+            isBotReady = false;
+            recoverFrozenBrowser(lastError);
+            throw new BaseError(
+                'Sessão do WhatsApp ficou sem resposta durante o envio e está sendo reiniciada. Tente novamente em alguns segundos.',
+                503
+            );
+        }
+        throw err;
+    }
 }
 
 function sanitizeWhatsAppField(value) {
@@ -440,16 +856,22 @@ async function sendCustomerOrder(orderInput, appOrderData = {}) {
         );
     }
 
-    if (!bot.info || !bot.pupPage) {
-        throw new BaseError(
-            'Cliente do WhatsApp ainda não está pronto para enviar mensagens.',
-            503
+    await ensureBotSessionReady();
+
+    const lookupStart = Date.now();
+    const chatId = await resolveWhatsAppChatId(rawPhone);
+    const lookupMs = Date.now() - lookupStart;
+
+    const messageText = formatOrderMessage(order, mergedAppData);
+    const sendStart = Date.now();
+    const sentMessage = await sendWhatsAppMessage(chatId, messageText);
+    const sendMs = Date.now() - sendStart;
+
+    if (!isTestRunner) {
+        console.log(
+            `[WhatsApp] Confirmação do pedido #${order.id} enviada (lookup=${lookupMs}ms, send=${sendMs}ms).`
         );
     }
-
-    const chatId = await resolveWhatsAppChatId(rawPhone);
-    const messageText = formatOrderMessage(order, mergedAppData);
-    const sentMessage = await bot.sendMessage(chatId, messageText, { sendSeen: false });
 
     return {
         orderId: order.id,
@@ -511,12 +933,7 @@ async function dispatchOrderForDelivery(orderInput, dispatchData = {}) {
         throw new RequisicaoIncorreta('ID do pedido não informado.');
     }
 
-    if (!bot.info || !bot.pupPage) {
-        throw new BaseError(
-            'Cliente do WhatsApp ainda não está pronto para enviar mensagens.',
-            503
-        );
-    }
+    await ensureBotSessionReady();
 
     const existingOrder = await orderServices.getOrderWithDetailsById(orderId);
     if (!existingOrder) {
@@ -553,14 +970,39 @@ async function dispatchOrderForDelivery(orderInput, dispatchData = {}) {
         );
     }
 
-    // Valida o número no WhatsApp antes de alterar o status do pedido no banco
+    // Valida o número e envia no WhatsApp ANTES de alterar o status no banco (evita travar pedido em caso de erro/timeout)
+    const lookupStart = Date.now();
     const chatId = await resolveWhatsAppChatId(rawPhone);
-    const { order } = await orderServices.releaseOrderForDelivery(orderId);
-    const messageText = formatDispatchMessage(order, {
+    const lookupMs = Date.now() - lookupStart;
+
+    const targetStatus = existingOrder.status === 'Entregue' ? 'Entregue' : 'Saiu para entrega';
+    const plainOrder =
+        typeof existingOrder.toJSON === 'function' ? existingOrder.toJSON() : { ...existingOrder };
+    const orderForMessage = {
+        ...plainOrder,
+        Customer: existingOrder.Customer || plainOrder.Customer,
+        Menu_item: existingOrder.Menu_item || plainOrder.Menu_item,
+        order_items: existingOrder.order_items || plainOrder.order_items,
+        status: targetStatus,
+    };
+    const messageText = formatDispatchMessage(orderForMessage, {
         ...mergedData,
         dispatchedAt: mergedData.dispatchedAt || new Date(),
     });
-    const sentMessage = await bot.sendMessage(chatId, messageText, { sendSeen: false });
+
+    const sendStart = Date.now();
+    const sentMessage = await sendWhatsAppMessage(chatId, messageText);
+    const sendMs = Date.now() - sendStart;
+
+    const dbStart = Date.now();
+    const { order } = await orderServices.releaseOrderForDelivery(orderId);
+    const dbMs = Date.now() - dbStart;
+
+    if (!isTestRunner) {
+        console.log(
+            `[WhatsApp] Pedido #${order.id} despachado (lookup=${lookupMs}ms, send=${sendMs}ms, db=${dbMs}ms).`
+        );
+    }
 
     return {
         orderId: order.id,
@@ -612,15 +1054,10 @@ async function sendTextMessage(phone, text) {
     if (!messageText) {
         throw new RequisicaoIncorreta('O texto da mensagem não pode ser vazio.');
     }
-    if (!bot.info || !bot.pupPage) {
-        throw new BaseError(
-            'Cliente do WhatsApp ainda não está pronto para enviar mensagens.',
-            503
-        );
-    }
+    await ensureBotSessionReady();
 
     const chatId = await resolveWhatsAppChatId(phone);
-    const sentMessage = await bot.sendMessage(chatId, messageText, { sendSeen: false });
+    const sentMessage = await sendWhatsAppMessage(chatId, messageText);
 
     return {
         chatId,
@@ -736,7 +1173,7 @@ async function tryAttachExistingBrowser() {
  * @returns {Promise<void>}
  */
 async function waitUntilBotReady(timeoutMs = 60000) {
-    if (isBotReady && bot.info && bot.pupPage) return;
+    if (isBotReady && bot.info && isPupPageAlive()) return;
 
     return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -775,7 +1212,10 @@ async function waitUntilBotReady(timeoutMs = 60000) {
  * @returns {Promise<void>}
  */
 async function disconnectBot() {
+    isShuttingDown = true;
     isBotReady = false;
+    clearReconnectTimer();
+    stopSessionWatchdog();
     if (isAttachedBrowser && bot.pupBrowser) {
         bot.pupBrowser.disconnect();
         return;
@@ -804,6 +1244,7 @@ async function startBot() {
 }
 
 initPromise = startBot().catch((error) => {
+    lastError = String((error && error.message) || error || 'Erro ao iniciar WhatsApp');
     console.error('Não foi possível iniciar o cliente do WhatsApp:', error);
     throw error;
 });
@@ -819,6 +1260,8 @@ module.exports = {
     formatDispatchMessage,
     sanitizeWhatsAppField,
     waitUntilBotReady,
+    ensureBotSessionReady,
+    getBotDiagnostics,
     disconnectBot,
     isWaitingQr: () => isQrPending,
 };

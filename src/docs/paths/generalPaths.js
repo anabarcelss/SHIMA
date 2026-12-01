@@ -23,4 +23,29 @@ module.exports = {
             },
         },
     },
+    '/app-config': {
+        get: {
+            tags: ['Geral'],
+            summary: 'Consultar flags públicas de ambiente',
+            description: 'Retorna flags públicas não-sensíveis indicando se o ambiente está em desenvolvimento e se o recurso de relatos de erro e o Swagger estão ativos.',
+            responses: {
+                200: {
+                    description: 'Configurações públicas do ambiente.',
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'object',
+                                properties: {
+                                    environment: { type: 'string', example: 'development' },
+                                    isDevelopment: { type: 'boolean', example: true },
+                                    errorReportsEnabled: { type: 'boolean', example: true },
+                                    swaggerEnabled: { type: 'boolean', example: true },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    },
 };

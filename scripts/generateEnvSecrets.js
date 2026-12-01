@@ -59,7 +59,7 @@ function buildProductionEnvContent(secrets) {
         `JWTSECRET=${secrets.jwtSecret}`,
         `BOT_INTERNAL_TOKEN=${secrets.botInternalToken}`,
         'BOT_INTERNAL_PORT=3001',
-        'BOT_HTTP_TIMEOUT_MS=25000',
+        'BOT_HTTP_TIMEOUT_MS=45000',
         '',
         '# Seeders (mantenha false em producao)',
         'RUN_SEEDERS=false',

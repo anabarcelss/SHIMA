@@ -14,7 +14,11 @@ const { resolveBotInternalToken, resolveBotInternalUrl } = require('./botInterna
  */
 function createBotClient({ env = process.env, fetchImpl = global.fetch, timeoutMs, waitReadyMs } = {}) {
     const baseUrl = resolveBotInternalUrl(env);
-    const effectiveTimeoutMs = timeoutMs ?? (Number(env.BOT_HTTP_TIMEOUT_MS) || 25000);
+    const effectiveTimeoutMs = timeoutMs ?? (Number(env.BOT_HTTP_TIMEOUT_MS) || 45000);
+    const isTestEnv =
+        process.env.NODE_ENV === 'test' ||
+        Boolean(process.env.NODE_TEST_CONTEXT) ||
+        process.execArgv.includes('--test');
 
     if (baseUrl !== null) {
         const requestBot = async (method, routePath, body) => {
@@ -25,6 +29,7 @@ function createBotClient({ env = process.env, fetchImpl = global.fetch, timeoutM
                 headers['Content-Type'] = 'application/json';
             }
 
+            const startedAt = Date.now();
             let response;
             try {
                 response = await fetchImpl(`${baseUrl}${routePath}`, {
@@ -34,10 +39,21 @@ function createBotClient({ env = process.env, fetchImpl = global.fetch, timeoutM
                     signal: AbortSignal.timeout(effectiveTimeoutMs),
                 });
             } catch (err) {
+                const elapsedMs = Date.now() - startedAt;
                 if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+                    if (!isTestEnv) {
+                        console.error(
+                            `[BotClient] Timeout (${elapsedMs}ms / limite ${effectiveTimeoutMs}ms) em ${method} ${routePath}`
+                        );
+                    }
                     throw new BaseError(
                         'Tempo esgotado aguardando resposta do serviço do Bot do WhatsApp.',
                         504
+                    );
+                }
+                if (!isTestEnv) {
+                    console.error(
+                        `[BotClient] Falha de conexão em ${method} ${routePath} após ${elapsedMs}ms: ${err?.message || err}`
                     );
                 }
                 throw new BaseError(

@@ -7,7 +7,9 @@ const menuItemRoutes = require("./menuItemRoutes.js");
 const menuImageRoutes = require("./menuImageRoutes.js");
 const unitRoutes = require("./unitRoutes.js");
 const addressRoutes = require("./addressRoutes.js");
+const errorReportRoutes = require("./errorReportRoutes.js");
 const { mountSwagger } = require("../docs/mountSwagger.js");
+const { getPublicAppConfig } = require("../cfg/devFeatures.js");
 
 /**
  * Monta o endpoint de healthcheck GET /health fora do rate limit,
@@ -65,9 +67,13 @@ const routes = (app) => {
   app.route ("/").get((req, res) => {
     res.status(200).send("Shimã Sushi API");
   });
+  app.get("/app-config", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.status(200).json(getPublicAppConfig(process.env));
+  });
   mountSwagger(app);
-  // Anexadas orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes e addressRoutes junto de customerRoutes com limite explícito de JSON (16kb)
-  app.use(express.json({ limit: "16kb" }), customerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes);
+  // Anexadas orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes e errorReportRoutes junto de customerRoutes com limite explícito de JSON (16kb)
+  app.use(express.json({ limit: "16kb" }), customerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, errorReportRoutes);
 };
 
 routes.mountHealthRoute = mountHealthRoute;

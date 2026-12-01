@@ -119,7 +119,10 @@ Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado; cons
 | `BOT_INTERNAL_URL` | `http://bot:3001` (na `api`) / vazio no host | `api`, CLIs | Quando definida, `src/cfg/botClient.js` usa HTTP remoto em vez de carregar `whatsappWeb.js` no processo da API. |
 | `BOT_INTERNAL_PORT` | `3001` | `bot` | Porta HTTP interna escutada por `src/botServer.js`. |
 | `BOT_INTERNAL_TOKEN` | Obrigatório (`>= 32` chars e `!== JWTSECRET`) em `APP_ENV=production`; derivado em `local` | `api`, `bot` | Segredo compartilhado no header `X-Bot-Internal-Token`. |
-| `BOT_HTTP_TIMEOUT_MS` | `25000` | `api` | Timeout (ms) das requisições HTTP da `api` para o `bot` (`504` ao expirar). |
+| `BOT_HTTP_TIMEOUT_MS` | `45000` | `api` | Timeout (ms) das requisições HTTP da `api` para o `bot` (`504` ao expirar). |
+| `BOT_WAIT_READY_MS` | `8000` | `bot` | Tempo máximo (ms) aguardando o cliente do WhatsApp ficar pronto antes de retornar `503`. |
+| `WHATSAPP_LOOKUP_TIMEOUT_MS` / `WHATSAPP_SEND_TIMEOUT_MS` | `12000` / `15000` | `bot` | Timeouts (ms) por etapa para `getNumberId` e `sendMessage` no WhatsApp Web (evitam hangs de 180s no Puppeteer). |
+| `PUPPETEER_PROTOCOL_TIMEOUT_MS` | `120000` | `bot` | Timeout (ms) do protocolo CDP (`protocolTimeout`) do Puppeteer no container `bot`. |
 | `BOT_SKIP_LOCK_CLEANUP` | `false` | `bot` | Quando `true`, desativa a remoção automática de locks órfãos no boot do `botServer.js`. |
 | `CHROME_EXECUTABLE_PATH` | `/usr/bin/chromium` (no `bot`) | `bot` | Caminho do binário Chrome/Chromium usado pelo Puppeteer. |
 | `RUN_SEEDERS` | `false` | `migrate` | Quando `true`, executa `db:seed:all` se `customers` estiver vazia ou apenas o seeder idempotente do cardápio oficial (`42` itens). |
@@ -152,7 +155,7 @@ O container `api` **não importa** `src/cfg/whatsappWeb.js` nem `puppeteer`. Tod
 | Método & Rota | Corpo (`JSON`, limite `16kb`) | Comportamento | Códigos HTTP possíveis |
 |---|---|---|---|
 | `GET /internal/health` | — | Retorna prontidão do servidor HTTP e da sessão WhatsApp: `{ "status": "ok", "botReady": boolean, "authenticated": boolean, "qrPending": boolean }`. | `200`, `401`, `403` |
-| `POST /internal/dispatch/:id` | `{ courierName?, delivererName?, estimatedTime?, forceResend?, ... }` | Valida `:id` inteiro positivo, aguarda/verifica bot pronto, atualiza `orders.status = 'Saiu para entrega'` e envia notificação WhatsApp ao cliente. | `200`, `400` (`:id` inválido, pedido já despachado/cancelado ou sem telefone), `401`, `403`, `404` (pedido ou WhatsApp inexistente), `413`, `503` (bot offline/aguardando QR), `504` |
+| `POST /internal/dispatch/:id` | `{ courierName?, delivererName?, estimatedTime?, forceResend?, ... }` | Valida `:id` inteiro positivo, valida a sessão ativa do bot, envia a notificação WhatsApp ao cliente e **somente após confirmação do envio** atualiza `orders.status = 'Saiu para entrega'` (evitando travar pedidos em caso de falha/timeout). | `200`, `400` (`:id` inválido, pedido já despachado/cancelado ou sem telefone), `401`, `403`, `404` (pedido ou WhatsApp inexistente), `413`, `503` (bot offline/aguardando QR/reiniciando Chromium), `504` |
 | `POST /internal/dispatch-last` | `{ phone?, courierName?, delivererName?, estimatedTime?, forceResend? }` | Despacha o último pedido `'Em preparo'` (maior `id`) para o telefone informado ou para o `Customer.phone` do pedido. | `200`, `400`, `401`, `403`, `404`, `413`, `503`, `504` |
 | `POST /internal/send-order/:id` | `{ phone?, estimatedTime?, deliveryFee?, addressNumber?, items?, subtotal?, ... }` | Busca o pedido `:id` no MySQL e envia a mensagem de confirmação (`formatOrderMessage`). | `200`, `400`, `401`, `403`, `404`, `413`, `503`, `504` |
 | `POST /internal/send-random` | `{ phone, ...appOrderData }` | **Desativado em `APP_ENV=production` (`403`).** Fora de produção, sorteia um pedido real existente na tabela `orders` e envia para `phone`. | `200`, `400` (`phone` ausente ou inválido), `401`, `403` (token inválido ou `APP_ENV=production`), `404`, `413`, `503`, `504` |
@@ -163,6 +166,27 @@ O container `api` **não importa** `src/cfg/whatsappWeb.js` nem `puppeteer`. Tod
 ---
 
 ## 6. Guia operacional (comandos do dia a dia)
+
+### Configuração obrigatória de DNS Dual-Stack (IPv4 + IPv6)
+
+Para evitar que usuários em redes exclusivamente IPv4 ou exclusivamente IPv6 recebam **erro de DNS ou timeout** ao acessar o site ou a API, configure **ambos** os registros `A` (IPv4) e `AAAA` (IPv6) apontando para a VPS no provedor DNS (ex.: Hostinger):
+
+| Tipo | Nome (Host) | Destino | Finalidade |
+|---|---|---|---|
+| `A` | `@` (`shimaoriental.tech`) | IPv4 da VPS (`187.77.243.139`) | Acesso IPv4 ao site principal |
+| `AAAA` | `@` (`shimaoriental.tech`) | IPv6 da VPS (`2a02:4780:6e:1d41::1`) | Acesso IPv6 ao site principal |
+| `CNAME` | `www` | `shimaoriental.tech` | Redirecionamento `301` para domínio canônico (herda `A` e `AAAA` do `@`) |
+| `A` | `api` | IPv4 da VPS (`187.77.243.139`) | Acesso IPv4 à API (`api.shimaoriental.tech`) |
+| `AAAA` | `api` | IPv6 da VPS (`2a02:4780:6e:1d41::1`) | Acesso IPv6 à API (`api.shimaoriental.tech`) |
+
+Valide após propagar:
+
+```bash
+dig +short shimaoriental.tech A && dig +short shimaoriental.tech AAAA
+dig +short api.shimaoriental.tech A && dig +short api.shimaoriental.tech AAAA
+curl -4 -sI https://shimaoriental.tech && curl -6 -sI https://shimaoriental.tech
+curl -4 -sI https://api.shimaoriental.tech/health && curl -6 -sI https://api.shimaoriental.tech/health
+```
 
 ### Subir toda a stack (`mysql` → `migrate` → `bot` → `api`)
 

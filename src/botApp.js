@@ -34,16 +34,43 @@ function assertNoPhoneOverrideInProduction(body, env) {
     }
 }
 
+function isBotPageAlive(bot) {
+    if (!bot || !bot.info || !bot.pupPage) {
+        return false;
+    }
+    if (typeof bot.pupPage.isClosed === 'function') {
+        try {
+            if (bot.pupPage.isClosed()) {
+                return false;
+            }
+        } catch (_) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /**
  * Monta a aplicação Express interna do container do Bot WhatsApp (/internal/*).
  * @param {object} [options]
  * @param {object} [options.whatsapp] Módulo whatsappWeb (ou dublê em testes)
  * @param {object} [options.env=process.env] Variáveis de ambiente
- * @param {number} [options.waitReadyMs=15000] Tempo máximo aguardando cliente ficar pronto
+ * @param {number} [options.waitReadyMs] Tempo máximo aguardando cliente ficar pronto (padrão: BOT_WAIT_READY_MS ou 8000ms)
  * @returns {import('express').Express}
  */
-function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {}) {
+function createBotApp({ whatsapp, env = process.env, waitReadyMs } = {}) {
     const resolvedWhatsapp = whatsapp || require('./cfg/whatsappWeb.js');
+    const parsedEnvWait = Number.parseInt(env && env.BOT_WAIT_READY_MS, 10);
+    const effectiveWaitReadyMs =
+        waitReadyMs !== undefined
+            ? waitReadyMs
+            : Number.isInteger(parsedEnvWait) && parsedEnvWait >= 0
+              ? parsedEnvWait
+              : 8000;
+    const isTestEnv =
+        process.env.NODE_ENV === 'test' ||
+        Boolean(process.env.NODE_TEST_CONTEXT) ||
+        process.execArgv.includes('--test');
     const app = express();
 
     app.disable('x-powered-by');
@@ -66,7 +93,10 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
     };
 
     const ensureBotReady = async () => {
-        if (resolvedWhatsapp.bot && resolvedWhatsapp.bot.info && resolvedWhatsapp.bot.pupPage) {
+        if (isBotPageAlive(resolvedWhatsapp.bot)) {
+            if (typeof resolvedWhatsapp.ensureBotSessionReady === 'function') {
+                await resolvedWhatsapp.ensureBotSessionReady();
+            }
             return;
         }
         if (typeof resolvedWhatsapp.isWaitingQr === 'function' && resolvedWhatsapp.isWaitingQr()) {
@@ -75,17 +105,14 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
                 503
             );
         }
-        if (typeof resolvedWhatsapp.waitUntilBotReady === 'function' && waitReadyMs > 0) {
+        if (
+            typeof resolvedWhatsapp.waitUntilBotReady === 'function' &&
+            effectiveWaitReadyMs > 0
+        ) {
             try {
-                await resolvedWhatsapp.waitUntilBotReady(waitReadyMs);
+                await resolvedWhatsapp.waitUntilBotReady(effectiveWaitReadyMs);
             } catch (err) {
-                if (
-                    err &&
-                    err.status === 504 &&
-                    (!resolvedWhatsapp.bot ||
-                        !resolvedWhatsapp.bot.info ||
-                        !resolvedWhatsapp.bot.pupPage)
-                ) {
+                if (err && err.status === 504) {
                     throw new BaseError(
                         'Cliente do WhatsApp ainda não está pronto para enviar mensagens.',
                         503
@@ -94,18 +121,27 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
                 throw err;
             }
         }
-        if (!resolvedWhatsapp.bot || !resolvedWhatsapp.bot.info || !resolvedWhatsapp.bot.pupPage) {
+        if (!isBotPageAlive(resolvedWhatsapp.bot)) {
             throw new BaseError(
                 'Cliente do WhatsApp ainda não está pronto para enviar mensagens.',
                 503
             );
         }
+        if (typeof resolvedWhatsapp.ensureBotSessionReady === 'function') {
+            await resolvedWhatsapp.ensureBotSessionReady();
+        }
     };
 
     app.get('/internal/health', requireInternalToken, (req, res) => {
-        const botReady = Boolean(
-            resolvedWhatsapp.bot && resolvedWhatsapp.bot.info && resolvedWhatsapp.bot.pupPage
-        );
+        if (typeof resolvedWhatsapp.getBotDiagnostics === 'function') {
+            const diagnostics = resolvedWhatsapp.getBotDiagnostics();
+            return res.status(200).json({
+                status: 'ok',
+                ...diagnostics,
+            });
+        }
+
+        const botReady = isBotPageAlive(resolvedWhatsapp.bot);
         const authenticated = Boolean(resolvedWhatsapp.bot && resolvedWhatsapp.bot.info);
         const qrPending =
             typeof resolvedWhatsapp.isWaitingQr === 'function'
@@ -121,6 +157,7 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
     });
 
     app.post('/internal/dispatch/:id', requireInternalToken, validateIdParam, async (req, res, next) => {
+        const startedAt = Date.now();
         try {
             const body = sanitizeOptionalBody(req.body);
             assertNoPhoneOverrideInProduction(body, env);
@@ -129,6 +166,11 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
                 ...body,
                 adminRole: 'admin',
             });
+            if (!isTestEnv) {
+                console.log(
+                    `[Bot] POST /internal/dispatch/${req.params.id} OK (${Date.now() - startedAt}ms)`
+                );
+            }
             return res.status(200).json({
                 orderId: result.orderId,
                 status: result.status,
@@ -136,11 +178,17 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
                 message: result.message,
             });
         } catch (err) {
+            if (!isTestEnv) {
+                console.error(
+                    `[Bot] POST /internal/dispatch/${req.params.id} FALHOU (${err?.status || 500}) em ${Date.now() - startedAt}ms: ${err?.message || err}`
+                );
+            }
             return next(err);
         }
     });
 
     app.post('/internal/dispatch-last', requireInternalToken, async (req, res, next) => {
+        const startedAt = Date.now();
         try {
             const body = sanitizeOptionalBody(req.body);
             assertNoPhoneOverrideInProduction(body, env);
@@ -155,6 +203,11 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
                       ...body,
                       adminRole: 'admin',
                   });
+            if (!isTestEnv) {
+                console.log(
+                    `[Bot] POST /internal/dispatch-last OK pedido #${result.orderId} (${Date.now() - startedAt}ms)`
+                );
+            }
             return res.status(200).json({
                 orderId: result.orderId,
                 status: result.status,
@@ -162,22 +215,38 @@ function createBotApp({ whatsapp, env = process.env, waitReadyMs = 15000 } = {})
                 message: result.message,
             });
         } catch (err) {
+            if (!isTestEnv) {
+                console.error(
+                    `[Bot] POST /internal/dispatch-last FALHOU (${err?.status || 500}) em ${Date.now() - startedAt}ms: ${err?.message || err}`
+                );
+            }
             return next(err);
         }
     });
 
     app.post('/internal/send-order/:id', requireInternalToken, validateIdParam, async (req, res, next) => {
+        const startedAt = Date.now();
         try {
             const body = sanitizeOptionalBody(req.body);
             assertNoPhoneOverrideInProduction(body, env);
             await ensureBotReady();
             const result = await resolvedWhatsapp.sendCustomerOrder(req.params.id, body);
+            if (!isTestEnv) {
+                console.log(
+                    `[Bot] POST /internal/send-order/${req.params.id} OK (${Date.now() - startedAt}ms)`
+                );
+            }
             return res.status(200).json({
                 orderId: result.orderId,
                 chatId: result.chatId,
                 message: result.message,
             });
         } catch (err) {
+            if (!isTestEnv) {
+                console.error(
+                    `[Bot] POST /internal/send-order/${req.params.id} FALHOU (${err?.status || 500}) em ${Date.now() - startedAt}ms: ${err?.message || err}`
+                );
+            }
             return next(err);
         }
     });

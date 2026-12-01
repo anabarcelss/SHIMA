@@ -27,6 +27,14 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'customer_id',
         as: 'refreshTokens'
       });
+      Customer.hasOne(models.Customer_device_profile, {
+        foreignKey: 'customer_id',
+        as: 'deviceProfile'
+      });
+      Customer.hasMany(models.Error_report, {
+        foreignKey: 'customer_id',
+        as: 'errorReports'
+      });
     }
   }
   Customer.init({

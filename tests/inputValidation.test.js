@@ -961,5 +961,50 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
                 assert.equal(res.status, 400, `Esperava 400 para order_items: ${JSON.stringify(body)}`);
             }
         });
+
+        it('deve validar entradas inválidas de relatos de erro (/error-reports/) e perfil de dispositivo (/error-reports/my-device)', async () => {
+            const badDevicePayloads = [
+                {},
+                { device_type: 'A', connection_type: 'Wi-Fi', carrier_or_provider: 'Vivo' },
+                { device_type: 'Android', connection_type: 'Satélite', carrier_or_provider: 'Vivo' },
+                { device_type: 'Android', connection_type: 'Wi-Fi', carrier_or_provider: 'X' },
+            ];
+            for (const body of badDevicePayloads) {
+                const res = await apiRequest('/error-reports/my-device', {
+                    method: 'PUT',
+                    token: userToken,
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para my-device: ${JSON.stringify(body)}`);
+            }
+
+            const badReportPayloads = [
+                {},
+                { error_type: 'Bot', comment: 'Erro qualquer no sistema', device_type: 'iPhone', connection_type: 'Wi-Fi', carrier_or_provider: 'Vivo' },
+                { error_type: 'Login', comment: 'Oi', device_type: 'iPhone', connection_type: 'Wi-Fi', carrier_or_provider: 'Vivo' },
+                { error_type: 'Login', comment: 'Não consegui fazer login pelo CPF.' },
+                { error_type: 'Cadastro', comment: 'Erro no cadastro de endereço.', device_type: 'Android', connection_type: '3G Invalido', carrier_or_provider: 'TIM' },
+            ];
+            for (const body of badReportPayloads) {
+                const res = await apiRequest('/error-reports/', {
+                    method: 'POST',
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para error-report: ${JSON.stringify(body)}`);
+            }
+
+            assert.equal(
+                (await apiRequest('/error-reports/?error_type=Invalido', { token: adminToken })).status,
+                400
+            );
+            assert.equal(
+                (await apiRequest('/error-reports/?status=Invalido', { token: adminToken })).status,
+                400
+            );
+            assert.equal(
+                (await apiRequest('/error-reports/abc', { token: adminToken })).status,
+                400
+            );
+        });
     });
 });

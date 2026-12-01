@@ -436,7 +436,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     expressKeys,
                     'As rotas documentadas no OpenAPI devem corresponder exatamente às rotas registradas no Express'
                 );
-                assert.equal(openApiKeys.length, 45);
+                assert.equal(openApiKeys.length, 53);
 
                 for (const [key, expressOp] of expressMap.entries()) {
                     const docOp = openApiMap.get(key);
@@ -2099,6 +2099,208 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             });
             assert.equal(delMenu.status, 200);
             createdMenuItemId = null;
+        });
+    });
+
+    describe('6. Ambiente (/app-config) e Relatos de Erro (/error-reports/)', () => {
+        const createdReportIds = [];
+
+        after(async () => {
+            if (createdReportIds.length > 0) {
+                await dataSource.Error_report.destroy({
+                    where: { id: createdReportIds },
+                }).catch(() => {});
+            }
+            if (customerId) {
+                await dataSource.Customer_device_profile.destroy({
+                    where: { customer_id: customerId },
+                }).catch(() => {});
+            }
+        });
+
+        it('GET /app-config deve expor flags públicas de ambiente sem segredos', async () => {
+            const res = await apiRequest('/app-config');
+            assert.equal(res.status, 200);
+            assert.equal(res.data.isDevelopment, true);
+            assert.equal(res.data.errorReportsEnabled, true);
+            assert.equal(typeof res.data.swaggerEnabled, 'boolean');
+            assert.equal(res.data.JWTSECRET, undefined);
+            assert.equal(res.data.DB_PASS, undefined);
+        });
+
+        it('deve salvar perfil de dispositivo uma vez por customer_id, reaproveitar no segundo relato com novo ID e permitir edição', async () => {
+            // Inicialmente sem perfil salvo
+            const initialDevice = await apiRequest('/error-reports/my-device', { token: userToken });
+            assert.equal(initialDevice.status, 200);
+            assert.equal(initialDevice.data.deviceProfile, null);
+
+            // Primeiro relato sem dados do aparelho deve retornar 400
+            const missingDevice = await apiRequest('/error-reports/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    error_type: 'WhatsApp',
+                    comment: 'Mensagem de confirmação não chegou no meu WhatsApp.',
+                },
+            });
+            assert.equal(missingDevice.status, 400);
+
+            // Primeiro relato com dados do dispositivo salva perfil + cria relato #1
+            const firstReport = await apiRequest('/error-reports/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    error_type: 'WhatsApp',
+                    comment: 'Não recebi o link de acompanhamento pelo WhatsApp.',
+                    device_type: 'Android - Samsung Galaxy S23',
+                    connection_type: 'Dados móveis',
+                    carrier_or_provider: 'Vivo 5G',
+                    page_origin: 'pagamento.html',
+                },
+            });
+            assert.equal(firstReport.status, 201);
+            assert.ok(firstReport.data.report.id);
+            assert.equal(firstReport.data.report.customer_id, customerId);
+            assert.ok(firstReport.data.report.device_profile_id);
+            assert.equal(firstReport.data.report.error_type, 'WhatsApp');
+            assert.equal(firstReport.data.report.status, 'Aberto');
+            assert.equal(firstReport.data.deviceProfile.device_type, 'Android - Samsung Galaxy S23');
+            createdReportIds.push(firstReport.data.report.id);
+
+            // Segundo relato do mesmo cliente SEM reenviar dados do aparelho reaproveita o perfil e cria novo ID
+            const secondReport = await apiRequest('/error-reports/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    error_type: 'Pedido',
+                    comment: 'O botão de adicionar item ao carrinho travou na segunda tentativa.',
+                    page_origin: 'cardapio.html',
+                },
+            });
+            assert.equal(secondReport.status, 201);
+            assert.notEqual(secondReport.data.report.id, firstReport.data.report.id);
+            assert.equal(secondReport.data.report.customer_id, customerId);
+            assert.equal(secondReport.data.report.device_profile_id, firstReport.data.report.device_profile_id);
+            assert.equal(secondReport.data.report.device_type, 'Android - Samsung Galaxy S23');
+            assert.equal(secondReport.data.report.connection_type, 'Dados móveis');
+            assert.equal(secondReport.data.report.carrier_or_provider, 'Vivo 5G');
+            createdReportIds.push(secondReport.data.report.id);
+
+            // Cliente pode editar os dados do aparelho caso troque de celular/operadora
+            const updatedDevice = await apiRequest('/error-reports/my-device', {
+                method: 'PUT',
+                token: userToken,
+                body: {
+                    device_type: 'iPhone 15',
+                    connection_type: 'Wi-Fi',
+                    carrier_or_provider: 'Claro Fibra',
+                },
+            });
+            assert.equal(updatedDevice.status, 200);
+            assert.equal(updatedDevice.data.deviceProfile.device_type, 'iPhone 15');
+            assert.equal(updatedDevice.data.deviceProfile.connection_type, 'Wi-Fi');
+            assert.equal(updatedDevice.data.deviceProfile.carrier_or_provider, 'Claro Fibra');
+
+            // Relato antigo mantém o snapshot histórico do aparelho anterior
+            const oldReportAdmin = await apiRequest(`/error-reports/${firstReport.data.report.id}`, {
+                token: adminToken,
+            });
+            assert.equal(oldReportAdmin.status, 200);
+            assert.equal(oldReportAdmin.data.device_type, 'Android - Samsung Galaxy S23');
+        });
+
+        it('deve permitir relato anônimo (Cadastro/Login), proteger listagem/edição/exclusão por RBAC admin e bloquear em APP_ENV=production', async () => {
+            // Relato anônimo (sem token) para erro de cadastro/login
+            const anonReport = await apiRequest('/error-reports/', {
+                method: 'POST',
+                body: {
+                    error_type: 'Cadastro',
+                    comment: 'Ao preencher o CEP o formulário retornou erro inesperado.',
+                    device_type: 'Motorola Edge 40',
+                    connection_type: 'Wi-Fi',
+                    carrier_or_provider: 'Vivo Fibra',
+                    contact_info: 'Visitante (27) 99999-0000',
+                    page_origin: 'cadastro.html',
+                },
+            });
+            assert.equal(anonReport.status, 201);
+            assert.equal(anonReport.data.report.customer_id, null);
+            assert.equal(anonReport.data.report.device_profile_id, null);
+            assert.equal(anonReport.data.report.contact_info, 'Visitante (27) 99999-0000');
+            const anonId = anonReport.data.report.id;
+            createdReportIds.push(anonId);
+
+            // RBAC: listagem/status/exclusão exige admin (401 sem token, 403 para usuário comum)
+            assert.equal((await apiRequest('/error-reports/')).status, 401);
+            assert.equal((await apiRequest('/error-reports/', { token: userToken })).status, 403);
+            assert.equal(
+                (await apiRequest(`/error-reports/${anonId}`, {
+                    method: 'PUT',
+                    token: userToken,
+                    body: { status: 'Resolvido' },
+                })).status,
+                403
+            );
+            assert.equal(
+                (await apiRequest(`/error-reports/${anonId}`, { method: 'DELETE', token: userToken })).status,
+                403
+            );
+
+            // Admin lista com filtro e nunca recebe password ou cpf do cliente
+            const adminList = await apiRequest('/error-reports/?error_type=WhatsApp', {
+                token: adminToken,
+            });
+            assert.equal(adminList.status, 200);
+            assert.ok(Array.isArray(adminList.data) && adminList.data.length >= 1);
+            const withCustomer = adminList.data.find((item) => item.customer);
+            assert.ok(withCustomer);
+            assert.equal(withCustomer.customer.password, undefined);
+            assert.equal(withCustomer.customer.cpf, undefined);
+
+            // Admin atualiza status e exclui o relato anônimo
+            const updateRes = await apiRequest(`/error-reports/${anonId}`, {
+                method: 'PUT',
+                token: adminToken,
+                body: { status: 'Em análise' },
+            });
+            assert.equal(updateRes.status, 200);
+
+            const delRes = await apiRequest(`/error-reports/${anonId}`, {
+                method: 'DELETE',
+                token: adminToken,
+            });
+            assert.equal(delRes.status, 200);
+
+            // Em APP_ENV=production, /app-config informa errorReportsEnabled: false e /error-reports retorna 404
+            const prevAppEnv = process.env.APP_ENV;
+            process.env.APP_ENV = 'production';
+            try {
+                const prodConfig = await apiRequest('/app-config');
+                assert.equal(prodConfig.status, 200);
+                assert.equal(prodConfig.data.isDevelopment, false);
+                assert.equal(prodConfig.data.errorReportsEnabled, false);
+
+                const prodPost = await apiRequest('/error-reports/', {
+                    method: 'POST',
+                    body: {
+                        error_type: 'Login',
+                        comment: 'Tentativa em ambiente de produção.',
+                        device_type: 'iPhone',
+                        connection_type: 'Wi-Fi',
+                        carrier_or_provider: 'Vivo',
+                    },
+                });
+                assert.equal(prodPost.status, 404);
+
+                const prodList = await apiRequest('/error-reports/', { token: adminToken });
+                assert.equal(prodList.status, 404);
+            } finally {
+                if (prevAppEnv === undefined) {
+                    delete process.env.APP_ENV;
+                } else {
+                    process.env.APP_ENV = prevAppEnv;
+                }
+            }
         });
     });
 });

@@ -82,7 +82,7 @@ services:
     env_file:
       - .env
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-production}
       APP_ENV: ${APP_ENV:-production}
       DB_HOST: mysql
       HOST: mysql
@@ -94,6 +94,10 @@ services:
       DB_NAME_PROD: ${DB_NAME_PROD:-${DB_NAME:-${DATABASE:-shima_database}}}
       BOT_INTERNAL_PORT: ${BOT_INTERNAL_PORT:-3001}
       BOT_INTERNAL_TOKEN: ${BOT_INTERNAL_TOKEN:-}
+      BOT_WAIT_READY_MS: ${BOT_WAIT_READY_MS:-8000}
+      WHATSAPP_LOOKUP_TIMEOUT_MS: ${WHATSAPP_LOOKUP_TIMEOUT_MS:-12000}
+      WHATSAPP_SEND_TIMEOUT_MS: ${WHATSAPP_SEND_TIMEOUT_MS:-15000}
+      PUPPETEER_PROTOCOL_TIMEOUT_MS: ${PUPPETEER_PROTOCOL_TIMEOUT_MS:-120000}
       CHROME_EXECUTABLE_PATH: /usr/bin/chromium
     expose:
       - "3001"
@@ -137,7 +141,7 @@ services:
     env_file:
       - .env
     environment:
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-production}
       APP_ENV: ${APP_ENV:-production}
       APP_PORT: "3000"
       SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-10000}
@@ -157,6 +161,7 @@ services:
       ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
       BOT_INTERNAL_URL: http://bot:3001
       BOT_INTERNAL_TOKEN: ${BOT_INTERNAL_TOKEN:-}
+      BOT_HTTP_TIMEOUT_MS: ${BOT_HTTP_TIMEOUT_MS:-45000}
     ports:
       - "127.0.0.1:${DOCKER_API_PORT:-${APP_PORT:-3000}}:3000"
     depends_on:

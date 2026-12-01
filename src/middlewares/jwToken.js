@@ -51,4 +51,48 @@ async function tokenValidate(req, res, next) {
     }
 }
 
-module.exports = { generateToken, tokenValidate };
+// Autenticação opcional: associa req.user quando há credencial válida e permite acesso anônimo quando ausente
+async function optionalTokenValidate(req, res, next) {
+    const authHeader = req.headers['authorization'];
+
+    if (authHeader) {
+        const rawToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : authHeader;
+        req.authSource = 'header';
+        try {
+            req.user = jwt.verify(rawToken, secret, {
+                algorithms: ['HS256'],
+                issuer: 'shima-api',
+            });
+            return next();
+        } catch (e) {
+            return next(new BaseError('Token inválido ou expirado.', 401));
+        }
+    }
+
+    const cookieToken = getAccessTokenFromRequest(req);
+    if (!cookieToken) {
+        req.user = null;
+        req.authSource = null;
+        return next();
+    }
+
+    const csrfErr = verifyCookieMutationOrigin(req);
+    if (csrfErr) {
+        return next(csrfErr);
+    }
+
+    try {
+        req.user = jwt.verify(cookieToken, secret, {
+            algorithms: ['HS256'],
+            issuer: 'shima-api',
+        });
+        req.authSource = 'cookie';
+    } catch (_e) {
+        // Cookie expirado não deve impedir o cliente de relatar erro no login/cadastro
+        req.user = null;
+        req.authSource = null;
+    }
+    return next();
+}
+
+module.exports = { generateToken, tokenValidate, optionalTokenValidate };

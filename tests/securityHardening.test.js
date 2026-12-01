@@ -1038,4 +1038,110 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         assert.equal(dbRows.length, 42);
         assert.equal(bulkUpdateCalls.length, 16);
     });
+
+    it('Dev features & /app-config: ativa relatos de erro apenas fora de APP_ENV=production e docker-compose respeita NODE_ENV do .env', () => {
+        const {
+            isProductionEnv,
+            isErrorReportsEnabled,
+            getPublicAppConfig,
+            requireErrorReportsEnabled,
+        } = require('../src/cfg/devFeatures.js');
+
+        assert.equal(isProductionEnv({ APP_ENV: 'production' }), true);
+        assert.equal(isProductionEnv({ APP_ENV: 'development' }), false);
+        assert.equal(isErrorReportsEnabled({ APP_ENV: 'production' }), false);
+        assert.equal(isErrorReportsEnabled({ APP_ENV: 'development' }), true);
+
+        const devCfg = getPublicAppConfig({ APP_ENV: 'development', NODE_ENV: 'development', ENABLE_SWAGGER: 'true' });
+        assert.equal(devCfg.isDevelopment, true);
+        assert.equal(devCfg.errorReportsEnabled, true);
+        assert.equal(devCfg.swaggerEnabled, true);
+
+        const prodCfg = getPublicAppConfig({ APP_ENV: 'production', NODE_ENV: 'production', ENABLE_SWAGGER: 'false' });
+        assert.equal(prodCfg.isDevelopment, false);
+        assert.equal(prodCfg.errorReportsEnabled, false);
+        assert.equal(prodCfg.swaggerEnabled, false);
+
+        const prevAppEnv = process.env.APP_ENV;
+        process.env.APP_ENV = 'production';
+        try {
+            let capturedErr = null;
+            requireErrorReportsEnabled({}, {}, (err) => {
+                capturedErr = err;
+            });
+            assert.ok(capturedErr, 'Middleware deve bloquear rota em APP_ENV=production');
+            assert.equal(capturedErr.status, 404);
+        } finally {
+            if (prevAppEnv === undefined) {
+                delete process.env.APP_ENV;
+            } else {
+                process.env.APP_ENV = prevAppEnv;
+            }
+        }
+
+        const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+        const nodeEnvDefaults = compose.match(/NODE_ENV:\s*\$\{NODE_ENV:-production\}/g) || [];
+        assert.equal(nodeEnvDefaults.length, 3, 'migrate, bot e api devem respeitar NODE_ENV do .env com fallback production');
+    });
+
+    it('REG-033 (sem MySQL): resiliência do bot WhatsApp contra Runtime.callFunctionOn timed out, 504->503 em prontidão e timeouts alinhados', async () => {
+        const whatsappMod = require('../src/cfg/whatsappWeb.js');
+        const { createBotClient } = require('../src/cfg/botClient.js');
+
+        // 1) Puppeteer configurado contra freeze de aba headless
+        const waSource = fs.readFileSync(path.join(rootDir, 'src/cfg/whatsappWeb.js'), 'utf8');
+        assert.ok(waSource.includes('protocolTimeout'));
+        assert.ok(waSource.includes('--disable-background-timer-throttling'));
+        assert.ok(waSource.includes('--disable-ipc-flooding-protection'));
+        assert.ok(waSource.includes('recoverFrozenBrowser'));
+
+        // 2) botClient usa 45s padrão e converte TimeoutError em 504
+        const timeoutClient = createBotClient({
+            env: {
+                BOT_INTERNAL_URL: 'http://bot:3001',
+                BOT_INTERNAL_TOKEN: 'f4b8c2d9e17a6305b2c4d6e8f1a3b5c7d9e0f2a4b6c8d1e3',
+            },
+            fetchImpl: async () => {
+                const err = new Error('The operation was aborted due to timeout');
+                err.name = 'TimeoutError';
+                throw err;
+            },
+        });
+        await assert.rejects(
+            () => timeoutClient.dispatchOrderForDelivery(1, {}),
+            (err) => err.status === 504
+        );
+
+        // 3) sendTextMessage converte Runtime.callFunctionOn timed out em 503
+        const origSendMessage = whatsappMod.bot.sendMessage;
+        const origGetNumberId = whatsappMod.bot.getNumberId;
+        const origPupPage = whatsappMod.bot.pupPage;
+        const origInfo = whatsappMod.bot.info;
+        try {
+            whatsappMod.bot.info = { wid: { user: '5527988460599', _serialized: '5527988460599@c.us' } };
+            whatsappMod.bot.pupPage = { isClosed: () => false };
+            whatsappMod.bot.getNumberId = async () => ({ _serialized: '5527988460599@c.us' });
+            whatsappMod.bot.sendMessage = async () => {
+                throw new Error(
+                    "Runtime.callFunctionOn timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed."
+                );
+            };
+            await assert.rejects(
+                () => whatsappMod.sendTextMessage('27988460599', 'Teste'),
+                (err) => err.status === 503
+            );
+        } finally {
+            whatsappMod.bot.sendMessage = origSendMessage;
+            whatsappMod.bot.getNumberId = origGetNumberId;
+            whatsappMod.bot.pupPage = origPupPage;
+            whatsappMod.bot.info = origInfo;
+        }
+
+        // 4) docker-compose.yml e .env.production.example alinhados com 45s
+        const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+        assert.ok(compose.includes('BOT_HTTP_TIMEOUT_MS: ${BOT_HTTP_TIMEOUT_MS:-45000}'));
+        assert.ok(compose.includes('PUPPETEER_PROTOCOL_TIMEOUT_MS: ${PUPPETEER_PROTOCOL_TIMEOUT_MS:-120000}'));
+        const prodEnv = fs.readFileSync(path.join(rootDir, '.env.production.example'), 'utf8');
+        assert.ok(prodEnv.includes('BOT_HTTP_TIMEOUT_MS=45000'));
+    });
 });

@@ -1740,8 +1740,253 @@ function validateCustomerDeleteInput(req, res, next) {
     return next();
 }
 
+const ALLOWED_ERROR_REPORT_TYPES = ['WhatsApp', 'Pedido', 'Cadastro', 'Login'];
+const ALLOWED_CONNECTION_TYPES = ['Wi-Fi', 'Dados móveis', 'Outro'];
+const ALLOWED_ERROR_REPORT_STATUSES = ['Aberto', 'Em análise', 'Resolvido'];
+
+function normalizeTextLookup(value) {
+    return String(value)
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ');
+}
+
+function normalizeErrorReportType(value) {
+    if (typeof value !== 'string') return null;
+    const key = normalizeTextLookup(value);
+    const map = {
+        whatsapp: 'WhatsApp',
+        'erro no whatsapp': 'WhatsApp',
+        pedido: 'Pedido',
+        'erro com o pedido': 'Pedido',
+        cadastro: 'Cadastro',
+        'erro de cadastro': 'Cadastro',
+        login: 'Login',
+        'erro no login': 'Login',
+    };
+    return map[key] || null;
+}
+
+function normalizeConnectionType(value) {
+    if (typeof value !== 'string') return null;
+    const key = normalizeTextLookup(value);
+    const map = {
+        'wi-fi': 'Wi-Fi',
+        wifi: 'Wi-Fi',
+        'dados moveis': 'Dados móveis',
+        'internet movel': 'Dados móveis',
+        '4g/5g': 'Dados móveis',
+        outro: 'Outro',
+    };
+    return map[key] || null;
+}
+
+function normalizeErrorReportStatus(value) {
+    if (typeof value !== 'string') return null;
+    const key = normalizeTextLookup(value);
+    const map = {
+        aberto: 'Aberto',
+        'em analise': 'Em análise',
+        resolvido: 'Resolvido',
+    };
+    return map[key] || null;
+}
+
+// Sanitiza e valida os campos de dispositivo/rede do cliente
+function extractValidatedDeviceFields(raw, { required }) {
+    const hasAny =
+        raw.device_type !== undefined ||
+        raw.connection_type !== undefined ||
+        raw.carrier_or_provider !== undefined;
+
+    if (!hasAny && !required) {
+        return { cleaned: {} };
+    }
+
+    if (
+        raw.device_type === undefined ||
+        raw.connection_type === undefined ||
+        raw.carrier_or_provider === undefined
+    ) {
+        return {
+            error: 'Informe o tipo do dispositivo, o tipo de conexão e a operadora ou provedor de internet',
+        };
+    }
+
+    if (typeof raw.device_type !== 'string') {
+        return { error: 'Formato inválido para o campo device_type' };
+    }
+    const deviceType = sanitizeText(raw.device_type);
+    if (deviceType.length < 2 || deviceType.length > 100) {
+        return { error: 'Tipo de dispositivo inválido: informe entre 2 e 100 caracteres' };
+    }
+
+    const connectionType = normalizeConnectionType(raw.connection_type);
+    if (!connectionType) {
+        return {
+            error: `Tipo de conexão inválido. Opções permitidas: ${ALLOWED_CONNECTION_TYPES.join(', ')}`,
+        };
+    }
+
+    if (typeof raw.carrier_or_provider !== 'string') {
+        return { error: 'Formato inválido para o campo carrier_or_provider' };
+    }
+    const carrierOrProvider = sanitizeText(raw.carrier_or_provider);
+    if (carrierOrProvider.length < 2 || carrierOrProvider.length > 100) {
+        return { error: 'Operadora ou provedor inválido: informe entre 2 e 100 caracteres' };
+    }
+
+    return {
+        cleaned: {
+            device_type: deviceType,
+            connection_type: connectionType,
+            carrier_or_provider: carrierOrProvider,
+        },
+    };
+}
+
+// Valida e sanitiza PUT /error-reports/my-device
+function validateDeviceProfileInput(req, res, next) {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        return next(new RequisicaoIncorreta('Corpo da requisição deve ser um objeto JSON válido'));
+    }
+
+    const raw = stripDangerousKeys(req.body);
+    const { cleaned, error } = extractValidatedDeviceFields(raw, { required: true });
+    if (error) {
+        return next(new RequisicaoIncorreta(error));
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Valida e sanitiza POST /error-reports
+function validateCreateErrorReportInput(req, res, next) {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        return next(new RequisicaoIncorreta('Corpo da requisição deve ser um objeto JSON válido'));
+    }
+
+    const raw = stripDangerousKeys(req.body);
+
+    const errorType = normalizeErrorReportType(raw.error_type);
+    if (!errorType) {
+        return next(
+            new RequisicaoIncorreta(
+                `Tipo de erro inválido. Opções permitidas: ${ALLOWED_ERROR_REPORT_TYPES.join(', ')}`
+            )
+        );
+    }
+
+    if (typeof raw.comment !== 'string') {
+        return next(new RequisicaoIncorreta('Descreva o erro ocorrido (entre 5 e 2000 caracteres)'));
+    }
+    const comment = sanitizeText(raw.comment);
+    if (comment.length < 5 || comment.length > 2000) {
+        return next(new RequisicaoIncorreta('Descreva o erro ocorrido (entre 5 e 2000 caracteres)'));
+    }
+
+    // Deslogado exige os dados do dispositivo; logado pode omitir para reusar o perfil salvo
+    const requireDeviceNow = !req.user;
+    const { cleaned: deviceCleaned, error: deviceError } = extractValidatedDeviceFields(raw, {
+        required: requireDeviceNow,
+    });
+    if (deviceError) {
+        return next(new RequisicaoIncorreta(deviceError));
+    }
+
+    const cleaned = {
+        error_type: errorType,
+        comment,
+        ...deviceCleaned,
+    };
+
+    if (raw.contact_info !== undefined && raw.contact_info !== null && String(raw.contact_info).trim() !== '') {
+        if (typeof raw.contact_info !== 'string') {
+            return next(new RequisicaoIncorreta('Formato inválido para o campo contact_info'));
+        }
+        const contactInfo = sanitizeText(raw.contact_info);
+        if (contactInfo.length > 120) {
+            return next(new RequisicaoIncorreta('Contato inválido: máximo de 120 caracteres'));
+        }
+        cleaned.contact_info = contactInfo;
+    }
+
+    if (raw.page_origin !== undefined && raw.page_origin !== null && String(raw.page_origin).trim() !== '') {
+        if (typeof raw.page_origin !== 'string') {
+            return next(new RequisicaoIncorreta('Formato inválido para o campo page_origin'));
+        }
+        const pageOrigin = sanitizeText(raw.page_origin);
+        if (pageOrigin.length > 80) {
+            return next(new RequisicaoIncorreta('Origem da página inválida: máximo de 80 caracteres'));
+        }
+        cleaned.page_origin = pageOrigin;
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Valida e sanitiza PUT /error-reports/:id (atualização de status por admin)
+function validateUpdateErrorReportInput(req, res, next) {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        return next(new RequisicaoIncorreta('Corpo da requisição deve ser um objeto JSON válido'));
+    }
+
+    const raw = stripDangerousKeys(req.body);
+    const status = normalizeErrorReportStatus(raw.status);
+    if (!status) {
+        return next(
+            new RequisicaoIncorreta(
+                `Status inválido. Opções permitidas: ${ALLOWED_ERROR_REPORT_STATUSES.join(', ')}`
+            )
+        );
+    }
+
+    req.body = { status };
+    return next();
+}
+
+// Valida filtros de consulta GET /error-reports?error_type=&status=
+function validateErrorReportQuery(req, res, next) {
+    const query = req.query || {};
+    const filters = {};
+
+    if (query.error_type !== undefined && String(query.error_type).trim() !== '') {
+        const normalizedType = normalizeErrorReportType(query.error_type);
+        if (!normalizedType) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Tipo de erro inválido. Opções permitidas: ${ALLOWED_ERROR_REPORT_TYPES.join(', ')}`
+                )
+            );
+        }
+        filters.error_type = normalizedType;
+    }
+
+    if (query.status !== undefined && String(query.status).trim() !== '') {
+        const normalizedStatus = normalizeErrorReportStatus(query.status);
+        if (!normalizedStatus) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Status inválido. Opções permitidas: ${ALLOWED_ERROR_REPORT_STATUSES.join(', ')}`
+                )
+            );
+        }
+        filters.status = normalizedStatus;
+    }
+
+    req.errorReportFilters = filters;
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
+    ALLOWED_ERROR_REPORT_TYPES,
+    ALLOWED_CONNECTION_TYPES,
+    ALLOWED_ERROR_REPORT_STATUSES,
     DEFAULT_PAGE_LIMIT,
     MAX_PAGE_LIMIT,
     stripDangerousKeys,
@@ -1756,6 +2001,9 @@ module.exports = {
     isValidMenuImageUrl,
     formatAddressSummary,
     normalizePaymentMethod,
+    normalizeErrorReportType,
+    normalizeConnectionType,
+    normalizeErrorReportStatus,
     validateIdParam,
     validatePaginationQuery,
     validateRegisterInput,
@@ -1776,4 +2024,8 @@ module.exports = {
     validateUnitQuery,
     validateCreateUnitInput,
     validateUpdateUnitInput,
+    validateDeviceProfileInput,
+    validateCreateErrorReportInput,
+    validateUpdateErrorReportInput,
+    validateErrorReportQuery,
 };

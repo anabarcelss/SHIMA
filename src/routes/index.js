@@ -10,6 +10,7 @@ const addressRoutes = require("./addressRoutes.js");
 const errorReportRoutes = require("./errorReportRoutes.js");
 const { mountSwagger } = require("../docs/mountSwagger.js");
 const { getPublicAppConfig } = require("../cfg/devFeatures.js");
+const { UPLOADS_MENU_DIR, ensureUploadsMenuDir } = require("../cfg/imageUpload.js");
 
 /**
  * Monta o endpoint de healthcheck GET /health fora do rate limit,
@@ -71,6 +72,19 @@ const routes = (app) => {
     res.set("Cache-Control", "no-store");
     res.status(200).json(getPublicAppConfig(process.env));
   });
+  ensureUploadsMenuDir();
+  app.use(
+    "/uploads/menu",
+    express.static(UPLOADS_MENU_DIR, {
+      dotfiles: "deny",
+      index: false,
+      maxAge: "7d",
+      setHeaders: (res) => {
+        res.set("X-Content-Type-Options", "nosniff");
+        res.set("Cross-Origin-Resource-Policy", "cross-origin");
+      },
+    })
+  );
   mountSwagger(app);
   // Anexadas orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes e errorReportRoutes junto de customerRoutes com limite explícito de JSON (16kb)
   app.use(express.json({ limit: "16kb" }), customerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, errorReportRoutes);

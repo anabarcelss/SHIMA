@@ -1,7 +1,12 @@
 const Controller = require('./Controller.js');
 const MenuImageServices = require('../services/MenuImageServices.js');
+const BaseError = require('../errors/BaseError.js');
 const NotFound = require('../errors/NotFound.js');
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
+const {
+    saveUploadedMenuImage,
+    removeUploadedMenuImageIfLocal,
+} = require('../cfg/imageUpload.js');
 const dataSource = require('../models');
 
 const menuImageServices = new MenuImageServices();
@@ -110,6 +115,53 @@ class MenuImageController extends Controller {
         }
     }
 
+    // Recebe arquivo binário de imagem (desktop ou mobile), valida magic bytes e salva em /uploads/menu/
+    async uploadForMenuItem(req, res, next) {
+        let savedUploadUrl = null;
+        try {
+            const menuItemId = Number(req.params.id);
+            const menuItem = await dataSource.Menu_item.findByPk(menuItemId, {
+                attributes: ['id'],
+            });
+            if (!menuItem) {
+                return next(new NotFound('Item do cardápio não encontrado'));
+            }
+
+            if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+                return next(
+                    new RequisicaoIncorreta(
+                        'Arquivo de imagem inválido: envie JPG, PNG, WEBP ou AVIF de até 5MB'
+                    )
+                );
+            }
+
+            const uploadResult = await saveUploadedMenuImage(req.body);
+            if (uploadResult.error) {
+                if (uploadResult.status === 413) {
+                    return next(new BaseError(uploadResult.error, 413));
+                }
+                return next(new RequisicaoIncorreta(uploadResult.error));
+            }
+            savedUploadUrl = uploadResult.url;
+
+            const queryPrimary = String((req.query && req.query.is_primary) || '')
+                .trim()
+                .toLowerCase();
+            const isPrimary = queryPrimary === 'true' || queryPrimary === '1';
+
+            const createdImage = await this._createImageTransaction(menuItemId, {
+                url: savedUploadUrl,
+                is_primary: isPrimary,
+            });
+            return res.status(201).json(createdImage);
+        } catch (erro) {
+            if (savedUploadUrl) {
+                await removeUploadedMenuImageIfLocal(savedUploadUrl).catch(() => {});
+            }
+            return next(erro);
+        }
+    }
+
     // Atualiza imagem, mantendo unicidade de is_primary e promovendo substituta quando necessário
     async updateData(req, res, next) {
         const id = Number(req.params.id);
@@ -192,6 +244,8 @@ class MenuImageController extends Controller {
                     });
                 }
             });
+
+            await removeUploadedMenuImageIfLocal(existing.url).catch(() => {});
 
             return res.status(200).json({ msg: `ID ${id} deletado com sucesso` });
         } catch (erro) {

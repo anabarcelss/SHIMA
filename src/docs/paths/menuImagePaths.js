@@ -155,4 +155,47 @@ module.exports = {
             },
         },
     },
+    '/menu/{id}/images/upload': {
+        post: {
+            tags: ['Imagens do Cardápio'],
+            summary: 'Enviar arquivo de imagem do item do cardápio (Admin)',
+            description:
+                'Recebe o binário da imagem (JPG, PNG, WEBP ou AVIF até 5MB), valida magic bytes reais, grava em `/uploads/menu/<uuid>.<ext>` e vincula ao item do cardápio (aceita `?is_primary=true`).',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                { $ref: '#/components/parameters/IdParam' },
+                {
+                    name: 'is_primary',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'boolean' },
+                    description: 'Se true, define imediatamente a imagem enviada como principal.',
+                },
+            ],
+            requestBody: {
+                required: true,
+                content: {
+                    'image/jpeg': { schema: { type: 'string', format: 'binary' } },
+                    'image/png': { schema: { type: 'string', format: 'binary' } },
+                    'image/webp': { schema: { type: 'string', format: 'binary' } },
+                    'image/avif': { schema: { type: 'string', format: 'binary' } },
+                },
+            },
+            responses: {
+                201: {
+                    description: 'Imagem enviada e vinculada com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/MenuImage' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+            },
+        },
+    },
 };

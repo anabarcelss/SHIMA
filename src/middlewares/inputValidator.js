@@ -1287,6 +1287,25 @@ function extractValidatedMenuItemFields(raw, { requireCoreFields, allowNestedIma
         }
     }
 
+    if (raw.is_featured !== undefined) {
+        if (typeof raw.is_featured !== 'boolean') {
+            return { error: 'Campo is_featured deve ser booleano (true ou false)' };
+        }
+        cleaned.is_featured = raw.is_featured;
+    }
+
+    if (raw.featured_order !== undefined) {
+        if (raw.featured_order === null || raw.featured_order === '') {
+            cleaned.featured_order = null;
+        } else {
+            const parsedOrder = Number(String(raw.featured_order).trim());
+            if (!Number.isInteger(parsedOrder) || parsedOrder < 1 || parsedOrder > 999) {
+                return { error: 'Ordem de destaque inválida: informe um número inteiro entre 1 e 999' };
+            }
+            cleaned.featured_order = parsedOrder;
+        }
+    }
+
     if (allowNestedImages) {
         if (raw.images !== undefined && raw.image_url !== undefined) {
             return { error: 'Informe apenas images ou image_url na criação do item' };
@@ -1982,6 +2001,26 @@ function validateErrorReportQuery(req, res, next) {
     return next();
 }
 
+// Valida filtros opcionais em GET /menu/?featured=true|false
+function validateMenuQuery(req, res, next) {
+    const query = req.query || {};
+    const filters = { featuredOnly: null };
+
+    if (query.featured !== undefined && String(query.featured).trim() !== '') {
+        const val = String(query.featured).trim().toLowerCase();
+        if (val === 'true' || val === '1') {
+            filters.featuredOnly = true;
+        } else if (val === 'false' || val === '0') {
+            filters.featuredOnly = false;
+        } else {
+            return next(new RequisicaoIncorreta('Parâmetro featured inválido: informe true ou false'));
+        }
+    }
+
+    req.menuFilters = filters;
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     ALLOWED_ERROR_REPORT_TYPES,
@@ -2015,6 +2054,7 @@ module.exports = {
     validateCreateOrderInput,
     validateUpdateOrderInput,
     validateDispatchOrderInput,
+    validateMenuQuery,
     validateCreateMenuItemInput,
     validateUpdateMenuItemInput,
     validateMenuImageQuery,

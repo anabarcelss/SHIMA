@@ -12,6 +12,18 @@ class MenuItemController extends Controller {
         super(menuItemServices);
     }
 
+    async getAll(req, res, next) {
+        try {
+            const list = await this.entityService.getAllRegistries({
+                pagination: req.pagination || null,
+                featuredOnly: req.menuFilters ? req.menuFilters.featuredOnly : null,
+            });
+            return this.sendListResponse(res, list);
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
     // Cria item do cardápio e persiste imagens aninhadas opcionais na mesma transação
     async createData(req, res, next) {
         if (!req.body || Object.keys(req.body).length === 0) {

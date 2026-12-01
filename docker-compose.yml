@@ -95,8 +95,10 @@ services:
       BOT_INTERNAL_PORT: ${BOT_INTERNAL_PORT:-3001}
       BOT_INTERNAL_TOKEN: ${BOT_INTERNAL_TOKEN:-}
       BOT_WAIT_READY_MS: ${BOT_WAIT_READY_MS:-8000}
+      WHATSAPP_STATE_TIMEOUT_MS: ${WHATSAPP_STATE_TIMEOUT_MS:-10000}
       WHATSAPP_LOOKUP_TIMEOUT_MS: ${WHATSAPP_LOOKUP_TIMEOUT_MS:-12000}
       WHATSAPP_SEND_TIMEOUT_MS: ${WHATSAPP_SEND_TIMEOUT_MS:-15000}
+      WHATSAPP_CHATID_CACHE_TTL_MS: ${WHATSAPP_CHATID_CACHE_TTL_MS:-600000}
       PUPPETEER_PROTOCOL_TIMEOUT_MS: ${PUPPETEER_PROTOCOL_TIMEOUT_MS:-120000}
       CHROME_EXECUTABLE_PATH: /usr/bin/chromium
     expose:
@@ -164,6 +166,8 @@ services:
       BOT_HTTP_TIMEOUT_MS: ${BOT_HTTP_TIMEOUT_MS:-45000}
     ports:
       - "127.0.0.1:${DOCKER_API_PORT:-${APP_PORT:-3000}}:3000"
+    volumes:
+      - uploads_data:/app/uploads
     depends_on:
       mysql:
         condition: service_healthy
@@ -239,5 +243,6 @@ volumes:
   mysql-data:
   wwebjs_auth:
   wwebjs_cache:
+  uploads_data:
   caddy_data:
   caddy_config:

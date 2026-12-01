@@ -121,7 +121,9 @@ Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado; cons
 | `BOT_INTERNAL_TOKEN` | Obrigatório (`>= 32` chars e `!== JWTSECRET`) em `APP_ENV=production`; derivado em `local` | `api`, `bot` | Segredo compartilhado no header `X-Bot-Internal-Token`. |
 | `BOT_HTTP_TIMEOUT_MS` | `45000` | `api` | Timeout (ms) das requisições HTTP da `api` para o `bot` (`504` ao expirar). |
 | `BOT_WAIT_READY_MS` | `8000` | `bot` | Tempo máximo (ms) aguardando o cliente do WhatsApp ficar pronto antes de retornar `503`. |
-| `WHATSAPP_LOOKUP_TIMEOUT_MS` / `WHATSAPP_SEND_TIMEOUT_MS` | `12000` / `15000` | `bot` | Timeouts (ms) por etapa para `getNumberId` e `sendMessage` no WhatsApp Web (evitam hangs de 180s no Puppeteer). |
+| `WHATSAPP_STATE_TIMEOUT_MS` | `10000` | `bot` | Timeout (ms) ao revalidar `bot.getState()` quando o estado da sessão precisa ser checado. |
+| `WHATSAPP_LOOKUP_TIMEOUT_MS` / `WHATSAPP_SEND_TIMEOUT_MS` | `12000` / `15000` | `bot` | Timeouts (ms) por etapa para `getNumberId` e `sendMessage` no WhatsApp Web (executados em fila serializada FIFO). |
+| `WHATSAPP_CHATID_CACHE_TTL_MS` | `600000` (10 min) | `bot` | Cache em memória do `chatId` resolvido por telefone para acelerar despachos seguidos (limpo ao desconectar). |
 | `PUPPETEER_PROTOCOL_TIMEOUT_MS` | `120000` | `bot` | Timeout (ms) do protocolo CDP (`protocolTimeout`) do Puppeteer no container `bot`. |
 | `BOT_SKIP_LOCK_CLEANUP` | `false` | `bot` | Quando `true`, desativa a remoção automática de locks órfãos no boot do `botServer.js`. |
 | `CHROME_EXECUTABLE_PATH` | `/usr/bin/chromium` (no `bot`) | `bot` | Caminho do binário Chrome/Chromium usado pelo Puppeteer. |

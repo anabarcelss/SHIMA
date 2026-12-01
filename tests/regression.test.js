@@ -3613,4 +3613,300 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             await dataSource.Customer.destroy({ where: { id: customer.id } }).catch(() => {});
         }
     });
+
+    it('REG-035: fila serializada FIFO no WhatsApp, bypass de getState quando CONNECTED/loading_screen, watchdog inteligente, cache TTL de getNumberId e isolamento de falhas', async () => {
+        const whatsappMod = require('../src/cfg/whatsappWeb.js');
+
+        // Cria 4 pedidos pendentes para simular cliques rápidos simultâneos no painel admin
+        const createdOrders = [];
+        for (let i = 0; i < 4; i++) {
+            const o = await dataSource.Order.create({
+                customer_id: tempCustomerId,
+                order_date: new Date(),
+                order_items_id: tempMenuItemId,
+                total_amount: 42.5 + i,
+                status: 'Em preparo',
+            });
+            createdOrders.push(o);
+        }
+
+        const origSendMessage = bot.sendMessage;
+        const origGetNumberId = bot.getNumberId;
+        const origGetState = bot.getState;
+        const origDestroy = bot.destroy;
+        const origPupPage = bot.pupPage;
+        const origInfo = bot.info;
+        const prevCacheTtl = process.env.WHATSAPP_CHATID_CACHE_TTL_MS;
+
+        try {
+            bot.info = { wid: { user: '5527988460599', _serialized: '5527988460599@c.us' } };
+            bot.pupPage = { isClosed: () => false };
+            bot.emit('ready');
+
+            // 1) Cliques rápidos simultâneos -> fila FIFO executa 1 por vez (concorrência máxima === 1)
+            let inFlight = 0;
+            let maxConcurrent = 0;
+            const sendOrder = [];
+            bot.getNumberId = async (digits) => ({ _serialized: `${digits}@c.us` });
+            bot.sendMessage = async (chatId, text, options) => {
+                inFlight += 1;
+                maxConcurrent = Math.max(maxConcurrent, inFlight);
+                const match = text.match(/Número do pedido:\* #(\d+)/);
+                if (match) sendOrder.push(Number(match[1]));
+                await new Promise((r) => setTimeout(r, 35));
+                inFlight -= 1;
+                return { id: { _serialized: `fifo-${sendOrder.length}` }, body: text, options };
+            };
+
+            const batchResults = await Promise.all(
+                createdOrders.map((o) =>
+                    dispatchOrderForDelivery(o.id, { adminRole: 'admin' })
+                )
+            );
+            assert.equal(batchResults.length, 4);
+            assert.ok(batchResults.every((r) => r.status === 'Saiu para entrega'));
+            assert.equal(maxConcurrent, 1, 'Fila FIFO deve garantir no máximo 1 envio simultâneo no Chromium');
+            assert.deepEqual(
+                sendOrder,
+                createdOrders.map((o) => o.id),
+                'Ordem de execução deve preservar a ordem FIFO de chegada'
+            );
+
+            // 2) Bot CONNECTED com loading_screen (96%/99%) e getState lento -> envia sem chamar getState nem bot.destroy
+            const orderSync = await dataSource.Order.create({
+                customer_id: tempCustomerId,
+                order_date: new Date(),
+                order_items_id: tempMenuItemId,
+                total_amount: 60.0,
+                status: 'Em preparo',
+            });
+            createdOrders.push(orderSync);
+
+            let destroyCalls = 0;
+            let getStateCalls = 0;
+            bot.destroy = async () => {
+                destroyCalls += 1;
+            };
+            bot.getState = () => {
+                getStateCalls += 1;
+                return new Promise(() => {}); // simula Chromium ocupado em 99% que demoraria >4s
+            };
+            bot.emit('loading_screen', 96, 'WhatsApp');
+            bot.emit('loading_screen', 99, 'WhatsApp');
+
+            const syncRes = await dispatchOrderForDelivery(orderSync.id, { adminRole: 'admin' });
+            assert.equal(syncRes.status, 'Saiu para entrega');
+            assert.equal(getStateCalls, 0, 'Não deve bloquear em getState quando já está CONNECTED com página viva');
+            assert.equal(destroyCalls, 0, 'Não deve destruir Chromium durante loading_screen 96%/99%');
+
+            // 3) Watchdog inteligente respeita loading_screen recente e não consulta getState nem mata browser
+            assert.equal(
+                typeof whatsappMod.runWatchdogCheck,
+                'function',
+                'whatsappWeb.js deve exportar runWatchdogCheck para validação do watchdog'
+            );
+            const wdWhileSync = await whatsappMod.runWatchdogCheck();
+            assert.equal(wdWhileSync.skipped, true);
+            assert.equal(wdWhileSync.reason, 'sync_in_progress');
+            assert.equal(getStateCalls, 0);
+            assert.equal(destroyCalls, 0);
+
+            // 4) Cache TTL (10 min) para getNumberId + limpeza automática em disconnected
+            process.env.WHATSAPP_CHATID_CACHE_TTL_MS = '600000';
+            assert.equal(typeof whatsappMod.clearChatIdCache, 'function');
+            whatsappMod.clearChatIdCache();
+
+            let lookupCount = 0;
+            bot.getNumberId = async (digits) => {
+                lookupCount += 1;
+                return { _serialized: `${digits}@c.us` };
+            };
+            await sendTextMessage('27988460599', 'Primeira mensagem cache');
+            await sendTextMessage('27988460599', 'Segunda mensagem cache');
+            assert.equal(lookupCount, 1, 'Segunda chamada dentro do TTL deve reutilizar chatId em cache');
+
+            bot.emit('disconnected', 'TEST_CACHE_INVALIDATION');
+            bot.info = { wid: { user: '5527988460599', _serialized: '5527988460599@c.us' } };
+            bot.pupPage = { isClosed: () => false };
+            bot.emit('ready');
+
+            await sendTextMessage('27988460599', 'Terceira mensagem pós-reconexão');
+            assert.equal(lookupCount, 2, 'Desconexão deve limpar cache de chatId e forçar novo lookup');
+
+            // 5) Falha em 1 item da fila NÃO trava o próximo item e preserva status no MySQL
+            const orderFail = await dataSource.Order.create({
+                customer_id: tempCustomerId,
+                order_date: new Date(),
+                order_items_id: tempMenuItemId,
+                total_amount: 70.0,
+                status: 'Em preparo',
+            });
+            const orderNext = await dataSource.Order.create({
+                customer_id: tempCustomerId,
+                order_date: new Date(),
+                order_items_id: tempMenuItemId,
+                total_amount: 80.0,
+                status: 'Em preparo',
+            });
+            createdOrders.push(orderFail, orderNext);
+
+            let attempt = 0;
+            bot.sendMessage = async (chatId, text, options) => {
+                attempt += 1;
+                if (attempt === 1) {
+                    throw new BaseError('Falha simulada no primeiro item da fila.', 504);
+                }
+                return { id: { _serialized: `after-fail-${attempt}` }, body: text, options };
+            };
+
+            const [firstSettled, secondSettled] = await Promise.allSettled([
+                dispatchOrderForDelivery(orderFail.id, { adminRole: 'admin' }),
+                dispatchOrderForDelivery(orderNext.id, { adminRole: 'admin' }),
+            ]);
+            assert.equal(firstSettled.status, 'rejected');
+            assert.equal(firstSettled.reason.status, 504);
+            assert.equal(secondSettled.status, 'fulfilled');
+            assert.equal(secondSettled.value.status, 'Saiu para entrega');
+
+            const dbFail = await dataSource.Order.findByPk(orderFail.id);
+            const dbNext = await dataSource.Order.findByPk(orderNext.id);
+            assert.equal(dbFail.status, 'Em preparo', 'Pedido que falhou na fila deve permanecer Em preparo');
+            assert.equal(dbNext.status, 'Saiu para entrega', 'Pedido seguinte na fila deve concluir normalmente');
+        } finally {
+            bot.sendMessage = origSendMessage;
+            bot.getNumberId = origGetNumberId;
+            bot.getState = origGetState;
+            bot.destroy = origDestroy;
+            bot.pupPage = origPupPage;
+            bot.info = origInfo;
+            bot.emit('ready');
+            if (typeof whatsappMod.clearChatIdCache === 'function') {
+                whatsappMod.clearChatIdCache();
+            }
+            if (prevCacheTtl === undefined) delete process.env.WHATSAPP_CHATID_CACHE_TTL_MS;
+            else process.env.WHATSAPP_CHATID_CACHE_TTL_MS = prevCacheTtl;
+            const idsToDelete = createdOrders.map((o) => o.id);
+            if (idsToDelete.length > 0) {
+                await dataSource.Order.destroy({ where: { id: idsToDelete } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-036: destaques da Home (is_featured/featured_order em menu_items, GET /menu/?featured=true) e upload seguro de imagens (/menu/:id/images/upload)', async () => {
+        const [metaRows] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name = '20261201160000-add-featured-to-menu-items.js'"
+        );
+        assert.equal(metaRows.length, 1, 'Migration de is_featured/featured_order deve estar em SequelizeMeta');
+
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const cpfAdmin = buildValidCpf(3601);
+        const admin = await dataSource.Customer.create({
+            name: 'Admin Reg 36',
+            password: await EncryptPassword('SenhaReg36!'),
+            cpf: cpfAdmin,
+            address: 'Rua Reg 36, 36 - Centro, Vitória/ES',
+            phone: '27988460536',
+            role: 'admin',
+        });
+
+        let createdItemId = null;
+        let uploadedImgId = null;
+        try {
+            const adminToken = await generateToken({ id: admin.id, cpf: admin.cpf, role: 'admin' });
+            const validPng = Buffer.from([
+                0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+                0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+            ]);
+
+            await withEphemeralServer(async (url) => {
+                // 1) Cria combo já marcado como destaque (ordem 1)
+                const createRes = await fetch(`${url}/menu/`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        authorization: `Bearer ${adminToken}`,
+                    },
+                    body: JSON.stringify({
+                        name: 'Combo Destaque Reg 36',
+                        category: 'Combos Premium',
+                        price: 89.9,
+                        quantity: 24,
+                        stock: 10,
+                        is_featured: true,
+                        featured_order: 1,
+                    }),
+                });
+                assert.equal(createRes.status, 201);
+                const created = await createRes.json();
+                createdItemId = created.id;
+                assert.equal(created.is_featured, true);
+                assert.equal(created.featured_order, 1);
+
+                // 2) Upload sem auth -> 401; arquivo SVG disfarçado -> 400; PNG válido -> 201 e acessível em GET /uploads/menu/...
+                const unauthUp = await fetch(`${url}/menu/${createdItemId}/images/upload`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'image/png' },
+                    body: validPng,
+                });
+                assert.equal(unauthUp.status, 401);
+
+                const fakeSvgUp = await fetch(`${url}/menu/${createdItemId}/images/upload`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'image/png',
+                        authorization: `Bearer ${adminToken}`,
+                    },
+                    body: Buffer.from('<svg onload=alert(1)></svg>'),
+                });
+                assert.equal(fakeSvgUp.status, 400);
+
+                const okUp = await fetch(`${url}/menu/${createdItemId}/images/upload?is_primary=true`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'image/png',
+                        authorization: `Bearer ${adminToken}`,
+                    },
+                    body: validPng,
+                });
+                assert.equal(okUp.status, 201);
+                const uploaded = await okUp.json();
+                uploadedImgId = uploaded.id;
+                assert.ok(uploaded.url.startsWith('/uploads/menu/'));
+                assert.equal(uploaded.is_primary, true);
+
+                // Arquivo acessível via GET com X-Content-Type-Options: nosniff
+                const imgGet = await fetch(`${url}${uploaded.url}`);
+                assert.equal(imgGet.status, 200);
+                assert.equal(imgGet.headers.get('x-content-type-options'), 'nosniff');
+
+                // 3) GET /menu/?featured=true retorna o combo destacado com a foto enviada
+                const featRes = await fetch(`${url}/menu/?featured=true`);
+                assert.equal(featRes.status, 200);
+                const featList = await featRes.json();
+                assert.ok(featList.every((item) => item.is_featured === true));
+                const found = featList.find((item) => item.id === createdItemId);
+                assert.ok(found);
+                assert.equal(found.images[0].url, uploaded.url);
+
+                // 4) DELETE /menu-images/:id remove o registro e o arquivo físico do disco
+                const delImg = await fetch(`${url}/menu-images/${uploadedImgId}`, {
+                    method: 'DELETE',
+                    headers: { authorization: `Bearer ${adminToken}` },
+                });
+                assert.equal(delImg.status, 200);
+                uploadedImgId = null;
+
+                const imgAfterDel = await fetch(`${url}${uploaded.url}`);
+                assert.equal(imgAfterDel.status, 404);
+            });
+        } finally {
+            if (uploadedImgId) {
+                await dataSource.Menu_image.destroy({ where: { id: uploadedImgId } }).catch(() => {});
+            }
+            if (createdItemId) {
+                await dataSource.Menu_item.destroy({ where: { id: createdItemId } }).catch(() => {});
+            }
+            await dataSource.Customer.destroy({ where: { id: admin.id } }).catch(() => {});
+        }
+    });
 });

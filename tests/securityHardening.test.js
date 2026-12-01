@@ -1144,4 +1144,154 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         const prodEnv = fs.readFileSync(path.join(rootDir, '.env.production.example'), 'utf8');
         assert.ok(prodEnv.includes('BOT_HTTP_TIMEOUT_MS=45000'));
     });
+
+    it('REG-035 (sem MySQL): fila FIFO no WhatsApp, bypass de getState quando CONNECTED, watchdog anti-falso-positivo e cache TTL de getNumberId', async () => {
+        const whatsappMod = require('../src/cfg/whatsappWeb.js');
+        const origSendMessage = whatsappMod.bot.sendMessage;
+        const origGetNumberId = whatsappMod.bot.getNumberId;
+        const origGetState = whatsappMod.bot.getState;
+        const origDestroy = whatsappMod.bot.destroy;
+        const origPupPage = whatsappMod.bot.pupPage;
+        const origInfo = whatsappMod.bot.info;
+        const prevCacheTtl = process.env.WHATSAPP_CHATID_CACHE_TTL_MS;
+
+        try {
+            whatsappMod.bot.info = { wid: { user: '5527988460599', _serialized: '5527988460599@c.us' } };
+            whatsappMod.bot.pupPage = { isClosed: () => false };
+            whatsappMod.bot.emit('ready');
+
+            // 1) Fila FIFO: 4 envios simultâneos devem rodar com concorrência máxima === 1 em ordem
+            let inFlight = 0;
+            let maxConcurrent = 0;
+            const order = [];
+            whatsappMod.bot.getNumberId = async (digits) => ({ _serialized: `${digits}@c.us` });
+            whatsappMod.bot.sendMessage = async (chatId, text) => {
+                inFlight += 1;
+                maxConcurrent = Math.max(maxConcurrent, inFlight);
+                order.push(text);
+                await new Promise((r) => setTimeout(r, 25));
+                inFlight -= 1;
+                return { id: { _serialized: `q-${order.length}` }, body: text };
+            };
+
+            await Promise.all([
+                whatsappMod.sendTextMessage('27988460599', 'MSG-1'),
+                whatsappMod.sendTextMessage('27988460599', 'MSG-2'),
+                whatsappMod.sendTextMessage('27988460599', 'MSG-3'),
+                whatsappMod.sendTextMessage('27988460599', 'MSG-4'),
+            ]);
+            assert.equal(maxConcurrent, 1);
+            assert.deepEqual(order, ['MSG-1', 'MSG-2', 'MSG-3', 'MSG-4']);
+
+            // 2) Bot CONNECTED durante loading_screen (96%/99%) não trava em getState lento nem chama destroy
+            let destroyCalls = 0;
+            let getStateCalls = 0;
+            whatsappMod.bot.destroy = async () => {
+                destroyCalls += 1;
+            };
+            whatsappMod.bot.getState = () => {
+                getStateCalls += 1;
+                return new Promise(() => {});
+            };
+            whatsappMod.bot.emit('loading_screen', 96, 'WhatsApp');
+            whatsappMod.bot.emit('loading_screen', 99, 'WhatsApp');
+
+            const res = await whatsappMod.sendTextMessage('27988460599', 'MSG-SYNC');
+            assert.equal(res.message, 'MSG-SYNC');
+            assert.equal(getStateCalls, 0);
+            assert.equal(destroyCalls, 0);
+
+            // 3) Watchdog adia verificação quando houve progresso recente em loading_screen
+            assert.equal(typeof whatsappMod.runWatchdogCheck, 'function');
+            const wd = await whatsappMod.runWatchdogCheck();
+            assert.equal(wd.skipped, true);
+            assert.equal(wd.reason, 'sync_in_progress');
+
+            // 4) Cache TTL de getNumberId e limpeza ao desconectar
+            process.env.WHATSAPP_CHATID_CACHE_TTL_MS = '600000';
+            assert.equal(typeof whatsappMod.clearChatIdCache, 'function');
+            whatsappMod.clearChatIdCache();
+            let lookups = 0;
+            whatsappMod.bot.getNumberId = async (digits) => {
+                lookups += 1;
+                return { _serialized: `${digits}@c.us` };
+            };
+            await whatsappMod.sendTextMessage('27988460599', 'CACHE-1');
+            await whatsappMod.sendTextMessage('27988460599', 'CACHE-2');
+            assert.equal(lookups, 1);
+
+            whatsappMod.bot.emit('disconnected', 'TEST_CLEAR');
+            whatsappMod.bot.info = { wid: { user: '5527988460599', _serialized: '5527988460599@c.us' } };
+            whatsappMod.bot.pupPage = { isClosed: () => false };
+            whatsappMod.bot.emit('ready');
+
+            await whatsappMod.sendTextMessage('27988460599', 'CACHE-3');
+            assert.equal(lookups, 2);
+
+            // 5) Falha em 1 item da fila não trava o item seguinte
+            let seq = 0;
+            whatsappMod.bot.sendMessage = async (chatId, text) => {
+                seq += 1;
+                if (seq === 1) throw new Error('Falha isolada no item 1');
+                return { id: { _serialized: `ok-${seq}` }, body: text };
+            };
+            const [r1, r2] = await Promise.allSettled([
+                whatsappMod.sendTextMessage('27988460599', 'FAIL-ITEM'),
+                whatsappMod.sendTextMessage('27988460599', 'OK-ITEM'),
+            ]);
+            assert.equal(r1.status, 'rejected');
+            assert.equal(r2.status, 'fulfilled');
+            assert.equal(r2.value.message, 'OK-ITEM');
+        } finally {
+            whatsappMod.bot.sendMessage = origSendMessage;
+            whatsappMod.bot.getNumberId = origGetNumberId;
+            whatsappMod.bot.getState = origGetState;
+            whatsappMod.bot.destroy = origDestroy;
+            whatsappMod.bot.pupPage = origPupPage;
+            whatsappMod.bot.info = origInfo;
+            whatsappMod.bot.emit('ready');
+            if (typeof whatsappMod.clearChatIdCache === 'function') {
+                whatsappMod.clearChatIdCache();
+            }
+            if (prevCacheTtl === undefined) delete process.env.WHATSAPP_CHATID_CACHE_TTL_MS;
+            else process.env.WHATSAPP_CHATID_CACHE_TTL_MS = prevCacheTtl;
+        }
+    });
+
+    it('Upload seguro de imagens (/menu/:id/images/upload): valida magic bytes reais (JPG/PNG/WEBP/AVIF), rejeita SVG/HTML e limpa apenas arquivos de /uploads/menu/', async () => {
+        const os = require('node:os');
+        const {
+            detectImageFormat,
+            saveUploadedMenuImage,
+            removeUploadedMenuImageIfLocal,
+        } = require('../src/cfg/imageUpload.js');
+
+        // Magic bytes válidos
+        const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+        const validJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+        const validWebp = Buffer.from('RIFF\x24\x00\x00\x00WEBPVP8 ', 'latin1');
+        assert.deepEqual(detectImageFormat(validPng), { ext: 'png', mime: 'image/png' });
+        assert.deepEqual(detectImageFormat(validJpg), { ext: 'jpg', mime: 'image/jpeg' });
+        assert.deepEqual(detectImageFormat(validWebp), { ext: 'webp', mime: 'image/webp' });
+
+        // SVG/HTML/texto disfarçados devem ser rejeitados
+        assert.equal(detectImageFormat(Buffer.from('<svg onload=alert(1)></svg>')), null);
+        assert.equal(detectImageFormat(Buffer.from('<html><script>alert(1)</script></html>')), null);
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shima-upload-test-'));
+        try {
+            const saved = await saveUploadedMenuImage(validPng, { uploadDir: tmpDir });
+            assert.ok(saved.url.startsWith('/uploads/menu/'));
+            assert.ok(saved.url.endsWith('.png'));
+
+            const badRes = await saveUploadedMenuImage(Buffer.from('<svg></svg>'), { uploadDir: tmpDir });
+            assert.ok(badRes.error);
+
+            // Path traversal na remoção nunca deve deletar arquivos fora de /uploads/menu/
+            assert.equal(await removeUploadedMenuImageIfLocal('/uploads/menu/../../package.json', { uploadDir: tmpDir }), false);
+            assert.equal(await removeUploadedMenuImageIfLocal(saved.url, { uploadDir: tmpDir }), true);
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
 });

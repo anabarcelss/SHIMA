@@ -31,9 +31,26 @@ Ao finalizar um script CLI que reutilizou o navegador ativo, use `await disconne
 
 ### Variáveis de ambiente relacionadas
 
-| Variável | Obrigatória | Descrição |
-|---|---|---|
-| `CHROME_EXECUTABLE_PATH` | Não | Caminho do executável do Chrome/Chromium. Quando omitido, usa `/usr/bin/google-chrome` (se existir) ou o Chromium gerenciado pelo Puppeteer. |
+| Variável | Obrigatória | Padrão | Descrição |
+|---|---|---|---|
+| `CHROME_EXECUTABLE_PATH` | Não | Autodetectado | Caminho do executável do Chrome/Chromium. Quando omitido, usa `/usr/bin/google-chrome`, `/usr/bin/chromium` ou o Chromium gerenciado pelo Puppeteer. |
+| `PUPPETEER_PROTOCOL_TIMEOUT_MS` | Não | `120000` | Timeout do protocolo CDP (`protocolTimeout`) usado pelo Puppeteer ao iniciar o Chromium headless. |
+| `WHATSAPP_STATE_TIMEOUT_MS` | Não | `10000` | Tempo máximo aguardando `bot.getState()` quando o estado da sessão precisa ser revalidado. |
+| `WHATSAPP_LOOKUP_TIMEOUT_MS` | Não | `12000` | Tempo máximo aguardando `bot.getNumberId()` validar um número no WhatsApp. |
+| `WHATSAPP_SEND_TIMEOUT_MS` | Não | `15000` | Tempo máximo aguardando `bot.sendMessage()` concluir o envio de uma mensagem. |
+| `WHATSAPP_CHATID_CACHE_TTL_MS` | Não | `600000` (10 min) | Tempo em que o `chatId` resolvido (`@c.us` ou `@lid`) fica em cache na memória para evitar lookups repetidos (~2,6s cada). O cache é limpo automaticamente ao desconectar. |
+| `WHATSAPP_SYNC_GRACE_MS` | Não | `45000` | Janela de proteção após progresso em `loading_screen` (sincronização offline do WhatsApp Web) para que o watchdog não reinicie o Chromium por falso positivo. |
+| `WHATSAPP_WATCHDOG_INTERVAL_MS` / `WHATSAPP_WATCHDOG_TIMEOUT_MS` / `WHATSAPP_WATCHDOG_MAX_FAILURES` | Não | `60000` / `15000` / `3` | Configuração do watchdog periódico que detecta travamentos reais do navegador (somente quando a fila está ociosa e fora de sincronização offline). |
+
+### Estabilidade, fila FIFO e recuperação automática
+
+Para manter o bot rápido e estável em produção (especialmente em VPS com recursos limitados):
+
+1. **Fila serializada (FIFO):** como o Chromium processa a aba do WhatsApp Web em uma única thread, chamadas simultâneas (ex.: vários cliques rápidos no painel admin para despachar pedidos seguidos) entram automaticamente em uma fila sequencial (`1` operação por vez). Se um pedido falhar, a fila continua processando os próximos normalmente sem travar.
+2. **Ordem segura no despacho (`dispatchOrderForDelivery`):** o bot primeiro valida o número e envia a mensagem no WhatsApp; somente após a confirmação do envio o status do pedido no MySQL é alterado para `'Saiu para entrega'`. Assim, uma falha momentânea nunca deixa o pedido preso como já despachado.
+3. **Cache curto de lookup (`getNumberId`):** o resultado da consulta de número fica em cache por 10 minutos em memória (máximo 500 entradas, limpo em `disconnected`/`auth_failure`), acelerando envios seguidos de ~3s para menos de 0,5s.
+4. **Sem bloqueios durante a sincronização offline (`loading_screen`):** após o evento `ready`, o WhatsApp Web pode continuar sincronizando mensagens pendentes no IndexedDB (exibindo `Carregando WhatsApp Web: 5%..99%`). Enquanto o bot já está em estado `CONNECTED` com a aba ativa, os envios não executam `bot.getState()` redundante e o watchdog adia checagens durante o sync ou enquanto a fila estiver ocupada.
+5. **Auto-recuperação de navegador congelado:** em caso de erro fatal do navegador (`Target closed`, `Session closed`, `Runtime.callFunctionOn timed out`) ou falhas consecutivas reais com a fila parada, o bot encerra a instância travada do Chromium, limpa locks órfãos (`SingletonLock`) e reinicializa preservando a sessão salva em `.wwebjs_auth`.
 
 ---
 
@@ -51,6 +68,10 @@ const {
     formatDispatchMessage,
     sanitizeWhatsAppField,
     waitUntilBotReady,
+    ensureBotSessionReady,
+    getBotDiagnostics,
+    runWatchdogCheck,
+    clearChatIdCache,
     disconnectBot,
 } = require('../cfg/whatsappWeb.js');
 ```

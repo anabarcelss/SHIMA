@@ -30,7 +30,17 @@ module.exports = (sequelize, DataTypes) => {
     price: DataTypes.FLOAT,
     description: DataTypes.STRING,
     quantity: DataTypes.INTEGER,
-    stock: DataTypes.INTEGER
+    stock: DataTypes.INTEGER,
+    is_featured: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    featured_order: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    }
   }, {
     sequelize,
     modelName: 'Menu_item',

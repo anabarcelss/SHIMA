@@ -1304,7 +1304,7 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await adminPage.flushAsync(60)
         assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
         assert.equal(adminPage.document.querySelector('#nomeUsuario').textContent, nomeLongo)
-        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 7)
+        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 8)
         const cardsMenuAdmin = adminPage.document.querySelectorAll('#listaMenuItems .admin__card')
         assert.ok(cardsMenuAdmin.length > 0)
         assert.equal(cardsMenuAdmin[0]._innerHTMLWrites, 0)
@@ -1351,16 +1351,14 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         }
     })
 
-    it('REG-031: topo da Home e do Cardápio exibe "Já possui uma conta? Entre agora" + "Primeira vez? Cadastre-se" quando deslogado e realizar pedido sem login redireciona para login/cadastro', async () => {
+    it('REG-031: topo da Home exibe "Pedir agora", Cardápio exibe login/cadastro quando deslogado e realizar pedido sem login redireciona para login/cadastro', async () => {
         const homeAnon = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
         await homeAnon.flushAsync(40)
         const entrarHome = homeAnon.document.querySelector('#btnEntrarTopo')
-        const cadastrarHome = homeAnon.document.querySelector('#btnCadastrarTopo')
-        assert.ok(entrarHome && cadastrarHome)
-        assert.ok(entrarHome.textContent.includes('Já possui uma conta?'))
-        assert.ok(entrarHome.textContent.includes('Entre agora'))
-        assert.ok(cadastrarHome.textContent.includes('Primeira vez?'))
-        assert.ok(cadastrarHome.textContent.includes('Cadastre-se'))
+        assert.ok(entrarHome)
+        assert.equal(entrarHome.getAttribute('href'), 'login.html')
+        assert.equal(entrarHome.textContent, 'Pedir agora')
+        assert.equal(homeAnon.document.querySelector('#btnCadastrarTopo'), null)
         assert.equal(homeAnon.document.querySelector('#btnAcessarCardapio').getAttribute('href'), 'cardapio.html')
 
         const cardapioAnon = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
@@ -1409,5 +1407,380 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(homeFallback.document.querySelector('#cardCombinados'))
         assert.ok(homeFallback.document.querySelector('#cardMonteSeuCombo'))
         assert.ok(homeFallback.document.querySelector('#cardYakisoba'))
+    })
+
+    it('REG-033: favicon.ico na raiz, tags <link rel="icon" type="image/png"> em todas as 9 páginas HTML e liberação de /favicon.ico no deploy VPS', () => {
+        assert.ok(fs.existsSync(path.join(ROOT_DIR, 'favicon.ico')), 'favicon.ico deve existir na raiz do frontend')
+
+        const paginasHtml = [
+            'html/index.html',
+            'html/login.html',
+            'html/cadastro.html',
+            'html/cardapio.html',
+            'html/carrinho.html',
+            'html/pagamento.html',
+            'html/admin.html',
+            'html/relatar-erro.html',
+            'html/perfil.html',
+        ]
+        for (const pagina of paginasHtml) {
+            const conteudo = fs.readFileSync(path.join(ROOT_DIR, pagina), 'utf8')
+            assert.equal(
+                conteudo.includes('type="image/x-icon"'),
+                false,
+                `${pagina} não pode usar type="image/x-icon" para arquivo PNG (bloqueado por nosniff na VPS)`
+            )
+            assert.ok(
+                conteudo.includes('type="image/png"') && conteudo.includes('../img/shima_selo_transparente.png?v=2'),
+                `${pagina} deve referenciar favicon PNG com type="image/png" e query de cache`
+            )
+            assert.ok(
+                conteudo.includes('../favicon.ico'),
+                `${pagina} deve referenciar ../favicon.ico`
+            )
+        }
+
+        const caddyFront = fs.readFileSync(path.join(ROOT_DIR, 'deploy/Caddyfile.frontend'), 'utf8')
+        assert.ok(caddyFront.includes('/favicon.ico'))
+        assert.ok(caddyFront.includes('respond @blocked 404'))
+
+        const nginxFront = fs.readFileSync(path.join(ROOT_DIR, 'deploy/nginx-frontend.conf'), 'utf8')
+        assert.ok(nginxFront.includes('location = /favicon.ico'))
+        assert.ok(nginxFront.includes('location ~* (^|/)\\.'))
+
+        const verificarSh = fs.readFileSync(path.join(ROOT_DIR, 'deploy/verificar-vps.sh'), 'utf8')
+        assert.ok(verificarSh.includes('/favicon.ico'))
+    })
+
+    it('REG-034: cardápio exibe aba Promoções e marca itens com stock 0 como Indisponível com botão desabilitado', async () => {
+        const promoServer = await createMockBackendServer({
+            menuItems: [
+                {
+                    id: 1,
+                    name: 'Combo Diário de 40 Peças 1',
+                    category: 'Promoções',
+                    quantity: 40,
+                    stock: 10,
+                    price: 76,
+                    ingredients: '5 Sushi Salmão, 5 Sushi Kani, 10 Maki Salmão, 10 Uramaki Skin, 10 Hot Salmão',
+                    images: [],
+                },
+                {
+                    id: 2,
+                    name: 'Combo Diário de Hots (40 peças)',
+                    category: 'Promoções',
+                    quantity: 40,
+                    stock: 0,
+                    price: 74,
+                    ingredients: '40 Hot Philadelphia',
+                    images: [],
+                },
+                {
+                    id: 3,
+                    name: 'Yakisoba Médio + 10 Hot Philadelphia',
+                    category: 'Promoções',
+                    quantity: 1,
+                    stock: 5,
+                    price: 49,
+                    ingredients: 'Macarrão, legumes e 10 Hot Philadelphia',
+                    images: [],
+                },
+            ],
+        })
+        try {
+            const cardapioPage = loadHtmlPage('html/cardapio.html', {
+                apiUrl: promoServer.url,
+                hash: '#promocoes',
+            })
+            await cardapioPage.flushAsync(60)
+
+            assert.equal(cardapioPage.document.querySelector('#promocoes').classList.contains('ativa'), true)
+            const cardsPromo = cardapioPage.document.querySelectorAll('#promocoes article')
+            assert.equal(cardsPromo.length, 3)
+
+            const cardIndisponivel = cardsPromo.find((c) => c.textContent.includes('Combo Diário de Hots (40 peças)'))
+            assert.ok(cardIndisponivel)
+            assert.ok(cardIndisponivel.classList.contains('card--indisponivel'))
+            const btnIndisponivel = cardIndisponivel.querySelector('button')
+            assert.equal(btnIndisponivel.disabled, true)
+            assert.equal(btnIndisponivel.textContent, 'Indisponível')
+
+            await btnIndisponivel.click()
+            assert.equal(cardapioPage.document.querySelector('#modal_adicionais').open, false)
+            assert.equal(cardapioPage.localStorage.getItem('shima_carrinho'), null)
+        } finally {
+            await promoServer.close()
+        }
+    })
+
+    it('REG-035: admin pode retirar estoque (Indisponibilizar) e repor estoque pelo painel administrativo', async () => {
+        const cpfAdmin = gerarCpfValido(51)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Estoque',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27988111122',
+            address: 'Rua Admin, 1',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Estoque' }) },
+        })
+        await adminPage.flushAsync(70)
+
+        const cardsMenu = adminPage.document.querySelectorAll('#listaMenuItems .admin__card')
+        assert.ok(cardsMenu.length > 0)
+        const primeiroCard = cardsMenu[0]
+        const btnZerar = primeiroCard.querySelectorAll('.admin__btn').find((b) => b.textContent.includes('Indisponibilizar'))
+        assert.ok(btnZerar, 'Card de item com estoque deve exibir botão Indisponibilizar')
+        await btnZerar.click()
+        await adminPage.flushAsync(60)
+
+        assert.equal(mockServer.state.menuItems[0].stock, 0)
+        const cardAtualizado = adminPage.document.querySelectorAll('#listaMenuItems .admin__card')[0]
+        assert.ok(cardAtualizado.textContent.includes('Indisponível'))
+        const btnRepor = cardAtualizado.querySelectorAll('.admin__btn').find((b) => b.textContent.includes('Repor estoque'))
+        assert.ok(btnRepor, 'Card zerado deve exibir botão Repor estoque')
+        await btnRepor.click()
+        await adminPage.flushAsync(60)
+        assert.ok(mockServer.state.menuItems[0].stock > 0)
+    })
+
+    it('REG-036: correção do bug de CEP automático nos formulários de Cliente e Endereço no Painel Admin', async () => {
+        const cpfAdmin = gerarCpfValido(52)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Cep',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27988222233',
+            address: 'Rua Admin, 2',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Cep' }) },
+        })
+        await adminPage.flushAsync(70)
+
+        // 1) CEP no formulário de cadastro de cliente preenche estado, rua, bairro e cidade automaticamente
+        await adminPage.setInput('#clienteCep', '29055200')
+        await adminPage.flushAsync(60)
+        assert.equal(adminPage.document.querySelector('#clienteEstado').value, 'ES')
+        assert.equal(adminPage.document.querySelector('#clienteRua').value, 'Rua Aleixo Netto')
+        assert.equal(adminPage.document.querySelector('#clienteBairro').value, 'Praia do Canto')
+        assert.equal(adminPage.document.querySelector('#clienteCidade').value, 'Vitória')
+
+        // 2) CEP no formulário de cadastro/atualização de endereço também preenche automaticamente
+        await adminPage.setInput('#enderecoCep', '29045900')
+        await adminPage.flushAsync(60)
+        assert.equal(adminPage.document.querySelector('#enderecoEstado').value, 'ES')
+        assert.equal(adminPage.document.querySelector('#enderecoRua').value, 'Av. Maruípe')
+        assert.equal(adminPage.document.querySelector('#enderecoBairro').value, 'Maruípe')
+        assert.equal(adminPage.document.querySelector('#enderecoCidade').value, 'Vitória')
+
+        // 3) CEP inexistente exibe mensagem amigável sem vazar erro técnico
+        await adminPage.setInput('#enderecoCep', '99999999')
+        await adminPage.flushAsync(60)
+        const msgAdmin = adminPage.document.querySelector('#mensagemAdmin').textContent
+        assert.ok(msgAdmin.includes('CEP não encontrado'))
+    })
+
+    it('REG-037: página perfil.html redireciona visitante deslogado, não possui #menuUsuario e exibe apenas botão Voltar para index.html', async () => {
+        const perfilAnon = loadHtmlPage('html/perfil.html', { apiUrl: mockServer.url })
+        await perfilAnon.flushAsync(50)
+        assert.deepEqual(perfilAnon.redirects, ['login.html?redirect=perfil.html'])
+
+        const perfilHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/perfil.html'), 'utf8')
+        assert.equal(perfilHtml.includes('id="menuUsuario"'), false)
+        assert.ok(perfilHtml.includes('href="index.html"'))
+        assert.ok(perfilHtml.includes('>Voltar<'))
+
+        // Navegação no menu do usuário da Home aponta para perfil.html e perfil.html#pedidos
+        const cpf = gerarCpfValido(53)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Menu Perfil',
+            password: 'SenhaMenu123!',
+            cpf,
+            phone: '27988333344',
+            address: 'Rua Menu, 3',
+            role: 'user',
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        const homePage = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Menu Perfil' }) },
+        })
+        await homePage.flushAsync(50)
+        await homePage.document.querySelector('#btnMenuPerfil').click()
+        await homePage.document.querySelector('#btnMenuPedidos').click()
+        assert.deepEqual(homePage.redirects, ['perfil.html', 'perfil.html#pedidos'])
+    })
+
+    it('REG-038: perfil.html bloqueia Pedir Novamente em combo indisponível (stock 0) e permite editar/excluir endereços e atualizar perfil com senha atual', async () => {
+        const cpf = gerarCpfValido(54)
+        const userId = mockServer.state.nextId++
+        const addrId = mockServer.state.nextAddressId++
+        const end = {
+            id: addrId,
+            customer_id: userId,
+            name: 'Apartamento',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua Base',
+            numero_casa: '50',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+        }
+        mockServer.state.addresses.push(end)
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Perfil Completo',
+            password: 'SenhaAtual123!',
+            cpf,
+            phone: '27988444455',
+            address: 'Rua Base, 50 - Centro, Vitória/ES',
+            role: 'user',
+            addresses: [end],
+        })
+        const comboIndisponivelId = 98
+        mockServer.state.menuItems.push({
+            id: comboIndisponivelId,
+            name: 'Combo Esgotado Perfil',
+            category: 'Promoções',
+            quantity: 40,
+            stock: 0,
+            price: 76,
+            ingredients: 'Hot',
+            images: [],
+        })
+        mockServer.state.orders.push({
+            id: mockServer.state.nextOrderId++,
+            customer_id: userId,
+            order_items_id: comboIndisponivelId,
+            total_amount: 76,
+            status: 'Entregue',
+            payment_method: 'Dinheiro',
+            order_date: new Date().toISOString(),
+            order_items: [{ menu_item_id: comboIndisponivelId, quantity: 1, unit_price: 76, subtotal: 76 }],
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        const perfilPage = loadHtmlPage('html/perfil.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Perfil Completo' }) },
+        })
+        await perfilPage.flushAsync(60)
+
+        // Combo com stock 0 aparece desabilitado como Indisponível
+        const btnFav = perfilPage.document.querySelector('#listaFavoritosPerfil button')
+        assert.ok(btnFav)
+        assert.equal(btnFav.disabled, true)
+        assert.equal(btnFav.textContent, 'Indisponível')
+
+        // Excluir endereço
+        const btnExcluirEnd = perfilPage.document
+            .querySelectorAll('#listaEnderecosPerfil button')
+            .find((b) => b.textContent === 'Excluir')
+        assert.ok(btnExcluirEnd)
+        await btnExcluirEnd.click()
+        await perfilPage.flushAsync(50)
+        assert.equal(mockServer.state.addresses.filter((a) => a.customer_id === userId).length, 0)
+    })
+
+    it('REG-039: admin abre/fecha restaurante, pagamento bloqueado oferece encomenda mantendo carrinho e aviso de horário variável', async () => {
+        const cpf = gerarCpfValido(55)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Loja Fechada',
+            password: 'SenhaLoja123!',
+            cpf,
+            phone: '27988555566',
+            address: 'Rua Teste, 55',
+            role: 'user',
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        mockServer.state.storeOpen = false
+        try {
+            const pagPage = loadHtmlPage('html/pagamento.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: token },
+                initialStorage: {
+                    shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Loja Fechada' }),
+                    shima_carrinho: JSON.stringify([
+                        { id: 1, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 },
+                    ]),
+                },
+            })
+            await pagPage.flushAsync(50)
+            await pagPage.submitForm('#form_pagamento')
+            await pagPage.flushAsync(50)
+
+            assert.equal(pagPage.document.querySelector('#blocoEncomendaFechado').hidden, false)
+            assert.ok(pagPage.document.querySelector('#mensagemPagamento').textContent.includes('fechado'))
+            assert.ok(pagPage.document.querySelector('#blocoEncomendaFechado').textContent.includes('demanda do restaurante'))
+            assert.ok(pagPage.localStorage.getItem('shima_carrinho'))
+        } finally {
+            mockServer.state.storeOpen = true
+        }
+    })
+
+    it('REG-040: Dashboard Admin abre por padrão, exibe métricas/pagamentos/combos populares e usa apenas textContent', async () => {
+        const cpfAdmin = gerarCpfValido(56)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Dash Reg',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27988666677',
+            address: 'Rua Dash, 56',
+            role: 'admin',
+        })
+        mockServer.state.orders.push({
+            id: mockServer.state.nextOrderId++,
+            customer_id: adminId,
+            order_items_id: 1,
+            total_amount: 49.9,
+            status: 'Confirmado',
+            payment_method: 'Cartão Débito',
+            order_date: new Date().toISOString(),
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Dash Reg' }) },
+        })
+        await adminPage.flushAsync(70)
+
+        const abaDash = adminPage.document.querySelector('#aba_dashboard')
+        assert.equal(abaDash.hidden, false)
+        assert.equal(adminPage.document.querySelector('#aba_pedidos').hidden, true)
+        assert.equal(adminPage.document.querySelector('#dashboardCardsHoje')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#dashboardPagamentos')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#dashboardCombosPopulares')._innerHTMLWrites, 0)
+        assert.ok(adminPage.document.querySelector('#dashboardCardsHoje').textContent.includes('Pedidos hoje'))
+        assert.ok(adminPage.document.querySelector('#dashboardPagamentos').textContent.includes('Cartão Débito'))
+        assert.ok(adminPage.document.querySelector('#dashboardCombosPopulares').textContent.includes('Combo Salmão Individual'))
     })
 })

@@ -240,12 +240,10 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(dropdown.hidden, false)
 
         await page.document.querySelector('#btnMenuPerfil').click()
-        assert.equal(aviso.hidden, false)
-        assert.equal(aviso.textContent, 'Perfil em breve.')
+        assert.deepEqual(page.redirects, ['perfil.html'])
 
         await page.document.querySelector('#btnMenuPedidos').click()
-        assert.equal(aviso.hidden, false)
-        assert.equal(aviso.textContent, 'Pedidos em breve.')
+        assert.deepEqual(page.redirects, ['perfil.html', 'perfil.html#pedidos'])
 
         await page.document.querySelector('#btnMenuSair').click()
         await page.flushAsync(30)
@@ -417,7 +415,8 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         assert.equal(pageDeslogado.document.querySelector('#btnPedirAgora').hidden, false)
         assert.equal(pageDeslogado.document.querySelector('#btnEntrarTopo').getAttribute('href'), 'login.html')
-        assert.equal(pageDeslogado.document.querySelector('#btnCadastrarTopo').getAttribute('href'), 'cadastro.html')
+        assert.equal(pageDeslogado.document.querySelector('#btnEntrarTopo').textContent, 'Pedir agora')
+        assert.equal(pageDeslogado.document.querySelector('#btnCadastrarTopo'), null)
         assert.equal(
             pageDeslogado.document.querySelector('#btnAcessarCardapio').getAttribute('href'),
             'cardapio.html'
@@ -971,5 +970,142 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const imgHome = primeiroCard.querySelector('img')
         assert.equal(imgHome.getAttribute('src'), `${mockServer.url}${imgEnviada.url}`)
         assert.equal(listaDestaques._innerHTMLWrites, 0)
+    })
+
+    it('Fluxo Perfil do Cliente: edição de dados, endereços com ViaCEP, pedidos realizados e Pedir Novamente', async () => {
+        const cpf = gerarCpfValido(41)
+        const userId = mockServer.state.nextId++
+        const addrId = mockServer.state.nextAddressId++
+        const end = {
+            id: addrId,
+            customer_id: userId,
+            name: 'Casa',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua Inicial',
+            numero_casa: '10',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: 'Perto da praça',
+        }
+        mockServer.state.addresses.push(end)
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Mariana Perfil',
+            password: 'SenhaPerfil123!',
+            cpf,
+            phone: '27988551234',
+            address: 'Rua Inicial, 10 - Centro, Vitória/ES',
+            role: 'user',
+            addresses: [end],
+        })
+        mockServer.state.orders.push({
+            id: mockServer.state.nextOrderId++,
+            customer_id: userId,
+            order_items_id: 1,
+            total_amount: 49.9,
+            status: 'Entregue',
+            payment_method: 'Pix',
+            order_date: new Date().toISOString(),
+            order_items: [{ menu_item_id: 1, quantity: 2, unit_price: 49.9, subtotal: 99.8 }],
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        const perfilPage = loadHtmlPage('html/perfil.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: 'Mariana Perfil' }) },
+        })
+        await perfilPage.flushAsync(60)
+
+        assert.equal(perfilPage.document.querySelector('#perfilConteudo').hidden, false)
+        assert.equal(perfilPage.document.querySelector('#btnVoltarPerfil').getAttribute('href'), 'index.html')
+        assert.equal(perfilPage.document.querySelector('#menuUsuario'), null)
+        assert.equal(perfilPage.document.querySelector('#perfilNome').value, 'Mariana Perfil')
+        assert.ok(perfilPage.document.querySelector('#listaFavoritosPerfil').textContent.includes('Combo Salmão Individual'))
+        assert.ok(perfilPage.document.querySelector('#listaPedidosPerfil').textContent.includes('Entregue'))
+
+        // Edita nome do perfil
+        await perfilPage.setInput('#perfilNome', 'Mariana Atualizada')
+        await perfilPage.submitForm('#formPerfil')
+        await perfilPage.flushAsync(50)
+        assert.equal(mockServer.state.users.find((u) => u.id === userId).name, 'Mariana Atualizada')
+
+        // Adiciona novo endereço preenchendo CEP automaticamente via GET /cep/:cep
+        await perfilPage.setInput('#perfilEndNome', 'Trabalho')
+        await perfilPage.setInput('#perfilEndCep', '29055200')
+        await perfilPage.flushAsync(50)
+        assert.equal(perfilPage.document.querySelector('#perfilEndCidade').value, 'Vitória')
+        await perfilPage.setInput('#perfilEndNumero', '250')
+        await perfilPage.submitForm('#formEnderecoPerfil')
+        await perfilPage.flushAsync(50)
+        assert.equal(mockServer.state.addresses.filter((a) => a.customer_id === userId).length, 2)
+
+        // Clica em "Pedir novamente" no combo mais pedido
+        const btnPedirNovamente = perfilPage.document
+            .querySelectorAll('#listaFavoritosPerfil button')
+            .find((b) => b.textContent.includes('Pedir novamente'))
+        assert.ok(btnPedirNovamente)
+        await btnPedirNovamente.click()
+        const carrinhoSalvo = JSON.parse(perfilPage.localStorage.getItem('shima_carrinho'))
+        assert.equal(carrinhoSalvo.length, 1)
+        assert.equal(carrinhoSalvo[0].menu_item_id, 1)
+        assert.ok(perfilPage.redirects.includes('carrinho.html'))
+    })
+
+    it('Fluxo Dashboard Admin + Loja Fechada + Encomenda com aviso de horário variável', async () => {
+        const cpfAdmin = gerarCpfValido(42)
+        const cpfCli = gerarCpfValido(43)
+        const adminId = mockServer.state.nextId++
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push(
+            { id: adminId, name: 'Admin Fluxo', password: 'SenhaAdmin123!', cpf: cpfAdmin, phone: '27988001122', address: 'Rua A, 1', role: 'admin' },
+            { id: cliId, name: 'Cliente Encomenda', password: 'SenhaCli123!', cpf: cpfCli, phone: '27988003344', address: 'Rua B, 2', role: 'user' }
+        )
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const tokenCli = mockServer.signJwt({ id: cliId, cpf: cpfCli, role: 'user' })
+
+        // 1) Admin abre dashboard e fecha restaurante
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Fluxo' }) },
+        })
+        await adminPage.flushAsync(70)
+        assert.equal(adminPage.document.querySelector('#aba_dashboard').hidden, false)
+        await adminPage.document.querySelector('#btnAlternarStatusLoja').click()
+        await adminPage.flushAsync(50)
+        assert.equal(mockServer.state.storeOpen, false)
+        assert.ok(adminPage.document.querySelector('#statusLojaBadge').textContent.includes('Fechado'))
+
+        // 2) Cliente tenta pagar pedido normal em Dinheiro -> recebe aviso de fechado + opção de encomenda
+        const pagPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCli },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: cliId, name: 'Cliente Encomenda' }),
+                shima_carrinho: JSON.stringify([{ id: 1, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 }]),
+            },
+        })
+        await pagPage.flushAsync(40)
+        pagPage.document.querySelector('input[value="Dinheiro"]').checked = true
+        pagPage.document.querySelector('input[value="Pix"]').checked = false
+        await pagPage.submitForm('#form_pagamento')
+        await pagPage.flushAsync(60)
+
+        assert.equal(pagPage.document.querySelector('#blocoEncomendaFechado').hidden, false)
+        assert.ok(pagPage.document.querySelector('#blocoEncomendaFechado').textContent.includes('horário diferente'))
+        assert.ok(pagPage.localStorage.getItem('shima_carrinho'))
+
+        await pagPage.setInput('#inputHorarioEncomenda', 'Amanhã às 19h30')
+        await pagPage.document.querySelector('#btnConfirmarEncomenda').click()
+        await pagPage.flushAsync(60)
+
+        const encomenda = mockServer.state.orders[mockServer.state.orders.length - 1]
+        assert.equal(encomenda.is_preorder, true)
+        assert.equal(encomenda.preorder_note, 'Amanhã às 19h30')
+        assert.equal(encomenda.status, 'Pendente')
+        assert.equal(encomenda.payment_method, 'Dinheiro')
+        assert.equal(pagPage.document.querySelector('#titulo_confirmacao').textContent, 'Encomenda Recebida!')
     })
 })

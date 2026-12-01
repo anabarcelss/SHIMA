@@ -6,7 +6,8 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 
 - **Página inicial ([html/index.html](html/index.html) + [js/sessao.js](js/sessao.js)):**
   - Vitrine institucional, seção **"DESTAQUES"** (alimentada dinamicamente por `GET /menu/?featured=true` com os combos marcados no Painel Admin e sua foto principal — mantendo os 3 cards padrão como fallback) e rodapé com links externos protegidos (`rel="noopener noreferrer"`).
-  - **Menu do usuário logado / acesso no topo:** quando deslogado, exibe no topo da Home e do Cardápio o bloco compacto **"Já possui uma conta? Entre agora"** + **"Primeira vez? Cadastre-se"**; quando logado, valida a sessão em `GET /users/:id` e troca pelo botão com o **nome do cliente** no topo, abrindo dropdown com **Perfil**, **Pedidos**, **Painel Admin** (se admin) e **Sair**.
+  - **Menu do usuário logado / acesso no topo:** quando deslogado, exibe no topo da Home o botão compacto **"Pedir agora"** apontando para `login.html` (enquanto `cardapio.html` exibe **"Já possui uma conta? Entre agora"** + **"Primeira vez? Cadastre-se"**); quando logado, valida a sessão em `GET /users/:id` e troca pelo botão com o **nome do cliente** no topo, abrindo dropdown com **Perfil** (`perfil.html`), **Pedidos** (`perfil.html#pedidos`), **Painel Admin** (se admin) e **Sair**.
+  - **Favicon multiplataforma:** [favicon.ico](favicon.ico) multi-resolução na raiz + selo transparente (`img/shima_selo_transparente.png?v=2` com `type="image/png"`) e `apple-touch-icon` em todas as 9 páginas HTML, além da liberação explícita de `/favicon.ico` no Nginx/Caddy da VPS (evitando bloqueio por `nosniff` ou `404`).
   - **Navegação direta ao cardápio e login no checkout:**
     - **"Acesse o cardápio"** (`cardapio.html`) e os cards da seção **Destaques** abrem diretamente o cardápio na seção correspondente mesmo sem login.
     - Ao clicar para **realizar o pedido** (ir para o pagamento no carrinho ou finalizar em `pagamento.html`) estando deslogado, o cliente é redirecionado para `login.html?redirect=pagamento.html` (com link para `cadastro.html?redirect=pagamento.html`), preservando `shima_carrinho` e retornando ao pagamento após entrar ou criar a conta.
@@ -22,20 +23,30 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 
 - **Cardápio ([html/cardapio.html](html/cardapio.html) + [js/cardapio.js](js/cardapio.js) + [css/cardapio.css](css/cardapio.css)):**
   - Carrega os combos/pratos de `GET /menu` e as peças unitárias de `GET /units`.
-  - Ativa automaticamente a aba correspondente ao `#hash` da URL (ex.: `#combos_individuais`, `#monte_seu_combo`, `#temaki`, `#entradas`, `#yakisoba`, `#bebidas`), mantendo redirecionamento do hash legado `#bolinha_de_salmao` para `#entradas`.
+  - Inicia com a aba **Promoções** (`#promocoes`), reunindo os novos **Combo Diário de 40 Peças 1** (`R$ 76,00`), **Combo Diário de 40 Peças 2** (`R$ 76,00`), **Combo Diário de Hots (40 peças)** (`R$ 74,00`), **Combo Diário de Hots Pequeno (20 peças)** (`R$ 45,00`) e os 3 combos de **Yakisoba + 10 Hot Philadelphia**.
+  - Itens sem estoque (`stock <= 0`) são destacados visualmente como **"Indisponível"** com botão desabilitado, impedindo adição ao carrinho.
+  - Ativa automaticamente a aba correspondente ao `#hash` da URL (ex.: `#promocoes`, `#combos_individuais`, `#monte_seu_combo`, `#temaki`, `#entradas`, `#yakisoba`, `#bebidas`), mantendo redirecionamento do hash legado `#bolinha_de_salmao` para `#entradas`.
   - Em **Entradas** (`Bolinhas de Salmão (10 unidades)`) e demais pratos, abre o modal de adicionais (`<dialog id="modal_adicionais">`) sem duplicar sufixo de peças quando o nome já informa `unidades`.
   - Em **Bebidas**, exibe cards limpos sem imagem de sushi de fallback quando não há foto própria cadastrada no banco (mostrando a foto normalmente se cadastrada via Admin) e adiciona direto ao carrinho com 1 clique, agrupando `+1` na quantidade do item repetido com feedback `"Adicionado!"`.
   - Exibe o menu do usuário no cabeçalho (compactado em 1 linha única em celulares como iPhone 12 `390px`, com reticências via CSS em nomes longos e zero scroll horizontal da página) e a barra inferior de subtotal.
 
+- **Perfil do Cliente ([html/perfil.html](html/perfil.html) + [js/perfil.js](js/perfil.js) + [css/perfil.css](css/perfil.css)):**
+  - Acessado pelos itens **Perfil** (`perfil.html`) e **Pedidos** (`perfil.html#pedidos`) do menu do usuário logado; visitantes sem sessão válida são redirecionados para `login.html?redirect=perfil.html`.
+  - O cabeçalho de `perfil.html` exibe **apenas o logotipo e o botão Voltar** para `index.html` (sem `#menuUsuario`).
+  - Exibe e permite editar dados cadastrais (`PUT /users/:id` solicitando `currentPassword` apenas ao alterar CPF, telefone ou senha), gerenciar endereços salvos com preenchimento automático via `GET /cep/:cep`, consultar os **combos mais pedidos** com botão **"Pedir novamente"** (adiciona ao carrinho e leva para `carrinho.html`, ou aparece desabilitado como `"Indisponível"` quando `stock <= 0`) e acompanhar o histórico completo de pedidos (incluindo encomendas e botão **Acompanhar no WhatsApp**).
+
 - **Carrinho ([html/carrinho.html](html/carrinho.html) + [js/carrinho.js](js/carrinho.js)) e Pagamento ([html/pagamento.html](html/pagamento.html) + [js/pagamento.js](js/pagamento.js)):**
   - Revisão de itens, adicionais (`adicionaisDetalhados`), peças personalizadas (`pecasComboDetalhadas`) e observações salvos em `shima_carrinho`, ajuste de quantidades e limpeza.
   - Envio autenticado de `POST /pedidos` com `order_items`, `unit_items` ("Monte seu Combo"), `addons` (adicionais) e `notes`, com **precificação 100% server-side** (sem fallback forjado para `menu_item_id: 1`):
-    - **Dinheiro / Cartão (Crédito/Débito):** aceitos automaticamente (`status: 'Confirmado'`), exibindo o botão **Acompanhar pedido pelo WhatsApp** (`POST /pedidos/:id/acompanhar-whatsapp`), que aciona o bot do restaurante para enviar o resumo não-sensível do pedido ao telefone do cliente.
+    - **Dinheiro / Cartão (Crédito/Débito):** aceitos automaticamente (`status: 'Confirmado'`) quando o restaurante está aberto, exibindo o botão **Acompanhar pedido pelo WhatsApp** (`POST /pedidos/:id/acompanhar-whatsapp`), que aciona o bot do restaurante para enviar o resumo não-sensível do pedido ao telefone do cliente.
     - **Pix:** criado com `status: 'Pendente'`, exibindo o link **Confirmar pedido via WhatsApp** com resumo não-sensível montado exclusivamente a partir da resposta `201` devolvida pelo servidor (`id`, `order_items`, `unit_items`, `addons`, `total_amount` e `notes`).
+    - **Restaurante Fechado & Encomenda:** se o restaurante estiver fechado (`403 RESTAURANT_CLOSED`), o carrinho permanece salvo, exibe a mensagem de restaurante fechado e libera o bloco de **Encomenda** (`is_preorder: true` + campo opcional de dia/horário desejado) com **aviso explícito de que o pedido pode chegar em um horário diferente do solicitado devido à demanda do restaurante** — toda encomenda nasce como `Pendente` para avaliação/confirmação do administrador, mesmo quando paga em Dinheiro ou Cartão.
 
 - **Painel Administrativo ([html/admin.html](html/admin.html) + [js/admin.js](js/admin.js) + [css/admin.css](css/admin.css)):**
   - Acessível via link **Painel Admin** (`#linkMenuAdmin`) no menu do usuário quando `GET /users/:id` retorna `role === 'admin'` (mantido apenas em memória).
-  - CRUD completo integrado à API: **Pedidos** (filtrar por status, confirmar Pix, editar `notes`/valor/status, cancelar, excluir, despachar por ID ou despachar o último pendente notificando o cliente no WhatsApp), **Destaques** (escolher combos em destaque na Home, definir ordem e trocar a foto principal por **upload de arquivo** via celular/computador ou URL), **Cardápio e Imagens** (com suporte a upload direto de arquivo + URL), **Peças Unitárias**, **Clientes** (sem exibir senhas), **Endereços** e, no ambiente de desenvolvimento, **Relatos de Erro** (filtros por tipo/status, atualização para `Em análise`/`Resolvido` e exclusão).
+  - Barra fixa no topo para **abrir/fechar o restaurante** (`GET/PUT /store/status`), bloqueando pedidos imediatos de clientes sem impedir o administrador de criar pedidos manualmente.
+  - Aba inicial **Dashboard** (`GET /pedidos/dashboard` com filtro por período ou data específica): mostra quantidade de pedidos do dia e do período, soma total/faturamento, ticket médio, pedidos pendentes e encomendas, breakdown por formas de pagamento e ranking dos combos mais populares (em HTML/CSS puro).
+  - CRUD completo integrado à API: **Pedidos** (filtrar por status, confirmar Pix/encomenda/pedido, editar `notes`/valor/status, cancelar, excluir, despachar por ID ou despachar o último pendente notificando o cliente no WhatsApp), **Destaques** (escolher combos em destaque na Home, definir ordem e trocar a foto principal por **upload de arquivo** via celular/computador ou URL), **Cardápio e Imagens** (com categoria `Promoções`, botões rápidos **Indisponibilizar (zerar estoque)** / **Repor estoque (+10)** e upload direto de arquivo + URL), **Peças Unitárias**, **Clientes** (preenchimento automático de endereço via `GET /cep/:cep`, sem exibir senhas), **Endereços** (também com preenchimento automático via `GET /cep/:cep`) e, no ambiente de desenvolvimento, **Relatos de Erro** (filtros por tipo/status, atualização para `Em análise`/`Resolvido` e exclusão).
   - Layout responsivo calibrado para telefones (`<= 600px` / iPhone 12 `390px`): cabeçalho compacto em 1 linha, formulários em 1 coluna e abas/listas de registros com **scroll lateral interno** (`scroll-snap`) contido dentro da largura da primeira tela, sem rolagem horizontal da página.
 
 - **Relatar Feedback de Erro — Modo Dev ([html/relatar-erro.html](html/relatar-erro.html) + [js/relatar-erro.js](js/relatar-erro.js) + [css/relatar-erro.css](css/relatar-erro.css)):**
@@ -60,8 +71,8 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 
 - **Anti-XSS estrito:** ZERO uso de `innerHTML` em todos os scripts (cards de `/menu`, `/units`, carrinho, pagamento, menu do usuário e Painel Admin são criados com `document.createElement` + `textContent`).
 - **Validação de imagens no cliente (`js/cardapio.js`):** `resolverUrlImagem` rejeita `..`, `\`, `%2e%2e`, `%5c`, arquivos não-raster (`.svg`, `.html`, rotas internas como `/logout`) e hosts privados/HTTP inseguro em produção, aceitando apenas `.jpg`, `.jpeg`, `.png`, `.webp` e `.avif`.
-- **Anti-Open Redirect:** parâmetros `?redirect=` aceitam apenas páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`, `relatar-erro.html`) e `#âncora` simples.
-- **CSP e Referrer:** todas as 8 páginas possuem `<meta http-equiv="Content-Security-Policy">` estrita (sem `'unsafe-inline'`, sem `'unsafe-eval'`) e `<meta name="referrer" content="no-referrer">`. Em produção na VPS, os cabeçalhos HTTP (`frame-ancestors 'none'`, `X-Frame-Options: DENY`, `HSTS`, `X-Content-Type-Options: nosniff`) e o bloqueio de arquivos não-públicos (`.git`, `.env*`, `Backend/`, `tests/`, `docs/`, `deploy/`, `*.md`, `package*.json`) ficam em [deploy/nginx-frontend.conf](deploy/nginx-frontend.conf) e [deploy/Caddyfile.frontend](deploy/Caddyfile.frontend).
+- **Anti-Open Redirect:** parâmetros `?redirect=` aceitam apenas páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`, `relatar-erro.html`, `perfil.html`) e `#âncora` simples.
+- **CSP e Referrer:** todas as 9 páginas possuem `<meta http-equiv="Content-Security-Policy">` estrita (sem `'unsafe-inline'`, sem `'unsafe-eval'`) e `<meta name="referrer" content="no-referrer">`. Em produção na VPS, os cabeçalhos HTTP (`frame-ancestors 'none'`, `X-Frame-Options: DENY`, `HSTS`, `X-Content-Type-Options: nosniff`) e o bloqueio de arquivos não-públicos (`.git`, `.env*`, `Backend/`, `tests/`, `docs/`, `deploy/`, `*.md`, `package*.json`) ficam em [deploy/nginx-frontend.conf](deploy/nginx-frontend.conf) e [deploy/Caddyfile.frontend](deploy/Caddyfile.frontend), liberando explicitamente `/favicon.ico`.
 - **Whitelist de origem da API (`js/api.js`):** `window.SHIMA_API_URL` aceita somente `https://api.shimaoriental.tech`, `http://localhost:*` ou `http://127.0.0.1:*` (sem credenciais, path ou query); em hosts externos/HTTPS desconhecidos, o fallback padrão é `https://api.shimaoriental.tech` (nunca `http://localhost:3000`).
 - **Privacidade e Variáveis de Ambiente:** `shima_usuario` armazena apenas `{ id, name }` (`role` e tokens nunca são gravados no `localStorage`); mensagens de erro, bot WhatsApp e logs nunca expõem senha, CPF ou erros técnicos da API ao cliente final. Consulte [.env.example](.env.example) (apenas variáveis públicas de deploy; segredos residem exclusivamente no backend).
 
@@ -93,11 +104,11 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 Requer apenas **Node.js** nativo:
 
 ```bash
-npm test                  # Roda integração + não-regressão + segurança/XSS (52 testes)
-npm run test:integration  # Roda apenas testes de integração (12 testes)
-npm run test:regression   # Roda apenas casos REG-001..REG-032 (32 testes)
+npm test                  # Roda integração + não-regressão + segurança/XSS (62 testes)
+npm run test:integration  # Roda apenas testes de integração (14 testes)
+npm run test:regression   # Roda apenas casos REG-001..REG-040 (40 testes)
 npm run test:security     # Roda auditoria e testes SEC-001..SEC-008 (8 testes)
-npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL
+npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (3 testes)
 ```
 
 Detalhes completos em [tests.md](tests.md).

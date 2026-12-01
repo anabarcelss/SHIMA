@@ -33,6 +33,7 @@ const MENU_PADRAO = [
         name: 'Combo Salmão Individual',
         category: 'Combos Individuais',
         quantity: 12,
+        stock: 50,
         price: 49.9,
         ingredients: '4 Sashimi Salmão, 4 Uramaki Filadélfia, 4 Hot Filadélfia',
         images: [],
@@ -42,6 +43,7 @@ const MENU_PADRAO = [
         name: 'Yakisoba Clássico',
         category: 'Yakisoba',
         quantity: 1,
+        stock: 50,
         price: 38.0,
         ingredients: 'Macarrão oriental, carne, frango e legumes',
         images: [],
@@ -51,6 +53,7 @@ const MENU_PADRAO = [
         name: 'Temaki Salmão Completo',
         category: 'Temaki',
         quantity: 1,
+        stock: 50,
         price: 29.5,
         ingredients: 'Salmão fresco com cream cheese e cebolinha',
         images: [],
@@ -60,6 +63,7 @@ const MENU_PADRAO = [
         name: 'Bolinhas de Salmão (10 unidades)',
         category: 'Entradas',
         quantity: 10,
+        stock: 50,
         price: 33.0,
         ingredients: 'Salmão, cream cheese, cebolinha e empanamento crocante frito',
         images: [],
@@ -69,6 +73,7 @@ const MENU_PADRAO = [
         name: 'Coca-Cola Lata (350ml)',
         category: 'Bebidas',
         quantity: 1,
+        stock: 50,
         price: 7.0,
         ingredients: 'Refrigerante sabor cola (lata 350ml)',
         images: [],
@@ -78,11 +83,74 @@ const MENU_PADRAO = [
         name: 'Água sem Gás',
         category: 'Bebidas',
         quantity: 1,
+        stock: 50,
         price: 3.0,
         ingredients: 'Água mineral natural sem gás',
         images: [],
     },
 ]
+
+const CEP_MOCK_CATALOG = {
+    '29055200': {
+        CEP: '29055200',
+        cep: '29055-200',
+        rua: 'Rua Aleixo Netto',
+        bairro: 'Praia do Canto',
+        cidade: 'Vitória',
+        estado: 'ES',
+        complemento: null,
+    },
+    '29045900': {
+        CEP: '29045900',
+        cep: '29045-900',
+        rua: 'Av. Maruípe',
+        bairro: 'Maruípe',
+        cidade: 'Vitória',
+        estado: 'ES',
+        complemento: null,
+    },
+    '29010000': {
+        CEP: '29010000',
+        cep: '29010-000',
+        rua: 'Rua Teste',
+        bairro: 'Centro',
+        cidade: 'Vitória',
+        estado: 'ES',
+        complemento: null,
+    },
+    '29010010': {
+        CEP: '29010010',
+        cep: '29010-010',
+        rua: 'Rua Secundária',
+        bairro: 'Praia do Canto',
+        cidade: 'Vitória',
+        estado: 'ES',
+        complemento: null,
+    },
+}
+
+const BRT_MOCK_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+})
+
+function toBrtDateStr(val) {
+    const dt = val instanceof Date ? val : new Date(val || Date.now())
+    if (Number.isNaN(dt.getTime())) return BRT_MOCK_FORMATTER.format(new Date())
+    return BRT_MOCK_FORMATTER.format(dt)
+}
+
+function addDaysMock(dateStr, delta) {
+    const [y, m, d] = dateStr.split('-').map(Number)
+    return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10)
+}
+
+function roundMoneyMock(val) {
+    const num = Number(val || 0)
+    return Number.isFinite(num) ? Number(num.toFixed(2)) : 0
+}
 
 const UNITS_PADRAO = [
     { id: 1, name: 'Niguiri Salmão', category: 'Sushi', price: 7.5 },
@@ -213,6 +281,8 @@ async function createMockBackendServer(initialOptions = {}) {
             initialOptions.errorReportsEnabled !== undefined
                 ? Boolean(initialOptions.errorReportsEnabled)
                 : true,
+        storeOpen: initialOptions.storeOpen !== undefined ? Boolean(initialOptions.storeOpen) : true,
+        storeClosedMessage: initialOptions.storeClosedMessage || null,
         botReady: initialOptions.botReady !== undefined ? Boolean(initialOptions.botReady) : true,
         nextOrderId: 1,
         nextMenuId: 100,
@@ -1037,9 +1107,26 @@ async function createMockBackendServer(initialOptions = {}) {
                     sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
                     return
                 }
+                const isPreorder = body.is_preorder === true
+                if (!state.storeOpen && authUser.role !== 'admin' && !isPreorder) {
+                    sendJson(res, 403, {
+                        msg:
+                            state.storeClosedMessage ||
+                            'O restaurante está fechado no momento. Você pode fazer uma encomenda, sujeita à confirmação do restaurante.',
+                        code: 'RESTAURANT_CLOSED',
+                        restaurant_open: false,
+                        can_preorder: true,
+                        status: 403,
+                    })
+                    return
+                }
+                const preorderNote =
+                    typeof body.preorder_note === 'string' && body.preorder_note.trim()
+                        ? body.preorder_note.trim().slice(0, 255)
+                        : null
                 const metodo = body.payment_method || body.paymentMethod || 'Pix'
                 const metodosAuto = new Set(['Dinheiro', 'Cartão Crédito', 'Cartão Débito', 'Cartão Crédito e Débito', 'Voucher'])
-                let statusInicial = metodosAuto.has(metodo) ? 'Confirmado' : 'Pendente'
+                let statusInicial = isPreorder ? 'Pendente' : (metodosAuto.has(metodo) ? 'Confirmado' : 'Pendente')
                 if (authUser.role === 'admin' && body.status) {
                     statusInicial = body.status
                 }
@@ -1060,6 +1147,7 @@ async function createMockBackendServer(initialOptions = {}) {
 
                 let totalCalculado = 0
                 const itensSalvos = []
+                const deducoesEstoque = []
                 for (const item of itensReq) {
                     const menu = state.menuItems.find((m) => m.id === Number(item.menu_item_id))
                     if (!menu) {
@@ -1068,6 +1156,14 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                     const precoUnit = Number(menu.price)
                     const qtd = Number(item.quantity || 1)
+                    if (menu.stock !== undefined && menu.stock !== null && Number(menu.stock) < qtd) {
+                        sendJson(res, 400, {
+                            msg: `Estoque insuficiente para "${menu.name}". Disponível: ${Number(menu.stock)}, solicitado: ${qtd}.`,
+                            status: 400,
+                        })
+                        return
+                    }
+                    deducoesEstoque.push({ menu, qtd })
                     const subtotal = Number((precoUnit * qtd).toFixed(2))
                     totalCalculado = Number((totalCalculado + subtotal).toFixed(2))
                     itensSalvos.push({
@@ -1122,6 +1218,12 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                 }
 
+                for (const d of deducoesEstoque) {
+                    if (d.menu.stock !== undefined && d.menu.stock !== null) {
+                        d.menu.stock = Math.max(0, Number(d.menu.stock) - d.qtd)
+                    }
+                }
+
                 const novoPedido = {
                     id: state.nextOrderId++,
                     customer_id: targetCustomerId,
@@ -1130,12 +1232,141 @@ async function createMockBackendServer(initialOptions = {}) {
                     status: statusInicial,
                     payment_method: metodo,
                     notes: body.notes ?? null,
+                    is_preorder: isPreorder,
+                    preorder_note: preorderNote,
+                    order_date: new Date().toISOString(),
                     order_items: itensSalvos,
                     unit_items: unitItensSalvos,
                     addons: addonsSalvos,
                 }
                 state.orders.push(novoPedido)
                 sendJson(res, 201, enriquecerPedido(novoPedido))
+                return
+            }
+
+            if (req.method === 'GET' && cleanPath === '/pedidos/dashboard') {
+                if (!requireAdmin()) return
+                const parsedDashUrl = new URL(req.url || '/pedidos/dashboard', 'http://localhost')
+                const periodParam = parsedDashUrl.searchParams.get('period') || 'today'
+                const dateParam = parsedDashUrl.searchParams.get('date') || null
+                const todayStr = toBrtDateStr(new Date())
+
+                let startStr = todayStr
+                let endStr = todayStr
+                let filterLabel = 'Hoje'
+                let effectivePeriod = periodParam
+
+                if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+                    startStr = dateParam
+                    endStr = dateParam
+                    filterLabel = `Data ${dateParam}`
+                    effectivePeriod = 'date'
+                } else if (periodParam === '7d') {
+                    startStr = addDaysMock(todayStr, -6)
+                    filterLabel = 'Últimos 7 dias'
+                } else if (periodParam === '30d') {
+                    startStr = addDaysMock(todayStr, -29)
+                    filterLabel = 'Últimos 30 dias'
+                } else if (periodParam === 'all') {
+                    startStr = null
+                    endStr = null
+                    filterLabel = 'Todo o período'
+                }
+
+                const mkBucket = () => ({
+                    valid_orders: 0,
+                    total_revenue: 0,
+                    total_delivery_fees: 0,
+                    average_ticket: 0,
+                    pending_orders: 0,
+                    pending_revenue: 0,
+                    preorder_count: 0,
+                    canceled_orders: 0,
+                })
+                const todaySum = mkBucket()
+                const periodSum = mkBucket()
+                const payMap = new Map()
+                const comboMap = new Map()
+
+                const accBucket = (b, order) => {
+                    if (order.status === 'Cancelado') {
+                        b.canceled_orders += 1
+                        return false
+                    }
+                    const amt = Number(order.total_amount || 0)
+                    const fee = Number(order.delivery_fee || 0)
+                    b.valid_orders += 1
+                    b.total_revenue = roundMoneyMock(b.total_revenue + amt)
+                    b.total_delivery_fees = roundMoneyMock(b.total_delivery_fees + fee)
+                    if (order.status === 'Pendente') {
+                        b.pending_orders += 1
+                        b.pending_revenue = roundMoneyMock(b.pending_revenue + amt)
+                    }
+                    if (order.is_preorder) b.preorder_count += 1
+                    return true
+                }
+
+                for (const order of state.orders) {
+                    const ordDateStr = toBrtDateStr(order.order_date || order.createdAt || new Date())
+                    if (ordDateStr === todayStr) {
+                        accBucket(todaySum, order)
+                    }
+                    const inPeriod = !startStr || !endStr || (ordDateStr >= startStr && ordDateStr <= endStr)
+                    if (!inPeriod) continue
+                    if (!accBucket(periodSum, order)) continue
+
+                    const metodo = order.payment_method || 'Não informado'
+                    const pEntry = payMap.get(metodo) || { method: metodo, count: 0, total: 0 }
+                    pEntry.count += 1
+                    pEntry.total = roundMoneyMock(pEntry.total + Number(order.total_amount || 0))
+                    payMap.set(metodo, pEntry)
+
+                    const orderItems = Array.isArray(order.order_items) ? order.order_items : []
+                    const seenInOrder = new Set()
+                    for (const oi of orderItems) {
+                        const menuId = Number(oi.menu_item_id)
+                        if (!menuId) continue
+                        const menu = state.menuItems.find((m) => m.id === menuId) || {}
+                        const cur = comboMap.get(menuId) || {
+                            menu_item_id: menuId,
+                            name: menu.name || `Item #${menuId}`,
+                            category: menu.category || 'Cardápio',
+                            total_quantity: 0,
+                            order_count: 0,
+                            total_revenue: 0,
+                        }
+                        const qty = Number(oi.quantity || 1)
+                        const sub = Number(oi.subtotal || Number(oi.unit_price || menu.price || 0) * qty)
+                        cur.total_quantity += qty
+                        cur.total_revenue = roundMoneyMock(cur.total_revenue + sub)
+                        if (!seenInOrder.has(menuId)) {
+                            cur.order_count += 1
+                            seenInOrder.add(menuId)
+                        }
+                        comboMap.set(menuId, cur)
+                    }
+                }
+
+                todaySum.average_ticket = todaySum.valid_orders > 0 ? roundMoneyMock(todaySum.total_revenue / todaySum.valid_orders) : 0
+                periodSum.average_ticket = periodSum.valid_orders > 0 ? roundMoneyMock(periodSum.total_revenue / periodSum.valid_orders) : 0
+
+                const paymentMethods = Array.from(payMap.values())
+                    .sort((a, b) => b.count - a.count || b.total - a.total)
+                    .map((entry) => ({
+                        ...entry,
+                        percentage: periodSum.valid_orders > 0 ? Number(((entry.count / periodSum.valid_orders) * 100).toFixed(1)) : 0,
+                    }))
+                const popularCombos = Array.from(comboMap.values())
+                    .sort((a, b) => b.total_quantity - a.total_quantity || b.total_revenue - a.total_revenue)
+                    .slice(0, 10)
+
+                sendJson(res, 200, {
+                    restaurant_open: Boolean(state.storeOpen),
+                    today: { date_brt: todayStr, ...todaySum },
+                    period: { filter: effectivePeriod, label: filterLabel, start_date_brt: startStr, end_date_brt: endStr, ...periodSum },
+                    payment_methods: paymentMethods,
+                    popular_combos: popularCombos,
+                })
                 return
             }
 
@@ -1253,6 +1484,15 @@ async function createMockBackendServer(initialOptions = {}) {
                         return
                     }
                     state.orders[idx] = { ...state.orders[idx], ...body }
+                    if (body.status === 'Cancelado' && prevStatus !== 'Cancelado') {
+                        const itensPedido = Array.isArray(state.orders[idx].order_items) ? state.orders[idx].order_items : []
+                        for (const oi of itensPedido) {
+                            const menu = state.menuItems.find((m) => m.id === Number(oi.menu_item_id))
+                            if (menu && typeof menu.stock === 'number') {
+                                menu.stock += Number(oi.quantity || 1)
+                            }
+                        }
+                    }
                     const owner = state.users.find((u) => u.id === state.orders[idx].customer_id)
                     const nextStatus = body.status
                     if (nextStatus === 'Confirmado' && prevStatus !== 'Confirmado') {
@@ -1299,6 +1539,74 @@ async function createMockBackendServer(initialOptions = {}) {
                     sendJson(res, 200, { msg: 'Pedido excluído' })
                     return
                 }
+            }
+
+            // /users/:id/profile-summary
+            const userProfileMatch = cleanPath.match(/^\/users\/(\d+)\/profile-summary$/)
+            if (userProfileMatch && req.method === 'GET') {
+                const authUser = requireAuth()
+                if (!authUser) return
+                const targetId = Number(userProfileMatch[1])
+                if (authUser.id !== targetId && authUser.role !== 'admin') {
+                    sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
+                    return
+                }
+                const targetUser = state.users.find((u) => u.id === targetId)
+                if (!targetUser) {
+                    sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                    return
+                }
+                const { password: _pw, ...publicUser } = targetUser
+                const userAddresses = state.addresses.filter((a) => a.customer_id === targetId)
+                const userOrders = state.orders
+                    .filter((o) => o.customer_id === targetId)
+                    .sort((a, b) => b.id - a.id)
+                    .map(enriquecerPedido)
+
+                const comboStats = new Map()
+                for (const ord of userOrders) {
+                    if (ord.status === 'Cancelado') continue
+                    const ois = Array.isArray(ord.order_items) ? ord.order_items : []
+                    const seen = new Set()
+                    for (const oi of ois) {
+                        const menuId = Number(oi.menu_item_id)
+                        if (!menuId) continue
+                        const cur = comboStats.get(menuId) || { menu_item_id: menuId, total_quantity: 0, order_count: 0 }
+                        cur.total_quantity += Number(oi.quantity || 1)
+                        if (!seen.has(menuId)) {
+                            cur.order_count += 1
+                            seen.add(menuId)
+                        }
+                        comboStats.set(menuId, cur)
+                    }
+                }
+                const favoriteCombos = Array.from(comboStats.values())
+                    .sort((a, b) => b.total_quantity - a.total_quantity || b.order_count - a.order_count || a.menu_item_id - b.menu_item_id)
+                    .slice(0, 5)
+                    .map((entry) => {
+                        const menu = state.menuItems.find((m) => m.id === entry.menu_item_id)
+                        if (!menu) return null
+                        return {
+                            menu_item_id: entry.menu_item_id,
+                            name: menu.name,
+                            category: menu.category,
+                            price: menu.price,
+                            stock: menu.stock,
+                            quantity: menu.quantity,
+                            images: menu.images || [],
+                            total_quantity: entry.total_quantity,
+                            order_count: entry.order_count,
+                        }
+                    })
+                    .filter(Boolean)
+
+                sendJson(res, 200, {
+                    user: { ...publicUser, addresses: userAddresses },
+                    addresses: userAddresses,
+                    orders: userOrders,
+                    favorite_combos: favoriteCombos,
+                })
+                return
             }
 
             // /users e /users/:id
@@ -1386,6 +1694,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     const novoEnd = {
                         id: state.nextAddressId++,
                         customer_id: targetCustomerId,
+                        name: body.name ? String(body.name) : 'Endereço',
                         CEP: cleanDigits(body.CEP),
                         estado: String(body.estado).toUpperCase(),
                         rua: String(body.rua),
@@ -1426,6 +1735,51 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
             }
 
+            // GET /cep/:cep
+            const cepMatch = cleanPath.match(/^\/cep\/([^/]+)$/)
+            if (cepMatch && req.method === 'GET') {
+                const digits = cleanDigits(cepMatch[1])
+                if (!/^\d{8}$/.test(digits) || digits === '00000000') {
+                    sendJson(res, 400, { msg: 'CEP inválido: informe 8 dígitos válidos', status: 400 })
+                    return
+                }
+                const achado = CEP_MOCK_CATALOG[digits]
+                if (!achado) {
+                    sendJson(res, 404, { msg: 'CEP não encontrado na base do ViaCEP', status: 404 })
+                    return
+                }
+                sendJson(res, 200, { ...achado, delivery: { fee: 8, is_free: false } })
+                return
+            }
+
+            // GET /store/status e PUT /store/status
+            if (cleanPath === '/store/status') {
+                if (req.method === 'GET') {
+                    sendJson(res, 200, {
+                        is_open: Boolean(state.storeOpen),
+                        closed_message: state.storeClosedMessage || null,
+                    })
+                    return
+                }
+                if (req.method === 'PUT') {
+                    if (!requireAdmin()) return
+                    if (!body || typeof body.is_open !== 'boolean') {
+                        sendJson(res, 400, { msg: 'Campo is_open deve ser booleano (true ou false)', status: 400 })
+                        return
+                    }
+                    state.storeOpen = body.is_open
+                    if (body.closed_message !== undefined) {
+                        state.storeClosedMessage = body.closed_message ? String(body.closed_message).trim() : null
+                    }
+                    sendJson(res, 200, {
+                        msg: state.storeOpen ? 'Restaurante aberto para pedidos.' : 'Restaurante fechado.',
+                        is_open: Boolean(state.storeOpen),
+                        closed_message: state.storeClosedMessage || null,
+                    })
+                    return
+                }
+            }
+
             // GET /app-config
             if (cleanPath === '/app-config' && req.method === 'GET') {
                 const devAtivo = Boolean(state.errorReportsEnabled)
@@ -1434,6 +1788,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     isDevelopment: devAtivo,
                     errorReportsEnabled: devAtivo,
                     swaggerEnabled: devAtivo,
+                    restaurantOpen: Boolean(state.storeOpen),
                 })
                 return
             }

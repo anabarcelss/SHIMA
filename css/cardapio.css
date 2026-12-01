@@ -118,6 +118,31 @@ main section:nth-of-type(n) article img[hidden] {
     display: none;
 }
 
+.card--indisponivel {
+    opacity: 0.62;
+    border-color: rgba(255, 107, 107, 0.25);
+}
+
+.badge__indisponivel {
+    align-self: flex-start;
+    background-color: rgba(255, 107, 107, 0.16);
+    color: #ff9c9c;
+    border: 1px solid rgba(255, 107, 107, 0.4);
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-family: Montserrat, sans-serif;
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+.card__rodape button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    background: #3a3a42;
+    color: #c2bfb6;
+    box-shadow: none;
+}
+
 main section:nth-of-type(n) article h3 {
     color: var(--branco-destaque);
     font-family: Poppins, sans-serif;

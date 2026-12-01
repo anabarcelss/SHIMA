@@ -23,6 +23,7 @@ const MAPA_IMAGENS_COMBOS = {
 }
 
 const SECOES_VALIDAS = [
+    'promocoes',
     'combos_individuais',
     'combos_classic',
     'combos_premium',
@@ -34,6 +35,10 @@ const SECOES_VALIDAS = [
 ]
 
 const MAPA_CATEGORIAS = {
+    promocoes: 'promocoes',
+    promocao: 'promocoes',
+    'combos diarios': 'promocoes',
+    'combo diario': 'promocoes',
     'combos simples': 'combos_individuais',
     'combo simples': 'combos_individuais',
     'combos individuais': 'combos_individuais',
@@ -418,11 +423,16 @@ function criarCardItem(item, idSecao) {
     }
 
     const ehBebida = idSecao === 'bebidas'
+    const temEstoqueDefinido = item.stock !== null && item.stock !== undefined
+    const indisponivel = temEstoqueDefinido && Number(item.stock) <= 0
     const urlImagem = resolverUrlImagem(item)
     // Bebidas sem foto própria não exibem foto de sushi como fallback
     const mostrarImagem = !ehBebida || urlImagem !== IMAGEM_PADRAO
 
     const card = document.createElement('article')
+    if (indisponivel) {
+        card.classList.add('card--indisponivel')
+    }
 
     if (mostrarImagem) {
         const img = document.createElement('img')
@@ -442,6 +452,13 @@ function criarCardItem(item, idSecao) {
         card.appendChild(img)
     }
 
+    if (indisponivel) {
+        const seloIndisponivel = document.createElement('span')
+        seloIndisponivel.className = 'badge__indisponivel'
+        seloIndisponivel.textContent = 'Indisponível'
+        card.appendChild(seloIndisponivel)
+    }
+
     const titulo = document.createElement('h3')
     titulo.textContent = `${String(item.name || '')}${sufixoQuantidade}`
 
@@ -457,8 +474,14 @@ function criarCardItem(item, idSecao) {
     let timerFeedback = null
     const btnAdicionar = document.createElement('button')
     btnAdicionar.type = 'button'
-    btnAdicionar.textContent = 'Adicionar'
+    if (indisponivel) {
+        btnAdicionar.disabled = true
+        btnAdicionar.textContent = 'Indisponível'
+    } else {
+        btnAdicionar.textContent = 'Adicionar'
+    }
     btnAdicionar.addEventListener('click', () => {
+        if (indisponivel) return
         if (ehBebida) {
             adicionarBebidaDireto(item)
             btnAdicionar.textContent = 'Adicionado!'
@@ -662,12 +685,12 @@ function normalizarIdSecao(idBruto) {
     if (SECOES_VALIDAS.includes(alvo)) {
         return alvo
     }
-    return 'combos_individuais'
+    return 'promocoes'
 }
 
 function obterSecaoDaUrl() {
     if (!window.location || typeof window.location.hash !== 'string') {
-        return 'combos_individuais'
+        return 'promocoes'
     }
     return normalizarIdSecao(window.location.hash)
 }

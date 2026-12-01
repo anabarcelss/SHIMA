@@ -59,10 +59,11 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
    - Scripts que convivem em uma mesma página (`js/sessao.js` e `js/cardapio.js`) também usam IIFE `(function () { ... })()` após `"use strict";` para evitar colisão de identificadores no escopo global.
    - `app.js` (na raiz) cuida do cadastro (`html/cadastro.html`), consulta ViaCEP preenchendo `#es` oculto (fallback `'ES'`), auto-login e redirecionamento seguro.
    - `js/login.js` cuida do login (`html/login.html`), alternância WhatsApp/CPF, envio de `rememberMe` e redirecionamento pós-login para destino validado (`cardapio.html` por padrão).
-   - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`, `html/relatar-erro.html`), sincronização via cookie `HttpOnly` `shima_access_token` e renovação automática via `POST /refresh` se expirar havendo `shima_refresh_token`, alternância entre o bloco compacto de login/cadastro (`#btnPedirAgora`) e `#menuUsuario` (mantendo links diretos da Home para `cardapio.html`), exibição em memória de `#linkMenuAdmin` quando `res.dados.role === 'admin'` e ação **Sair** (`POST /logout`).
-   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL com `#entradas` e fallback legado `#bolinha_de_salmao`, `/menu`, `/units`, validação estrita de imagens raster `.jpg/.jpeg/.png/.webp/.avif` sem traversal/hosts privados, omissão de foto de fallback + adição direta agrupada em `Bebidas` e modal de adicionais para comidas/entradas), a revisão do carrinho (`shima_carrinho`, redirecionando clientes deslogados para `login.html?redirect=pagamento.html` ao clicar em **Ir para o pagamento**) e o envio do pedido (`POST /pedidos` com `notes`: redireciona para `login.html?redirect=pagamento.html` em `401` preservando o carrinho; Dinheiro/Cartão/Voucher auto-confirmados com opção **Acompanhar pedido pelo WhatsApp** via `POST /pedidos/:id/acompanhar-whatsapp`, vs Pix pendente com envio manual via WhatsApp do restaurante).
-   - `js/admin.js` (IIFE após `js/sessao.js`) protege e opera `html/admin.html`, validando `role === 'admin'` em `GET /users/:id` e oferecendo CRUD completo para Pedidos (confirmar Pix, alterar, cancelar, excluir e despachar via bot WhatsApp), Cardápio e Imagens, Peças Unitárias, Clientes, Endereços e (quando `errorReportsEnabled === true` em `GET /app-config`) Relatos de Erro.
-   - `js/relatar-erro.js` (IIFE após `js/sessao.js`) opera `html/relatar-erro.html` exclusivamente quando `GET /app-config` indica modo dev (`errorReportsEnabled: true`), permitindo relatos de erro (WhatsApp, Pedido, Cadastro, Login) logados (salvando/reaproveitando o perfil de dispositivo/conexão/operadora no `customer_id` com edição) ou anônimos (com contato opcional). O botão flutuante `#btnRelatarErroDev` é injetado no evento `load` por `js/api.js` nas 6 telas do cliente apenas em modo dev.
+   - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`, `html/relatar-erro.html`), sincronização via cookie `HttpOnly` `shima_access_token` e renovação automática via `POST /refresh` se expirar havendo `shima_refresh_token`, alternância entre `#btnPedirAgora` ("Pedir agora" na Home e bloco login/cadastro no Cardápio) e `#menuUsuario` (com **Perfil** → `perfil.html`, **Pedidos** → `perfil.html#pedidos`, `#linkMenuAdmin` em memória e **Sair**), além do carregamento dos Destaques da Home (`GET /menu/?featured=true`).
+   - `js/perfil.js` (IIFE standalone sem `sessao.js`) opera `html/perfil.html` (cujo header contém **apenas o logo e o botão Voltar para `index.html`, sem `#menuUsuario`**), redireciona deslogados para `login.html?redirect=perfil.html`, exibe e edita dados cadastrais (`GET /users/:id/profile-summary`, `PUT /users/:id`), gerencia endereços via `GET /cep/:cep`, exibe combos mais pedidos com botão **Pedir novamente** (desabilitado como `"Indisponível"` em `stock <= 0`) e lista histórico de pedidos.
+   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL com `#promocoes`, `#entradas` e fallback legado `#bolinha_de_salmao`, marcação de itens com `stock <= 0` como `"Indisponível"` sem abertura de modal, `/menu`, `/units`, validação estrita de imagens raster `.jpg/.jpeg/.png/.webp/.avif` sem traversal/hosts privados, omissão de foto de fallback + adição direta agrupada em `Bebidas` e modal de adicionais para comidas/entradas), a revisão do carrinho (`shima_carrinho`, redirecionando clientes deslogados para `login.html?redirect=pagamento.html` ao clicar em **Ir para o pagamento**) e o envio do pedido (`POST /pedidos` com `notes`: redireciona para `login.html?redirect=pagamento.html` em `401` preservando o carrinho; trata `403 RESTAURANT_CLOSED` preservando o carrinho, exibindo aviso de que o pedido pode chegar em horário diferente devido à demanda e liberando o envio como **Encomenda** `is_preorder: true` + `preorder_note`; Dinheiro/Cartão/Voucher auto-confirmados com loja aberta ou `Pendente` quando encomenda).
+   - `js/admin.js` (IIFE após `js/sessao.js`) protege e opera `html/admin.html`, validando `role === 'admin'` em `GET /users/:id` e oferecendo controle de **abrir/fechar restaurante** (`GET/PUT /store/status`), aba inicial **Dashboard** (`GET /pedidos/dashboard` com Horário de Brasília, pagamentos e combos populares), CRUD completo para Pedidos (confirmar Pix/encomenda, alterar, cancelar, excluir e despachar via bot WhatsApp), Destaques da Home, Cardápio e Imagens (incluindo categoria `Promoções`, botões rápidos **Indisponibilizar** / **Repor estoque** e upload de foto), Peças Unitárias, Clientes (com CEP automático via `GET /cep/:cep`), Endereços (com CEP automático via `GET /cep/:cep`) e (quando `errorReportsEnabled === true` em `GET /app-config`) Relatos de Erro.
+   - `js/relatar-erro.js` (IIFE após `js/sessao.js`) opera `html/relatar-erro.html` exclusivamente quando `GET /app-config` indica modo dev (`errorReportsEnabled: true`), permitindo relatos de erro (WhatsApp, Pedido, Cadastro, Login) logados (salvando/reaproveitando o perfil de dispositivo/conexão/operadora no `customer_id` com edição) ou anônimos (com contato opcional). O botão flutuante `#btnRelatarErroDev` é injetado no evento `load` por `js/api.js` nas telas do cliente apenas em modo dev.
 5. **Regras de DOM e eventos:**
    - Sempre leia `.value` (nunca passe o elemento HTML no JSON).
    - Sempre chame `evento.preventDefault()` no handler de `submit`.
@@ -89,7 +90,7 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
   - Proibido `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function` e URLs com esquema `javascript:`.
   - Proibido `<script>` inline ou handlers inline (`onclick=`, `onerror=`, etc.) nos arquivos `.html`.
 - **Anti-Open Redirect:**
-  - Qualquer parâmetro `?redirect=` usado após login/cadastro passa por `validarDestinoRelativo` / `resolverRedirecionamentoSeguro` em `js/api.js`, aceitando exclusivamente páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`, `relatar-erro.html`) com `#ancora` opcional alfanumérica (`^[a-zA-Z0-9_-]+$`).
+  - Qualquer parâmetro `?redirect=` usado após login/cadastro passa por `validarDestinoRelativo` / `resolverRedirecionamentoSeguro` em `js/api.js`, aceitando exclusivamente páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`, `relatar-erro.html`, `perfil.html`) com `#ancora` opcional alfanumérica (`^[a-zA-Z0-9_-]+$`).
 - **CSP e Referrer:** todas as páginas em `html/` devem conter `<meta http-equiv="Content-Security-Policy" ...>` (com `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, sem `'unsafe-inline'`, sem `'unsafe-eval'`, sem wildcard `*` e sem `frame-ancestors` dentro de `<meta>`) e `<meta name="referrer" content="no-referrer">`.
 - **Links externos:** todo `<a target="_blank">` (e links externos para WhatsApp) deve incluir `rel="noopener noreferrer"`.
 - **Validação de entradas e origem:**
@@ -118,7 +119,7 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
    - Para cada bug que acontecer ou for corrigido, crie um teste dedicado em `tests/regression.test.js` reproduzindo exatamente o cenário do bug para garantir que ele nunca volte.
    - Atualize o catálogo em `tests.md` quando adicionar novos casos `REG-XXX`.
 3. **Portão obrigatório antes de concluir qualquer tarefa:**
-   - `node --check` sem erros nos 9 arquivos `.js`.
+   - `node --check` sem erros nos 10 arquivos `.js`.
    - `npm test` 100% verde (`exit code 0`, cobrindo integração + não-regressão + segurança/XSS).
    - Quando a mudança envolver contrato com a API, rode também `npm run test:live` contra o backend `shima` + MySQL e confirme `exit code 0`.
 
@@ -128,15 +129,16 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
 SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-029 / SEC-001..SEC-008
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-040 / SEC-001..SEC-008
+├── favicon.ico               # Ícone multi-resolução (16/32/48/64px) servido na raiz para compatibilidade com VPS
 ├── .env.example              # Template de variáveis públicas de deploy (nunca versionar .env com segredos)
 ├── package.json              # Scripts de teste usando Node.js nativo
 ├── app.js                    # Lógica da página de cadastro + consulta ViaCEP + auto-login
 ├── deploy/
-│   ├── nginx-frontend.conf   # Proxy/webroot Nginx endurecido para VPS (/opt/SHIMA-FRONT, redirect www e CSP HTTP)
-│   ├── Caddyfile.frontend    # Alternativa Caddy endurecida para servir /opt/SHIMA-FRONT na VPS
+│   ├── nginx-frontend.conf   # Proxy/webroot Nginx endurecido para VPS (/opt/SHIMA-FRONT, /favicon.ico, redirect www e CSP HTTP)
+│   ├── Caddyfile.frontend    # Alternativa Caddy endurecida para servir /opt/SHIMA-FRONT e /favicon.ico na VPS
 │   ├── integrar-vps.sh       # Integra /opt/SHIMA-FRONT ao Caddy de /opt/SHIMA preservando segredos/volumes e reiniciando a stack
-│   └── verificar-vps.sh      # Valida pós-deploy TLS, redirects 301/302, CSP, CORS e 404 em arquivos sensíveis
+│   └── verificar-vps.sh      # Valida pós-deploy TLS, /favicon.ico, redirects 301/302, CSP, CORS e 404 em arquivos sensíveis
 ├── docs/                     # Documentação operacional completa (ignorada no .gitignore)
 │   ├── README.md             # Índice geral e atalhos rápidos do ecossistema SHIMA
 │   ├── 01-arquitetura-e-configuracoes.md # Arquitetura, sessão JWT/cookie, CORS, CSP e configurações
@@ -147,36 +149,41 @@ SHIMA/
 │   ├── style.css             # Estilos globais, contenção overflow-x: clip, home, menu do usuário e header mobile compartilhado
 │   ├── login.css             # Estilos da tela de login, seletor WhatsApp/CPF e mensagens
 │   ├── cadastro.css          # Estilos da tela de cadastro (.bloco__um / .bloco__dois / .btnSN)
-│   ├── cardapio.css          # Estilos do cardápio, categorias, modal de adicionais, barra carrinho e topo 1 linha mobile
+│   ├── cardapio.css          # Estilos do cardápio, categorias, itens indisponíveis, modal de adicionais, barra carrinho e topo mobile
 │   ├── carrinho.css          # Estilos da página do carrinho
-│   ├── pagamento.css         # Estilos da tela de pagamento e modal de confirmação
-│   └── admin.css             # Estilos do painel administrativo isolados da Home, abas e listas com scroll lateral contido no mobile
+│   ├── pagamento.css         # Estilos da tela de pagamento, bloco de encomenda (loja fechada) e modal de confirmação
+│   ├── perfil.css            # Estilos da tela de perfil do cliente (dados, endereços, favoritos e pedidos)
+│   └── admin.css             # Estilos do painel administrativo isolados da Home, Dashboard, status da loja, abas e listas mobile
 ├── html/
-│   ├── index.html            # Página inicial + links inteligentes + menu dropdown do usuário
+│   ├── index.html            # Página inicial + botão "Pedir agora" / menu usuário + destaques dinâmicos + favicon
 │   ├── login.html            # Login por WhatsApp ou CPF com suporte a ?redirect=
 │   ├── cadastro.html         # Cadastro visual do GitHub + ViaCEP (#es oculto) + auto-login
-│   ├── cardapio.html         # Cardápio dinâmico por abas/âncoras + Monte seu Combo + sessão
+│   ├── cardapio.html         # Cardápio dinâmico com aba Promoções, itens indisponíveis, #hash e Monte seu Combo
 │   ├── carrinho.html         # Revisão dos itens do carrinho sem innerHTML
-│   ├── pagamento.html        # Pagamento (Dinheiro/Cartão auto-aceito vs Pix) + acompanhar WhatsApp
-│   └── admin.html            # Painel Administrativo com CRUD completo (Pedidos, Cardápio/Imagens, Unidades, Clientes, Endereços)
+│   ├── pagamento.html        # Pagamento (Dinheiro/Cartão auto-aceito vs Pix + bloco de encomenda com loja fechada)
+│   ├── perfil.html           # Perfil do cliente (apenas logo + Voltar, edição, endereços ViaCEP, Pedir novamente e histórico)
+│   ├── relatar-erro.html     # Tela de relato de feedback de erro em modo desenvolvimento
+│   └── admin.html            # Painel Administrativo com status da loja, Dashboard e CRUD completo dos módulos
 ├── js/
-│   ├── api.js                # Config da API, máscaras, sessao 15 min + /refresh + /logout, anti-Open Redirect
+│   ├── api.js                # Config da API, máscaras, sessão 15 min + /refresh + /logout, anti-Open Redirect, erros seguros
 │   ├── login.js              # Alternância WhatsApp/CPF, rememberMe e envio do POST /login
-│   ├── sessao.js             # Sessão no topo, atualização dos links, Painel Admin condicional e logout
-│   ├── cardapio.js           # Consumo seguro de /menu e /units, ativação por #hash e adicionais
+│   ├── sessao.js             # Sessão no topo, destaques dinâmicos, Painel Admin condicional, links para perfil.html e logout
+│   ├── cardapio.js           # Consumo seguro de /menu e /units, Promoções, bloqueio stock <= 0, ativação por #hash e adicionais
 │   ├── carrinho.js           # Renderização segura do carrinho via createElement/textContent
-│   ├── pagamento.js          # Envio autenticado POST /pedidos com notes e fluxo Dinheiro/Cartão vs Pix
-│   └── admin.js              # Guarda admin + CRUD completo dos 5 módulos e despacho WhatsApp
+│   ├── pagamento.js          # Envio autenticado POST /pedidos, fluxo Dinheiro/Cartão vs Pix e envio de encomenda (403 RESTAURANT_CLOSED)
+│   ├── perfil.js             # Perfil do cliente, ViaCEP (/cep/:cep), endereços, favoritos (Pedir novamente) e histórico de pedidos
+│   ├── relatar-erro.js       # Envio e edição de relatos de erro e perfil de aparelho em modo desenvolvimento
+│   └── admin.js              # Guarda admin + status da loja + Dashboard + CEP automático + CRUD completo e despacho WhatsApp
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
-    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-029
+    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (14 testes)
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-040
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-008)
-    ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL
+    ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (3 testes)
     └── helpers/
         ├── domSandbox.js     # Sandbox DOM leve em `node:vm` com Cookie Jar HttpOnly e fetch real
-        └── mockBackendServer.js # Servidor HTTP local espelhando CORS/Helmet/JWT/refresh/cardápio/CRUD/bot
+        └── mockBackendServer.js # Servidor HTTP local espelhando CORS/Helmet/JWT/refresh/cardápio/loja/dashboard/perfil/CRUD/bot
 ```
 
 ## Contratos com o Backend (`shima` — branch `backend-teste`)
@@ -187,15 +194,18 @@ SHIMA/
 | `/login` | `POST` | `Content-Type: application/json`; `{ phone, password, rememberMe? }` ou `{ cpf, password, rememberMe? }` (DDI `55` normalizado no `phone`) | `200 { msg, token, user }` + header `authorization` + cookies `HttpOnly` `shima_access_token` (`15m`) e `shima_refresh_token` (`7d` ou `30d`) ou `400/401/413/429` |
 | `/refresh` | `POST` | Cookie `HttpOnly` `shima_refresh_token` (`credentials: 'include'`, proteção anti-CSRF) | `200 { msg, token, user }` + renovação de `shima_access_token` e rotação de `shima_refresh_token` + header `authorization` ou `401/403/429` |
 | `/logout` | `POST` | Cookies `HttpOnly` (`credentials: 'include'`, proteção anti-CSRF) | `200 { msg }` revogando refresh token no MySQL e limpando `shima_access_token` e `shima_refresh_token` |
-| `/users` e `/users/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` ou cookie `HttpOnly` `shima_access_token`; `DELETE /users/:id` por não-admin exige `{ currentPassword }` | `200/201` sem expor `password` (limpa cookies em auto-exclusão) ou `400/401/403/404/409` |
-| `/addresses` e `/addresses/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` | `200/201` endereços do cliente ou todos (admin) |
-| `/menu` e `/menu/:id` | `GET / POST / PUT / DELETE` | `GET` público; `POST/PUT/DELETE` admin JWT | `200/201` pratos do cardápio com imagens |
+| `/users`, `/users/:id` e `/users/:id/profile-summary` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` ou cookie `HttpOnly` `shima_access_token`; `DELETE /users/:id` por não-admin exige `{ currentPassword }` | `200/201` sem expor `password`; `/profile-summary` devolve `{ user, addresses, orders, favorite_combos }` |
+| `/addresses` e `/addresses/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` | `200/201` endereços do cliente (com `name`) ou todos (admin) |
+| `/cep/:cep` | `GET` | Pública | `200 { CEP, cep, rua, bairro, cidade, estado, delivery }` ou `400/404` |
+| `/store/status` | `GET / PUT` | `GET` público; `PUT` admin JWT `{ is_open, closed_message? }` | `200 { is_open, closed_message }` |
+| `/menu` e `/menu/:id` | `GET / POST / PUT / DELETE` | `GET` público (`?featured=true`); `POST/PUT/DELETE` admin JWT | `200/201` pratos do cardápio (incluindo `Promoções`, `stock`, `is_featured`) com imagens |
 | `/menu/:id/images` e `/menu-images/:id` | `GET / POST / PUT / DELETE` | `GET` público; escrita admin JWT (`POST /menu/:id/images/upload` aceita binário JPG/PNG/WEBP/AVIF até 5MB com validação de magic bytes e `?is_primary=true`, servindo em `/uploads/menu/...`) | `200/201` gestão de imagens, upload e `is_primary` |
 | `/units` e `/units/:id` | `GET / POST / PUT / DELETE` | `GET` público; `POST/PUT/DELETE` admin JWT | `200/201` peças unitárias (Monte seu Combo) |
-| `/pedidos` e `/pedidos/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>`; `POST { order_items?, unit_items?, addons?, payment_method, notes? }` | `201` (`total_amount` 100% server-side; `Confirmado` p/ Dinheiro/Cartão/Voucher; `Pendente` p/ Pix); `PUT` notifica WhatsApp em `Confirmado`/`Saiu para entrega` |
+| `/pedidos/dashboard` | `GET` | `Authorization: Bearer <token>` (apenas `admin`); `?period=today\|7d\|30d\|all` ou `?date=YYYY-MM-DD` | `200 { restaurant_open, today, period, payment_methods, popular_combos }` (Horário de Brasília) |
+| `/pedidos` e `/pedidos/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>`; `POST { order_items?, unit_items?, addons?, address_id?, payment_method, notes?, is_preorder?, preorder_note? }` | `201` (baixa estoque; se loja fechada retorna `403 RESTAURANT_CLOSED`; encomendas nascem `Pendente` mesmo em Dinheiro/Cartão); `PUT` restaura estoque ao cancelar |
 | `/pedidos/:id/acompanhar-whatsapp` | `POST` | `Authorization: Bearer <token>` (dono do pedido ou admin) | `200 { msg, orderId, chatId }` disparando bot com detalhes não-sensíveis ou `400/401/403/404/503` |
 | `/pedidos/:id/despachar` e `/pedidos/despachar-ultimo` | `PATCH` | `Authorization: Bearer <token>` (apenas admin) | `200 { msg, orderId, status: 'Saiu para entrega' }` + aviso ao cliente no WhatsApp ou `400/401/403/404/503` |
-| `/app-config` | `GET` | Pública (`Cache-Control: no-store`) | `200 { environment, isDevelopment, errorReportsEnabled, swaggerEnabled }` |
+| `/app-config` | `GET` | Pública (`Cache-Control: no-store`) | `200 { environment, isDevelopment, errorReportsEnabled, swaggerEnabled, restaurantOpen }` |
 | `/error-reports/my-device` | `GET / PUT` | `Authorization: Bearer <token>` ou cookie `HttpOnly` (ativo apenas fora de produção; `404` em `APP_ENV=production`) | `200 { deviceProfile }` / `200 { msg, deviceProfile }` (dispositivo, conexão `Wi-Fi`/`Dados móveis`/`Outro`, operadora/provedor vinculados ao `customer_id`) |
 | `/error-reports` e `/error-reports/:id` | `POST / GET / PUT / DELETE` | `POST` aceita logado ou deslogado; `GET/PUT/DELETE` exclusivos `admin` (`404` em `APP_ENV=production`) | `201 { msg, report, deviceProfile }` com `id` próprio; `GET/PUT/DELETE` gestão de status (`Aberto`/`Em análise`/`Resolvido`) |
 
@@ -203,7 +213,7 @@ SHIMA/
 
 | Ação | Comando |
 |---|---|
-| Checar sintaxe JS | `node --check js/api.js && node --check app.js && node --check js/login.js && node --check js/sessao.js && node --check js/cardapio.js && node --check js/carrinho.js && node --check js/pagamento.js && node --check js/admin.js && node --check js/relatar-erro.js` |
+| Checar sintaxe JS | `node --check app.js js/api.js js/login.js js/sessao.js js/cardapio.js js/carrinho.js js/pagamento.js js/admin.js js/relatar-erro.js js/perfil.js` |
 | Rodar todos os testes automatizados | `npm test` |
 | Rodar apenas integração | `npm run test:integration` |
 | Rodar apenas não-regressão | `npm run test:regression` |

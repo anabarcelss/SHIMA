@@ -8,7 +8,9 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: http://localhost:3000 http://127.0.0.1:3000; connect-src 'self' http://localhost:3000 http://127.0.0.1:3000 https://api.shimaoriental.tech; object-src 'none'; base-uri 'self'; form-action 'self'">
     <meta name="referrer" content="no-referrer">
 
-<link rel="icon" href="../img/shima_selo_transparente.png" type="image/x-icon">
+    <link rel="icon" href="../favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" href="../img/shima_selo_transparente.png?v=2">
+    <link rel="apple-touch-icon" href="../img/shima_selo_transparente.png?v=2">
 
     <link rel="stylesheet" href="../css/style.css">
     <link rel="stylesheet" href="../css/login.css">
@@ -60,10 +62,19 @@
                 <h2>Controle pedidos, cardápio, imagens, peças unitárias, clientes e endereços em um só lugar.</h2>
             </div>
 
+            <div class="admin__loja__barra">
+                <div class="admin__loja__status">
+                    <span id="statusLojaBadge" class="admin__badge admin__badge--confirmado">Restaurante Aberto</span>
+                    <span id="statusLojaTexto" class="admin__card__texto">Recebendo pedidos normalmente.</span>
+                </div>
+                <button type="button" id="btnAlternarStatusLoja" class="container__botao container__botao--secundario">Fechar restaurante</button>
+            </div>
+
             <p id="mensagemAdmin" class="mensagem__form" role="alert" aria-live="polite"></p>
 
             <nav class="admin__tabs" aria-label="Módulos administrativos">
-                <button type="button" class="admin__tab ativa" data-aba="pedidos">Pedidos</button>
+                <button type="button" class="admin__tab ativa" data-aba="dashboard" id="tabDashboard">Dashboard</button>
+                <button type="button" class="admin__tab" data-aba="pedidos">Pedidos</button>
                 <button type="button" class="admin__tab" data-aba="destaques" id="tabDestaques">Destaques</button>
                 <button type="button" class="admin__tab" data-aba="cardapio">Cardápio e Imagens</button>
                 <button type="button" class="admin__tab" data-aba="unidades">Peças Unitárias</button>
@@ -72,8 +83,42 @@
                 <button type="button" class="admin__tab" data-aba="relatos" id="tabRelatos" hidden>Relatos de Erro</button>
             </nav>
 
+            <!-- ABA DASHBOARD -->
+            <section id="aba_dashboard" class="admin__painel">
+                <div class="admin__barra">
+                    <h3>Dashboard do Restaurante</h3>
+                    <div class="admin__barra__acoes">
+                        <select id="filtroPeriodoDashboard" aria-label="Filtrar período do dashboard">
+                            <option value="today">Hoje</option>
+                            <option value="7d">Últimos 7 dias</option>
+                            <option value="30d">Últimos 30 dias</option>
+                            <option value="all">Todo o período</option>
+                        </select>
+                        <input type="date" id="filtroDataDashboard" aria-label="Filtrar dashboard por data específica">
+                        <button type="button" id="btnRecarregarDashboard" class="container__botao container__botao--secundario">Atualizar</button>
+                    </div>
+                </div>
+
+                <h4 class="admin__subsecao">Resumo de Hoje (Horário de Brasília)</h4>
+                <div id="dashboardCardsHoje" class="dashboard__cards"></div>
+
+                <h4 id="tituloPeriodoDashboard" class="admin__subsecao">Resumo do Período</h4>
+                <div id="dashboardCardsPeriodo" class="dashboard__cards"></div>
+
+                <div class="dashboard__colunas">
+                    <div class="dashboard__painel__lista">
+                        <h4 class="admin__subsecao">Formas de Pagamento</h4>
+                        <div id="dashboardPagamentos" class="dashboard__lista"></div>
+                    </div>
+                    <div class="dashboard__painel__lista">
+                        <h4 class="admin__subsecao">Combos Mais Populares</h4>
+                        <div id="dashboardCombosPopulares" class="dashboard__lista"></div>
+                    </div>
+                </div>
+            </section>
+
             <!-- ABA PEDIDOS -->
-            <section id="aba_pedidos" class="admin__painel">
+            <section id="aba_pedidos" class="admin__painel" hidden>
                 <div class="admin__barra">
                     <h3>Pedidos</h3>
                     <div class="admin__barra__acoes">
@@ -204,6 +249,7 @@
                             Categoria
                             <input type="text" id="menuCategory" list="listaCategoriasCardapio" placeholder="Ex: Combos Individuais, Entradas, Bebidas">
                             <datalist id="listaCategoriasCardapio">
+                                <option value="Promoções">Promoções</option>
                                 <option value="Combos Individuais">Combos Individuais</option>
                                 <option value="Combos Classic">Combos Classic</option>
                                 <option value="Combos Premium">Combos Premium</option>

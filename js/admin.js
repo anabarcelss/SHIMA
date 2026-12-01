@@ -27,9 +27,21 @@ const ADMIN_BLOQUEADO = document.querySelector('#adminBloqueado')
 const MENSAGEM_BLOQUEIO = document.querySelector('#mensagemBloqueioAdmin')
 const ADMIN_CONTEUDO = document.querySelector('#adminConteudo')
 const MENSAGEM_ADMIN = document.querySelector('#mensagemAdmin')
+const STATUS_LOJA_BADGE = document.querySelector('#statusLojaBadge')
+const STATUS_LOJA_TEXTO = document.querySelector('#statusLojaTexto')
+const BTN_ALTERNAR_STATUS_LOJA = document.querySelector('#btnAlternarStatusLoja')
 const BOTOES_ABAS = document.querySelectorAll('.admin__tab')
 const PAINEIS_ABAS = document.querySelectorAll('.admin__painel')
 const BTN_SAIR = document.querySelector('#btnMenuSair')
+
+const FILTRO_PERIODO_DASHBOARD = document.querySelector('#filtroPeriodoDashboard')
+const FILTRO_DATA_DASHBOARD = document.querySelector('#filtroDataDashboard')
+const BTN_RECARREGAR_DASHBOARD = document.querySelector('#btnRecarregarDashboard')
+const DASHBOARD_CARDS_HOJE = document.querySelector('#dashboardCardsHoje')
+const TITULO_PERIODO_DASHBOARD = document.querySelector('#tituloPeriodoDashboard')
+const DASHBOARD_CARDS_PERIODO = document.querySelector('#dashboardCardsPeriodo')
+const DASHBOARD_PAGAMENTOS = document.querySelector('#dashboardPagamentos')
+const DASHBOARD_COMBOS_POPULARES = document.querySelector('#dashboardCombosPopulares')
 
 const FILTRO_STATUS_PEDIDO = document.querySelector('#filtroStatusPedido')
 const BTN_DESPACHAR_ULTIMO = document.querySelector('#btnDespacharUltimo')
@@ -132,6 +144,10 @@ let pedidosEmCache = []
 let menuItemsEmCache = []
 let relatosEmCache = []
 let filtroImagemPorPrato = null
+let lojaAberta = true
+let alternandoLoja = false
+let sequenciaCepCliente = 0
+let sequenciaCepEndereco = 0
 
 function mostrarMensagemAdmin(texto, tipo) {
     if (!MENSAGEM_ADMIN) return
@@ -228,6 +244,181 @@ function ativarAba(nomeAba) {
     }
 }
 
+function atualizarUiStatusLoja(aberta) {
+    lojaAberta = Boolean(aberta)
+    if (STATUS_LOJA_BADGE) {
+        STATUS_LOJA_BADGE.textContent = lojaAberta ? 'Restaurante Aberto' : 'Restaurante Fechado'
+        STATUS_LOJA_BADGE.className = lojaAberta
+            ? 'admin__badge admin__badge--confirmado'
+            : 'admin__badge admin__badge--cancelado'
+    }
+    if (STATUS_LOJA_TEXTO) {
+        STATUS_LOJA_TEXTO.textContent = lojaAberta
+            ? 'Recebendo pedidos normalmente.'
+            : 'Pedidos imediatos bloqueados; clientes podem enviar encomendas.'
+    }
+    if (BTN_ALTERNAR_STATUS_LOJA) {
+        BTN_ALTERNAR_STATUS_LOJA.textContent = lojaAberta ? 'Fechar restaurante' : 'Abrir restaurante'
+    }
+}
+
+async function carregarStatusLoja() {
+    const res = await requisicaoApi('/store/status', { method: 'GET' })
+    if (!res.ok || !res.dados) return
+    atualizarUiStatusLoja(res.dados.is_open !== false)
+}
+
+function criarCardMetricaDashboard(titulo, valor, detalhe) {
+    const card = document.createElement('article')
+    card.className = 'admin__card dashboard__card'
+    card.appendChild(criarTexto('h4', titulo, 'admin__card__titulo'))
+    card.appendChild(criarTexto('p', valor, 'dashboard__valor'))
+    if (detalhe) {
+        card.appendChild(criarTexto('p', detalhe, 'admin__card__texto'))
+    }
+    return card
+}
+
+function renderizarDashboard(dados) {
+    if (!dados || typeof dados !== 'object') return
+    if (dados.restaurant_open !== undefined) {
+        atualizarUiStatusLoja(dados.restaurant_open)
+    }
+
+    const hoje = dados.today || {}
+    const periodo = dados.period || {}
+
+    if (DASHBOARD_CARDS_HOJE) {
+        DASHBOARD_CARDS_HOJE.replaceChildren()
+        DASHBOARD_CARDS_HOJE.appendChild(
+            criarCardMetricaDashboard(
+                'Pedidos hoje',
+                String(hoje.valid_orders || 0),
+                `${hoje.canceled_orders || 0} cancelado(s)`
+            )
+        )
+        DASHBOARD_CARDS_HOJE.appendChild(
+            criarCardMetricaDashboard(
+                'Faturamento hoje',
+                formatarMoeda(hoje.total_revenue || 0),
+                `Taxas entrega: ${formatarMoeda(hoje.total_delivery_fees || 0)}`
+            )
+        )
+        DASHBOARD_CARDS_HOJE.appendChild(
+            criarCardMetricaDashboard(
+                'Ticket médio hoje',
+                formatarMoeda(hoje.average_ticket || 0),
+                'Média dos pedidos válidos'
+            )
+        )
+        DASHBOARD_CARDS_HOJE.appendChild(
+            criarCardMetricaDashboard(
+                'Pendentes hoje',
+                `${hoje.pending_orders || 0} (${formatarMoeda(hoje.pending_revenue || 0)})`,
+                `Encomendas: ${hoje.preorder_count || 0}`
+            )
+        )
+    }
+
+    if (TITULO_PERIODO_DASHBOARD) {
+        TITULO_PERIODO_DASHBOARD.textContent = periodo.label
+            ? `Resumo — ${periodo.label}`
+            : 'Resumo do Período'
+    }
+
+    if (DASHBOARD_CARDS_PERIODO) {
+        DASHBOARD_CARDS_PERIODO.replaceChildren()
+        DASHBOARD_CARDS_PERIODO.appendChild(
+            criarCardMetricaDashboard(
+                'Pedidos no período',
+                String(periodo.valid_orders || 0),
+                `${periodo.canceled_orders || 0} cancelado(s)`
+            )
+        )
+        DASHBOARD_CARDS_PERIODO.appendChild(
+            criarCardMetricaDashboard(
+                'Faturamento do período',
+                formatarMoeda(periodo.total_revenue || 0),
+                `Taxas entrega: ${formatarMoeda(periodo.total_delivery_fees || 0)}`
+            )
+        )
+        DASHBOARD_CARDS_PERIODO.appendChild(
+            criarCardMetricaDashboard(
+                'Ticket médio',
+                formatarMoeda(periodo.average_ticket || 0),
+                `Encomendas: ${periodo.preorder_count || 0}`
+            )
+        )
+        DASHBOARD_CARDS_PERIODO.appendChild(
+            criarCardMetricaDashboard(
+                'Pendentes no período',
+                `${periodo.pending_orders || 0} (${formatarMoeda(periodo.pending_revenue || 0)})`,
+                'Aguardando confirmação'
+            )
+        )
+    }
+
+    if (DASHBOARD_PAGAMENTOS) {
+        DASHBOARD_PAGAMENTOS.replaceChildren()
+        const metodos = Array.isArray(dados.payment_methods) ? dados.payment_methods : []
+        if (metodos.length === 0) {
+            DASHBOARD_PAGAMENTOS.appendChild(criarTexto('p', 'Nenhum pedido válido no período.', 'admin__vazio'))
+        } else {
+            for (const metodo of metodos) {
+                const linha = document.createElement('div')
+                linha.className = 'dashboard__linha'
+                linha.appendChild(criarTexto('strong', String(metodo.method || 'Outro')))
+                linha.appendChild(
+                    criarTexto(
+                        'span',
+                        `${metodo.count || 0} pedido(s) (${metodo.percentage || 0}%) — ${formatarMoeda(metodo.total || 0)}`
+                    )
+                )
+                DASHBOARD_PAGAMENTOS.appendChild(linha)
+            }
+        }
+    }
+
+    if (DASHBOARD_COMBOS_POPULARES) {
+        DASHBOARD_COMBOS_POPULARES.replaceChildren()
+        const combos = Array.isArray(dados.popular_combos) ? dados.popular_combos : []
+        if (combos.length === 0) {
+            DASHBOARD_COMBOS_POPULARES.appendChild(criarTexto('p', 'Nenhum combo vendido no período.', 'admin__vazio'))
+        } else {
+            combos.forEach((combo, idx) => {
+                const linha = document.createElement('div')
+                linha.className = 'dashboard__linha'
+                linha.appendChild(criarTexto('strong', `${idx + 1}º ${combo.name || 'Combo'}`))
+                linha.appendChild(
+                    criarTexto(
+                        'span',
+                        `${combo.total_quantity || 0} un. (${combo.order_count || 0} pedido(s)) — ${formatarMoeda(combo.total_revenue || 0)}`
+                    )
+                )
+                DASHBOARD_COMBOS_POPULARES.appendChild(linha)
+            })
+        }
+    }
+}
+
+async function carregarDashboard() {
+    const dataEspecifica = FILTRO_DATA_DASHBOARD ? FILTRO_DATA_DASHBOARD.value.trim() : ''
+    const periodoSelecionado = FILTRO_PERIODO_DASHBOARD ? FILTRO_PERIODO_DASHBOARD.value : 'today'
+    const query = dataEspecifica
+        ? `date=${encodeURIComponent(dataEspecifica)}`
+        : `period=${encodeURIComponent(periodoSelecionado || 'today')}`
+
+    const res = await requisicaoApi(`/pedidos/dashboard?${query}`, {
+        method: 'GET',
+        comAuth: true,
+    })
+    if (!res.ok) {
+        mostrarMensagemAdmin(res.erro || 'Não foi possível carregar o dashboard.', 'erro')
+        return
+    }
+    renderizarDashboard(res.dados || {})
+}
+
 async function executarAcaoAdmin(caminho, opcoes, mensagemSucesso, aoConcluir) {
     mostrarMensagemAdmin('', null)
     const res = await requisicaoApi(caminho, {
@@ -304,6 +495,9 @@ function renderizarPedidos() {
         const topo = document.createElement('div')
         topo.className = 'admin__card__topo'
         topo.appendChild(criarTexto('h4', `Pedido #${pedido.id}`, 'admin__card__titulo'))
+        if (pedido.is_preorder) {
+            topo.appendChild(criarTexto('span', 'Encomenda', 'admin__badge admin__badge--encomenda'))
+        }
         topo.appendChild(criarTexto('span', String(pedido.status || 'Pendente'), classeBadgeStatus(pedido.status)))
         card.appendChild(topo)
 
@@ -322,6 +516,9 @@ function renderizarPedidos() {
                 'admin__card__texto'
             )
         )
+        if (pedido.is_preorder && pedido.preorder_note) {
+            card.appendChild(criarTexto('p', `Encomenda para: ${pedido.preorder_note}`, 'admin__card__texto'))
+        }
         if (pedido.notes) {
             card.appendChild(criarTexto('p', `Observações: ${pedido.notes}`, 'admin__card__texto'))
         }
@@ -329,14 +526,22 @@ function renderizarPedidos() {
         const acoes = document.createElement('div')
         acoes.className = 'admin__card__acoes'
 
+        const recarregarPedidosEDashboard = () => Promise.all([carregarPedidos(), carregarDashboard()])
+
         if (pedido.status === 'Pendente') {
+            let rotuloConfirmar = 'Confirmar pedido'
+            if (pedido.is_preorder) {
+                rotuloConfirmar = 'Confirmar encomenda'
+            } else if (pedido.payment_method === 'Pix') {
+                rotuloConfirmar = 'Confirmar Pix'
+            }
             acoes.appendChild(
-                criarBotaoAcao('Confirmar Pix', 'admin__btn--destaque', () => {
+                criarBotaoAcao(rotuloConfirmar, 'admin__btn--destaque', () => {
                     executarAcaoAdmin(
                         `/pedidos/${pedido.id}`,
                         { method: 'PUT', body: { status: 'Confirmado' } },
                         `Pedido #${pedido.id} confirmado e notificação enviada ao WhatsApp.`,
-                        carregarPedidos
+                        recarregarPedidosEDashboard
                     )
                 })
             )
@@ -349,7 +554,7 @@ function renderizarPedidos() {
                         `/pedidos/${pedido.id}/despachar`,
                         { method: 'PATCH', body: {} },
                         `Pedido #${pedido.id} despachado e cliente avisado no WhatsApp!`,
-                        carregarPedidos
+                        recarregarPedidosEDashboard
                     )
                 })
             )
@@ -364,7 +569,7 @@ function renderizarPedidos() {
                         `/pedidos/${pedido.id}`,
                         { method: 'PUT', body: { status: 'Cancelado' } },
                         `Pedido #${pedido.id} cancelado.`,
-                        carregarPedidos
+                        () => Promise.all([carregarPedidos(), carregarMenuItems(), carregarDashboard()])
                     )
                 })
             )
@@ -376,7 +581,7 @@ function renderizarPedidos() {
                     `/pedidos/${pedido.id}`,
                     { method: 'DELETE' },
                     `Pedido #${pedido.id} removido.`,
-                    carregarPedidos
+                    recarregarPedidosEDashboard
                 )
             })
         )
@@ -516,9 +721,15 @@ function renderizarMenuItems(itens) {
         const card = document.createElement('article')
         card.className = 'admin__card'
 
+        const estoqueAtual = item.stock !== undefined && item.stock !== null ? Number(item.stock) : null
+        const semEstoque = estoqueAtual !== null && Number.isFinite(estoqueAtual) && estoqueAtual <= 0
+
         const topo = document.createElement('div')
         topo.className = 'admin__card__topo'
         topo.appendChild(criarTexto('h4', `#${item.id} — ${item.name}`, 'admin__card__titulo'))
+        if (semEstoque) {
+            topo.appendChild(criarTexto('span', 'Indisponível', 'admin__badge admin__badge--cancelado'))
+        }
         if (item.is_featured) {
             const labelBadge = item.featured_order ? `Destaque #${item.featured_order}` : 'Destaque'
             topo.appendChild(criarTexto('span', labelBadge, 'admin__badge admin__badge--confirmado'))
@@ -555,6 +766,29 @@ function renderizarMenuItems(itens) {
                 }
             })
         )
+        if (semEstoque) {
+            acoes.appendChild(
+                criarBotaoAcao('Repor estoque (+10)', 'admin__btn--destaque', () => {
+                    executarAcaoAdmin(
+                        `/menu/${item.id}`,
+                        { method: 'PUT', body: { stock: 10 } },
+                        `Estoque do prato #${item.id} reposto (10 un.).`,
+                        carregarMenuItems
+                    )
+                })
+            )
+        } else {
+            acoes.appendChild(
+                criarBotaoAcao('Indisponibilizar (zerar estoque)', '', () => {
+                    executarAcaoAdmin(
+                        `/menu/${item.id}`,
+                        { method: 'PUT', body: { stock: 0 } },
+                        `Prato #${item.id} marcado como indisponível (estoque 0).`,
+                        carregarMenuItems
+                    )
+                })
+            )
+        }
         acoes.appendChild(
             criarBotaoAcao(item.is_featured ? 'Remover destaque' : 'Destacar na Home', '', () => {
                 const novoEstado = !item.is_featured
@@ -992,9 +1226,49 @@ if (BTN_DESPACHAR_ULTIMO) {
             '/pedidos/despachar-ultimo',
             { method: 'PATCH', body: {} },
             'Último pedido pendente liberado para entrega e cliente notificado!',
-            carregarPedidos
+            () => Promise.all([carregarPedidos(), carregarDashboard()])
         )
     })
+}
+
+if (BTN_ALTERNAR_STATUS_LOJA) {
+    BTN_ALTERNAR_STATUS_LOJA.addEventListener('click', async () => {
+        if (alternandoLoja) return
+        alternandoLoja = true
+        BTN_ALTERNAR_STATUS_LOJA.disabled = true
+        const proximoEstado = !lojaAberta
+        try {
+            await executarAcaoAdmin(
+                '/store/status',
+                { method: 'PUT', body: { is_open: proximoEstado } },
+                proximoEstado
+                    ? 'Restaurante aberto! Pedidos imediatos liberados.'
+                    : 'Restaurante fechado! Clientes poderão enviar apenas encomendas sujeitas à confirmação.',
+                async (dadosResp) => {
+                    atualizarUiStatusLoja(
+                        dadosResp && dadosResp.is_open !== undefined ? dadosResp.is_open : proximoEstado
+                    )
+                    await carregarDashboard()
+                }
+            )
+        } finally {
+            alternandoLoja = false
+            BTN_ALTERNAR_STATUS_LOJA.disabled = false
+        }
+    })
+}
+
+if (FILTRO_PERIODO_DASHBOARD) {
+    FILTRO_PERIODO_DASHBOARD.addEventListener('change', () => {
+        if (FILTRO_DATA_DASHBOARD) FILTRO_DATA_DASHBOARD.value = ''
+        carregarDashboard()
+    })
+}
+if (FILTRO_DATA_DASHBOARD) {
+    FILTRO_DATA_DASHBOARD.addEventListener('change', carregarDashboard)
+}
+if (BTN_RECARREGAR_DASHBOARD) {
+    BTN_RECARREGAR_DASHBOARD.addEventListener('click', carregarDashboard)
 }
 
 if (BTN_RECARREGAR_PEDIDOS) BTN_RECARREGAR_PEDIDOS.addEventListener('click', carregarPedidos)
@@ -1020,7 +1294,7 @@ if (FORM_PEDIDO) {
                 `Pedido #${Number(idEdicao)} atualizado.`,
                 async () => {
                     limparFormularioPedido()
-                    await carregarPedidos()
+                    await Promise.all([carregarPedidos(), carregarDashboard(), carregarMenuItems()])
                 }
             )
             return
@@ -1033,7 +1307,7 @@ if (FORM_PEDIDO) {
             'Pedido criado com sucesso!',
             async () => {
                 limparFormularioPedido()
-                await carregarPedidos()
+                await Promise.all([carregarPedidos(), carregarDashboard(), carregarMenuItems()])
             }
         )
     })
@@ -1306,6 +1580,28 @@ if (FORM_UNIDADE) {
     })
 }
 
+async function buscarCepAdmin(cepBruto, campos, ehCliente) {
+    const cepLimpo = limparDigitos(cepBruto)
+    if (cepLimpo.length !== 8) return
+
+    const reqAtual = ehCliente ? ++sequenciaCepCliente : ++sequenciaCepEndereco
+    const res = await requisicaoApi(`/cep/${cepLimpo}`, { method: 'GET' })
+    const sequenciaAtual = ehCliente ? sequenciaCepCliente : sequenciaCepEndereco
+    if (reqAtual !== sequenciaAtual) return
+    if (campos.cep && limparDigitos(campos.cep.value) !== cepLimpo) return
+
+    if (!res.ok || !res.dados) {
+        mostrarMensagemAdmin(res.erro || 'CEP não encontrado. Preencha o endereço manualmente.', 'erro')
+        return
+    }
+
+    if (campos.estado) campos.estado.value = String(res.dados.estado || '').toUpperCase()
+    if (campos.rua) campos.rua.value = String(res.dados.rua || '')
+    if (campos.bairro) campos.bairro.value = String(res.dados.bairro || '')
+    if (campos.cidade) campos.cidade.value = String(res.dados.cidade || '')
+    mostrarMensagemAdmin('', null)
+}
+
 if (INPUT_CLIENTE_CPF) {
     INPUT_CLIENTE_CPF.addEventListener('input', () => {
         INPUT_CLIENTE_CPF.value = mascaraCpf(INPUT_CLIENTE_CPF.value)
@@ -1317,8 +1613,23 @@ if (INPUT_CLIENTE_PHONE) {
     })
 }
 if (INPUT_CLIENTE_CEP) {
-    INPUT_CLIENTE_CEP.addEventListener('input', () => {
+    const camposCepCliente = {
+        cep: INPUT_CLIENTE_CEP,
+        estado: INPUT_CLIENTE_ESTADO,
+        rua: INPUT_CLIENTE_RUA,
+        bairro: INPUT_CLIENTE_BAIRRO,
+        cidade: INPUT_CLIENTE_CIDADE,
+    }
+    INPUT_CLIENTE_CEP.addEventListener('input', async () => {
         INPUT_CLIENTE_CEP.value = mascaraCep(INPUT_CLIENTE_CEP.value)
+        if (limparDigitos(INPUT_CLIENTE_CEP.value).length === 8) {
+            await buscarCepAdmin(INPUT_CLIENTE_CEP.value, camposCepCliente, true)
+        }
+    })
+    INPUT_CLIENTE_CEP.addEventListener('blur', async () => {
+        if (limparDigitos(INPUT_CLIENTE_CEP.value).length === 8) {
+            await buscarCepAdmin(INPUT_CLIENTE_CEP.value, camposCepCliente, true)
+        }
     })
 }
 
@@ -1387,8 +1698,23 @@ if (FORM_CLIENTE) {
 }
 
 if (INPUT_ENDERECO_CEP) {
-    INPUT_ENDERECO_CEP.addEventListener('input', () => {
+    const camposCepEndereco = {
+        cep: INPUT_ENDERECO_CEP,
+        estado: INPUT_ENDERECO_ESTADO,
+        rua: INPUT_ENDERECO_RUA,
+        bairro: INPUT_ENDERECO_BAIRRO,
+        cidade: INPUT_ENDERECO_CIDADE,
+    }
+    INPUT_ENDERECO_CEP.addEventListener('input', async () => {
         INPUT_ENDERECO_CEP.value = mascaraCep(INPUT_ENDERECO_CEP.value)
+        if (limparDigitos(INPUT_ENDERECO_CEP.value).length === 8) {
+            await buscarCepAdmin(INPUT_ENDERECO_CEP.value, camposCepEndereco, false)
+        }
+    })
+    INPUT_ENDERECO_CEP.addEventListener('blur', async () => {
+        if (limparDigitos(INPUT_ENDERECO_CEP.value).length === 8) {
+            await buscarCepAdmin(INPUT_ENDERECO_CEP.value, camposCepEndereco, false)
+        }
     })
 }
 
@@ -1513,6 +1839,8 @@ async function verificarAcessoAdmin() {
     }
 
     const tarefas = [
+        carregarStatusLoja(),
+        carregarDashboard(),
         carregarPedidos(),
         carregarMenuItems(),
         carregarMenuImages(),

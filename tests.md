@@ -11,8 +11,8 @@ Os testes rodam com módulos nativos do **Node.js** (`node:test`, `node:assert/s
 ```text
 tests/
 ├── runTests.js                  # Orquestrador CLI acionado por `npm test`
-├── integration.test.js          # Fluxos ponta a ponta (cadastro, login, refresh 15m, cardápio/carrinho/pagamento, admin)
-├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-029)
+├── integration.test.js          # Fluxos ponta a ponta (14 testes: cadastro, login, refresh 15m, perfil, cardápio/carrinho/pagamento, admin, loja fechada/encomenda)
+├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-040)
 ├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-008)
 ├── liveBackend.test.js          # Integração ao vivo contra Backend/SHIMA (ou ../shima) com Express + MySQL
 └── helpers/
@@ -49,6 +49,10 @@ tests/
 8. **Cardápio com `#hash`, Monte seu Combo, Carrinho e Pagamento:** abre `cardapio.html#monte_seu_combo`, valida abas e cards de `/menu` e `/units`, monta combo personalizado, salva em `shima_carrinho` e renderiza `carrinho.html` e `pagamento.html` sem usar `innerHTML`.
 9. **Checkout Dinheiro vs Pix + Acompanhamento WhatsApp Bot + Link Painel Admin:** pagamento em Dinheiro cria pedido `Confirmado` com `notes` e botão **Acompanhar pedido pelo WhatsApp** (`POST /pedidos/:id/acompanhar-whatsapp`); Pix cria `Pendente` com link seguro para o restaurante sem CPF/senha; `#linkMenuAdmin` aparece apenas em memória para `role === 'admin'`.
 10. **Painel Admin CRUD Completo (`html/admin.html`):** cria/edita/despacha/cancela/exclui pedidos (acionando bot no despacho e confirmação), cadastra pratos + imagens (`/menu` e `/menu/:id/images`), peças unitárias (`/units`), clientes (`/users` sem expor senha) e endereços (`/addresses`).
+11. **Fluxo Dev Relatar Erro (`html/relatar-erro.html`):** valida exibição de `#btnRelatarErroDev` somente quando `errorReportsEnabled: true`, persistência/edição do perfil do aparelho em `/error-reports/my-device`, envio deslogado/logado e gestão no Painel Admin.
+12. **Destaques da Home + Upload de Imagem (`html/index.html` + `html/admin.html`):** destaca item no Admin, envia PNG válido (`/menu/:id/images/upload`) e valida exibição dinâmica na Home.
+13. **Perfil do Cliente (`html/perfil.html`):** garante ausência de `#menuUsuario`, botão **Voltar** para `index.html`, edição de nome (`PUT /users/:id`), preenchimento automático de CEP (`GET /cep/:cep`), criação de endereço e clique em **"Pedir novamente"** adicionando ao `shima_carrinho` e indo para `carrinho.html`.
+14. **Dashboard Admin + Loja Fechada + Encomenda:** abre a aba inicial `#aba_dashboard`, fecha o restaurante pelo Admin (`PUT /store/status`), simula pedido em Dinheiro bloqueado (`403 RESTAURANT_CLOSED`), mantém o carrinho, exibe aviso de horário variável e envia **encomenda** (`is_preorder: true`, `preorder_note`) criada como `Pendente`.
 
 ---
 
@@ -56,14 +60,14 @@ tests/
 
 | ID | Cobertura | O que o teste garante |
 |---|---|---|
-| `SEC-001` | Auditoria estática em todos os 8 JS e 7 HTML | Proíbe `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, `javascript:`, logs sensíveis, `<script>` inline, handlers `on*=` e `target="_blank"` sem `rel="noopener noreferrer"`. |
+| `SEC-001` | Auditoria estática em todos os 10 JS e 9 HTML | Proíbe `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, `javascript:`, logs sensíveis, `<script>` inline, handlers `on*=` e `target="_blank"` sem `rel="noopener noreferrer"`. |
 | `SEC-002` | XSS armazenado e refletido (DOM, API e ViaCEP) | Payloads XSS retornados no nome do usuário ou no ViaCEP jamais escrevem em `innerHTML` e não executam. |
 | `SEC-003` | Blindagem contra vazamento de erros da API/servidor | Respostas `500`, `502`, `400`, `401`, `403`, `404` e `409` contendo SQL, Sequelize, JWT, stack trace ou CORS exibem apenas mensagens amigáveis ao usuário. |
 | `SEC-004` | Minimização de dados, anti-Path Traversal, anti-Prototype Pollution e URL segura | `shima_usuario` salva apenas `{ id, name }`; `user.id` malicioso no JWT é barrado antes de qualquer `fetch`; `__proto__` no `localStorage` não polui `Object.prototype`; `SHIMA_API_URL` inválida volta ao fallback seguro. |
-| `SEC-005` | CSP estrita e Referrer-Policy em todas as 7 páginas | Valida `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, ausência de `'unsafe-inline'`/`'unsafe-eval'`/wildcard/meta `frame-ancestors` e `<meta name="referrer" content="no-referrer">`. |
+| `SEC-005` | CSP estrita e Referrer-Policy em todas as 9 páginas | Valida `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, ausência de `'unsafe-inline'`/`'unsafe-eval'`/wildcard/meta `frame-ancestors` e `<meta name="referrer" content="no-referrer">`. |
 | `SEC-006` | Anti-Open Redirect, Stored XSS (carrinho/cardápio/pagamento/admin), isolamento do refresh token e guarda admin | Bloqueia `?redirect=` externo, `javascript:`, `../` e query/XSS; valida `shima_carrinho`, `/menu` e `admin.html` (`notes`, clientes e unidades com `_innerHTMLWrites === 0`); garante acesso negado a usuário comum em `admin.html`, ausência de `role` no `localStorage` e refresh token fora do `localStorage`. |
 | `SEC-007` | Whitelist de `SHIMA_API_URL`, integridade de preços no checkout Pix e hardening VPS | Impede exfiltração de JWT via `SHIMA_API_URL` fora da whitelist; comprova que adulterar preços/nomes no `localStorage` não altera o total nem o resumo Pix gerado a partir da resposta da API; audita `deploy/nginx-frontend.conf` (`frame-ancestors 'none'`, `HSTS`, bloqueio de dotfiles). |
-| `SEC-008` | Anti-CSRF em mutações por cookie e auto-exclusão `DELETE /users/:id` com `currentPassword` | Bloqueia mutação autenticada por cookie com `Sec-Fetch-Site: cross-site` (`403`); comprova que auto-exclusão por não-admin retorna `400` sem `currentPassword`, `401` com senha incorreta e `200` com senha correta limpando `shima_access_token` e `shima_refresh_token`. |
+| `SEC-008` | Anti-CSRF em mutações por cookie, auto-exclusão `DELETE /users/:id` com `currentPassword` e redirect seguro de `perfil.html` | Bloqueia mutação autenticada por cookie com `Sec-Fetch-Site: cross-site` (`403`), comprova auto-exclusão com `currentPassword` e valida que `validarDestinoRelativo` aceita `perfil.html`/`perfil.html#pedidos` bloqueando `#<script>`. |
 
 ---
 
@@ -73,7 +77,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-032`
+### Catálogo `REG-001` a `REG-040`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -107,14 +111,22 @@ tests/
 | `REG-028` | Aba `Entradas` vazia por falta de mapeamento em `MAPA_CATEGORIAS`, sufixo `(10 peças)` duplicado em `Bolinhas de Salmão (10 unidades)`, foto de sushi como fallback em `Bebidas` e abertura do modal de molhos ao adicionar bebidas | Valida aba/seção `#entradas`, redirecionamento do hash legado `#bolinha_de_salmao`, exibição de `Bolinhas de Salmão (10 unidades)` sem `(10 peças)` abrindo modal, omissão de `<img>` em `Bebidas` sem foto (e exibição normal com foto válida), adição direta agrupada (`quantidade: 2`, feedback `"Adicionado!"`) e envio de `order_items` no checkout. |
 | `REG-029` | Scroll horizontal no cabeçalho do Cardápio em celulares (`iPhone 12 / 390px`) e desconfiguração do Painel Admin pelos seletores `section:nth-of-type(...)` da Home | Valida contenção global `overflow-x: clip`, estilos compartilhados de `.header__acoes` e `.container__botao--secundario`, cabeçalho compacto em 1 linha com truncamento via CSS (`text-overflow: ellipsis`) em `#nomeUsuario` sem alterar o `textContent` no JS, isolamento `.admin__main section:nth-of-type(n)` em `css/admin.css`, formulários em 1 coluna (`1fr`) e `.admin__tabs` / `.admin__lista` com scroll lateral interno contido na largura da tela (`scroll-snap`). |
 | `REG-030` | Botão "Relatar erro" visível em produção ou injeção insegura de HTML na tela de feedback de erro | Comprova que todas as 6 telas do cliente carregam `js/api.js`, que `#btnRelatarErroDev` é renderizado via `createElement`/`textContent` (`_innerHTMLWrites === 0`) apenas quando `GET /app-config` retorna `errorReportsEnabled: true`, e que em produção (`errorReportsEnabled: false`) o botão permanece ausente. |
-| `REG-031` | Bloqueio de acesso ao cardápio na Home deslogado, ausência do bloco de login/cadastro no topo ou falha ao exigir login no checkout | Comprova que Home e Cardápio exibem **"Já possui uma conta? Entre agora"** + **"Primeira vez? Cadastre-se"** no topo quando deslogados, que `#btnAcessarCardapio` aponta direto para `cardapio.html` e que tentar avançar ao pagamento ou finalizar pedido deslogado preserva `shima_carrinho` e redireciona para `login.html?redirect=pagamento.html`. |
+| `REG-031` | Bloqueio de acesso ao cardápio na Home deslogado, ausência de botão no topo ou falha ao exigir login no checkout | Comprova que a Home exibe `#btnEntrarTopo` com `"Pedir agora"` (`href="login.html"`) sem `#btnCadastrarTopo`, o Cardápio exibe **"Já possui uma conta? Entre agora"** + **"Primeira vez? Cadastre-se"** quando deslogado, `#btnAcessarCardapio` aponta direto para `cardapio.html` e tentar avançar ao pagamento ou finalizar pedido deslogado preserva `shima_carrinho` e redireciona para `login.html?redirect=pagamento.html`. |
 | `REG-032` | Seção `DESTAQUES` da Home, fallback estático quando vazio e upload seguro de foto pelo Painel Admin | Valida presença de `DESTAQUES` e `#listaDestaques` em `index.html`, `#tabDestaques`/`#destaqueImageFile`/`#menuImageFileInput` em `admin.html`, preservação dos 3 cards padrão quando nenhum item está destacado e renderização segura sem `innerHTML`. |
+| `REG-033` | Favicon quebrado na VPS por `type="image/x-icon"` em PNG com `nosniff` ou bloqueio `404` em `/favicon.ico` | Valida a existência de `favicon.ico` na raiz, tags `<link rel="icon" type="image/png" href="../img/shima_selo_transparente.png?v=2">` + `../favicon.ico` em todas as 9 páginas HTML e liberação de `/favicon.ico` em `deploy/Caddyfile.frontend`, `deploy/nginx-frontend.conf` e `deploy/verificar-vps.sh`. |
+| `REG-034` | Cardápio sem aba `Promoções` ou permitindo adicionar item com `stock: 0` ao carrinho | Abre `cardapio.html#promocoes`, confirma ativação da seção, marcação `.card--indisponivel` e botão desabilitado `"Indisponível"` em item zerado, sem abrir modal nem alterar `shima_carrinho`. |
+| `REG-035` | Falta de opção rápida no Admin para zerar (`Indisponibilizar`) ou repor estoque do cardápio | Valida clique em **Indisponibilizar** (`stock` → `0`, exibindo badge `Indisponível`) e **Repor estoque** (`stock > 0`) na aba de Cardápio do Admin. |
+| `REG-036` | Bug no Painel Admin em que digitar CEP nos cadastros/edições de Cliente e Endereço não preenchia o endereço automaticamente | Ao informar CEP válido em `#clienteCep` (`29055200`) e `#enderecoCep` (`29045900`), consulta `GET /cep/:cep` e preenche UF, rua, bairro e cidade automaticamente; CEP inexistente (`99999999`) mostra mensagem amigável sem vazar erro técnico. |
+| `REG-037` | Acesso anônimo a `perfil.html`, presença indevida de `#menuUsuario` no cabeçalho ou links quebrados do dropdown | Confirma redirecionamento para `login.html?redirect=perfil.html` quando deslogado, ausência de `#menuUsuario`, presença exclusiva do botão **Voltar** para `index.html` e navegação de `#btnMenuPerfil` / `#btnMenuPedidos`. |
+| `REG-038` | `Pedir novamente` liberado em combo com estoque zerado ou falha ao excluir endereço em `perfil.html` | Garante botão desabilitado `"Indisponível"` em combo favorito com `stock: 0` e exclusão funcional de endereço em `DELETE /addresses/:id`. |
+| `REG-039` | Pagamento não oferecendo encomenda ao receber loja fechada, perdendo carrinho ou omitindo aviso de demanda | Com `storeOpen = false`, submeter pagamento exibe aviso de fechado + `#blocoEncomendaFechado` com texto sobre possível variação de horário devido à demanda do restaurante, mantendo `shima_carrinho` salvo. |
+| `REG-040` | Aba inicial do Dashboard Admin oculta ou usando `innerHTML` nos indicadores | Confirma `#aba_dashboard` visível por padrão (e `#aba_pedidos` oculta), renderização dos cards de pedidos do dia, formas de pagamento e combos populares com `_innerHTMLWrites === 0`. |
 
 ---
 
 ## 6. Integração Ao Vivo (`tests/liveBackend.test.js`)
 
-Executa ponta a ponta contra o servidor Express + MySQL do repositório `../shima`:
+Executa ponta a ponta contra o servidor Express + MySQL real do repositório `../shima`:
 1. Cadastro real em `cadastro.html` (`app.js`) com auto-login `POST /login`, gravando JWT de 15 min e cookie `HttpOnly` e redirecionando para `cardapio.html`.
 2. Login por WhatsApp com `rememberMe: true` recebendo cookie `shima_refresh_token`.
 3. Expiração simulada do JWT de 15 min mantendo o cookie `HttpOnly`: `index.html` renova automaticamente via `POST /refresh` no backend/MySQL (rotacionando o registro na tabela `refresh_tokens`) e atualiza os links do cardápio.
@@ -122,3 +134,4 @@ Executa ponta a ponta contra o servidor Express + MySQL do repositório `../shim
 5. Clique em **Sair** chamando `POST /logout`, revogando o token no MySQL e confirmando erro `401` em tentativa posterior no `/refresh`.
 6. Checkout real em `pagamento.html`: pedido em Dinheiro criado no MySQL como `Confirmado` com `notes` e pedido Pix criado como `Pendente`.
 7. Acesso real de administrador em `index.html` (`#linkMenuAdmin` visível em memória sem salvar `role` no `localStorage`) e `admin.html` confirmando pedido Pix no MySQL (`Confirmado`), criando/limpando peça unitária em `/units` e validando o fluxo real de `GET /app-config` + envio de relato de erro em `relatar-erro.html` com persistência e limpeza no MySQL.
+8. Integração completa dos novos fluxos no MySQL real: conferência dos combos de `Promoções` em `cardapio.html#promocoes`, abertura do Dashboard Admin, fechamento real da loja (`Store_setting`), bloqueio seguido de envio de **encomenda** em Dinheiro salva como `Pendente`, e conferência do pedido + combo favorito em `perfil.html` (`GET /users/:id/profile-summary`).

@@ -7,7 +7,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: http://localhost:3000 http://127.0.0.1:3000; connect-src 'self' http://localhost:3000 http://127.0.0.1:3000 https://api.shimaoriental.tech; object-src 'none'; base-uri 'self'; form-action 'self'">
     <meta name="referrer" content="no-referrer">
-<link rel="shortcut icon" href="../img/shima_selo_transparente.png" type="image/x-icon">
+    <link rel="icon" href="../favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" href="../img/shima_selo_transparente.png?v=2">
+    <link rel="apple-touch-icon" href="../img/shima_selo_transparente.png?v=2">
 
     <link rel="stylesheet" href="../css/style.css">
     <link rel="stylesheet" href="../css/login.css">
@@ -79,6 +81,17 @@
             </div>
 
             <p id="mensagemPagamento" class="mensagem__form" role="alert" aria-live="polite"></p>
+
+            <div id="blocoEncomendaFechado" class="bloco__extra bloco__encomenda" hidden>
+                <h4>Deseja fazer uma encomenda?</h4>
+                <p>O restaurante está fechado para entregas imediatas, mas você pode enviar uma encomenda antecipada. Ela passará pela avaliação e confirmação do restaurante (mesmo para dinheiro ou cartão).</p>
+                <p class="aviso__horario__encomenda">Atenção: o pedido pode chegar em um horário diferente do solicitado devido à demanda do restaurante.</p>
+                <label for="inputHorarioEncomenda">Dia ou horário desejado (opcional)</label>
+                <input type="text" id="inputHorarioEncomenda" maxlength="255" placeholder="Ex: Amanhã às 19h30">
+                <button type="button" id="btnConfirmarEncomenda" class="container__botao_cardapio">
+                    Fazer encomenda<span>&rarr;</span>
+                </button>
+            </div>
 
             <button type="submit" id="btn_finalizar_pedido" class="container__botao_cardapio">
                 Confirmar e Enviar Pedido<span>&rarr;</span>

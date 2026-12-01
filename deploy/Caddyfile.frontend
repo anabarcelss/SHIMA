@@ -32,7 +32,7 @@ www.{$FRONTEND_DOMAIN:shimaoriental.tech} {
     redir / /html/index.html 302
 
     @allowed {
-        path /html/* /css/* /js/* /img/* /app.js
+        path /html/* /css/* /js/* /img/* /app.js /favicon.ico
     }
     handle @allowed {
         file_server

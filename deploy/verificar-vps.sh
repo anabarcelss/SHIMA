@@ -42,6 +42,8 @@ checar "https://${FRONTEND_DOMAIN}/ redireciona 302 para /html/index.html (statu
 HEADERS_INDEX="$(curl -sS -I "https://${FRONTEND_DOMAIN}/html/index.html" || true)"
 STATUS_INDEX="$(printf '%s\n' "${HEADERS_INDEX}" | awk 'NR==1 {print $2}')"
 checar "GET /html/index.html retorna 200 (recebido: ${STATUS_INDEX})" "$([ "${STATUS_INDEX}" = "200" ] && echo ok || echo erro)"
+STATUS_FAVICON="$(curl -sS -o /dev/null -w '%{http_code}' "https://${FRONTEND_DOMAIN}/favicon.ico" || echo "000")"
+checar "GET /favicon.ico retorna 200 (recebido: ${STATUS_FAVICON})" "$([ "${STATUS_FAVICON}" = "200" ] && echo ok || echo erro)"
 checar "Cabeçalho X-Frame-Options: DENY presente" "$(printf '%s\n' "${HEADERS_INDEX}" | grep -qiE '^x-frame-options:[[:space:]]*DENY' && echo ok || echo erro)"
 checar "CSP HTTP contém frame-ancestors 'none'" "$(printf '%s\n' "${HEADERS_INDEX}" | grep -qi "frame-ancestors 'none'" && echo ok || echo erro)"
 checar "CSP HTTP contém img-src 'self' https: data:" "$(printf '%s\n' "${HEADERS_INDEX}" | grep -qi "img-src 'self' https: data:" && echo ok || echo erro)"

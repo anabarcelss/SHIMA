@@ -566,3 +566,130 @@
     padding: 8px 10px;
     font-size: 0.8rem;
 }
+
+#adminConteudo .admin__loja__barra {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    background-color: var(--cor-de-fundo-baloes);
+    border: 1px solid rgba(244, 223, 131, 0.2);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+}
+
+#adminConteudo .admin__loja__status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+#adminConteudo .admin__badge--encomenda {
+    background-color: rgba(168, 130, 66, 0.25);
+    color: #f3e2be;
+    border: 1px solid rgba(244, 223, 131, 0.35);
+}
+
+#adminConteudo .admin__btn--sucesso {
+    border-color: rgba(76, 175, 80, 0.45);
+    color: #a5d6a7;
+}
+
+#adminConteudo .admin__barra input[type="date"] {
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    border: 1px solid rgba(244, 223, 131, 0.2);
+    border-radius: 6px;
+    padding: 9px 10px;
+    font-family: Poppins, sans-serif;
+    font-size: 0.86rem;
+}
+
+#adminConteudo .admin__subsecao {
+    margin: 16px 0 10px;
+    color: var(--dourado-texto);
+    font-size: 0.96rem;
+}
+
+#adminConteudo .dashboard__cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+#adminConteudo .dashboard__card {
+    gap: 6px;
+}
+
+#adminConteudo .dashboard__valor {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--dourado-texto);
+}
+
+#adminConteudo .dashboard__colunas {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+    margin-top: 8px;
+}
+
+#adminConteudo .dashboard__painel__lista {
+    background-color: var(--cor-de-fundo-baloes);
+    border: 1px solid rgba(244, 223, 131, 0.16);
+    border-radius: 10px;
+    padding: 14px;
+}
+
+#adminConteudo .dashboard__painel__lista .admin__subsecao {
+    margin-top: 0;
+}
+
+#adminConteudo .dashboard__lista {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+#adminConteudo .dashboard__linha {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background-color: var(--cor-de-fundo);
+    font-family: Montserrat, sans-serif;
+    font-size: 0.84rem;
+}
+
+#adminConteudo .dashboard__linha strong {
+    color: var(--branco-destaque);
+}
+
+#adminConteudo .dashboard__linha span {
+    color: var(--dourado-texto);
+}
+
+@media (max-width: 600px) {
+    #adminConteudo .dashboard__cards,
+    #adminConteudo .dashboard__colunas {
+        grid-template-columns: 1fr;
+    }
+
+    #adminConteudo .admin__loja__barra {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    #adminConteudo .admin__barra input[type="date"] {
+        width: 100%;
+        box-sizing: border-box;
+    }
+}

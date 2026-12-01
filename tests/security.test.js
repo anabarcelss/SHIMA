@@ -18,6 +18,7 @@ const JS_PRODUCAO = [
     'js/pagamento.js',
     'js/admin.js',
     'js/relatar-erro.js',
+    'js/perfil.js',
 ]
 const HTML_PRODUCAO = [
     'html/index.html',
@@ -28,6 +29,7 @@ const HTML_PRODUCAO = [
     'html/pagamento.html',
     'html/admin.html',
     'html/relatar-erro.html',
+    'html/perfil.html',
 ]
 
 function gerarCpfValido(semente = 1) {
@@ -643,5 +645,12 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         const clearedCookies = delOk.headers.getSetCookie()
         assert.ok(clearedCookies.some((c) => c.startsWith('shima_access_token=') && c.includes('Max-Age=0')))
         assert.ok(clearedCookies.some((c) => c.startsWith('shima_refresh_token=') && c.includes('Max-Age=0')))
+
+        // 3) validarDestinoRelativo permite perfil.html e perfil.html#pedidos, bloqueando XSS em hash
+        const pageVal = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        const apiVal = pageVal.context.window.SHIMA_API
+        assert.equal(apiVal.validarDestinoRelativo('perfil.html'), 'perfil.html')
+        assert.equal(apiVal.validarDestinoRelativo('perfil.html#pedidos'), 'perfil.html#pedidos')
+        assert.equal(apiVal.validarDestinoRelativo('perfil.html#<script>'), null)
     })
 })

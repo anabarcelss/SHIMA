@@ -33,6 +33,7 @@ const LINKS_CARDAPIO = document.querySelectorAll('[data-destino-cardapio]')
 const LISTA_DESTAQUES = document.querySelector('#listaDestaques')
 
 const MAPA_SECOES_DESTAQUES = {
+    promocoes: 'promocoes',
     'combos individuais': 'combos_individuais',
     'combos simples': 'combos_individuais',
     'combos classic': 'combos_classic',
@@ -292,17 +293,15 @@ if (BTN_USUARIO && DROPDOWN_USUARIO) {
 
 if (BTN_PERFIL) {
     BTN_PERFIL.addEventListener('click', () => {
-        if (!AVISO_MENU) return
-        AVISO_MENU.textContent = 'Perfil em breve.'
-        AVISO_MENU.hidden = false
+        fecharDropdown()
+        window.location.assign('perfil.html')
     })
 }
 
 if (BTN_PEDIDOS) {
     BTN_PEDIDOS.addEventListener('click', () => {
-        if (!AVISO_MENU) return
-        AVISO_MENU.textContent = 'Pedidos em breve.'
-        AVISO_MENU.hidden = false
+        fecharDropdown()
+        window.location.assign('perfil.html#pedidos')
     })
 }
 

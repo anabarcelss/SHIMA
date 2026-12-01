@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <title>Meu Perfil — Shima Culinária Oriental</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: http://localhost:3000 http://127.0.0.1:3000; connect-src 'self' http://localhost:3000 http://127.0.0.1:3000 https://api.shimaoriental.tech; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta name="referrer" content="no-referrer">
+
+    <link rel="icon" href="../favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" href="../img/shima_selo_transparente.png?v=2">
+    <link rel="apple-touch-icon" href="../img/shima_selo_transparente.png?v=2">
+
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/login.css">
+    <link rel="stylesheet" href="../css/perfil.css">
+</head>
+
+<body>
+    <header>
+        <a href="index.html">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="logo shima">
+        </a>
+        <a href="index.html" class="container__botao" id="btnVoltarPerfil">Voltar</a>
+    </header>
+
+    <main class="perfil__main">
+        <section id="perfilCarregando" class="perfil__estado">
+            <p>Carregando seu perfil...</p>
+        </section>
+
+        <section id="perfilConteudo" class="perfil__conteudo" hidden>
+            <div class="perfil__topo">
+                <p class="subtitulo"><span>&bull;</span>MINHA CONTA</p>
+                <h1>Meu Perfil</h1>
+                <h2 id="perfilSaudacao">Confira seus dados, endereços, combos mais pedidos e histórico de pedidos.</h2>
+            </div>
+
+            <p id="mensagemPerfil" class="mensagem__form" role="alert" aria-live="polite"></p>
+
+            <section class="perfil__bloco">
+                <h3>Meus Dados</h3>
+                <form id="formPerfil" class="perfil__form">
+                    <div class="perfil__grid">
+                        <label>
+                            Nome Completo
+                            <input type="text" id="perfilNome" maxlength="120" placeholder="Seu nome completo">
+                        </label>
+                        <label>
+                            WhatsApp / Telefone
+                            <input type="text" id="perfilTelefone" maxlength="20" placeholder="(00) 00000-0000">
+                        </label>
+                        <label>
+                            CPF
+                            <input type="text" id="perfilCpf" maxlength="14" placeholder="000.000.000-00">
+                        </label>
+                        <label>
+                            Nova Senha (opcional)
+                            <input type="password" id="perfilNovaSenha" placeholder="Deixe vazio para manter">
+                        </label>
+                        <label class="perfil__campo__largo">
+                            Senha Atual (obrigatória ao alterar CPF, telefone ou senha)
+                            <input type="password" id="perfilSenhaAtual" placeholder="Informe sua senha atual se alterar CPF, telefone ou senha">
+                        </label>
+                    </div>
+                    <div class="perfil__acoes">
+                        <button type="submit" id="btnSalvarPerfil" class="container__botao_cardapio">
+                            Salvar alterações<span>&rarr;</span>
+                        </button>
+                    </div>
+                </form>
+            </section>
+
+            <section class="perfil__bloco">
+                <h3>Combos mais pedidos</h3>
+                <div id="listaFavoritosPerfil" class="perfil__lista"></div>
+            </section>
+
+            <section class="perfil__bloco">
+                <h3>Meus Endereços</h3>
+                <form id="formEnderecoPerfil" class="perfil__form">
+                    <input type="hidden" id="perfilEndId">
+                    <div class="perfil__grid">
+                        <label>
+                            Apelido do Endereço (ex: Casa, Trabalho)
+                            <input type="text" id="perfilEndNome" maxlength="60" placeholder="Ex: Casa">
+                        </label>
+                        <label>
+                            CEP
+                            <input type="text" id="perfilEndCep" maxlength="9" placeholder="00000-000">
+                        </label>
+                        <label>
+                            UF
+                            <input type="text" id="perfilEndEstado" maxlength="2" placeholder="ES">
+                        </label>
+                        <label>
+                            Rua
+                            <input type="text" id="perfilEndRua" placeholder="Rua ou avenida">
+                        </label>
+                        <label>
+                            Número
+                            <div class="perfil__numero__grupo">
+                                <input type="text" id="perfilEndNumero" placeholder="Número ou S/N">
+                                <button type="button" id="btnPerfilSemNumero" class="perfil__btn__secundario">Sem número</button>
+                            </div>
+                        </label>
+                        <label>
+                            Bairro
+                            <input type="text" id="perfilEndBairro" placeholder="Bairro">
+                        </label>
+                        <label>
+                            Cidade
+                            <input type="text" id="perfilEndCidade" placeholder="Cidade">
+                        </label>
+                        <label class="perfil__campo__largo">
+                            Referência (opcional)
+                            <input type="text" id="perfilEndReferencia" maxlength="255" placeholder="Ponto de referência">
+                        </label>
+                    </div>
+                    <div class="perfil__acoes">
+                        <button type="submit" id="btnSalvarEnderecoPerfil" class="container__botao_cardapio">
+                            Salvar endereço<span>&rarr;</span>
+                        </button>
+                        <button type="button" id="btnLimparEnderecoPerfil" class="container__botao container__botao--secundario">
+                            Limpar
+                        </button>
+                    </div>
+                </form>
+
+                <div id="listaEnderecosPerfil" class="perfil__lista"></div>
+            </section>
+
+            <section id="pedidos" class="perfil__bloco">
+                <h3>Meus Pedidos</h3>
+                <div id="listaPedidosPerfil" class="perfil__lista"></div>
+            </section>
+        </section>
+    </main>
+
+    <footer>
+        <div class="footer__login">
+            <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="Logo Shima">
+            <p>AMBIENTE SEGURO</p>
+        </div>
+    </footer>
+
+    <script src="../js/api.js"></script>
+    <script src="../js/perfil.js"></script>
+</body>
+
+</html>

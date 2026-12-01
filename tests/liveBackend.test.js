@@ -8,9 +8,11 @@ const path = require('node:path')
 const { loadHtmlPage } = require('./helpers/domSandbox.js')
 
 const LOCAL_BACKEND_DIR = path.resolve(__dirname, '../Backend/SHIMA')
-const BACKEND_DIR = fs.existsSync(LOCAL_BACKEND_DIR)
-    ? LOCAL_BACKEND_DIR
-    : path.resolve(__dirname, '../../shima')
+const SIBLING_BACKEND_DIR = path.resolve(__dirname, '../../../shima')
+const ALT_BACKEND_DIR = path.resolve(__dirname, '../../shima')
+const BACKEND_DIR = process.env.SHIMA_BACKEND_DIR
+    ? path.resolve(process.env.SHIMA_BACKEND_DIR)
+    : ([LOCAL_BACKEND_DIR, SIBLING_BACKEND_DIR, ALT_BACKEND_DIR].find((dir) => fs.existsSync(dir)) || SIBLING_BACKEND_DIR)
 
 const { EncryptPassword } = require(path.join(BACKEND_DIR, 'src/cfg/bcryptHash.js'))
 
@@ -365,5 +367,125 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         assert.ok(reportRow)
         await dataSource.Error_report.destroy({ where: { id: reportRow.id } }).catch(() => {})
         await dataSource.Customer_device_profile.destroy({ where: { customer_id: userCliente.id } }).catch(() => {})
+    })
+
+    it('deve integrar ao vivo Promoções, Perfil (GET /users/:id/profile-summary), Dashboard Admin, Loja Fechada e Encomenda Pendente no MySQL', async () => {
+        const sufixo = String(Date.now()).slice(-7)
+        const cpfCli = gerarCpfValido(88)
+        const cpfAdm = gerarCpfValido(89)
+        const telCli = `27971${sufixo.slice(-6)}`
+        const telAdm = `27972${sufixo.slice(-6)}`
+        const senha = 'SenhaLiveNovo123!'
+
+        const hashAdm = await EncryptPassword(senha)
+        const adminUser = await dataSource.Customer.create({
+            name: 'Admin Live Novo',
+            password: hashAdm,
+            cpf: cpfAdm,
+            phone: telAdm,
+            address: 'Rua Live Adm, 1',
+            role: 'admin',
+        })
+        createdCustomerIds.push(adminUser.id)
+
+        // Cadastra cliente via UI
+        const cadPage = loadHtmlPage('html/cadastro.html', { apiUrl: liveUrl })
+        await cadPage.setInput('#nome', 'Cliente Live Perfil')
+        await cadPage.setInput('#telefone', telCli)
+        await cadPage.setInput('#cpf', cpfCli)
+        await cadPage.setInput('#senha', senha)
+        await cadPage.setInput('#crie__senha', senha)
+        await cadPage.setInput('#cep', '29010000')
+        await cadPage.setInput('#rua', 'Rua Teste Live')
+        await cadPage.setInput('#numero', '77')
+        await cadPage.setInput('#bairro', 'Centro')
+        await cadPage.setInput('#cidade', 'Vitória')
+        await cadPage.setInput('#referencia', 'Casa')
+        await cadPage.submitForm('#formCadastro')
+        await cadPage.flushAsync(400)
+        const cliSalvo = JSON.parse(cadPage.localStorage.getItem('shima_usuario'))
+        createdCustomerIds.push(cliSalvo.id)
+
+        // Confirma presença da categoria Promoções no cardápio real
+        const cardapioPage = loadHtmlPage('html/cardapio.html', { apiUrl: liveUrl, hash: '#promocoes' })
+        await cardapioPage.flushAsync(300)
+        const cardsPromo = cardapioPage.document.querySelectorAll('#promocoes article')
+        assert.ok(cardsPromo.length >= 4, 'Cardápio real deve carregar os novos combos na categoria Promoções')
+
+        // Login admin e cliente
+        const jarAdmin = new Map()
+        const loginAdm = loadHtmlPage('html/login.html', { apiUrl: liveUrl, cookieJar: jarAdmin })
+        await loginAdm.setInput('#identificador', telAdm)
+        await loginAdm.setInput('#senha', senha)
+        await loginAdm.submitForm('#formLogin')
+        await loginAdm.flushAsync(400)
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: liveUrl,
+            cookieJar: jarAdmin,
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminUser.id, name: 'Admin Live Novo' }) },
+        })
+        await adminPage.flushAsync(350)
+        assert.equal(adminPage.document.querySelector('#aba_dashboard').hidden, false)
+
+        const promoItem = await dataSource.Menu_item.findOne({ where: { name: 'Combo Diário de 40 Peças 1' } })
+        assert.ok(promoItem)
+
+        try {
+            // Admin fecha restaurante pelo painel
+            await adminPage.document.querySelector('#btnAlternarStatusLoja').click()
+            await adminPage.flushAsync(300)
+            const statusDb = await dataSource.Store_setting.findByPk(1)
+            assert.equal(Boolean(statusDb.is_open), false)
+
+            // Cliente tenta pagar em Dinheiro -> recebe aviso de loja fechada e envia como encomenda
+            const pagPage = loadHtmlPage('html/pagamento.html', {
+                apiUrl: liveUrl,
+                cookieJar: cadPage.cookieJar,
+                initialStorage: {
+                    shima_usuario: JSON.stringify(cliSalvo),
+                    shima_carrinho: JSON.stringify([
+                        {
+                            id: 1,
+                            menu_item_id: promoItem.id,
+                            nome: promoItem.name,
+                            quantidade: 1,
+                            precoUnitario: Number(promoItem.price),
+                        },
+                    ]),
+                },
+            })
+            await pagPage.flushAsync(200)
+            pagPage.document.querySelector('input[value="Dinheiro"]').checked = true
+            pagPage.document.querySelector('input[value="Pix"]').checked = false
+            await pagPage.submitForm('#form_pagamento')
+            await pagPage.flushAsync(350)
+
+            assert.equal(pagPage.document.querySelector('#blocoEncomendaFechado').hidden, false)
+            await pagPage.setInput('#inputHorarioEncomenda', 'Hoje às 20h')
+            await pagPage.document.querySelector('#btnConfirmarEncomenda').click()
+            await pagPage.flushAsync(350)
+
+            const orderDb = await dataSource.Order.findOne({
+                where: { customer_id: cliSalvo.id },
+                order: [['id', 'DESC']],
+            })
+            assert.ok(orderDb)
+            createdOrderIds.push(orderDb.id)
+            assert.equal(Boolean(orderDb.is_preorder), true)
+            assert.equal(orderDb.status, 'Pendente')
+
+            // Cliente abre perfil.html e vê pedido + combo mais pedido
+            const perfilPage = loadHtmlPage('html/perfil.html', {
+                apiUrl: liveUrl,
+                cookieJar: cadPage.cookieJar,
+                initialStorage: { shima_usuario: JSON.stringify(cliSalvo) },
+            })
+            await perfilPage.flushAsync(350)
+            assert.ok(perfilPage.document.querySelector('#listaPedidosPerfil').textContent.includes(`#${orderDb.id}`))
+            assert.ok(perfilPage.document.querySelector('#listaFavoritosPerfil').textContent.includes(promoItem.name))
+        } finally {
+            await dataSource.Store_setting.update({ is_open: true, closed_message: null }, { where: { id: 1 } }).catch(() => {})
+        }
     })
 })

@@ -16,6 +16,7 @@
         'pagamento.html',
         'admin.html',
         'relatar-erro.html',
+        'perfil.html',
     ]
 
     // Lista explícita de mensagens de validação que podem aparecer para o cliente
@@ -103,6 +104,16 @@
             'Envie uma imagem válida no formato JPG, PNG, WEBP ou AVIF (até 5MB).',
         'Parâmetro featured inválido: informe true ou false':
             'Filtro de destaques inválido.',
+        'Campo is_preorder deve ser booleano (true ou false)':
+            'Não foi possível identificar a modalidade do pedido.',
+        'Observação da encomenda inválida: máximo de 255 caracteres':
+            'O horário/observação da encomenda deve ter no máximo 255 caracteres.',
+        'Campo is_open deve ser booleano (true ou false)':
+            'Informe se o restaurante está aberto ou fechado.',
+        'Mensagem de fechamento inválida: máximo de 255 caracteres':
+            'A mensagem de fechamento deve ter no máximo 255 caracteres.',
+        'Parâmetro date inválido: use o formato YYYY-MM-DD':
+            'Informe uma data válida para o filtro do painel.',
     }
 
     // Espelha localhost vs 127.0.0.1 em dev e força HTTPS em domínios externos de produção
@@ -433,9 +444,18 @@
             return 'Dados de acesso inválidos. Confira suas informações e tente novamente.'
         }
         if (status === 403) {
+            if (dados && dados.code === 'RESTAURANT_CLOSED') {
+                if (typeof dados.msg === 'string' && dados.msg.trim() && !/(sql|jwt|cors|stack|localhost|api|servidor)/i.test(dados.msg)) {
+                    return dados.msg.trim()
+                }
+                return 'O restaurante está fechado no momento. Você pode fazer uma encomenda, sujeita à confirmação do restaurante.'
+            }
             return 'Não foi possível concluir esta ação. Faça login novamente.'
         }
         if (status === 404) {
+            if (dados && typeof dados.msg === 'string' && dados.msg.includes('CEP não encontrado')) {
+                return 'CEP não encontrado. Preencha o endereço manualmente.'
+            }
             return 'Registro não encontrado.'
         }
         if (status === 409) {
@@ -856,6 +876,7 @@
             isDevelopment: false,
             errorReportsEnabled: false,
             swaggerEnabled: false,
+            restaurantOpen: true,
         }
 
         promessaConfigAmbiente = (async () => {
@@ -868,6 +889,7 @@
                 isDevelopment: res.dados.isDevelopment === true,
                 errorReportsEnabled: res.dados.errorReportsEnabled === true,
                 swaggerEnabled: res.dados.swaggerEnabled === true,
+                restaurantOpen: res.dados.restaurantOpen !== false,
             }
             configAmbienteCache = resultado
             return resultado
@@ -887,6 +909,7 @@
         'cardapio.html',
         'carrinho.html',
         'pagamento.html',
+        'perfil.html',
     ]
 
     function obterPaginaAtualParaRelato() {

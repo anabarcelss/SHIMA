@@ -60,7 +60,7 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
    - `app.js` (na raiz) cuida do cadastro (`html/cadastro.html`), consulta ViaCEP preenchendo `#es` oculto (fallback `'ES'`), auto-login e redirecionamento seguro.
    - `js/login.js` cuida do login (`html/login.html`), alternância WhatsApp/CPF, envio de `rememberMe` e redirecionamento pós-login para destino validado (`cardapio.html` por padrão).
    - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`), sincronização via cookie `HttpOnly` `shima_access_token` e renovação automática via `POST /refresh` se expirar havendo `shima_refresh_token`, alternância dos links do cardápio conforme estado de autenticação, exibição em memória de `#linkMenuAdmin` quando `res.dados.role === 'admin'` e ação **Sair** (`POST /logout`).
-   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL, `/menu`, `/units`, validação estrita de imagens raster `.jpg/.jpeg/.png/.webp/.avif` sem traversal/hosts privados e modal de adicionais), a revisão do carrinho (`shima_carrinho`) e o envio do pedido (`POST /pedidos` com `notes`: Dinheiro/Cartão/Voucher auto-confirmados com opção **Acompanhar pedido pelo WhatsApp** via `POST /pedidos/:id/acompanhar-whatsapp`, vs Pix pendente com envio manual via WhatsApp do restaurante).
+   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL com `#entradas` e fallback legado `#bolinha_de_salmao`, `/menu`, `/units`, validação estrita de imagens raster `.jpg/.jpeg/.png/.webp/.avif` sem traversal/hosts privados, omissão de foto de fallback + adição direta agrupada em `Bebidas` e modal de adicionais para comidas/entradas), a revisão do carrinho (`shima_carrinho`) e o envio do pedido (`POST /pedidos` com `notes`: Dinheiro/Cartão/Voucher auto-confirmados com opção **Acompanhar pedido pelo WhatsApp** via `POST /pedidos/:id/acompanhar-whatsapp`, vs Pix pendente com envio manual via WhatsApp do restaurante).
    - `js/admin.js` (IIFE após `js/sessao.js`) protege e opera `html/admin.html`, validando `role === 'admin'` em `GET /users/:id` e oferecendo CRUD completo para Pedidos (confirmar Pix, alterar, cancelar, excluir e despachar via bot WhatsApp), Cardápio e Imagens, Peças Unitárias, Clientes e Endereços.
 5. **Regras de DOM e eventos:**
    - Sempre leia `.value` (nunca passe o elemento HTML no JSON).
@@ -127,7 +127,7 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
 SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-027 / SEC-001..SEC-008
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-029 / SEC-001..SEC-008
 ├── .env.example              # Template de variáveis públicas de deploy (nunca versionar .env com segredos)
 ├── package.json              # Scripts de teste usando Node.js nativo
 ├── app.js                    # Lógica da página de cadastro + consulta ViaCEP + auto-login
@@ -143,13 +143,13 @@ SHIMA/
 │   ├── 03-variaveis-env-e-chaves.md      # Geração automática/manual do .env, validações e rotação
 │   └── 04-deploy-vps-e-atualizacao.md    # Subida na VPS (1 ou 2 máquinas), backups, update e rollback
 ├── css/
-│   ├── style.css             # Estilos globais, home, cards clicáveis e menu do usuário logado
+│   ├── style.css             # Estilos globais, contenção overflow-x: clip, home, menu do usuário e header mobile compartilhado
 │   ├── login.css             # Estilos da tela de login, seletor WhatsApp/CPF e mensagens
 │   ├── cadastro.css          # Estilos da tela de cadastro (.bloco__um / .bloco__dois / .btnSN)
-│   ├── cardapio.css          # Estilos do cardápio, categorias, modal de adicionais e barra carrinho
+│   ├── cardapio.css          # Estilos do cardápio, categorias, modal de adicionais, barra carrinho e topo 1 linha mobile
 │   ├── carrinho.css          # Estilos da página do carrinho
 │   ├── pagamento.css         # Estilos da tela de pagamento e modal de confirmação
-│   └── admin.css             # Estilos do painel administrativo (abas, formulários e cards de status)
+│   └── admin.css             # Estilos do painel administrativo isolados da Home, abas e listas com scroll lateral contido no mobile
 ├── html/
 │   ├── index.html            # Página inicial + links inteligentes + menu dropdown do usuário
 │   ├── login.html            # Login por WhatsApp ou CPF com suporte a ?redirect=
@@ -170,7 +170,7 @@ SHIMA/
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
     ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-027
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-029
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-008)
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL
     └── helpers/

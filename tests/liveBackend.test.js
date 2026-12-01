@@ -158,6 +158,7 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         assert.equal(cardapioPage.document.querySelector('#menuUsuario').hidden, false)
         assert.equal(cardapioPage.document.querySelector('#nomeUsuario').textContent, 'Cliente Live Shima')
         assert.equal(cardapioPage.document.querySelector('#yakisoba').classList.contains('ativa'), true)
+        assert.ok(cardapioPage.document.querySelector('#entradas'))
         assert.ok(cardapioPage.document.querySelectorAll('#yakisoba article').length > 0)
         assert.ok(cardapioPage.document.querySelectorAll('#combos_individuais article').length > 0)
         assert.ok(cardapioPage.document.querySelectorAll('#lista_pecas_unitarias .peca__item').length > 0)

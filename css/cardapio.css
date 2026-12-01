@@ -5,11 +5,14 @@
     display: flex;
     gap: 8px;
     padding: 10px 16px;
+    max-width: 100%;
+    box-sizing: border-box;
     background-color: var(--cor-de-fundo);
     position: sticky;
     top: 0;
     z-index: 10;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
     border-top: 1px solid rgba(255, 255, 255, 0.06);
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
@@ -45,7 +48,9 @@
    2. SEÇÕES E CARDS DO CARDÁPIO
    ========================================== */
 main {
+    width: 100%;
     max-width: 1100px;
+    box-sizing: border-box;
     margin: 0 auto;
     padding: 18px 16px;
     background-color: var(--cor-de-fundo);
@@ -57,8 +62,10 @@ main {
 main section,
 main section:nth-of-type(n) {
     display: none;
-    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
     gap: 14px;
+    max-width: 100%;
+    min-width: 0;
     margin-bottom: 28px;
     padding: 0;
     background: transparent;
@@ -85,6 +92,10 @@ main section:nth-of-type(n) article:first-of-type {
     height: auto;
     overflow: visible;
     grid-column: auto;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
     background-color: var(--cor-de-fundo-baloes);
     border: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 8px;
@@ -101,6 +112,10 @@ main section:nth-of-type(n) article img {
     margin: 0;
     object-fit: cover;
     border-radius: 6px;
+}
+
+main section:nth-of-type(n) article img[hidden] {
+    display: none;
 }
 
 main section:nth-of-type(n) article h3 {
@@ -130,6 +145,8 @@ main section:nth-of-type(n) article .card__rodape {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
 main section:nth-of-type(n) article .card__rodape span {
@@ -183,9 +200,15 @@ button:hover {
 
 main section:nth-of-type(n) article.peca__item {
     flex-direction: row;
+    justify-content: space-between;
     align-items: center;
+    gap: 10px;
     margin-bottom: 6px;
     padding: 10px 12px;
+}
+
+.peca__item > div:first-child {
+    min-width: 0;
 }
 
 .peca__item h4 {
@@ -207,6 +230,7 @@ main section:nth-of-type(n) article.peca__item {
     display: flex;
     align-items: center;
     gap: 10px;
+    flex-shrink: 0;
 }
 
 .contador button {
@@ -229,6 +253,9 @@ main section:nth-of-type(n) article.peca__item {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-sizing: border-box;
     background-color: var(--cor-de-fundo-baloes);
     padding: 14px 16px;
     border-radius: 8px;
@@ -253,7 +280,8 @@ dialog {
     border: 1px solid rgba(168, 130, 66, 0.35);
     border-radius: 10px;
     padding: 18px;
-    width: 90%;
+    box-sizing: border-box;
+    width: calc(100% - 24px);
     max-width: 400px;
     max-height: 85vh;
     overflow-y: auto;
@@ -341,38 +369,9 @@ dialog .contador button {
 /* ==========================================
    5. CABEÇALHO, CARREGAMENTO E BARRA DO CARRINHO
    ========================================== */
-.header__acoes {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.header__acoes .container__botao {
-    padding: 7px 12px;
-}
-
-.header__acoes .usuario__botao {
-    border: none;
-}
-
-.header__acoes .usuario__item {
-    width: 100%;
-    border: none;
-    border-radius: 4px;
-    padding: 10px 12px;
-    font-weight: 400;
-}
-
 #mensagemCardapio,
 #mensagemMonteCombo {
     margin: 10px 0;
-}
-
-.container__botao--secundario {
-    background: transparent;
-    color: var(--branco-destaque);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: none;
 }
 
 .loading__container {
@@ -411,6 +410,7 @@ dialog .contador button {
     bottom: 12px;
     z-index: 20;
     max-width: 1068px;
+    box-sizing: border-box;
     margin: 0 16px 16px;
     padding: 12px 16px;
     background-color: var(--cor-de-fundo-baloes);
@@ -420,6 +420,8 @@ dialog .contador button {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
     text-decoration: none;
     font-family: Poppins, sans-serif;
     font-size: 0.85rem;
@@ -436,17 +438,20 @@ dialog .contador button {
 }
 
 /* ==========================================
-   6. RODAPÉ
+   6. RODAPÉ E RESPONSIVIDADE MOBILE
    ========================================== */
 .footer__login {
     font-size: 14px;
     background-color: var(--cor-de-fundo-baloes);
     max-width: 1100px;
     margin: auto;
+    padding: 0;
     font-family: Poppins, sans-serif;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
 }
 
 .footer__login img {
@@ -459,4 +464,51 @@ dialog .contador button {
     font-family: Montserrat, sans-serif;
     font-size: 14px;
     color: #535353;
+}
+
+@media (max-width: 600px) {
+    header {
+        padding: 10px 10px;
+        gap: 6px;
+        flex-wrap: nowrap;
+    }
+
+    header img {
+        height: 28px;
+    }
+
+    .categorias {
+        padding: 8px 12px;
+    }
+
+    main {
+        padding: 14px 12px;
+    }
+
+    .monte__resumo {
+        flex-direction: column;
+        align-items: stretch;
+        text-align: center;
+    }
+
+    .monte__resumo button {
+        width: 100%;
+    }
+
+    .barra__carrinho {
+        margin: 0 12px 12px;
+        padding: 10px 12px;
+        font-size: 0.8rem;
+    }
+}
+
+@media (max-width: 390px) {
+    header {
+        padding: 8px 8px;
+        gap: 5px;
+    }
+
+    header img {
+        height: 26px;
+    }
 }

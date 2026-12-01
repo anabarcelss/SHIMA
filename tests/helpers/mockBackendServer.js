@@ -55,6 +55,33 @@ const MENU_PADRAO = [
         ingredients: 'Salmão fresco com cream cheese e cebolinha',
         images: [],
     },
+    {
+        id: 4,
+        name: 'Bolinhas de Salmão (10 unidades)',
+        category: 'Entradas',
+        quantity: 10,
+        price: 33.0,
+        ingredients: 'Salmão, cream cheese, cebolinha e empanamento crocante frito',
+        images: [],
+    },
+    {
+        id: 5,
+        name: 'Coca-Cola Lata (350ml)',
+        category: 'Bebidas',
+        quantity: 1,
+        price: 7.0,
+        ingredients: 'Refrigerante sabor cola (lata 350ml)',
+        images: [],
+    },
+    {
+        id: 6,
+        name: 'Água sem Gás',
+        category: 'Bebidas',
+        quantity: 1,
+        price: 3.0,
+        ingredients: 'Água mineral natural sem gás',
+        images: [],
+    },
 ]
 
 const UNITS_PADRAO = [

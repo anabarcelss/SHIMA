@@ -28,7 +28,7 @@ const SECOES_VALIDAS = [
     'combos_premium',
     'monte_seu_combo',
     'temaki',
-    'bolinha_de_salmao',
+    'entradas',
     'yakisoba',
     'bebidas',
 ]
@@ -44,8 +44,10 @@ const MAPA_CATEGORIAS = {
     'combo premium': 'combos_premium',
     temaki: 'temaki',
     temakis: 'temaki',
-    'bolinha de salmao': 'bolinha_de_salmao',
-    'bolinhas de salmao': 'bolinha_de_salmao',
+    entradas: 'entradas',
+    entrada: 'entradas',
+    'bolinha de salmao': 'entradas',
+    'bolinhas de salmao': 'entradas',
     yakisoba: 'yakisoba',
     yakisobas: 'yakisoba',
     bebidas: 'bebidas',
@@ -364,25 +366,81 @@ if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
     })
 }
 
-function criarCardItem(item) {
-    const exibirQuantidade = item.quantity > 1 && !normalizarTexto(item.name).includes('peca')
+function adicionarBebidaDireto(item) {
+    const idItem = Number(item.id)
+    const precoBase = Number(item.price)
+    const precoSeguro = Number.isFinite(precoBase) ? precoBase : 0
+    const nomeBebida = String(item.name || '')
+
+    let itemExistente = null
+    for (const entrada of carrinho) {
+        const mesmoMenuId = Number(entrada.menu_item_id) === idItem
+        const semAdicionais = !Array.isArray(entrada.adicionais) || entrada.adicionais.length === 0
+        const semObservacao = !entrada.observacao || !String(entrada.observacao).trim()
+        if (mesmoMenuId && semAdicionais && semObservacao) {
+            itemExistente = entrada
+            break
+        }
+    }
+
+    if (itemExistente) {
+        const novaQtd = Number(itemExistente.quantidade || 1) + 1
+        itemExistente.quantidade = novaQtd
+        itemExistente.precoUnitario = precoSeguro
+        itemExistente.precoTotal = precoSeguro * novaQtd
+    } else {
+        carrinho.push({
+            id: Date.now(),
+            menu_item_id: idItem || null,
+            nome: nomeBebida,
+            quantidade: 1,
+            precoUnitario: precoSeguro,
+            precoTotal: precoSeguro,
+            adicionais: [],
+            adicionaisDetalhados: [],
+            pecasCombo: [],
+            pecasComboDetalhadas: [],
+            observacao: '',
+        })
+    }
+
+    salvarCarrinho()
+}
+
+function criarCardItem(item, idSecao) {
+    const textoNomeNormalizado = normalizarTexto(item.name)
+    const jaInformaQuantidade =
+        textoNomeNormalizado.includes('peca') || textoNomeNormalizado.includes('unidade')
+    const exibirQuantidade = item.quantity > 1 && !jaInformaQuantidade
     let sufixoQuantidade = ''
     if (exibirQuantidade) {
         sufixoQuantidade = ` (${item.quantity} peças)`
     }
 
+    const ehBebida = idSecao === 'bebidas'
+    const urlImagem = resolverUrlImagem(item)
+    // Bebidas sem foto própria não exibem foto de sushi como fallback
+    const mostrarImagem = !ehBebida || urlImagem !== IMAGEM_PADRAO
+
     const card = document.createElement('article')
 
-    const img = document.createElement('img')
-    img.setAttribute('src', resolverUrlImagem(item))
-    img.setAttribute('alt', String(item.name || 'Prato Shima'))
-    let usouFallback = false
-    img.addEventListener('error', () => {
-        if (!usouFallback) {
-            usouFallback = true
-            img.setAttribute('src', IMAGEM_PADRAO)
-        }
-    })
+    if (mostrarImagem) {
+        const img = document.createElement('img')
+        img.setAttribute('src', urlImagem)
+        img.setAttribute('alt', String(item.name || 'Prato Shima'))
+        let usouFallback = false
+        img.addEventListener('error', () => {
+            if (ehBebida) {
+                img.hidden = true
+                return
+            }
+            if (!usouFallback) {
+                usouFallback = true
+                img.setAttribute('src', IMAGEM_PADRAO)
+            }
+        })
+        card.appendChild(img)
+    }
 
     const titulo = document.createElement('h3')
     titulo.textContent = `${String(item.name || '')}${sufixoQuantidade}`
@@ -396,10 +454,24 @@ function criarCardItem(item) {
     const preco = document.createElement('span')
     preco.textContent = formatarMoeda(item.price)
 
+    let timerFeedback = null
     const btnAdicionar = document.createElement('button')
     btnAdicionar.type = 'button'
     btnAdicionar.textContent = 'Adicionar'
     btnAdicionar.addEventListener('click', () => {
+        if (ehBebida) {
+            adicionarBebidaDireto(item)
+            btnAdicionar.textContent = 'Adicionado!'
+            if (timerFeedback) {
+                clearTimeout(timerFeedback)
+            }
+            timerFeedback = setTimeout(() => {
+                btnAdicionar.textContent = 'Adicionar'
+                timerFeedback = null
+            }, 1000)
+            return
+        }
+
         abrirModalAdicionais({
             id: item.id,
             nome: String(item.name || ''),
@@ -410,7 +482,6 @@ function criarCardItem(item) {
     rodape.appendChild(preco)
     rodape.appendChild(btnAdicionar)
 
-    card.appendChild(img)
     card.appendChild(titulo)
     card.appendChild(descricao)
     card.appendChild(rodape)
@@ -431,7 +502,7 @@ async function carregarCardapio() {
         if (!idSecao) continue
         const secao = document.getElementById(idSecao)
         if (!secao) continue
-        secao.appendChild(criarCardItem(item))
+        secao.appendChild(criarCardItem(item, idSecao))
     }
 }
 
@@ -583,19 +654,26 @@ if (BTN_ADICIONAR_COMBO) {
     })
 }
 
-function obterSecaoDaUrl() {
-    if (!window.location || typeof window.location.hash !== 'string') {
-        return 'combos_individuais'
+function normalizarIdSecao(idBruto) {
+    const alvo = String(idBruto || '').replace(/^#/, '').trim()
+    if (alvo === 'bolinha_de_salmao') {
+        return 'entradas'
     }
-    const alvo = window.location.hash.replace(/^#/, '').trim()
     if (SECOES_VALIDAS.includes(alvo)) {
         return alvo
     }
     return 'combos_individuais'
 }
 
+function obterSecaoDaUrl() {
+    if (!window.location || typeof window.location.hash !== 'string') {
+        return 'combos_individuais'
+    }
+    return normalizarIdSecao(window.location.hash)
+}
+
 function abrirSecao(idSecao) {
-    const secaoValida = SECOES_VALIDAS.includes(idSecao) ? idSecao : 'combos_individuais'
+    const secaoValida = normalizarIdSecao(idSecao)
 
     for (const secao of SECOES_CARDAPIO) {
         secao.classList.toggle('ativa', secao.id === secaoValida)

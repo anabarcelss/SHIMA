@@ -22,8 +22,10 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 
 - **Cardápio ([html/cardapio.html](html/cardapio.html) + [js/cardapio.js](js/cardapio.js) + [css/cardapio.css](css/cardapio.css)):**
   - Carrega os combos/pratos de `GET /menu` e as peças unitárias de `GET /units`.
-  - Ativa automaticamente a aba correspondente ao `#hash` da URL (ex.: `#combos_individuais`, `#monte_seu_combo`, `#yakisoba`, `#temaki`, etc.).
-  - Exibe também o menu do usuário no cabeçalho e gerencia o modal de adicionais (`<dialog id="modal_adicionais">`) + barra inferior de subtotal.
+  - Ativa automaticamente a aba correspondente ao `#hash` da URL (ex.: `#combos_individuais`, `#monte_seu_combo`, `#temaki`, `#entradas`, `#yakisoba`, `#bebidas`), mantendo redirecionamento do hash legado `#bolinha_de_salmao` para `#entradas`.
+  - Em **Entradas** (`Bolinhas de Salmão (10 unidades)`) e demais pratos, abre o modal de adicionais (`<dialog id="modal_adicionais">`) sem duplicar sufixo de peças quando o nome já informa `unidades`.
+  - Em **Bebidas**, exibe cards limpos sem imagem de sushi de fallback quando não há foto própria cadastrada no banco (mostrando a foto normalmente se cadastrada via Admin) e adiciona direto ao carrinho com 1 clique, agrupando `+1` na quantidade do item repetido com feedback `"Adicionado!"`.
+  - Exibe o menu do usuário no cabeçalho (compactado em 1 linha única em celulares como iPhone 12 `390px`, com reticências via CSS em nomes longos e zero scroll horizontal da página) e a barra inferior de subtotal.
 
 - **Carrinho ([html/carrinho.html](html/carrinho.html) + [js/carrinho.js](js/carrinho.js)) e Pagamento ([html/pagamento.html](html/pagamento.html) + [js/pagamento.js](js/pagamento.js)):**
   - Revisão de itens, adicionais (`adicionaisDetalhados`), peças personalizadas (`pecasComboDetalhadas`) e observações salvos em `shima_carrinho`, ajuste de quantidades e limpeza.
@@ -34,6 +36,7 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 - **Painel Administrativo ([html/admin.html](html/admin.html) + [js/admin.js](js/admin.js) + [css/admin.css](css/admin.css)):**
   - Acessível via link **Painel Admin** (`#linkMenuAdmin`) no menu do usuário quando `GET /users/:id` retorna `role === 'admin'` (mantido apenas em memória).
   - CRUD completo em 5 abas integradas à API: **Pedidos** (filtrar por status, confirmar Pix, editar `notes`/valor/status, cancelar, excluir, despachar por ID ou despachar o último pendente notificando o cliente no WhatsApp), **Cardápio e Imagens**, **Peças Unitárias**, **Clientes** (sem exibir senhas) e **Endereços**.
+  - Layout responsivo calibrado para telefones (`<= 600px` / iPhone 12 `390px`): cabeçalho compacto em 1 linha, formulários em 1 coluna e abas/listas de registros com **scroll lateral interno** (`scroll-snap`) contido dentro da largura da primeira tela, sem rolagem horizontal da página.
 
 ## Regras de Arquitetura e Fluxo ([AGENTS.md](AGENTS.md))
 
@@ -84,9 +87,9 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 Requer apenas **Node.js** nativo:
 
 ```bash
-npm test                  # Roda integração + não-regressão + segurança/XSS (45 testes)
+npm test                  # Roda integração + não-regressão + segurança/XSS (47 testes)
 npm run test:integration  # Roda apenas testes de integração (10 testes)
-npm run test:regression   # Roda apenas casos REG-001..REG-027 (27 testes)
+npm run test:regression   # Roda apenas casos REG-001..REG-029 (29 testes)
 npm run test:security     # Roda auditoria e testes SEC-001..SEC-008 (8 testes)
 npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL
 ```

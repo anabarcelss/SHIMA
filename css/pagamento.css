@@ -1,5 +1,7 @@
 .pagamento__main {
+    width: 100%;
     max-width: 1100px;
+    box-sizing: border-box;
     margin: 0 auto;
     padding: 16px;
     background-color: var(--cor-de-fundo);
@@ -48,14 +50,22 @@ main section.pagamento__bloco:nth-of-type(n) {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 10px;
     font-family: Montserrat, sans-serif;
     font-size: 0.88rem;
     padding-bottom: 8px;
     border-bottom: 1px solid rgba(244, 223, 131, 0.08);
 }
 
+.pagamento__item__linha span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .pagamento__item__linha strong {
     color: var(--dourado-texto);
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .pagamento__total {
@@ -152,7 +162,8 @@ main section.pagamento__bloco:nth-of-type(n) {
     border: 1px solid var(--dourado-texto);
     border-radius: 12px;
     padding: 28px 20px;
-    width: 90%;
+    box-sizing: border-box;
+    width: calc(100% - 24px);
     max-width: 380px;
     text-align: center;
     font-family: Poppins, sans-serif;

@@ -12,7 +12,7 @@ Os testes rodam com módulos nativos do **Node.js** (`node:test`, `node:assert/s
 tests/
 ├── runTests.js                  # Orquestrador CLI acionado por `npm test`
 ├── integration.test.js          # Fluxos ponta a ponta (cadastro, login, refresh 15m, cardápio/carrinho/pagamento, admin)
-├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-026)
+├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-029)
 ├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-008)
 ├── liveBackend.test.js          # Integração ao vivo contra Backend/SHIMA (ou ../shima) com Express + MySQL
 └── helpers/
@@ -73,7 +73,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-026`
+### Catálogo `REG-001` a `REG-029`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -104,6 +104,8 @@ tests/
 | `REG-025` | Exposição do access token JWT (15 min) em `localStorage` (`shima_token`) | Comprova limpeza imediata de chaves legadas `shima_token`/`shima_token_exp` no boot, manutenção do JWT exclusivamente em memória + cookie `HttpOnly` `shima_access_token` na navegação multi-página e limpeza completa no `POST /logout`. |
 | `REG-026` | Imagens `.svg`/`.html`/rotas internas (`/logout`), path traversal (`..`/`\`) e hosts privados/metadata em `js/cardapio.js` | Comprova fallback para `IMAGEM_PADRAO` em URLs `.svg`, traversal, `/logout` e `169.254.169.254`, liberando apenas URLs raster válidas (`.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`). |
 | `REG-027` | Integração VPS unificada (`/opt/SHIMA` + `/opt/SHIMA-FRONT`), preservação de segredos/volumes e alinhamento de `img-src` na CSP | Valida montagem `:ro` de `FRONTEND_ROOT`, redirect `301` de `www` para domínio raiz, `img-src 'self' https: data:`, `frame-ancestors 'none'`, bloqueio `404` em `/deploy/*` e `*.sh`, ausência de `down -v` e preservação de segredos em `deploy/integrar-vps.sh` e `deploy/verificar-vps.sh`. |
+| `REG-028` | Aba `Entradas` vazia por falta de mapeamento em `MAPA_CATEGORIAS`, sufixo `(10 peças)` duplicado em `Bolinhas de Salmão (10 unidades)`, foto de sushi como fallback em `Bebidas` e abertura do modal de molhos ao adicionar bebidas | Valida aba/seção `#entradas`, redirecionamento do hash legado `#bolinha_de_salmao`, exibição de `Bolinhas de Salmão (10 unidades)` sem `(10 peças)` abrindo modal, omissão de `<img>` em `Bebidas` sem foto (e exibição normal com foto válida), adição direta agrupada (`quantidade: 2`, feedback `"Adicionado!"`) e envio de `order_items` no checkout. |
+| `REG-029` | Scroll horizontal no cabeçalho do Cardápio em celulares (`iPhone 12 / 390px`) e desconfiguração do Painel Admin pelos seletores `section:nth-of-type(...)` da Home | Valida contenção global `overflow-x: clip`, estilos compartilhados de `.header__acoes` e `.container__botao--secundario`, cabeçalho compacto em 1 linha com truncamento via CSS (`text-overflow: ellipsis`) em `#nomeUsuario` sem alterar o `textContent` no JS, isolamento `.admin__main section:nth-of-type(n)` em `css/admin.css`, formulários em 1 coluna (`1fr`) e `.admin__tabs` / `.admin__lista` com scroll lateral interno contido na largura da tela (`scroll-snap`). |
 
 ---
 

@@ -159,7 +159,16 @@
                         </label>
                         <label>
                             Categoria
-                            <input type="text" id="menuCategory" placeholder="Ex: Combos Individuais">
+                            <input type="text" id="menuCategory" list="listaCategoriasCardapio" placeholder="Ex: Combos Individuais, Entradas, Bebidas">
+                            <datalist id="listaCategoriasCardapio">
+                                <option value="Combos Individuais">Combos Individuais</option>
+                                <option value="Combos Classic">Combos Classic</option>
+                                <option value="Combos Premium">Combos Premium</option>
+                                <option value="Temaki">Temaki</option>
+                                <option value="Entradas">Entradas</option>
+                                <option value="Yakisoba">Yakisoba</option>
+                                <option value="Bebidas">Bebidas</option>
+                            </datalist>
                         </label>
                         <label>
                             Preço (R$)

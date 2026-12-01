@@ -13,6 +13,12 @@
     --cor-de-fundo-baloes: #1B1B20;
 }
 
+html,
+body {
+    max-width: 100%;
+    overflow-x: clip;
+}
+
 body {
     background-color: var(--cor-de-fundo-baloes);
 }
@@ -22,9 +28,15 @@ header {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
     padding: 1em;
     max-width: 1100px;
     margin: 0 auto;
+    box-sizing: border-box;
+}
+
+header > a {
+    flex-shrink: 0;
 }
 
 header img {
@@ -273,6 +285,7 @@ footer {
 
 footer nav {
     display: flex;
+    flex-wrap: wrap;
     gap: 16px;
     margin-top: 16px;
 }
@@ -323,6 +336,8 @@ footer a img {
 
 .usuario__menu {
     position: relative;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .usuario__botao {
@@ -331,11 +346,24 @@ footer a img {
     gap: 8px;
     border: none;
     cursor: pointer;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+#nomeUsuario {
+    display: block;
+    min-width: 0;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .usuario__seta {
     font-size: 11px;
     line-height: 1;
+    flex-shrink: 0;
 }
 
 .usuario__dropdown {
@@ -343,6 +371,8 @@ footer a img {
     right: 0;
     top: calc(100% + 8px);
     min-width: 180px;
+    max-width: calc(100vw - 20px);
+    box-sizing: border-box;
     background-color: var(--cor-de-fundo);
     border: 1px solid rgba(168, 130, 66, 0.35);
     border-radius: 6px;
@@ -404,4 +434,88 @@ footer a img {
 button:disabled {
     opacity: 0.6;
     cursor: not-allowed;
+}
+
+.header__acoes {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    min-width: 0;
+}
+
+.header__acoes .container__botao {
+    padding: 7px 12px;
+    white-space: nowrap;
+    box-sizing: border-box;
+}
+
+.header__acoes > a.container__botao {
+    flex-shrink: 0;
+}
+
+.header__acoes .usuario__menu {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.header__acoes .usuario__botao {
+    border: none;
+}
+
+.header__acoes .usuario__item {
+    width: 100%;
+    border: none;
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-weight: 400;
+}
+
+.container__botao--secundario {
+    background: transparent;
+    color: var(--branco-destaque);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: none;
+}
+
+@media (max-width: 600px) {
+    #nomeUsuario {
+        max-width: 125px;
+    }
+
+    .header__acoes {
+        flex: 1 1 auto;
+        gap: 6px;
+        flex-wrap: nowrap;
+    }
+
+    .header__acoes .container__botao {
+        padding: 6px 9px;
+        font-size: 11px;
+    }
+
+    .header__acoes .usuario__botao {
+        gap: 4px;
+        padding: 6px 9px;
+    }
+
+    .header__acoes #nomeUsuario {
+        max-width: 105px;
+    }
+}
+
+@media (max-width: 390px) {
+    .header__acoes {
+        gap: 5px;
+    }
+
+    .header__acoes .container__botao,
+    .header__acoes .usuario__botao {
+        padding: 6px 7px;
+        font-size: 10.5px;
+    }
+
+    .header__acoes #nomeUsuario {
+        max-width: 92px;
+    }
 }

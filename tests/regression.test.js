@@ -1103,4 +1103,208 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             assert.ok(backendCaddy.includes('redir https://{$FRONTEND_DOMAIN:shimaoriental.tech}{uri} 301'))
         }
     })
+
+    it('REG-028: seção Entradas (compatível com #bolinha_de_salmao), Bolinhas sem sufixo duplicado e Bebidas sem foto de sushi com adição direta agrupada', async () => {
+        const cardapioServer = await createMockBackendServer({
+            menuItems: [
+                {
+                    id: 601,
+                    name: 'Bolinhas de Salmão (10 unidades)',
+                    category: 'Entradas',
+                    quantity: 10,
+                    price: 33.0,
+                    ingredients: 'Salmão, cream cheese, cebolinha e empanamento crocante frito',
+                    images: [],
+                },
+                {
+                    id: 602,
+                    name: 'Coca-Cola Lata (350ml)',
+                    category: 'Bebidas',
+                    quantity: 1,
+                    price: 7.0,
+                    ingredients: 'Refrigerante sabor cola (lata 350ml)',
+                    images: [],
+                },
+                {
+                    id: 603,
+                    name: 'H2OH! Limão 500ml',
+                    category: 'Bebidas',
+                    quantity: 1,
+                    price: 10.0,
+                    ingredients: 'Bebida levemente gaseificada sabor limão (garrafa 500ml)',
+                    images: [{ url: 'https://cdn.example.com/bebidas/h2oh-limao.webp' }],
+                },
+            ],
+        })
+
+        try {
+            // 1) Aba e seção Entradas existem (sem #bolinha_de_salmao) e hash legado #bolinha_de_salmao ativa #entradas
+            const pageLegado = loadHtmlPage('html/cardapio.html', {
+                apiUrl: cardapioServer.url,
+                hash: '#bolinha_de_salmao',
+            })
+            await pageLegado.flushAsync(60)
+
+            assert.equal(pageLegado.document.querySelector('#bolinha_de_salmao'), null)
+            const secaoEntradas = pageLegado.document.querySelector('#entradas')
+            assert.ok(secaoEntradas)
+            assert.equal(secaoEntradas.classList.contains('ativa'), true)
+            const linkEntradas = pageLegado.document.querySelector('.categorias a[href="#entradas"]')
+            assert.ok(linkEntradas)
+            assert.equal(linkEntradas.textContent, 'Entradas')
+            assert.equal(linkEntradas.classList.contains('ativo'), true)
+
+            // 2) Bolinhas de Salmão aparece em #entradas sem sufixo duplicado "(10 peças)" e abre modal de adicionais
+            const cardsEntradas = pageLegado.document.querySelectorAll('#entradas article')
+            assert.equal(cardsEntradas.length, 1)
+            assert.equal(cardsEntradas[0].querySelector('h3').textContent, 'Bolinhas de Salmão (10 unidades)')
+            assert.ok(cardsEntradas[0].querySelector('img'))
+            await cardsEntradas[0].querySelector('button').click()
+            assert.equal(pageLegado.document.querySelector('#modal_adicionais').open, true)
+            await pageLegado.document.querySelector('#fechar_modal').click()
+
+            // 3) Hash #entradas também ativa #entradas diretamente
+            const pageEntradas = loadHtmlPage('html/cardapio.html', {
+                apiUrl: cardapioServer.url,
+                hash: '#entradas',
+            })
+            await pageEntradas.flushAsync(60)
+            assert.equal(pageEntradas.document.querySelector('#entradas').classList.contains('ativa'), true)
+
+            // 4) Bebidas sem foto não renderizam <img> de sushi; bebida com imagem raster válida renderiza <img>
+            const cardsBebidas = pageEntradas.document.querySelectorAll('#bebidas article')
+            assert.equal(cardsBebidas.length, 2)
+            assert.equal(cardsBebidas[0].querySelector('h3').textContent, 'Coca-Cola Lata (350ml)')
+            assert.equal(cardsBebidas[0].querySelector('img'), null)
+            assert.equal(cardsBebidas[1].querySelector('h3').textContent, 'H2OH! Limão 500ml')
+            assert.equal(
+                cardsBebidas[1].querySelector('img').getAttribute('src'),
+                'https://cdn.example.com/bebidas/h2oh-limao.webp'
+            )
+
+            // 5) Clicar 2x em Adicionar na mesma bebida soma quantidade sem abrir modal e exibe "Adicionado!"
+            const btnCoca = cardsBebidas[0].querySelector('button')
+            await btnCoca.click()
+            assert.equal(pageEntradas.document.querySelector('#modal_adicionais').open, false)
+            assert.equal(btnCoca.textContent, 'Adicionado!')
+            await btnCoca.click()
+            assert.equal(pageEntradas.document.querySelector('#modal_adicionais').open, false)
+
+            const carrinho = JSON.parse(pageEntradas.localStorage.getItem('shima_carrinho'))
+            assert.equal(carrinho.length, 1)
+            assert.equal(carrinho[0].menu_item_id, 602)
+            assert.equal(carrinho[0].quantidade, 2)
+            assert.equal(carrinho[0].precoUnitario, 7)
+            assert.equal(carrinho[0].precoTotal, 14)
+            assert.equal(pageEntradas.document.querySelector('#btn_topo_carrinho').textContent, 'Carrinho (2)')
+
+            // 6) Checkout em pagamento.html envia order_items com quantity: 2
+            const cpf = gerarCpfValido(28)
+            const userId = cardapioServer.state.nextId++
+            cardapioServer.state.users.push({
+                id: userId,
+                name: 'Cliente Bebidas',
+                password: 'SenhaBebidas123!',
+                cpf,
+                phone: '27988441122',
+                address: 'Rua Bebidas, 10',
+                role: 'user',
+            })
+            const token = cardapioServer.signJwt({ id: userId, cpf, role: 'user' })
+            const pagPage = loadHtmlPage('html/pagamento.html', {
+                apiUrl: cardapioServer.url,
+                initialCookies: { shima_access_token: token },
+                initialStorage: { shima_carrinho: JSON.stringify(carrinho) },
+            })
+            await pagPage.submitForm('#form_pagamento')
+            await pagPage.flushAsync(50)
+
+            const reqPost = [...cardapioServer.state.requests]
+                .reverse()
+                .find((r) => r.method === 'POST' && r.path === '/pedidos')
+            assert.ok(reqPost)
+            assert.deepEqual(reqPost.body.order_items, [{ menu_item_id: 602, quantity: 2 }])
+        } finally {
+            await cardapioServer.close()
+        }
+    })
+
+    it('REG-029: responsividade mobile sem scroll horizontal da página no Cardápio e Painel Admin (iPhone 12 / <= 600px)', async () => {
+        const styleCss = fs.readFileSync(path.join(ROOT_DIR, 'css/style.css'), 'utf8')
+        const cardapioCss = fs.readFileSync(path.join(ROOT_DIR, 'css/cardapio.css'), 'utf8')
+        const adminCss = fs.readFileSync(path.join(ROOT_DIR, 'css/admin.css'), 'utf8')
+        const pagamentoCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pagamento.css'), 'utf8')
+        const carrinhoCss = fs.readFileSync(path.join(ROOT_DIR, 'css/carrinho.css'), 'utf8')
+
+        // 1) Proteção global anti-overflow (clip preserva sticky), truncamento CSS e header compartilhado em style.css
+        assert.ok(styleCss.includes('overflow-x: clip;'))
+        assert.ok(styleCss.includes('#nomeUsuario'))
+        assert.ok(styleCss.includes('text-overflow: ellipsis;'))
+        assert.ok(styleCss.includes('.header__acoes'))
+        assert.ok(styleCss.includes('.container__botao--secundario'))
+        assert.ok(styleCss.includes('@media (max-width: 600px)'))
+        assert.ok(styleCss.includes('@media (max-width: 390px)'))
+
+        // 2) Cardápio com cabeçalho compacto em 1 linha, grade segura e dialog com box-sizing
+        assert.ok(cardapioCss.includes('minmax(min(100%, 250px), 1fr)'))
+        assert.ok(cardapioCss.includes('width: calc(100% - 24px);'))
+        assert.ok(cardapioCss.includes('box-sizing: border-box;'))
+        assert.ok(cardapioCss.includes('flex-wrap: nowrap;'))
+        assert.ok(cardapioCss.includes('@media (max-width: 600px)'))
+        assert.ok(cardapioCss.includes('@media (max-width: 390px)'))
+
+        // 3) Admin isolado dos seletores section:nth-of-type da Home, abas e listas em carrossel horizontal contido
+        assert.ok(adminCss.includes('.admin__main section:nth-of-type(n)'))
+        assert.ok(adminCss.includes('#adminConteudo .admin__tabs'))
+        assert.ok(adminCss.includes('overflow-x: auto;'))
+        assert.ok(adminCss.includes('input:not([type="checkbox"])'))
+        assert.ok(adminCss.includes('grid-template-columns: 1fr;'))
+        assert.ok(adminCss.includes('scroll-snap-type: x mandatory;'))
+        assert.ok(adminCss.includes('flex: 0 0 88%;'))
+        assert.ok(adminCss.includes('overflow-wrap: anywhere;'))
+
+        // 4) Ajustes complementares em Pagamento e Carrinho
+        assert.ok(pagamentoCss.includes('width: calc(100% - 24px);'))
+        assert.ok(pagamentoCss.includes('box-sizing: border-box;'))
+        assert.ok(carrinhoCss.includes('overflow-wrap: anywhere;'))
+
+        // 5) Comportamento funcional com nome longo: JS mantém textContent íntegro (truncamento é 100% CSS) e Admin renderiza sem innerHTML
+        const cpfAdminLongo = gerarCpfValido(29)
+        const nomeLongo = 'Maria Fernanda Albuquerque de Oliveira Santos'
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: nomeLongo,
+            password: 'SenhaAdminMobile123!',
+            cpf: cpfAdminLongo,
+            phone: '27988770029',
+            address: 'Rua Responsiva, 390',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdminLongo, role: 'admin' })
+
+        const cardapioPage = loadHtmlPage('html/cardapio.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: nomeLongo }) },
+        })
+        await cardapioPage.flushAsync(60)
+        assert.equal(cardapioPage.document.querySelector('#menuUsuario').hidden, false)
+        assert.equal(cardapioPage.document.querySelector('#nomeUsuario').textContent, nomeLongo)
+        await cardapioPage.document.querySelector('#btnUsuario').click()
+        assert.equal(cardapioPage.document.querySelector('#dropdownUsuario').hidden, false)
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: nomeLongo }) },
+        })
+        await adminPage.flushAsync(60)
+        assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
+        assert.equal(adminPage.document.querySelector('#nomeUsuario').textContent, nomeLongo)
+        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 5)
+        const cardsMenuAdmin = adminPage.document.querySelectorAll('#listaMenuItems .admin__card')
+        assert.ok(cardsMenuAdmin.length > 0)
+        assert.equal(cardsMenuAdmin[0]._innerHTMLWrites, 0)
+    })
 })

@@ -97,7 +97,7 @@ Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado; cons
 | `DOMAIN` | `:80` | `caddy` | Domínio público da API (ex.: `api.shimaoriental.tech`) para ativar HTTPS automático com Let's Encrypt; omitido usa `:80` local. |
 | `FRONTEND_DOMAIN` | `http://localhost:8080` | `caddy` | Domínio canônico do frontend estático em produção (ex.: `shimaoriental.tech`), servido de `/srv/frontend` com CSP estrita e redirect `/` → `/html/index.html`. |
 | `FRONTEND_WWW_DOMAIN` | `http://www.localhost:8080` | `caddy` | Domínio `www` (ex.: `www.shimaoriental.tech`) redirecionado (`301`) para `https://${FRONTEND_DOMAIN}` para não dividir `localStorage`. |
-| `FRONTEND_ROOT` | `.` (use `/opt/SHIMA-FRONT` na VPS) | `compose` (`caddy`) | Diretório do frontend montado como somente-leitura (`:ro`) em `/srv/frontend` dentro do container `shima-proxy`. |
+| `FRONTEND_ROOT` | `.` (use `/opt/Front/SHIMA` na VPS) | `compose` (`caddy`) | Diretório do frontend montado como somente-leitura (`:ro`) em `/srv/frontend` dentro do container `shima-proxy`. |
 | `TRUST_PROXY` | `1` | `api` | Número de hops confiáveis de proxy reverso para o `express-rate-limit` (`1` = Caddy direto, `2` = Cloudflare + Caddy). Bloqueia `true` irrestrito. |
 | `CORS_ORIGINS` | Origens locais em `local`; obrigatório em `APP_ENV=production` | `api` | Whitelist separada por vírgula das origens de navegador permitidas (proíbe `*`). Origens fora da lista recebem `403`. |
 | `RATE_LIMIT_MAX` | `300` (`1000` em testes) | `api` | Limite geral de leitura/navegação por IP a cada 15 minutos. |
@@ -268,10 +268,10 @@ docker compose exec -T api node -e "const {createBotClient}=require('./src/cfg/b
    sudo ufw allow 443/udp
    sudo ufw enable
    ```
-3. **Gere ou ajuste o `.env` de produção** com segredos fortes e independentes (em VPS já em produção, preserve as senhas atuais e apenas adicione `FRONTEND_DOMAIN`, `FRONTEND_WWW_DOMAIN`, `FRONTEND_ROOT=/opt/SHIMA-FRONT` e `CORS_ORIGINS`):
+3. **Gere ou ajuste o `.env` de produção** com segredos fortes e independentes (em VPS já em produção, preserve as senhas atuais e apenas adicione `FRONTEND_DOMAIN`, `FRONTEND_WWW_DOMAIN`, `FRONTEND_ROOT=/opt/Front/SHIMA` e `CORS_ORIGINS`):
    ```bash
    npm run env:generate -- --output .env
-   # Confira DOMAIN (api.shimaoriental.tech), FRONTEND_DOMAIN (shimaoriental.tech), FRONTEND_WWW_DOMAIN (www.shimaoriental.tech), FRONTEND_ROOT (/opt/SHIMA-FRONT), CORS_ORIGINS (https://shimaoriental.tech,https://www.shimaoriental.tech) e TRUST_PROXY (1 para Caddy direto; 2 se usar Cloudflare na frente)
+   # Confira DOMAIN (api.shimaoriental.tech), FRONTEND_DOMAIN (shimaoriental.tech), FRONTEND_WWW_DOMAIN (www.shimaoriental.tech), FRONTEND_ROOT (/opt/Front/SHIMA), CORS_ORIGINS (https://shimaoriental.tech,https://www.shimaoriental.tech) e TRUST_PROXY (1 para Caddy direto; 2 se usar Cloudflare na frente)
    ```
 4. **Suba ou reinicie a stack e autentique o WhatsApp:**
    ```bash
@@ -279,7 +279,7 @@ docker compose exec -T api node -e "const {createBotClient}=require('./src/cfg/b
    docker compose up -d --build
    docker compose logs -f bot
    ```
-   O Caddy emitirá e renovará automaticamente os certificados TLS Let's Encrypt de `api.shimaoriental.tech`, `shimaoriental.tech` e `www.shimaoriental.tech` assim que os domínios responderem na porta `80`/`443`. Para integrar `/opt/SHIMA` e `/opt/SHIMA-FRONT` automaticamente na VPS, execute `sudo bash /opt/SHIMA-FRONT/deploy/integrar-vps.sh` e valide com `sudo bash /opt/SHIMA-FRONT/deploy/verificar-vps.sh`.
+   O Caddy emitirá e renovará automaticamente os certificados TLS Let's Encrypt de `api.shimaoriental.tech`, `shimaoriental.tech` e `www.shimaoriental.tech` assim que os domínios responderem na porta `80`/`443`. Para integrar `/opt/SHIMA` e `/opt/Front/SHIMA` automaticamente na VPS, execute `sudo bash /opt/Front/SHIMA/deploy/integrar-vps.sh` e valide com `sudo bash /opt/Front/SHIMA/deploy/verificar-vps.sh`.
 
 ### Backup diário automatizado, restauração e Graceful Shutdown (Fase 2)
 

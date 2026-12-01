@@ -916,7 +916,7 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         }
     });
 
-    it('Borda VPS unificada: shima-proxy serve API + frontend /opt/SHIMA-FRONT em modo :ro com CSP estrita e redirect 301 de www', () => {
+    it('Borda VPS unificada: shima-proxy serve API + frontend /opt/Front/SHIMA em modo :ro com CSP estrita e redirect 301 de www', () => {
         const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
         assert.ok(compose.includes('${FRONTEND_ROOT:-.}:/srv/frontend:ro'));
         assert.ok(compose.includes('FRONTEND_DOMAIN: ${FRONTEND_DOMAIN:-http://localhost:8080}'));
@@ -937,12 +937,12 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         const prodExample = fs.readFileSync(path.join(rootDir, '.env.production.example'), 'utf8');
         assert.ok(prodExample.includes('FRONTEND_DOMAIN=shimaoriental.tech'));
         assert.ok(prodExample.includes('FRONTEND_WWW_DOMAIN=www.shimaoriental.tech'));
-        assert.ok(prodExample.includes('FRONTEND_ROOT=/opt/SHIMA-FRONT'));
+        assert.ok(prodExample.includes('FRONTEND_ROOT=/opt/Front/SHIMA'));
 
         const genScript = fs.readFileSync(path.join(rootDir, 'scripts/generateEnvSecrets.js'), 'utf8');
         assert.ok(genScript.includes('FRONTEND_DOMAIN=shimaoriental.tech'));
         assert.ok(genScript.includes('FRONTEND_WWW_DOMAIN=www.shimaoriental.tech'));
-        assert.ok(genScript.includes('FRONTEND_ROOT=/opt/SHIMA-FRONT'));
+        assert.ok(genScript.includes('FRONTEND_ROOT=/opt/Front/SHIMA'));
     });
 
     it('Migration idempotente 20261201120000-sync-entradas-and-bebidas-menu.js sincroniza Entradas + 15 Bebidas sobre banco de 26 itens sem sobrescrever stock', async () => {

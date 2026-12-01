@@ -35,7 +35,7 @@ function buildProductionEnvContent(secrets) {
         'DOMAIN=api.shimaoriental.tech',
         'FRONTEND_DOMAIN=shimaoriental.tech',
         'FRONTEND_WWW_DOMAIN=www.shimaoriental.tech',
-        'FRONTEND_ROOT=/opt/SHIMA-FRONT',
+        'FRONTEND_ROOT=/opt/Front/SHIMA',
         'CORS_ORIGINS=https://shimaoriental.tech,https://www.shimaoriental.tech',
         'TRUST_PROXY=1',
         'ENABLE_SWAGGER=false',

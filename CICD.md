@@ -15,7 +15,7 @@
 >    - **ATENÇÃO (obrigatório):** também atualize `.github/workflows/deploy-backend.yml` na branch `backend-dev` (trocando `- backend-dev` por `- backend`) para impedir que novos commits em dev disparem deploy em produção.
 >    - Confira na VPS se `/opt/SHIMA/.env` está com `APP_ENV=production` e `NODE_ENV=production` (sem `ENABLE_SWAGGER=true`).
 > 3. **O que a VPS faz sozinha na virada:**
->    - Você **não precisa entrar na VPS por SSH para trocar de branch**: assim que o primeiro deploy rodar a partir da branch `main` (Frontend) ou `backend` (Backend), os scripts de deploy (`deploy-frontend-vps.sh` e `deploy-backend-vps.sh`) automaticamente fazem `git fetch`, trocam a pasta `/opt/SHIMA-FRONT` para `main` e `/opt/SHIMA` para `backend`, preservando intactos o `.env`, o banco MySQL, as imagens enviadas e a sessão do WhatsApp Web.
+>    - Você **não precisa entrar na VPS por SSH para trocar de branch**: assim que o primeiro deploy rodar a partir da branch `main` (Frontend) ou `backend` (Backend), os scripts de deploy (`deploy-frontend-vps.sh` e `deploy-backend-vps.sh`) automaticamente fazem `git fetch`, trocam a pasta `/opt/Front/SHIMA` para `main` e `/opt/SHIMA` para `backend`, preservando intactos o `.env`, o banco MySQL, as imagens enviadas e a sessão do WhatsApp Web.
 >    - Após o primeiro deploy de produção, acompanhe a aba **Actions** no GitHub para confirmar `test` e `deploy` verdes e confira `https://shimaoriental.tech` e `https://api.shimaoriental.tech/health`.
 
 ---
@@ -44,7 +44,7 @@ flowchart TD
     F -->|"Backend (/opt/SHIMA)"| G["git fetch & checkout preservando .env\nBackup MySQL se houver nova migration"]
     G --> H["migrate + rebuild inteligente\n(api sempre; bot só se mudou; caddy só se mudou)"]
     H --> I["Healthcheck shima-api + /health\n+ Smoke test (verificar-vps.sh)"]
-    F -->|"Frontend (/opt/SHIMA-FRONT)"| J["git fetch & checkout zero-downtime\n(Caddy serve :ro sem restart)"]
+    F -->|"Frontend (/opt/Front/SHIMA)"| J["git fetch & checkout zero-downtime\n(Caddy serve :ro sem restart)"]
     J --> K["Smoke test (verificar-vps.sh)"]
     I --> L{"Tudo OK?"}
     K --> L
@@ -69,11 +69,11 @@ flowchart TD
 | Código/config do Bot (`Dockerfile.bot`, `package.json`, `package-lock.json`, `docker-compose.yml`, `src/botApp.js`, `src/botServer.js`, `src/cfg/whatsappWeb.js`, `src/cfg/botInternalAuth.js`, `src/cfg/validateEnv.js`, `src/cfg/secretValidation.js`, `src/cfg/dbAppAuth.js`, `src/config/*`, `src/models/*`, `scripts/bot-entrypoint.sh`) | Reconstrói e reinicia `bot` (`aguardar_container_healthy shima-bot`) além de `migrate` e `api`. |
 | Proxy ou Compose (`Caddyfile`, `docker-compose.yml`) | Garante container `caddy` atualizado, recarrega a configuração (`caddy reload`) e valida `shima-proxy`. |
 
-- **Validação pós-deploy e Rollback automático:** após subir os containers, verifica `docker inspect` (`healthy`), consulta `http://127.0.0.1:3000/health` e executa `/opt/SHIMA-FRONT/deploy/verificar-vps.sh` (TLS, redirects `301`/`302`, CSP, CORS e bloqueios `404`). Se qualquer verificação falhar, o script restaura automaticamente o commit Git anterior, sobe novamente os containers anteriores e encerra com código `1` para avisar no GitHub Actions.
+- **Validação pós-deploy e Rollback automático:** após subir os containers, verifica `docker inspect` (`healthy`), consulta `http://127.0.0.1:3000/health` e executa `/opt/Front/SHIMA/deploy/verificar-vps.sh` (TLS, redirects `301`/`302`, CSP, CORS e bloqueios `404`). Se qualquer verificação falhar, o script restaura automaticamente o commit Git anterior, sobe novamente os containers anteriores e encerra com código `1` para avisar no GitHub Actions.
 
-### 2.2 Frontend (`deploy/deploy-frontend-vps.sh` em `/opt/SHIMA-FRONT`)
+### 2.2 Frontend (`deploy/deploy-frontend-vps.sh` em `/opt/Front/SHIMA`)
 
-- Como o container `shima-proxy` (Caddy) monta `/opt/SHIMA-FRONT` em modo somente-leitura (`:ro`) e envia `Cache-Control: no-cache` para HTML/CSS/JS, o deploy apenas valida `DEPLOY_BRANCH` (`frontend-dev` ou `main`), atualiza o working tree preservando arquivos locais não rastreados, confirma `html/index.html` e `app.js` e executa `deploy/verificar-vps.sh`.
+- Como o container `shima-proxy` (Caddy) monta `/opt/Front/SHIMA` em modo somente-leitura (`:ro`) e envia `Cache-Control: no-cache` para HTML/CSS/JS, o deploy apenas valida `DEPLOY_BRANCH` (`frontend-dev` ou `main`), atualiza o working tree preservando arquivos locais não rastreados, confirma `html/index.html` e `app.js` e executa `deploy/verificar-vps.sh`.
 - Se o smoke test falhar, reverte imediatamente o código para o commit anterior (`rollback`) e falha o job no GitHub.
 
 ---
@@ -92,12 +92,12 @@ Execute estes passos **apenas uma vez** para ativar a esteira automática na VPS
    ```bash
    cat ~/.ssh/shima_cicd.pub | ssh <usuario>@<ip-da-vps> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
    ```
-3. **Permita ao usuário de deploy usar Docker e acessar `/opt/SHIMA` e `/opt/SHIMA-FRONT`:**
+3. **Permita ao usuário de deploy usar Docker e acessar `/opt/SHIMA` e `/opt/Front/SHIMA`:**
    ```bash
    sudo usermod -aG docker <usuario>
-   sudo chown -R root:root /opt/SHIMA /opt/SHIMA-FRONT
+   sudo chown -R root:root /opt/SHIMA /opt/Front/SHIMA
    ```
-   > **Importante:** certifique-se de que `/opt/SHIMA` e `/opt/SHIMA-FRONT` sejam clones Git reais (`git status` funcionando) apontando para `origin` (`https://github.com/anabarcelss/SHIMA.git`) e que `/opt/SHIMA/.env` já esteja preenchido na VPS.
+   > **Importante:** certifique-se de que `/opt/SHIMA` e `/opt/Front/SHIMA` sejam clones Git reais (`git status` funcionando) apontando para `origin` (`https://github.com/anabarcelss/SHIMA.git`) e que `/opt/SHIMA/.env` já esteja preenchido na VPS.
 4. **Capture a impressão digital pública do servidor (`VPS_HOST_KEY`)** para evitar ataques MITM (nunca desative a verificação de host). Use **exatamente o mesmo IP ou domínio** que será colocado em `VPS_HOST` (e a mesma porta SSH, se não for `22`):
    ```bash
    ssh-keyscan -p 22 -t ed25519,ecdsa,rsa <IP_OU_HOST_DA_VPS>
@@ -123,7 +123,7 @@ No repositório **`anabarcelss/SHIMA`** no GitHub, acesse **Settings → Secrets
 |---|---|---|---|
 | Secret | `VPS_PORT` | `22` | Se a porta SSH da VPS não for a `22` |
 | Variable | `VPS_BACKEND_DIR` | `/opt/SHIMA` | Se o backend ficar em outro caminho na VPS |
-| Variable | `VPS_FRONTEND_DIR` | `/opt/SHIMA-FRONT` | Se o frontend ficar em outro caminho na VPS |
+| Variable | `VPS_FRONTEND_DIR` | `/opt/Front/SHIMA` | Se o frontend ficar em outro caminho na VPS |
 
 > **Dica de segurança:** após cadastrar `VPS_SSH_KEY` nos Secrets do GitHub, você pode apagar o arquivo privado `~/.ssh/shima_cicd` da sua máquina pessoal (mantenha apenas a chave pública no `authorized_keys` da VPS).
 
@@ -148,4 +148,4 @@ No repositório **`anabarcelss/SHIMA`** no GitHub, acesse **Settings → Secrets
 | `Permission denied` ao executar `docker compose` na VPS | O usuário `VPS_USER` não está no grupo `docker`. Na VPS, rode `sudo usermod -aG docker <usuario>`. |
 | `DEPLOY_BRANCH inválida ou ausente` | O script bloqueia qualquer branch fora de `backend-dev`/`backend` (backend) ou `frontend-dev`/`main` (frontend) por segurança. |
 | Deploy falhou e fez rollback automático | Abra os logs do step de deploy no GitHub Actions para ver se o erro foi no `migrate`, no healthcheck (`/health`) ou no `verificar-vps.sh`. A versão anterior já foi restaurada na VPS; se o erro foi em uma migration parcial, restaure o backup pré-migration gerado automaticamente em `/opt/SHIMA/backups/` com `npm run db:restore -- ./backups/<arquivo>.sql.gz`. |
-| Erro `Git` de permissão local na VPS (`dubious ownership`) | Na VPS, alinhe o dono da pasta com `sudo chown -R <usuario>:<usuario> /opt/SHIMA /opt/SHIMA-FRONT`. |
+| Erro `Git` de permissão local na VPS (`dubious ownership`) | Na VPS, alinhe o dono da pasta com `sudo chown -R <usuario>:<usuario> /opt/SHIMA /opt/Front/SHIMA`. |

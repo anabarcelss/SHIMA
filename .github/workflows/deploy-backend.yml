@@ -134,8 +134,8 @@ jobs:
 
           EFFECTIVE_BACKEND_DIR="$(printf '%s' "${VPS_BACKEND_DIR:-/opt/SHIMA}" | tr -d '\r' | xargs || true)"
           EFFECTIVE_BACKEND_DIR="${EFFECTIVE_BACKEND_DIR:-/opt/SHIMA}"
-          EFFECTIVE_FRONTEND_DIR="$(printf '%s' "${VPS_FRONTEND_DIR:-/opt/SHIMA-FRONT}" | tr -d '\r' | xargs || true)"
-          EFFECTIVE_FRONTEND_DIR="${EFFECTIVE_FRONTEND_DIR:-/opt/SHIMA-FRONT}"
+          EFFECTIVE_FRONTEND_DIR="$(printf '%s' "${VPS_FRONTEND_DIR:-/opt/Front/SHIMA}" | tr -d '\r' | xargs || true)"
+          EFFECTIVE_FRONTEND_DIR="${EFFECTIVE_FRONTEND_DIR:-/opt/Front/SHIMA}"
           if ! [[ "${EFFECTIVE_BACKEND_DIR}" =~ ^/[A-Za-z0-9._/-]+$ ]] || ! [[ "${EFFECTIVE_FRONTEND_DIR}" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
             echo "Erro: diretório de destino inválido na VPS." >&2
             exit 1

@@ -12,7 +12,7 @@ Uso: DEPLOY_BRANCH=<backend-dev|backend> [BACKEND_DIR=/opt/SHIMA] bash scripts/d
 Variáveis suportadas:
   DEPLOY_BRANCH          Obrigatória: apenas 'backend-dev' ou 'backend'
   BACKEND_DIR            Diretório do repositório backend na VPS (padrão: /opt/SHIMA)
-  FRONTEND_DIR           Diretório do repositório frontend na VPS (padrão: /opt/SHIMA-FRONT)
+  FRONTEND_DIR           Diretório do repositório frontend na VPS (padrão: /opt/Front/SHIMA)
   BACKUP_SCRIPT          Caminho do script de backup MySQL (padrão: <BACKEND_DIR>/scripts/backup-mysql.sh)
   SMOKE_TEST_SCRIPT      Caminho do script de verificação pós-deploy (padrão: <FRONTEND_DIR>/deploy/verificar-vps.sh)
   SKIP_BACKUP            Se 'true', pula backup pré-migration (padrão: false)
@@ -46,7 +46,7 @@ else
     BACKEND_DIR="/opt/SHIMA"
 fi
 
-FRONTEND_DIR="${FRONTEND_DIR:-/opt/SHIMA-FRONT}"
+FRONTEND_DIR="${FRONTEND_DIR:-/opt/Front/SHIMA}"
 BACKUP_SCRIPT="${BACKUP_SCRIPT:-${BACKEND_DIR}/scripts/backup-mysql.sh}"
 SMOKE_TEST_SCRIPT="${SMOKE_TEST_SCRIPT:-${FRONTEND_DIR}/deploy/verificar-vps.sh}"
 SKIP_BACKUP="${SKIP_BACKUP:-false}"

@@ -76,7 +76,7 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(badHeader.status, 403)
     })
 
-    it('deve cadastrar cliente com máscaras, ViaCEP, Sem número?, auto-login e salvar token no localStorage', async () => {
+    it('deve cadastrar cliente com máscaras, ViaCEP, Sem número?, auto-login e manter access token apenas em memória/cookie HttpOnly', async () => {
         const cpfValido = gerarCpfValido(1)
         const page = loadHtmlPage('html/cadastro.html', {
             apiUrl: mockServer.url,
@@ -125,10 +125,12 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(regReq.body.address.estado, 'SP')
         assert.equal(regReq.body.address.numero_casa, 'S/N')
 
-        const tokenSalvo = page.localStorage.getItem('shima_token')
+        const tokenMemoria = page.context.window.SHIMA_API.buscarToken()
         const usuarioSalvo = JSON.parse(page.localStorage.getItem('shima_usuario'))
-        assert.ok(tokenSalvo)
-        assert.ok(page.localStorage.getItem('shima_token_exp'))
+        assert.ok(tokenMemoria)
+        assert.equal(page.localStorage.getItem('shima_token'), null)
+        assert.equal(page.localStorage.getItem('shima_token_exp'), null)
+        assert.ok(page.cookieJar.get('shima_access_token'))
         assert.ok(page.cookieJar.get('shima_refresh_token'))
         assert.equal(usuarioSalvo.name, 'Ana Barcelos')
         assert.equal(usuarioSalvo.password, undefined)
@@ -138,7 +140,7 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.deepEqual(page.redirects, ['cardapio.html'])
     })
 
-    it('deve autenticar via WhatsApp (com máscara e DDI 55) e via CPF em login.html salvando token no localStorage', async () => {
+    it('deve autenticar via WhatsApp (com máscara e DDI 55) e via CPF em login.html usando cookies HttpOnly sem gravar JWT no localStorage', async () => {
         const cpfCliente = gerarCpfValido(2)
         const telCliente = '55988776655'
         mockServer.state.users.push({
@@ -162,8 +164,11 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const wppReq = mockServer.state.requests[mockServer.state.requests.length - 1]
         assert.equal(wppReq.path, '/login')
         assert.deepEqual(wppReq.body, { phone: '55988776655', password: 'SenhaLogin123!', rememberMe: true })
-        assert.ok(loginWpp.localStorage.getItem('shima_token'))
+        assert.ok(loginWpp.context.window.SHIMA_API.buscarToken())
+        assert.equal(loginWpp.localStorage.getItem('shima_token'), null)
+        assert.equal(loginWpp.localStorage.getItem('shima_token_exp'), null)
         assert.equal(loginWpp.localStorage.getItem('shima_manter_conectado'), 'true')
+        assert.ok(loginWpp.cookieJar.get('shima_access_token'))
         assert.ok(loginWpp.cookieJar.get('shima_refresh_token'))
         assert.deepEqual(loginWpp.redirects, ['cardapio.html'])
 
@@ -184,8 +189,10 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         const cpfReq = mockServer.state.requests[mockServer.state.requests.length - 1]
         assert.deepEqual(cpfReq.body, { cpf: cpfCliente, password: 'SenhaLogin123!', rememberMe: false })
-        assert.ok(loginCpf.localStorage.getItem('shima_token'))
+        assert.ok(loginCpf.context.window.SHIMA_API.buscarToken())
+        assert.equal(loginCpf.localStorage.getItem('shima_token'), null)
         assert.equal(loginCpf.localStorage.getItem('shima_manter_conectado'), 'false')
+        assert.ok(loginCpf.cookieJar.get('shima_access_token'))
         assert.ok(loginCpf.cookieJar.get('shima_refresh_token'))
         assert.deepEqual(loginCpf.redirects, ['cardapio.html'])
     })
@@ -205,8 +212,9 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         const page = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
             initialStorage: {
-                shima_token: token,
+                shima_usuario: JSON.stringify({ id: userId, name: 'Lucas Shima' }),
                 shima_manter_conectado: 'true',
             },
         })
@@ -215,8 +223,8 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const authReq = mockServer.state.requests.find(
             (r) => r.method === 'GET' && r.path === `/users/${userId}`
         )
-        assert.ok(authReq, 'Deve consultar GET /users/:id com token do localStorage')
-        assert.equal(authReq.headers.authorization, `Bearer ${token}`)
+        assert.ok(authReq, 'Deve consultar GET /users/:id autenticando pelo cookie HttpOnly')
+        assert.ok(String(authReq.headers.cookie || '').includes(`shima_access_token=${token}`))
 
         const btnPedirAgora = page.document.querySelector('#btnPedirAgora')
         const menuUsuario = page.document.querySelector('#menuUsuario')
@@ -362,27 +370,29 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const cookieInicial = cookieJar.get('shima_refresh_token')
         assert.ok(cookieInicial)
 
-        // 2) Passados 15 minutos, JWT expira; ao abrir index.html, sessao.js renova pelo cookie HttpOnly
+        // 2) Passados 15 minutos, access cookie expira; ao abrir index.html, sessao.js renova pelo cookie HttpOnly de refresh
         const expiredToken = mockServer.signJwt({ id: userId, cpf, role: 'user' }, -60)
+        cookieJar.set('shima_access_token', expiredToken)
         const indexPage = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
             cookieJar,
             initialStorage: {
-                shima_token: expiredToken,
                 shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Refresh' }),
                 shima_manter_conectado: 'true',
             },
         })
         await indexPage.flushAsync(50)
 
-        const novoToken = indexPage.localStorage.getItem('shima_token')
+        const novoToken = indexPage.context.window.SHIMA_API.buscarToken()
         assert.ok(novoToken && novoToken !== expiredToken)
+        assert.equal(indexPage.localStorage.getItem('shima_token'), null)
+        assert.equal(cookieJar.get('shima_access_token'), novoToken)
         assert.notEqual(cookieJar.get('shima_refresh_token'), cookieInicial, 'Refresh token deve rotacionar')
         assert.equal(indexPage.document.querySelector('#menuUsuario').hidden, false)
         assert.equal(indexPage.document.querySelector('#nomeUsuario').textContent, 'Cliente Refresh')
 
-        // 3) Requisição protegida com JWT inválido em cache dispara retry automático após POST /refresh
-        indexPage.localStorage.setItem('shima_token', `${novoToken.slice(0, -4)}ZZZZ`)
+        // 3) Requisição protegida com JWT inválido em memória dispara retry automático após POST /refresh
+        indexPage.context.window.SHIMA_API.salvarSessao(`${novoToken.slice(0, -4)}ZZZZ`)
         const resComRetry = await indexPage.context.window.SHIMA_API.requisicaoApi(`/users/${userId}`, {
             method: 'GET',
             comAuth: true,
@@ -390,10 +400,12 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(resComRetry.ok, true)
         assert.equal(resComRetry.dados.name, 'Cliente Refresh')
 
-        // 4) Sair chama POST /logout, revoga cookie e limpa localStorage
+        // 4) Sair chama POST /logout, revoga cookies HttpOnly e limpa memória/localStorage
         await indexPage.document.querySelector('#btnMenuSair').click()
         await indexPage.flushAsync(30)
+        assert.equal(cookieJar.get('shima_access_token'), undefined)
         assert.equal(cookieJar.get('shima_refresh_token'), undefined)
+        assert.equal(indexPage.context.window.SHIMA_API.buscarToken(), null)
         assert.equal(indexPage.localStorage.getItem('shima_token'), null)
         assert.equal(indexPage.document.querySelector('#btnPedirAgora').hidden, false)
     })
@@ -448,7 +460,8 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         // 3) Logado em index.html: links apontam direto para cardapio.html e seções
         const pageLogado = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
-            initialStorage: { shima_token: loginDestino.localStorage.getItem('shima_token') },
+            cookieJar: loginDestino.cookieJar,
+            initialStorage: { shima_usuario: loginDestino.localStorage.getItem('shima_usuario') },
         })
         await pageLogado.flushAsync(40)
 
@@ -494,6 +507,9 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const carrinhoSalvo = JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho'))
         assert.equal(carrinhoSalvo.length, 1)
         assert.equal(carrinhoSalvo[0].nome, 'Combo Personalizado')
+        assert.deepEqual(carrinhoSalvo[0].pecasComboDetalhadas, [
+            { unit_id: 1, name: 'Niguiri Salmão', quantity: 1 },
+        ])
 
         const carrinhoPage = loadHtmlPage('html/carrinho.html', {
             apiUrl: mockServer.url,
@@ -530,7 +546,8 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         // Usuário comum não vê Painel Admin em index.html
         const indexComum = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
-            initialStorage: { shima_token: tokenCliente },
+            initialCookies: { shima_access_token: tokenCliente },
+            initialStorage: { shima_usuario: JSON.stringify({ id: clienteId, name: 'Cliente Checkout' }) },
         })
         await indexComum.flushAsync(40)
         assert.equal(indexComum.document.querySelector('#linkMenuAdmin').hidden, true)
@@ -549,8 +566,8 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         ]
         const pagDinheiro = loadHtmlPage('html/pagamento.html', {
             apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCliente },
             initialStorage: {
-                shima_token: tokenCliente,
                 shima_carrinho: JSON.stringify(carrinhoDinheiro),
             },
         })
@@ -580,8 +597,8 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         // 2) Pix: status Pendente + botão #btn_ir_whatsapp com resumo sem dados sensíveis
         const pagPix = loadHtmlPage('html/pagamento.html', {
             apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCliente },
             initialStorage: {
-                shima_token: tokenCliente,
                 shima_carrinho: JSON.stringify(carrinhoDinheiro),
             },
         })
@@ -611,7 +628,8 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const indexAdmin = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
-            initialStorage: { shima_token: tokenAdmin },
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Shima' }) },
         })
         await indexAdmin.flushAsync(40)
         assert.equal(indexAdmin.document.querySelector('#linkMenuAdmin').hidden, false)
@@ -640,7 +658,8 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
-            initialStorage: { shima_token: tokenAdmin },
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin CRUD' }) },
         })
         await adminPage.flushAsync(50)
         assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)

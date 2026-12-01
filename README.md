@@ -13,7 +13,7 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 
 - **Login ([html/login.html](html/login.html) + [js/login.js](js/login.js)):**
   - Seletor entre **WhatsApp** e **CPF** com máscara em tempo real e normalização de DDI `+55` sem cortar DDD `55`.
-  - Envia `rememberMe` conforme o checkbox **Manter conectado**, salva o access token JWT de **15 minutos** no `localStorage` e recebe o cookie `HttpOnly` de refresh token do servidor (**7 dias** padrão / **30 dias** com "Manter conectado").
+  - Envia `rememberMe` conforme o checkbox **Manter conectado**, mantém o access token JWT de **15 minutos** apenas em **memória privada** + cookie `HttpOnly` `shima_access_token` (nunca no `localStorage`) e recebe o cookie `HttpOnly` de refresh token do servidor (**7 dias** padrão / **30 dias** com "Manter conectado").
 
 - **Cadastro ([html/cadastro.html](html/cadastro.html) + [app.js](app.js) + [css/cadastro.css](css/cadastro.css)):**
   - Visual em dois blocos (`.bloco__um` Dados Pessoais e `.bloco__dois` Endereço de Entrega) com confirmação de senha (`#crie__senha`), máscaras em Telefone/CPF/CEP e botão discreto **"Sem número?"** (`#btnSemNumero`).
@@ -26,10 +26,10 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
   - Exibe também o menu do usuário no cabeçalho e gerencia o modal de adicionais (`<dialog id="modal_adicionais">`) + barra inferior de subtotal.
 
 - **Carrinho ([html/carrinho.html](html/carrinho.html) + [js/carrinho.js](js/carrinho.js)) e Pagamento ([html/pagamento.html](html/pagamento.html) + [js/pagamento.js](js/pagamento.js)):**
-  - Revisão de itens, adicionais, peças personalizadas e observações salvos em `shima_carrinho`, ajuste de quantidades e limpeza.
-  - Envio autenticado de `POST /pedidos` com `notes` (peças do combo, adicionais, observação e troco):
+  - Revisão de itens, adicionais (`adicionaisDetalhados`), peças personalizadas (`pecasComboDetalhadas`) e observações salvos em `shima_carrinho`, ajuste de quantidades e limpeza.
+  - Envio autenticado de `POST /pedidos` com `order_items`, `unit_items` ("Monte seu Combo"), `addons` (adicionais) e `notes`, com **precificação 100% server-side** (sem fallback forjado para `menu_item_id: 1`):
     - **Dinheiro / Cartão (Crédito/Débito):** aceitos automaticamente (`status: 'Confirmado'`), exibindo o botão **Acompanhar pedido pelo WhatsApp** (`POST /pedidos/:id/acompanhar-whatsapp`), que aciona o bot do restaurante para enviar o resumo não-sensível do pedido ao telefone do cliente.
-    - **Pix:** criado com `status: 'Pendente'`, exibindo o link **Confirmar pedido via WhatsApp** com resumo não-sensível para recebimento da chave Pix.
+    - **Pix:** criado com `status: 'Pendente'`, exibindo o link **Confirmar pedido via WhatsApp** com resumo não-sensível montado exclusivamente a partir da resposta `201` devolvida pelo servidor (`id`, `order_items`, `unit_items`, `addons`, `total_amount` e `notes`).
 
 - **Painel Administrativo ([html/admin.html](html/admin.html) + [js/admin.js](js/admin.js) + [css/admin.css](css/admin.css)):**
   - Acessível via link **Painel Admin** (`#linkMenuAdmin`) no menu do usuário quando `GET /users/:id` retorna `role === 'admin'` (mantido apenas em memória).
@@ -40,39 +40,54 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 - **Validações exclusivamente no backend:** o frontend realiza apenas máscaras/normalização, travas de interface (`enviando`), limite de `16kb` e sanitização anti-XSS/Open Redirect, exibindo mensagens seguras da API sem validar regras de negócio no navegador.
 - **Uso obrigatório de `/grill-me`:** em todos os prompts, decisões técnicas e de fluxo devem ser discutidas via `/grill-me` antes da implementação.
 
-## Sessão de 15 Minutos + Refresh Token (`HttpOnly`)
+## Sessão de 15 Minutos + Cookies `HttpOnly` (Access + Refresh)
 
-- **Access token (15 min):** armazenado em `localStorage` (`shima_token` e `shima_token_exp`).
-- **Refresh token:** gerado no `POST /login` e armazenado em cookie `HttpOnly; SameSite=Lax` (apenas o hash SHA-256 fica na tabela `refresh_tokens` do MySQL).
-- **Renovação automática e deduplicada:** [js/api.js](js/api.js) agenda renovação ~1 minuto antes de expirar, renova ao carregar páginas quando o JWT já expirou havendo cookie válido, e faz retry transparente caso alguma chamada receba `401` — sempre deduplicando chamadas simultâneas a `POST /refresh` para respeitar a rotação de tokens do backend.
-- **Sair / Logout:** clicar em **Sair** chama `POST /logout`, revoga o refresh token no MySQL, remove o cookie `HttpOnly` e limpa o `localStorage`.
+- **Access token (15 min):** mantido **exclusivamente em memória privada** na closure de [js/api.js](js/api.js) (chaves legadas `shima_token`/`shima_token_exp` são removidas no boot) e trafegado entre páginas pelo cookie `HttpOnly; SameSite=Lax` (`shima_access_token`) com proteção anti-CSRF (`Origin`/`Sec-Fetch-Site`).
+- **Refresh token:** gerado no `POST /login` e armazenado em cookie `HttpOnly; SameSite=Lax` (`shima_refresh_token`, apenas o hash SHA-256 fica na tabela `refresh_tokens` do MySQL).
+- **Renovação automática e deduplicada:** [js/api.js](js/api.js) agenda renovação ~1 minuto antes de expirar, renova automaticamente via `POST /refresh` quando o cookie de 15 min expira havendo `shima_refresh_token` válido, e faz retry transparente caso alguma chamada receba `401` — sempre deduplicando chamadas simultâneas para respeitar a rotação de tokens do backend.
+- **Sair / Logout:** clicar em **Sair** chama `POST /logout`, revoga o refresh token no MySQL, remove ambos os cookies `HttpOnly` (`shima_access_token` e `shima_refresh_token`) e limpa memória e `localStorage`.
 
 ## Segurança e Blindagem Frontend
 
 - **Anti-XSS estrito:** ZERO uso de `innerHTML` em todos os scripts (cards de `/menu`, `/units`, carrinho, pagamento, menu do usuário e Painel Admin são criados com `document.createElement` + `textContent`).
+- **Validação de imagens no cliente (`js/cardapio.js`):** `resolverUrlImagem` rejeita `..`, `\`, `%2e%2e`, `%5c`, arquivos não-raster (`.svg`, `.html`, rotas internas como `/logout`) e hosts privados/HTTP inseguro em produção, aceitando apenas `.jpg`, `.jpeg`, `.png`, `.webp` e `.avif`.
 - **Anti-Open Redirect:** parâmetros `?redirect=` aceitam apenas páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`) e `#âncora` simples.
-- **CSP e Referrer:** todas as 7 páginas possuem `<meta http-equiv="Content-Security-Policy">` estrita (sem `'unsafe-inline'`, sem `'unsafe-eval'`) e `<meta name="referrer" content="no-referrer">`.
-- **Privacidade:** `shima_usuario` armazena apenas `{ id, name }` (`role` nunca é gravada no `localStorage`); o refresh token jamais fica exposto no `localStorage`; mensagens de erro, bot WhatsApp e logs nunca expõem senha, CPF ou erros técnicos da API ao cliente final.
+- **CSP e Referrer:** todas as 7 páginas possuem `<meta http-equiv="Content-Security-Policy">` estrita (sem `'unsafe-inline'`, sem `'unsafe-eval'`) e `<meta name="referrer" content="no-referrer">`. Em produção na VPS, os cabeçalhos HTTP (`frame-ancestors 'none'`, `X-Frame-Options: DENY`, `HSTS`, `X-Content-Type-Options: nosniff`) e o bloqueio de arquivos não-públicos (`.git`, `.env*`, `Backend/`, `tests/`, `docs/`, `deploy/`, `*.md`, `package*.json`) ficam em [deploy/nginx-frontend.conf](deploy/nginx-frontend.conf) e [deploy/Caddyfile.frontend](deploy/Caddyfile.frontend).
+- **Whitelist de origem da API (`js/api.js`):** `window.SHIMA_API_URL` aceita somente `https://api.shimaoriental.tech`, `http://localhost:*` ou `http://127.0.0.1:*` (sem credenciais, path ou query); em hosts externos/HTTPS desconhecidos, o fallback padrão é `https://api.shimaoriental.tech` (nunca `http://localhost:3000`).
+- **Privacidade e Variáveis de Ambiente:** `shima_usuario` armazena apenas `{ id, name }` (`role` e tokens nunca são gravados no `localStorage`); mensagens de erro, bot WhatsApp e logs nunca expõem senha, CPF ou erros técnicos da API ao cliente final. Consulte [.env.example](.env.example) (apenas variáveis públicas de deploy; segredos residem exclusivamente no backend).
 
 ## Como Executar Localmente
 
 1. **Subir o backend `shima` (branch `backend-teste`):**
-   - No diretório `../shima`, garanta MySQL ativo, migrations (`npx sequelize-cli db:migrate` e `db:seed:all`) e servidor rodando (`http://localhost:3000` / `http://127.0.0.1:3000`).
+   - No diretório `../shima` (ou `Backend/SHIMA`), gere segredos reais (`npm run env:generate -- --output .env --force`), garanta MySQL ativo, migrations (`npx sequelize-cli db:migrate` e `db:seed:all`) e servidor rodando (`http://localhost:3000` / `http://127.0.0.1:3000`).
 2. **Servir o frontend `SHIMA`:**
    - Inicie o **Live Server** (`http://127.0.0.1:5500/html/index.html` ou `http://localhost:5500/html/index.html`).
    - Em desenvolvimento local, `js/api.js` espelha automaticamente o hostname (`127.0.0.1` → `http://127.0.0.1:3000` e `localhost` → `http://localhost:3000`) para que o cookie `HttpOnly` (`SameSite=Lax`) funcione corretamente sem erro cross-site.
 3. **Configuração opcional da URL da API:**
-   - Defina `window.SHIMA_API_URL` antes de carregar `js/api.js` (somente URLs `http:`/`https:` são aceitas).
+   - Defina `window.SHIMA_API_URL` antes de carregar `js/api.js` dentro da whitelist permitida (`https://api.shimaoriental.tech`, `http://localhost:*` ou `http://127.0.0.1:*`).
+
+## Deploy Seguro na VPS e Documentação Operacional (`docs/`)
+
+- Na topologia unificada de VPS (backend em `/opt/SHIMA` e frontend em `/opt/SHIMA-FRONT`), o próprio proxy Caddy do Docker Compose (`shima-proxy`) serve `api.shimaoriental.tech`, redireciona `www.shimaoriental.tech` (`301`) para `https://shimaoriental.tech` e publica o frontend montado em somente-leitura (`${FRONTEND_ROOT:-.}:/srv/frontend:ro`), liberando exclusivamente `html/`, `css/`, `js/`, `img/` e `app.js` com cabeçalhos anti-Clickjacking e `img-src 'self' https: data:`.
+- Scripts automatizados em `deploy/`:
+  - [deploy/integrar-vps.sh](deploy/integrar-vps.sh): preserva os segredos do `/opt/SHIMA/.env`, ajusta `FRONTEND_DOMAIN`, `FRONTEND_WWW_DOMAIN`, `FRONTEND_ROOT=/opt/SHIMA-FRONT` e `CORS_ORIGINS`, e reinicia a stack Docker (`docker compose down && docker compose up -d --build`) mantendo os volumes persistentes.
+  - [deploy/verificar-vps.sh](deploy/verificar-vps.sh): valida TLS, redirects `301`/`302`, cabeçalhos CSP/anti-Clickjacking, CORS com credenciais e retorno `404` em caminhos sensíveis (`/.env`, `/.git/HEAD`, `/tests/`, `/Backend/`, `/deploy/`).
+- Templates alternativos (Nginx/Caddy standalone) em [deploy/nginx-frontend.conf](deploy/nginx-frontend.conf) e [deploy/Caddyfile.frontend](deploy/Caddyfile.frontend).
+- A documentação operacional completa (arquitetura, inicialização, geração de chaves `.env`, alternância `production ↔ dev`, subida na VPS unificada ou separada, backups e atualização) encontra-se em [docs/README.md](docs/README.md):
+  - [docs/01-arquitetura-e-configuracoes.md](docs/01-arquitetura-e-configuracoes.md)
+  - [docs/02-como-iniciar-e-ambientes.md](docs/02-como-iniciar-e-ambientes.md)
+  - [docs/03-variaveis-env-e-chaves.md](docs/03-variaveis-env-e-chaves.md)
+  - [docs/04-deploy-vps-e-atualizacao.md](docs/04-deploy-vps-e-atualizacao.md)
 
 ## Testes
 
 Requer apenas **Node.js** nativo:
 
 ```bash
-npm test                  # Roda integração + não-regressão + segurança/XSS
-npm run test:integration  # Roda apenas testes de integração
-npm run test:regression   # Roda apenas casos REG-001..REG-021
-npm run test:security     # Roda auditoria e testes SEC-001..SEC-006
+npm test                  # Roda integração + não-regressão + segurança/XSS (45 testes)
+npm run test:integration  # Roda apenas testes de integração (10 testes)
+npm run test:regression   # Roda apenas casos REG-001..REG-027 (27 testes)
+npm run test:security     # Roda auditoria e testes SEC-001..SEC-008 (8 testes)
 npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL
 ```
 

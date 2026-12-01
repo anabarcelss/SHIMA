@@ -507,6 +507,11 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
 
     const localStorage = createMemoryStorage(options.initialStorage || {})
     const cookieJar = options.cookieJar instanceof Map ? options.cookieJar : new Map()
+    if (options.initialCookies && typeof options.initialCookies === 'object') {
+        for (const [k, v] of Object.entries(options.initialCookies)) {
+            cookieJar.set(String(k), String(v))
+        }
+    }
     const redirects = []
     const fetchCalls = []
     const alerts = []
@@ -610,15 +615,18 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
     const realFetch = globalThis.fetch
     async function wrappedFetch(url, init = {}) {
         const urlStr = String(url)
-        const headers = { ...(init.headers || {}) }
+        const jsHeaders = { ...(init.headers || {}) }
+        const transportHeaders = { ...jsHeaders }
+
+        // Registra os headers exatamente como o JS passou ao fetch (Cookie é anexado só no transporte, como no navegador)
+        fetchCalls.push({ url: urlStr, init: { ...init, headers: jsHeaders } })
 
         if (!urlStr.startsWith('https://viacep.com.br/') && init.credentials === 'include' && cookieJar.size > 0) {
             const cookiePairs = Array.from(cookieJar.entries()).map(([k, v]) => `${k}=${v}`)
-            headers.Cookie = cookiePairs.join('; ')
+            transportHeaders.Cookie = cookiePairs.join('; ')
         }
 
-        const fetchInit = { ...init, headers }
-        fetchCalls.push({ url: urlStr, init: fetchInit })
+        const fetchInit = { ...init, headers: transportHeaders }
 
         if (options.viaCepHandler && urlStr.startsWith('https://viacep.com.br/')) {
             return options.viaCepHandler(urlStr, fetchInit)

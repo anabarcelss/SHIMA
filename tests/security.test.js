@@ -159,7 +159,8 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
 
             const indexPage = loadHtmlPage('html/index.html', {
                 apiUrl: mockServer.url,
-                initialStorage: { shima_token: token },
+                initialCookies: { shima_access_token: token },
+                initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: payload }) },
             })
             await indexPage.flushAsync(40)
 
@@ -273,22 +274,28 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
 
         const usuarioSalvo = JSON.parse(cadPage.localStorage.getItem('shima_usuario'))
         assert.deepEqual(Object.keys(usuarioSalvo).sort(), ['id', 'name'])
+        assert.equal(cadPage.localStorage.getItem('shima_token'), null)
+        assert.equal(cadPage.localStorage.getItem('shima_token_exp'), null)
         assert.equal(usuarioSalvo.cpf, undefined)
         assert.equal(usuarioSalvo.phone, undefined)
         assert.equal(usuarioSalvo.role, undefined)
         assert.equal(usuarioSalvo.password, undefined)
 
-        // 2) JWT adulterado com path traversal em user.id é bloqueado antes de qualquer fetch
+        // 2) Path traversal em user.id (shima_usuario adulterado ou chave legada shima_token) é bloqueado antes de qualquer fetch
         const idsMaliciosos = ['../admin', '1?role=admin', '0', '-5', '1/../../pedidos']
         for (const badId of idsMaliciosos) {
             const badToken = mockServer.signJwt({ id: badId, role: 'admin' })
             const indexPage = loadHtmlPage('html/index.html', {
                 apiUrl: mockServer.url,
-                initialStorage: { shima_token: badToken },
+                initialStorage: {
+                    shima_token: badToken,
+                    shima_usuario: JSON.stringify({ id: badId, name: 'Atacante' }),
+                },
             })
             await indexPage.flushAsync(20)
             assert.equal(indexPage.fetchCalls.length, 0, `ID malicioso "${badId}" não pode disparar fetch`)
             assert.equal(indexPage.localStorage.getItem('shima_token'), null)
+            assert.equal(indexPage.localStorage.getItem('shima_usuario'), null)
             assert.equal(indexPage.document.querySelector('#menuUsuario').hidden, true)
         }
 
@@ -296,9 +303,9 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         const validToken = mockServer.signJwt({ id: usuarioSalvo.id, role: 'user' })
         const pollutedPage = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: validToken },
             initialStorage: {
-                shima_token: validToken,
-                shima_usuario: '{"__proto__":{"polluted":"sim"},"id":1,"name":"Seguro"}',
+                shima_usuario: `{"__proto__":{"polluted":"sim"},"id":${usuarioSalvo.id},"name":"Seguro"}`,
             },
         })
         await pollutedPage.flushAsync(30)
@@ -453,7 +460,8 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         const tokenUserComum = mockServer.signJwt({ id: userId, cpf, role: 'user' })
         const adminNegadoPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
-            initialStorage: { shima_token: tokenUserComum },
+            initialCookies: { shima_access_token: tokenUserComum },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Redirect' }) },
         })
         await adminNegadoPage.flushAsync(50)
         assert.equal(adminNegadoPage.document.querySelector('#adminBloqueado').hidden, false)
@@ -486,7 +494,8 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
-            initialStorage: { shima_token: tokenAdmin },
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin' }) },
         })
         await adminPage.flushAsync(60)
 
@@ -499,5 +508,138 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         assert.ok(cardPedido)
         assert.equal(cardPedido._innerHTMLWrites, 0)
         assert.ok(cardPedido.textContent.includes('<img src=x onerror=alert("xss_notes")>'))
+    })
+
+    it('SEC-007: bloqueia exfiltração de JWT via SHIMA_API_URL não confiável, adulteração de preços e exposição de arquivos na VPS', async () => {
+        // 1) SHIMA_API_URL fora da whitelist nunca recebe Authorization Bearer
+        const thiefServer = http.createServer((req, res) => {
+            res.writeHead(200, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ stolen: true }))
+        })
+        await new Promise((resolve) => thiefServer.listen(0, '127.0.0.1', resolve))
+
+        try {
+            // Domínio terceiro (não-localhost e diferente de api.shimaoriental.tech) cai no fallback seguro
+            const pagExfiltracao = loadHtmlPage('html/index.html', {
+                hostname: 'shimaoriental.tech',
+                apiUrl: `http://attacker.example:${thiefServer.address().port}`,
+                initialCookies: { shima_access_token: mockServer.signJwt({ id: 1, role: 'user' }) },
+                initialStorage: { shima_usuario: JSON.stringify({ id: 1, name: 'Seguro' }) },
+            })
+            assert.equal(pagExfiltracao.context.window.SHIMA_API.API_URL, 'https://api.shimaoriental.tech')
+        } finally {
+            await new Promise((resolve) => thiefServer.close(resolve))
+        }
+
+        // 2) Adulteração de precoUnitario/nome no localStorage não altera o total nem o resumo Pix gerado após POST /pedidos
+        const cpf = gerarCpfValido(33)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Integridade',
+            password: 'SenhaIntegra123!',
+            cpf,
+            phone: '27987334455',
+            address: 'Rua Teste, 99',
+            role: 'user',
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        const carrinhoAdulterado = JSON.stringify([
+            {
+                id: 1,
+                menu_item_id: 1,
+                nome: 'Item Falsificado R$ 0,01',
+                quantidade: 1,
+                precoUnitario: 0.01,
+                precoTotal: 0.01,
+                adicionaisDetalhados: [{ name: 'Wasabi', quantity: 1 }],
+            },
+        ])
+        const pagPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
+            initialStorage: {
+                shima_carrinho: carrinhoAdulterado,
+            },
+        })
+        await pagPage.submitForm('#form_pagamento')
+        await pagPage.flushAsync(50)
+
+        const hrefPix = decodeURIComponent(
+            pagPage.document.querySelector('#btn_ir_whatsapp').getAttribute('href')
+        )
+        assert.ok(hrefPix.includes('Combo Salmão Individual'))
+        assert.ok(hrefPix.includes('1x Wasabi (adicional)'))
+        assert.ok(hrefPix.includes('53,90'))
+        assert.equal(hrefPix.includes('Item Falsificado'), false)
+        assert.equal(hrefPix.includes('0,01'), false)
+
+        // 3) Configuração VPS estática bloqueia arquivos sensíveis e inclui CSP HTTP com frame-ancestors 'none'
+        const nginxConf = fs.readFileSync(path.join(ROOT_DIR, 'deploy/nginx-frontend.conf'), 'utf8')
+        assert.ok(nginxConf.includes("frame-ancestors 'none'"))
+        assert.ok(nginxConf.includes('location ~* (^|/)\\.'))
+        assert.ok(nginxConf.includes('Strict-Transport-Security'))
+    })
+
+    it('SEC-008: mutações por cookie bloqueiam CSRF cross-site (403) e auto-exclusão DELETE /users/:id exige currentPassword', async () => {
+        const cpf = gerarCpfValido(34)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Delete CSRF',
+            password: 'SenhaDelete123!',
+            cpf,
+            phone: '27987445566',
+            address: 'Rua Protegida, 10',
+            role: 'user',
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        // 1) Mutação com cookie HttpOnly + Sec-Fetch-Site: cross-site é bloqueada com 403
+        const csrfRes = await fetch(`${mockServer.url}/pedidos`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Cookie: `shima_access_token=${token}`,
+                'Sec-Fetch-Site': 'cross-site',
+            },
+            body: JSON.stringify({ order_items: [{ menu_item_id: 1, quantity: 1 }], payment_method: 'Pix' }),
+        })
+        assert.equal(csrfRes.status, 403)
+
+        // 2) Auto-exclusão sem currentPassword -> 400; senha errada -> 401; senha correta -> 200 e limpa cookies
+        const delNoPw = await fetch(`${mockServer.url}/users/${userId}`, {
+            method: 'DELETE',
+            headers: {
+                'Content-Type': 'application/json',
+                Cookie: `shima_access_token=${token}`,
+            },
+            body: JSON.stringify({}),
+        })
+        assert.equal(delNoPw.status, 400)
+
+        const delWrongPw = await fetch(`${mockServer.url}/users/${userId}`, {
+            method: 'DELETE',
+            headers: {
+                'Content-Type': 'application/json',
+                Cookie: `shima_access_token=${token}`,
+            },
+            body: JSON.stringify({ currentPassword: 'SenhaErrada999!' }),
+        })
+        assert.equal(delWrongPw.status, 401)
+
+        const delOk = await fetch(`${mockServer.url}/users/${userId}`, {
+            method: 'DELETE',
+            headers: {
+                'Content-Type': 'application/json',
+                Cookie: `shima_access_token=${token}`,
+            },
+            body: JSON.stringify({ currentPassword: 'SenhaDelete123!' }),
+        })
+        assert.equal(delOk.status, 200)
+        const clearedCookies = delOk.headers.getSetCookie()
+        assert.ok(clearedCookies.some((c) => c.startsWith('shima_access_token=') && c.includes('Max-Age=0')))
+        assert.ok(clearedCookies.some((c) => c.startsWith('shima_refresh_token=') && c.includes('Max-Age=0')))
     })
 })

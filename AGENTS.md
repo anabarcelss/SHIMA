@@ -8,7 +8,7 @@ Frontend estático do restaurante **Shima Culinária Oriental**, construído par
 
 - **Stack obrigatória:** **APENAS HTML, CSS e JavaScript puro** (scripts clássicos via `<script src="...">`).
 - **Proibido frameworks/ferramentas de build no frontend (por hora):** não adicione React, Vue, Angular, Svelte, Tailwind, Bootstrap, jQuery, TypeScript, Vite, Webpack, Babel ou bibliotecas de UI.
-- **Banco/API:** toda persistência de usuário/pedidos, validação definitiva, bcrypt, JWT (`HS256`, `issuer: 'shima-api'`, 15 min), refresh token em cookie `HttpOnly` (`7d` / `30d` com rotação e revogação) e CORS ficam no backend `shima` (`http://localhost:3000` / `http://127.0.0.1:3000` em desenvolvimento local e `https://api.shimaoriental.tech` em produção).
+- **Banco/API:** toda persistência de usuário/pedidos, validação definitiva, bcrypt, JWT (`HS256`, `issuer: 'shima-api'`, 15 min, emitido em cookie `HttpOnly` `shima_access_token` e mantido apenas em memória privada no cliente), refresh token em cookie `HttpOnly` (`7d` / `30d` com rotação, revogação e proteção anti-CSRF via `Origin`/`Sec-Fetch-Site`) e CORS ficam no backend `shima` (`http://localhost:3000` / `http://127.0.0.1:3000` em desenvolvimento local e `https://api.shimaoriental.tech` em produção).
 
 ## Uso Obrigatório da Skill `/grill-me` em TODOS os Prompts
 
@@ -55,12 +55,12 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
      - NÃO coloque separadores decorativos (`// ======== SEÇÃO ========`) nem comentários narrando o óbvio (`// Incrementa contador`).
      - Comentários devem ser curtos, naturais e em **português**, explicando apenas o **porquê** de uma regra ou cuidado não óbvio.
 4. **Scripts clássicos por responsabilidade:**
-   - `js/api.js` concentra a base de integração (`API_URL` com espelhamento `localhost` / `127.0.0.1`, máscaras/normalização, `localStorage` do access token de 15 min, renovação automática via `POST /refresh` deduplicada, `POST /logout`, validação anti-Open Redirect, headers de segurança, tratamento seguro de mensagens e `requisicaoApi`), encapsulada em IIFE `(function () { ... })()` expondo `window.SHIMA_API`.
+   - `js/api.js` concentra a base de integração (`API_URL` com espelhamento `localhost` / `127.0.0.1`, máscaras/normalização, access token de 15 min mantido **apenas em memória privada** na closure — limpando chaves legadas `shima_token`/`shima_token_exp` no `localStorage` — com autenticação multi-página pelo cookie `HttpOnly` `shima_access_token`, renovação automática via `POST /refresh` deduplicada, `POST /logout`, validação anti-Open Redirect, headers de segurança, tratamento seguro de mensagens e `requisicaoApi`), encapsulada em IIFE `(function () { ... })()` expondo `window.SHIMA_API`.
    - Scripts que convivem em uma mesma página (`js/sessao.js` e `js/cardapio.js`) também usam IIFE `(function () { ... })()` após `"use strict";` para evitar colisão de identificadores no escopo global.
    - `app.js` (na raiz) cuida do cadastro (`html/cadastro.html`), consulta ViaCEP preenchendo `#es` oculto (fallback `'ES'`), auto-login e redirecionamento seguro.
    - `js/login.js` cuida do login (`html/login.html`), alternância WhatsApp/CPF, envio de `rememberMe` e redirecionamento pós-login para destino validado (`cardapio.html` por padrão).
-   - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`), renovação automática se o JWT expirar havendo cookie `HttpOnly`, alternância dos links do cardápio conforme estado de autenticação, exibição em memória de `#linkMenuAdmin` quando `res.dados.role === 'admin'` e ação **Sair** (`POST /logout`).
-   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL, `/menu`, `/units` e modal de adicionais), a revisão do carrinho (`shima_carrinho`) e o envio do pedido (`POST /pedidos` com `notes`: Dinheiro/Cartão/Voucher auto-confirmados com opção **Acompanhar pedido pelo WhatsApp** via `POST /pedidos/:id/acompanhar-whatsapp`, vs Pix pendente com envio manual via WhatsApp do restaurante).
+   - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`), sincronização via cookie `HttpOnly` `shima_access_token` e renovação automática via `POST /refresh` se expirar havendo `shima_refresh_token`, alternância dos links do cardápio conforme estado de autenticação, exibição em memória de `#linkMenuAdmin` quando `res.dados.role === 'admin'` e ação **Sair** (`POST /logout`).
+   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL, `/menu`, `/units`, validação estrita de imagens raster `.jpg/.jpeg/.png/.webp/.avif` sem traversal/hosts privados e modal de adicionais), a revisão do carrinho (`shima_carrinho`) e o envio do pedido (`POST /pedidos` com `notes`: Dinheiro/Cartão/Voucher auto-confirmados com opção **Acompanhar pedido pelo WhatsApp** via `POST /pedidos/:id/acompanhar-whatsapp`, vs Pix pendente com envio manual via WhatsApp do restaurante).
    - `js/admin.js` (IIFE após `js/sessao.js`) protege e opera `html/admin.html`, validando `role === 'admin'` em `GET /users/:id` e oferecendo CRUD completo para Pedidos (confirmar Pix, alterar, cancelar, excluir e despachar via bot WhatsApp), Cardápio e Imagens, Peças Unitárias, Clientes e Endereços.
 5. **Regras de DOM e eventos:**
    - Sempre leia `.value` (nunca passe o elemento HTML no JSON).
@@ -78,8 +78,8 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
     - `401` sempre mostra mensagem uniforme (`"Dados de acesso inválidos. Confira suas informações e tente novamente."`) sem revelar se o CPF/telefone existe.
     - `5xx`, HTML inesperado, erro de rede (`status 0`) e `413` usam apenas mensagens amigáveis ao cliente final.
 - **Nunca exponha ou persista dados sensíveis sem necessidade:**
-  - O **refresh token** trafega exclusivamente em cookie **`HttpOnly`** gerenciado pelo backend — **nunca** armazene refresh token no `localStorage`.
-  - Em `shima_usuario` no `localStorage`, salve **apenas** `{ id, name }`. **Nunca** salve senha, CPF, telefone, endereço ou `role` no `localStorage`.
+  - Tanto o **access token (15 min)** (`shima_access_token`) quanto o **refresh token** (`shima_refresh_token`) trafegam em cookies **`HttpOnly; SameSite=Lax`** gerenciados pelo backend — **nunca** armazene access token nem refresh token no `localStorage` (o access token fica apenas em memória privada da página enquanto a aba estiver aberta).
+  - Em `shima_usuario` no `localStorage`, salve **apenas** `{ id, name }`. **Nunca** salve senha, CPF, telefone, endereço, `role` ou JWT no `localStorage`.
   - Nunca use `console.log` ou `alert` com senha, token, CPF ou resposta completa de erro.
 
 ## Segurança no Frontend (Anti-XSS, Anti-Open Redirect e Proteções Obrigatórias)
@@ -92,7 +92,7 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
 - **CSP e Referrer:** todas as páginas em `html/` devem conter `<meta http-equiv="Content-Security-Policy" ...>` (com `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, sem `'unsafe-inline'`, sem `'unsafe-eval'`, sem wildcard `*` e sem `frame-ancestors` dentro de `<meta>`) e `<meta name="referrer" content="no-referrer">`.
 - **Links externos:** todo `<a target="_blank">` (e links externos para WhatsApp) deve incluir `rel="noopener noreferrer"`.
 - **Validação de entradas e origem:**
-  - `resolverUrlApi` em `js/api.js` e `resolverUrlImagem` em `js/cardapio.js` aceitam somente URLs seguras (`http:`/`https:` ou caminho relativo interno seguro).
+  - `resolverUrlApi` em `js/api.js` aplica whitelist estrita de origens (`https://api.shimaoriental.tech`, `http://localhost:*` ou `http://127.0.0.1:*`, sem credenciais/path/query), com fallback `https://api.shimaoriental.tech` em hosts externos; `resolverUrlImagem` em `js/cardapio.js` bloqueia `..`/`\`/`%2e%2e`/`%5c`, exige extensão raster explícita (`.jpg`, `.jpeg`, `.png`, `.webp`, `.avif` — bloqueando `.svg`/`.html`/rotas internas) e rejeita hosts privados/HTTP inseguro em produção.
   - `extrairIdUsuario` em `js/sessao.js` valida `id` com `ehIdPositivo` antes de montar `/users/${userId}` (prevenindo path traversal via JWT adulterado).
   - `buscarUsuarioSalvo` e leituras de `shima_carrinho` protegem `JSON.parse` com `try/catch` e validam estrutura esperada.
 - **CORS e Headers alinhados ao backend (`shima/src/middlewares/security.js`):**
@@ -127,9 +127,21 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
 SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-021
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-027 / SEC-001..SEC-008
+├── .env.example              # Template de variáveis públicas de deploy (nunca versionar .env com segredos)
 ├── package.json              # Scripts de teste usando Node.js nativo
 ├── app.js                    # Lógica da página de cadastro + consulta ViaCEP + auto-login
+├── deploy/
+│   ├── nginx-frontend.conf   # Proxy/webroot Nginx endurecido para VPS (/opt/SHIMA-FRONT, redirect www e CSP HTTP)
+│   ├── Caddyfile.frontend    # Alternativa Caddy endurecida para servir /opt/SHIMA-FRONT na VPS
+│   ├── integrar-vps.sh       # Integra /opt/SHIMA-FRONT ao Caddy de /opt/SHIMA preservando segredos/volumes e reiniciando a stack
+│   └── verificar-vps.sh      # Valida pós-deploy TLS, redirects 301/302, CSP, CORS e 404 em arquivos sensíveis
+├── docs/                     # Documentação operacional completa (ignorada no .gitignore)
+│   ├── README.md             # Índice geral e atalhos rápidos do ecossistema SHIMA
+│   ├── 01-arquitetura-e-configuracoes.md # Arquitetura, sessão JWT/cookie, CORS, CSP e configurações
+│   ├── 02-como-iniciar-e-ambientes.md    # Inicialização local/Docker, testes e troca production <-> dev
+│   ├── 03-variaveis-env-e-chaves.md      # Geração automática/manual do .env, validações e rotação
+│   └── 04-deploy-vps-e-atualizacao.md    # Subida na VPS (1 ou 2 máquinas), backups, update e rollback
 ├── css/
 │   ├── style.css             # Estilos globais, home, cards clicáveis e menu do usuário logado
 │   ├── login.css             # Estilos da tela de login, seletor WhatsApp/CPF e mensagens
@@ -158,8 +170,8 @@ SHIMA/
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
     ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-021
-    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-006)
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-027
+    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-008)
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL
     └── helpers/
         ├── domSandbox.js     # Sandbox DOM leve em `node:vm` com Cookie Jar HttpOnly e fetch real
@@ -171,15 +183,15 @@ SHIMA/
 | Rota | Método | Body / Headers | Resposta esperada |
 |---|---|---|---|
 | `/register` | `POST` | `Content-Type: application/json`; `{ name, password, repeatPassword, cpf, phone, address: { CEP, estado, rua, numero_casa, bairro, cidade, referencia } }` (sem pontuação em `cpf`, `phone` e `CEP`) | `201 { msg, user }` ou `400/413/429 { msg, status }` |
-| `/login` | `POST` | `Content-Type: application/json`; `{ phone, password, rememberMe? }` ou `{ cpf, password, rememberMe? }` (DDI `55` normalizado no `phone`) | `200 { msg, token, user }` + header `authorization` + cookie `HttpOnly` `shima_refresh_token` (`7d` ou `30d`) ou `400/401/413/429` |
-| `/refresh` | `POST` | Cookie `HttpOnly` `shima_refresh_token` (`credentials: 'include'`) | `200 { msg, token, user }` + rotação do cookie `HttpOnly` + header `authorization` ou `401/429` |
-| `/logout` | `POST` | Cookie `HttpOnly` `shima_refresh_token` (`credentials: 'include'`) | `200 { msg }` revogando token no MySQL e limpando o cookie |
-| `/users` e `/users/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` (listagem e operações administrativas ou próprio dono) | `200/201` sem expor `password` ou `400/401/403/404` |
+| `/login` | `POST` | `Content-Type: application/json`; `{ phone, password, rememberMe? }` ou `{ cpf, password, rememberMe? }` (DDI `55` normalizado no `phone`) | `200 { msg, token, user }` + header `authorization` + cookies `HttpOnly` `shima_access_token` (`15m`) e `shima_refresh_token` (`7d` ou `30d`) ou `400/401/413/429` |
+| `/refresh` | `POST` | Cookie `HttpOnly` `shima_refresh_token` (`credentials: 'include'`, proteção anti-CSRF) | `200 { msg, token, user }` + renovação de `shima_access_token` e rotação de `shima_refresh_token` + header `authorization` ou `401/403/429` |
+| `/logout` | `POST` | Cookies `HttpOnly` (`credentials: 'include'`, proteção anti-CSRF) | `200 { msg }` revogando refresh token no MySQL e limpando `shima_access_token` e `shima_refresh_token` |
+| `/users` e `/users/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` ou cookie `HttpOnly` `shima_access_token`; `DELETE /users/:id` por não-admin exige `{ currentPassword }` | `200/201` sem expor `password` (limpa cookies em auto-exclusão) ou `400/401/403/404/409` |
 | `/addresses` e `/addresses/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` | `200/201` endereços do cliente ou todos (admin) |
 | `/menu` e `/menu/:id` | `GET / POST / PUT / DELETE` | `GET` público; `POST/PUT/DELETE` admin JWT | `200/201` pratos do cardápio com imagens |
 | `/menu/:id/images` e `/menu-images/:id` | `GET / POST / PUT / DELETE` | `GET` público; escrita admin JWT | `200/201` gestão de imagens e `is_primary` |
 | `/units` e `/units/:id` | `GET / POST / PUT / DELETE` | `GET` público; `POST/PUT/DELETE` admin JWT | `200/201` peças unitárias (Monte seu Combo) |
-| `/pedidos` e `/pedidos/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>`; `POST { order_items, payment_method, notes? }` | `201` (`Confirmado` p/ Dinheiro/Cartão/Voucher; `Pendente` p/ Pix); `PUT` notifica WhatsApp em `Confirmado`/`Saiu para entrega` |
+| `/pedidos` e `/pedidos/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>`; `POST { order_items?, unit_items?, addons?, payment_method, notes? }` | `201` (`total_amount` 100% server-side; `Confirmado` p/ Dinheiro/Cartão/Voucher; `Pendente` p/ Pix); `PUT` notifica WhatsApp em `Confirmado`/`Saiu para entrega` |
 | `/pedidos/:id/acompanhar-whatsapp` | `POST` | `Authorization: Bearer <token>` (dono do pedido ou admin) | `200 { msg, orderId, chatId }` disparando bot com detalhes não-sensíveis ou `400/401/403/404/503` |
 | `/pedidos/:id/despachar` e `/pedidos/despachar-ultimo` | `PATCH` | `Authorization: Bearer <token>` (apenas admin) | `200 { msg, orderId, status: 'Saiu para entrega' }` + aviso ao cliente no WhatsApp ou `400/401/403/404/503` |
 
@@ -193,3 +205,6 @@ SHIMA/
 | Rodar apenas não-regressão | `npm run test:regression` |
 | Rodar apenas segurança e anti-XSS | `npm run test:security` |
 | Rodar integração ao vivo com o backend `shima` | `npm run test:live` |
+
+EXECUTAR TODOS OS TESTES DO BACKEND E DE INTEGRAÇÃO, INCLUINDO O AGENTS.MD DO BACKEND
+SEMPRE EXECUTAR SKILL /GRILL-ME

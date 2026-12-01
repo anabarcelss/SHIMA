@@ -1,4 +1,13 @@
 Backend
 /Backend
 node_modules
-AGENTS.MD
+
+# Arquivos de ambiente (nunca versionar .env com segredos)
+.env
+.env.*
+!.env.example
+tests
+/tests
+*.md
+docs
+/docs

@@ -10,7 +10,7 @@
     "test:live": "node ./tests/runTests.js --live"
   },
   "license": "ISC",
-  "dependencies": {
+  "devDependencies": {
     "dotenv": "^18.0.10"
   }
 }

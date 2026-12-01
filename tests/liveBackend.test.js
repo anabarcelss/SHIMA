@@ -2,11 +2,15 @@
 
 const { describe, it, before, after } = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
 const { loadHtmlPage } = require('./helpers/domSandbox.js')
 
-const BACKEND_DIR = path.resolve(__dirname, '../../shima')
+const LOCAL_BACKEND_DIR = path.resolve(__dirname, '../Backend/SHIMA')
+const BACKEND_DIR = fs.existsSync(LOCAL_BACKEND_DIR)
+    ? LOCAL_BACKEND_DIR
+    : path.resolve(__dirname, '../../shima')
 
 const { EncryptPassword } = require(path.join(BACKEND_DIR, 'src/cfg/bcryptHash.js'))
 
@@ -91,14 +95,16 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         await cadPage.submitForm('#formCadastro')
         await cadPage.flushAsync(400)
 
-        const tokenCadastro = cadPage.localStorage.getItem('shima_token')
+        const tokenCadastro = cadPage.context.window.SHIMA_API.buscarToken()
         const userCadastro = JSON.parse(cadPage.localStorage.getItem('shima_usuario'))
-        assert.ok(tokenCadastro, `Esperava token salvo; erro exibido: ${cadPage.document.querySelector('#mensagemCadastro').textContent}`)
+        assert.ok(tokenCadastro, `Esperava token em memória; erro exibido: ${cadPage.document.querySelector('#mensagemCadastro').textContent}`)
+        assert.equal(cadPage.localStorage.getItem('shima_token'), null)
+        assert.ok(cadPage.cookieJar.get('shima_access_token'))
         assert.ok(userCadastro.id)
         createdCustomerIds.push(userCadastro.id)
         assert.deepEqual(cadPage.redirects, ['cardapio.html'])
 
-        // 2) Login por WhatsApp contra o backend real recebendo cookie HttpOnly de refresh
+        // 2) Login por WhatsApp contra o backend real recebendo cookies HttpOnly de acesso e refresh
         const cookieJar = new Map()
         const loginPage = loadHtmlPage('html/login.html', { apiUrl: liveUrl, cookieJar })
         await loginPage.setInput('#identificador', telReal)
@@ -107,40 +113,45 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         await loginPage.submitForm('#formLogin')
         await loginPage.flushAsync(400)
 
-        const tokenLogin = loginPage.localStorage.getItem('shima_token')
-        assert.ok(tokenLogin, `Esperava token de login; erro exibido: ${loginPage.document.querySelector('#mensagemLogin').textContent}`)
+        const tokenLogin = loginPage.context.window.SHIMA_API.buscarToken()
+        assert.ok(tokenLogin, `Esperava token de login em memória; erro exibido: ${loginPage.document.querySelector('#mensagemLogin').textContent}`)
+        assert.equal(loginPage.localStorage.getItem('shima_token'), null)
+        assert.ok(cookieJar.get('shima_access_token'), 'Backend real deve definir cookie shima_access_token')
         assert.ok(cookieJar.get('shima_refresh_token'), 'Backend real deve definir cookie shima_refresh_token')
         assert.deepEqual(loginPage.redirects, ['cardapio.html'])
 
-        // 3) Simula expiração de 15 min sem remover cookie HttpOnly: index.html renova pelo POST /refresh real
+        // 3) Simula expiração de 15 min do access cookie mantendo cookie HttpOnly de refresh: index.html renova pelo POST /refresh real
         const headerJwt = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')
         const bodyExpirado = Buffer.from(
             JSON.stringify({ user: { id: userCadastro.id }, exp: Math.floor(Date.now() / 1000) - 30 })
         ).toString('base64url')
         const tokenExpirado = `${headerJwt}.${bodyExpirado}.assinatura`
         const cookieAntesRefresh = cookieJar.get('shima_refresh_token')
+        cookieJar.set('shima_access_token', tokenExpirado)
 
         const indexPage = loadHtmlPage('html/index.html', {
             apiUrl: liveUrl,
             cookieJar,
-            initialStorage: { shima_token: tokenExpirado },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userCadastro.id, name: 'Cliente Live Shima' }) },
         })
         await indexPage.flushAsync(250)
 
-        const tokenRenovado = indexPage.localStorage.getItem('shima_token')
+        const tokenRenovado = indexPage.context.window.SHIMA_API.buscarToken()
         assert.ok(tokenRenovado && tokenRenovado !== tokenExpirado)
+        assert.equal(indexPage.localStorage.getItem('shima_token'), null)
+        assert.equal(cookieJar.get('shima_access_token'), tokenRenovado)
         assert.notEqual(cookieJar.get('shima_refresh_token'), cookieAntesRefresh)
         assert.equal(indexPage.document.querySelector('#menuUsuario').hidden, false)
         assert.equal(indexPage.document.querySelector('#nomeUsuario').textContent, 'Cliente Live Shima')
         assert.equal(indexPage.document.querySelector('#btnAcessarCardapio').getAttribute('href'), 'cardapio.html')
         assert.equal(indexPage.document.querySelector('#cardYakisoba').getAttribute('href'), 'cardapio.html#yakisoba')
 
-        // 3.1) cardapio.html aberto com #yakisoba carrega menu e peças reais do MySQL e mostra sessão no topo
+        // 3.1) cardapio.html aberto com #yakisoba carrega menu e peças reais do MySQL e mostra sessão no topo via cookie HttpOnly
         const cardapioPage = loadHtmlPage('html/cardapio.html', {
             apiUrl: liveUrl,
             cookieJar,
             hash: '#yakisoba',
-            initialStorage: { shima_token: tokenRenovado },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userCadastro.id, name: 'Cliente Live Shima' }) },
         })
         await cardapioPage.flushAsync(250)
 
@@ -157,6 +168,7 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         await indexPage.flushAsync(150)
 
         assert.equal(indexPage.localStorage.getItem('shima_token'), null)
+        assert.equal(cookieJar.get('shima_access_token'), undefined)
         assert.equal(cookieJar.get('shima_refresh_token'), undefined)
         assert.equal(indexPage.document.querySelector('#btnPedirAgora').hidden, false)
         assert.equal(
@@ -193,9 +205,10 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         await cadPage.submitForm('#formCadastro')
         await cadPage.flushAsync(400)
 
-        const tokenCliente = cadPage.localStorage.getItem('shima_token')
+        const tokenCliente = cadPage.context.window.SHIMA_API.buscarToken()
         const userCliente = JSON.parse(cadPage.localStorage.getItem('shima_usuario'))
         assert.ok(tokenCliente)
+        assert.equal(cadPage.localStorage.getItem('shima_token'), null)
         createdCustomerIds.push(userCliente.id)
 
         const menuRes = await fetch(`${liveUrl}/menu`)
@@ -218,7 +231,8 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         // 2) Pedido em Dinheiro -> Confirmado no MySQL com notes salvas
         const pagDinheiro = loadHtmlPage('html/pagamento.html', {
             apiUrl: liveUrl,
-            initialStorage: { shima_token: tokenCliente, shima_carrinho: JSON.stringify(carrinhoLive) },
+            initialCookies: { shima_access_token: tokenCliente },
+            initialStorage: { shima_carrinho: JSON.stringify(carrinhoLive) },
         })
         for (const r of pagDinheiro.document.querySelectorAll('input[name="metodo_pagamento"]')) {
             r.checked = r.value === 'Dinheiro'
@@ -244,7 +258,8 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         // 3) Pedido Pix -> Pendente no MySQL + botão #btn_ir_whatsapp
         const pagPix = loadHtmlPage('html/pagamento.html', {
             apiUrl: liveUrl,
-            initialStorage: { shima_token: tokenCliente, shima_carrinho: JSON.stringify(carrinhoLive) },
+            initialCookies: { shima_access_token: tokenCliente },
+            initialStorage: { shima_carrinho: JSON.stringify(carrinhoLive) },
         })
         await pagPix.submitForm('#form_pagamento')
         await pagPix.flushAsync(350)
@@ -279,15 +294,24 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         await loginAdminPage.setInput('#senha', senhaAdmin)
         await loginAdminPage.submitForm('#formLogin')
         await loginAdminPage.flushAsync(400)
-        const tokenAdmin = loginAdminPage.localStorage.getItem('shima_token')
+        const tokenAdmin = loginAdminPage.context.window.SHIMA_API.buscarToken()
         assert.ok(tokenAdmin)
+        assert.equal(loginAdminPage.localStorage.getItem('shima_token'), null)
 
-        const indexAdmin = loadHtmlPage('html/index.html', { apiUrl: liveUrl, initialStorage: { shima_token: tokenAdmin } })
+        const indexAdmin = loadHtmlPage('html/index.html', {
+            apiUrl: liveUrl,
+            cookieJar: cookieJarAdmin,
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminRow.id, name: 'Admin Live Test' }) },
+        })
         await indexAdmin.flushAsync(250)
         assert.equal(indexAdmin.document.querySelector('#linkMenuAdmin').hidden, false)
         assert.equal(JSON.parse(indexAdmin.localStorage.getItem('shima_usuario')).role, undefined)
 
-        const adminPage = loadHtmlPage('html/admin.html', { apiUrl: liveUrl, initialStorage: { shima_token: tokenAdmin } })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: liveUrl,
+            cookieJar: cookieJarAdmin,
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminRow.id, name: 'Admin Live Test' }) },
+        })
         await adminPage.flushAsync(350)
         assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
 

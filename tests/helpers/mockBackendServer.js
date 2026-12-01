@@ -23,6 +23,9 @@ const EXPOSED_HEADERS = [
 const MAX_BODY_BYTES = 16 * 1024
 const JWT_SECRET = 'segredo_teste_frontend_shima_32_caracteres_ok'
 const REFRESH_COOKIE_NAME = 'shima_refresh_token'
+const ACCESS_COOKIE_NAME = 'shima_access_token'
+const RASTER_IMG_REGEX = /\.(jpe?g|png|webp|avif)$/i
+const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 const MENU_PADRAO = [
     {
@@ -58,6 +61,20 @@ const UNITS_PADRAO = [
     { id: 1, name: 'Niguiri Salmão', category: 'Sushi', price: 7.5 },
     { id: 2, name: 'Hot Filadélfia', category: 'Hot', price: 5.0 },
 ]
+
+const ADDON_CATALOG = {
+    'Molho tarê': 3.0,
+    'Molho shoyo': 3.0,
+    Gengibre: 4.0,
+    Wasabi: 4.0,
+    'Cream cheese': 1.0,
+    'Açúcar mascavo': 1.0,
+    'Alho-poró': 1.0,
+    'Cenoura frita': 1.0,
+    Gambei: 1.0,
+    'Geleia de morango': 1.0,
+    'Geleia de pimenta': 1.0,
+}
 
 function cleanDigits(val) {
     return String(val || '').replace(/\D/g, '')
@@ -202,6 +219,35 @@ async function createMockBackendServer(initialOptions = {}) {
             revokedAt: null,
         })
         return `${REFRESH_COOKIE_NAME}=${rawRefresh}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`
+    }
+
+    function issueAccessCookie(jwtToken, maxAgeSeconds = 900) {
+        return `${ACCESS_COOKIE_NAME}=${jwtToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`
+    }
+
+    function clearAccessCookieHeader() {
+        return `${ACCESS_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
+    }
+
+    function clearAuthCookieHeaders() {
+        return [clearAccessCookieHeader(), clearRefreshCookieHeader()]
+    }
+
+    function isValidMockImageUrl(url) {
+        if (typeof url !== 'string' || !url.trim()) return false
+        const clean = url.trim()
+        if (/[\s<>"'`\\]/.test(clean) || clean.includes('..') || /%2e%2e|%5c/i.test(clean)) return false
+        if (clean.startsWith('/') && !clean.startsWith('//')) {
+            const pathOnly = clean.split(/[?#]/)[0]
+            return RASTER_IMG_REGEX.test(pathOnly)
+        }
+        try {
+            const parsed = new URL(clean)
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+            return RASTER_IMG_REGEX.test(parsed.pathname)
+        } catch (_err) {
+            return false
+        }
     }
 
     function clearRefreshCookieHeader() {
@@ -419,6 +465,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     { id: found.id, cpf: found.cpf, role: found.role },
                     state.loginJwtExpiresInSeconds
                 )
+                const accessCookie = issueAccessCookie(token, state.loginJwtExpiresInSeconds)
                 const refreshCookie = issueRefreshCookie(found.id, Boolean(rememberMe))
                 sendJson(
                     res,
@@ -436,7 +483,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     },
                     {
                         authorization: token,
-                        'Set-Cookie': refreshCookie,
+                        'Set-Cookie': [accessCookie, refreshCookie],
                         'Cache-Control': 'no-store',
                     }
                 )
@@ -451,8 +498,14 @@ async function createMockBackendServer(initialOptions = {}) {
                         res,
                         401,
                         { msg: 'Refresh token ausente ou inválido.', status: 401 },
-                        { 'Set-Cookie': clearRefreshCookieHeader() }
+                        { 'Set-Cookie': clearAuthCookieHeaders() }
                     )
+                    return
+                }
+
+                const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase()
+                if (secFetchSite === 'cross-site') {
+                    sendJson(res, 403, { msg: 'Requisição cross-site bloqueada pela proteção CSRF.', status: 403 })
                     return
                 }
 
@@ -463,7 +516,7 @@ async function createMockBackendServer(initialOptions = {}) {
                         res,
                         401,
                         { msg: 'Sessão expirada. Faça login novamente.', status: 401 },
-                        { 'Set-Cookie': clearRefreshCookieHeader() }
+                        { 'Set-Cookie': clearAuthCookieHeaders() }
                     )
                     return
                 }
@@ -478,7 +531,7 @@ async function createMockBackendServer(initialOptions = {}) {
                         res,
                         401,
                         { msg: 'Sessão expirada. Faça login novamente.', status: 401 },
-                        { 'Set-Cookie': clearRefreshCookieHeader() }
+                        { 'Set-Cookie': clearAuthCookieHeaders() }
                     )
                     return
                 }
@@ -489,7 +542,7 @@ async function createMockBackendServer(initialOptions = {}) {
                         res,
                         401,
                         { msg: 'Sessão expirada. Faça login novamente.', status: 401 },
-                        { 'Set-Cookie': clearRefreshCookieHeader() }
+                        { 'Set-Cookie': clearAuthCookieHeaders() }
                     )
                     return
                 }
@@ -501,7 +554,7 @@ async function createMockBackendServer(initialOptions = {}) {
                         res,
                         401,
                         { msg: 'Sessão expirada. Faça login novamente.', status: 401 },
-                        { 'Set-Cookie': clearRefreshCookieHeader() }
+                        { 'Set-Cookie': clearAuthCookieHeaders() }
                     )
                     return
                 }
@@ -512,6 +565,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     { id: found.id, cpf: found.cpf, role: found.role },
                     state.loginJwtExpiresInSeconds
                 )
+                const accessCookie = issueAccessCookie(token, state.loginJwtExpiresInSeconds)
 
                 sendJson(
                     res,
@@ -529,7 +583,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     },
                     {
                         authorization: token,
-                        'Set-Cookie': newCookie,
+                        'Set-Cookie': [accessCookie, newCookie],
                         'Cache-Control': 'no-store',
                     }
                 )
@@ -539,6 +593,14 @@ async function createMockBackendServer(initialOptions = {}) {
             if (req.method === 'POST' && cleanPath === '/logout') {
                 const cookies = parseCookieHeader(req.headers.cookie)
                 const rawRefresh = cookies[REFRESH_COOKIE_NAME]
+                const rawAccess = cookies[ACCESS_COOKIE_NAME]
+                if (rawRefresh || rawAccess) {
+                    const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase()
+                    if (secFetchSite === 'cross-site') {
+                        sendJson(res, 403, { msg: 'Requisição cross-site bloqueada pela proteção CSRF.', status: 403 })
+                        return
+                    }
+                }
                 if (rawRefresh) {
                     const tokenHash = hashRefreshToken(rawRefresh)
                     const record = state.refreshTokens.find((t) => t.tokenHash === tokenHash)
@@ -550,13 +612,27 @@ async function createMockBackendServer(initialOptions = {}) {
                     res,
                     200,
                     { msg: 'Logout realizado com sucesso' },
-                    { 'Set-Cookie': clearRefreshCookieHeader(), 'Cache-Control': 'no-store' }
+                    { 'Set-Cookie': clearAuthCookieHeaders(), 'Cache-Control': 'no-store' }
                 )
                 return
             }
 
             function requireAuth() {
-                const decoded = verifyJwt(req.headers.authorization)
+                let rawAuth = req.headers.authorization
+                let fromCookie = false
+                if (!rawAuth) {
+                    const cookies = parseCookieHeader(req.headers.cookie)
+                    rawAuth = cookies[ACCESS_COOKIE_NAME]
+                    fromCookie = Boolean(rawAuth)
+                }
+                if (fromCookie && MUTATION_METHODS.has(req.method)) {
+                    const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase()
+                    if (secFetchSite === 'cross-site') {
+                        sendJson(res, 403, { msg: 'Requisição cross-site bloqueada pela proteção CSRF.', status: 403 })
+                        return null
+                    }
+                }
+                const decoded = verifyJwt(rawAuth)
                 if (!decoded || !decoded.user) {
                     sendJson(res, 401, { msg: 'Token inválido ou expirado.', status: 401 })
                     return null
@@ -588,15 +664,20 @@ async function createMockBackendServer(initialOptions = {}) {
                             return { ...oi, menuItem: m ? { id: m.id, name: m.name, category: m.category, price: m.price } : null }
                         })
                         : [],
+                    unit_items: Array.isArray(order.unit_items) ? order.unit_items : [],
+                    addons: Array.isArray(order.addons) ? order.addons : [],
                 }
             }
 
             // /menu e /menu/:id
             if (req.method === 'GET' && cleanPath === '/menu') {
-                const comImagens = state.menuItems.map((item) => ({
-                    ...item,
-                    images: state.menuImages.filter((img) => img.menu_item_id === item.id),
-                }))
+                const comImagens = state.menuItems.map((item) => {
+                    const extras = state.menuImages.filter((img) => img.menu_item_id === item.id)
+                    return {
+                        ...item,
+                        images: extras.length > 0 ? extras : [...(item.images || [])],
+                    }
+                })
                 sendJson(res, 200, comImagens)
                 return
             }
@@ -620,6 +701,13 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
                 state.menuItems.push(novoItem)
                 if (body.image_url) {
+                    if (!isValidMockImageUrl(body.image_url)) {
+                        sendJson(res, 400, {
+                            msg: 'URL da imagem inválida: informe uma URL http(s) ou caminho relativo iniciado por /',
+                            status: 400,
+                        })
+                        return
+                    }
                     state.menuImages.push({
                         id: state.nextImageId++,
                         menu_item_id: novoItem.id,
@@ -640,9 +728,10 @@ async function createMockBackendServer(initialOptions = {}) {
                         sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
                         return
                     }
+                    const extras = state.menuImages.filter((img) => img.menu_item_id === menuId)
                     sendJson(res, 200, {
                         ...state.menuItems[idx],
-                        images: state.menuImages.filter((img) => img.menu_item_id === menuId),
+                        images: extras.length > 0 ? extras : [...(state.menuItems[idx].images || [])],
                     })
                     return
                 }
@@ -686,6 +775,13 @@ async function createMockBackendServer(initialOptions = {}) {
                         sendJson(res, 400, { msg: 'URL da imagem é obrigatória', status: 400 })
                         return
                     }
+                    if (!isValidMockImageUrl(body.url)) {
+                        sendJson(res, 400, {
+                            msg: 'URL da imagem inválida: informe uma URL http(s) ou caminho relativo iniciado por /',
+                            status: 400,
+                        })
+                        return
+                    }
                     const novaImg = {
                         id: state.nextImageId++,
                         menu_item_id: menuItemId,
@@ -714,6 +810,13 @@ async function createMockBackendServer(initialOptions = {}) {
                         sendJson(res, 400, { msg: 'URL da imagem é obrigatória', status: 400 })
                         return
                     }
+                    if (!isValidMockImageUrl(body.url)) {
+                        sendJson(res, 400, {
+                            msg: 'URL da imagem inválida: informe uma URL http(s) ou caminho relativo iniciado por /',
+                            status: 400,
+                        })
+                        return
+                    }
                     const novaImg = {
                         id: state.nextImageId++,
                         menu_item_id: Number(body.menu_item_id),
@@ -734,6 +837,13 @@ async function createMockBackendServer(initialOptions = {}) {
                     if (!requireAdmin()) return
                     if (idx === -1) {
                         sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    if (body.url !== undefined && !isValidMockImageUrl(body.url)) {
+                        sendJson(res, 400, {
+                            msg: 'URL da imagem inválida: informe uma URL http(s) ou caminho relativo iniciado por /',
+                            status: 400,
+                        })
                         return
                     }
                     if (body.is_primary) {
@@ -838,34 +948,95 @@ async function createMockBackendServer(initialOptions = {}) {
                     statusInicial = body.status
                 }
 
-                const itensReq = Array.isArray(body.order_items) && body.order_items.length > 0
+                const hasMultiItems = Array.isArray(body.order_items) && body.order_items.length > 0
+                const hasLegacyItem = Boolean(body.order_items_id)
+                const hasUnitItems = Array.isArray(body.unit_items) && body.unit_items.length > 0
+                if (!hasMultiItems && !hasLegacyItem && !hasUnitItems) {
+                    sendJson(res, 400, { msg: 'Dados para criação não fornecidos', status: 400 })
+                    return
+                }
+
+                const itensReq = hasMultiItems
                     ? body.order_items
-                    : [{ menu_item_id: Number(body.order_items_id || 1), quantity: Number(body.quantity || 1) }]
+                    : (hasLegacyItem
+                        ? [{ menu_item_id: Number(body.order_items_id), quantity: Number(body.quantity || 1) }]
+                        : [])
+
                 let totalCalculado = 0
                 const itensSalvos = []
                 for (const item of itensReq) {
-                    const menu = state.menuItems.find((m) => m.id === Number(item.menu_item_id)) || state.menuItems[0]
-                    const precoUnit = menu ? Number(menu.price) : 49.9
+                    const menu = state.menuItems.find((m) => m.id === Number(item.menu_item_id))
+                    if (!menu) {
+                        sendJson(res, 400, { msg: 'Cliente ou item do cardápio não encontrado', status: 400 })
+                        return
+                    }
+                    const precoUnit = Number(menu.price)
                     const qtd = Number(item.quantity || 1)
                     const subtotal = Number((precoUnit * qtd).toFixed(2))
                     totalCalculado = Number((totalCalculado + subtotal).toFixed(2))
                     itensSalvos.push({
-                        menu_item_id: Number(item.menu_item_id),
+                        menu_item_id: Number(menu.id),
                         quantity: qtd,
                         unit_price: precoUnit,
                         subtotal,
                     })
                 }
 
+                const unitItensSalvos = []
+                if (hasUnitItems) {
+                    for (const unitReq of body.unit_items) {
+                        const unit = state.units.find((u) => u.id === Number(unitReq.unit_id))
+                        if (!unit) {
+                            sendJson(res, 400, { msg: 'Peça unitária do combo não encontrada', status: 400 })
+                            return
+                        }
+                        const precoUnit = Number(unit.price)
+                        const qtd = Number(unitReq.quantity || 1)
+                        const subtotal = Number((precoUnit * qtd).toFixed(2))
+                        totalCalculado = Number((totalCalculado + subtotal).toFixed(2))
+                        unitItensSalvos.push({
+                            unit_id: Number(unit.id),
+                            name: unit.name,
+                            category: unit.category,
+                            quantity: qtd,
+                            unit_price: precoUnit,
+                            subtotal,
+                        })
+                    }
+                }
+
+                const addonsSalvos = []
+                if (Array.isArray(body.addons) && body.addons.length > 0) {
+                    for (const addonReq of body.addons) {
+                        const nomeRaw = String(addonReq && addonReq.name ? addonReq.name : '').trim()
+                        const precoAddon = ADDON_CATALOG[nomeRaw]
+                        if (precoAddon === undefined) {
+                            sendJson(res, 400, { msg: 'Adicional inválido ou não disponível no cardápio', status: 400 })
+                            return
+                        }
+                        const qtd = Number(addonReq.quantity || 1)
+                        const subtotal = Number((precoAddon * qtd).toFixed(2))
+                        totalCalculado = Number((totalCalculado + subtotal).toFixed(2))
+                        addonsSalvos.push({
+                            name: nomeRaw,
+                            quantity: qtd,
+                            unit_price: precoAddon,
+                            subtotal,
+                        })
+                    }
+                }
+
                 const novoPedido = {
                     id: state.nextOrderId++,
                     customer_id: targetCustomerId,
-                    order_items_id: itensSalvos[0].menu_item_id,
+                    order_items_id: itensSalvos.length > 0 ? itensSalvos[0].menu_item_id : null,
                     total_amount: totalCalculado,
                     status: statusInicial,
                     payment_method: metodo,
                     notes: body.notes ?? null,
                     order_items: itensSalvos,
+                    unit_items: unitItensSalvos,
+                    addons: addonsSalvos,
                 }
                 state.orders.push(novoPedido)
                 sendJson(res, 201, enriquecerPedido(novoPedido))
@@ -1067,8 +1238,27 @@ async function createMockBackendServer(initialOptions = {}) {
                     return
                 }
                 if (req.method === 'DELETE') {
+                    if (authUser.role !== 'admin') {
+                        if (!body || !body.currentPassword) {
+                            sendJson(res, 400, {
+                                msg: 'A senha atual (currentPassword) é obrigatória para excluir a conta',
+                                status: 400,
+                            })
+                            return
+                        }
+                        if (body.currentPassword !== state.users[idx].password) {
+                            sendJson(res, 401, { msg: 'Senha atual incorreta', status: 401 })
+                            return
+                        }
+                    }
+                    for (const rt of state.refreshTokens) {
+                        if (rt.userId === targetId && rt.revokedAt === null) {
+                            rt.revokedAt = Date.now()
+                        }
+                    }
                     state.users.splice(idx, 1)
-                    sendJson(res, 200, { msg: 'Usuário excluído' })
+                    const extraHeaders = authUser.id === targetId ? { 'Set-Cookie': clearAuthCookieHeaders() } : {}
+                    sendJson(res, 200, { msg: `ID ${targetId} deletado com sucesso` }, extraHeaders)
                     return
                 }
             }

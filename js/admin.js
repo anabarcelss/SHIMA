@@ -3,6 +3,7 @@
 // Isola o escopo do painel admin para evitar colisão de variáveis com sessao.js
 (function () {
 const {
+    CHAVE_USUARIO,
     ehIdPositivo,
     limparDigitos,
     normalizarTelefone,
@@ -10,6 +11,8 @@ const {
     mascaraCpf,
     mascaraCep,
     buscarToken,
+    buscarUsuarioSalvo,
+    limparSessao,
     tokenExpirado,
     lerPayloadToken,
     renovarToken,
@@ -1045,24 +1048,45 @@ if (BTN_SAIR) {
 
 async function verificarAcessoAdmin() {
     let token = buscarToken()
-    if (!token || tokenExpirado(token)) {
+    let candidatoId = null
+
+    if (token && !tokenExpirado(token)) {
+        const payload = lerPayloadToken(token)
+        if (payload && payload.user && typeof payload.user === 'object') {
+            candidatoId = payload.user.id
+        } else if (payload) {
+            candidatoId = payload.id
+        }
+        if (!ehIdPositivo(candidatoId)) {
+            limparSessao()
+            bloquearPainel('Sessão inválida. Entre novamente para continuar.')
+            return
+        }
+    } else if (localStorage.getItem(CHAVE_USUARIO) !== null) {
+        const usuarioSalvo = buscarUsuarioSalvo()
+        if (!usuarioSalvo) {
+            limparSessao()
+            bloquearPainel('Sessão inválida. Entre novamente para continuar.')
+            return
+        }
+        candidatoId = usuarioSalvo.id
+    } else {
         const renovado = await renovarToken()
         if (!renovado.ok || !renovado.token) {
             bloquearPainel('Entre com uma conta de administrador para gerenciar o restaurante.')
             return
         }
         token = renovado.token
-    }
-
-    const payload = lerPayloadToken(token)
-    let candidatoId = null
-    if (payload && payload.user && typeof payload.user === 'object') {
-        candidatoId = payload.user.id
-    } else if (payload) {
-        candidatoId = payload.id
+        const payload = lerPayloadToken(token)
+        if (payload && payload.user && typeof payload.user === 'object') {
+            candidatoId = payload.user.id
+        } else if (payload) {
+            candidatoId = payload.id
+        }
     }
 
     if (!ehIdPositivo(candidatoId)) {
+        limparSessao()
         bloquearPainel('Sessão inválida. Entre novamente para continuar.')
         return
     }

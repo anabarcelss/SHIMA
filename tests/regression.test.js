@@ -272,9 +272,10 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
 
         const indexPage = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
-            initialStorage: { shima_token: token },
+            initialCookies: { shima_access_token: token },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: xssName }) },
         })
-        await indexPage.flushAsync(40)
+        await indexPage.flushAsync(120)
 
         assert.equal(indexPage.fetchCalls.length, 1)
         const callInit = indexPage.fetchCalls[0].init
@@ -293,13 +294,13 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal(nomeEl._innerHTMLWrites, 0, 'Nunca deve usar innerHTML para exibir dados do usuário')
     })
 
-    it('REG-009: token expirado ou 401 limpa localStorage em index.html e restaura botão "Pedir agora"', async () => {
-        // 1) Token expirado sem cookie de refresh
+    it('REG-009: token expirado ou 401 limpa sessão em index.html e restaura botão "Pedir agora"', async () => {
+        // 1) Cookie de acesso expirado sem cookie de refresh
         const expiredToken = mockServer.signJwt({ id: 999, cpf: gerarCpfValido(13), role: 'user' }, -60)
         const expiredPage = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: expiredToken },
             initialStorage: {
-                shima_token: expiredToken,
                 shima_usuario: JSON.stringify({ id: 999, name: 'Expirado' }),
                 shima_manter_conectado: 'true',
             },
@@ -320,8 +321,8 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
 
         const rejectedPage = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: forgedToken },
             initialStorage: {
-                shima_token: forgedToken,
                 shima_usuario: JSON.stringify({ id: 999, name: 'Rejeitado' }),
             },
         })
@@ -387,15 +388,18 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await loginPage.submitForm('#formLogin')
         await loginPage.flushAsync(30)
 
-        const tokenEmitido = loginPage.localStorage.getItem('shima_token')
+        const tokenEmitido = loginPage.context.window.SHIMA_API.buscarToken()
         assert.ok(tokenEmitido)
+        assert.equal(loginPage.localStorage.getItem('shima_token'), null)
+        assert.equal(loginPage.cookieJar.get('shima_access_token'), tokenEmitido)
 
         const payload = loginPage.context.window.SHIMA_API.lerPayloadToken(tokenEmitido)
         assert.equal(payload.user.id, userId)
 
         const indexPage = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
-            initialStorage: { shima_token: tokenEmitido },
+            cookieJar: loginPage.cookieJar,
+            initialStorage: { shima_usuario: loginPage.localStorage.getItem('shima_usuario') },
         })
         await indexPage.flushAsync(40)
 
@@ -445,11 +449,13 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             apiUrl: mockServer.url,
             initialStorage: {
                 shima_token: mockServer.signJwt({ id: '../users/1', role: 'admin' }),
+                shima_usuario: JSON.stringify({ id: '../users/1', name: 'Atacante' }),
             },
         })
         await page.flushAsync(20)
         assert.equal(page.fetchCalls.length, 0)
         assert.equal(page.localStorage.getItem('shima_token'), null)
+        assert.equal(page.localStorage.getItem('shima_usuario'), null)
 
         const { salvarSessao } = page.context.window.SHIMA_API
         salvarSessao('a.b.c', {
@@ -494,10 +500,11 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await loginPage.flushAsync(30)
 
         const expiredToken = mockServer.signJwt({ id: userId, cpf, role: 'user' }, -10)
+        cookieJar.set('shima_access_token', expiredToken)
         const page = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
             cookieJar,
-            initialStorage: { shima_token: expiredToken },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Dedupe' }) },
         })
         await page.flushAsync(40)
 
@@ -537,9 +544,10 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
 
         const indexPage = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
-            initialStorage: { shima_token: token },
+            initialCookies: { shima_access_token: token },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Cardapio Hash' }) },
         })
-        await indexPage.flushAsync(40)
+        await indexPage.flushAsync(120)
         assert.equal(indexPage.document.querySelector('#btnAcessarCardapio').getAttribute('href'), 'cardapio.html')
         assert.equal(indexPage.document.querySelector('#cardYakisoba').getAttribute('href'), 'cardapio.html#yakisoba')
 
@@ -692,7 +700,8 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
 
         const pagDinheiro = loadHtmlPage('html/pagamento.html', {
             apiUrl: mockServer.url,
-            initialStorage: { shima_token: token, shima_carrinho: carrinhoSerializado },
+            initialCookies: { shima_access_token: token },
+            initialStorage: { shima_carrinho: carrinhoSerializado },
         })
         const radios = pagDinheiro.document.querySelectorAll('input[name="metodo_pagamento"]')
         for (const r of radios) r.checked = r.value === 'Dinheiro'
@@ -736,7 +745,8 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         try {
             const adminPage = loadHtmlPage('html/admin.html', {
                 apiUrl: mockServer.url,
-                initialStorage: { shima_token: tokenAdmin },
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Regressão' }) },
             })
             await adminPage.flushAsync(50)
 
@@ -760,6 +770,337 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             )
         } finally {
             mockServer.state.botReady = true
+        }
+    })
+
+    it('REG-022: Monte seu Combo + adicionais envia unit_items/addons precificados no servidor sem fallback menu_item_id=1 e Pix usa dados da API', async () => {
+        const cpf = gerarCpfValido(22)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Combo Server',
+            password: 'SenhaCombo123!',
+            cpf,
+            phone: '27988770011',
+            address: 'Rua Combo, 50',
+            role: 'user',
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        // 1) Fluxo completo cardapio.html -> localStorage com pecasComboDetalhadas e adicionaisDetalhados
+        const cardapioPage = loadHtmlPage('html/cardapio.html', {
+            apiUrl: mockServer.url,
+            hash: '#monte_seu_combo',
+        })
+        await cardapioPage.flushAsync(60)
+
+        const pecas = cardapioPage.document.querySelectorAll('#lista_pecas_unitarias .peca__item')
+        assert.equal(pecas.length, 2)
+        await pecas[0].querySelector('.btn-mais').click()
+        await pecas[0].querySelector('.btn-mais').click() // 2x Niguiri Salmão (2 * 7.50 = 15.00)
+        await pecas[1].querySelector('.btn-mais').click() // 1x Hot Filadélfia (5.00)
+        await cardapioPage.document.querySelector('.monte__resumo button').click()
+
+        const adicionais = cardapioPage.document.querySelectorAll('#modal_adicionais .adicional__item')
+        await adicionais[0].querySelector('.btn-mais').click() // 1x Molho tarê (3.00)
+        await cardapioPage.document.querySelector('#confirmar_adicionais').click()
+
+        const carrinho = JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho'))
+        assert.equal(carrinho.length, 1)
+        assert.equal(carrinho[0].menu_item_id, null)
+        assert.deepEqual(carrinho[0].pecasComboDetalhadas, [
+            { unit_id: 1, name: 'Niguiri Salmão', quantity: 2 },
+            { unit_id: 2, name: 'Hot Filadélfia', quantity: 1 },
+        ])
+        assert.deepEqual(carrinho[0].adicionaisDetalhados, [
+            { name: 'Molho tarê', quantity: 1 },
+        ])
+
+        // Simula adulteração de preço local para provar que o total Pix vem exclusivamente do servidor (23,00)
+        carrinho[0].precoUnitario = 0.01
+        carrinho[0].precoTotal = 0.01
+
+        const pagPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
+            initialStorage: {
+                shima_carrinho: JSON.stringify(carrinho),
+            },
+        })
+        await pagPage.submitForm('#form_pagamento')
+        await pagPage.flushAsync(50)
+
+        const reqPost = [...mockServer.state.requests]
+            .reverse()
+            .find((r) => r.method === 'POST' && r.path === '/pedidos')
+        assert.ok(reqPost)
+        assert.equal(reqPost.body.order_items, undefined, 'Combo unitário puro não pode forjar fallback menu_item_id=1')
+        assert.deepEqual(reqPost.body.unit_items, [
+            { unit_id: 1, quantity: 2 },
+            { unit_id: 2, quantity: 1 },
+        ])
+        assert.deepEqual(reqPost.body.addons, [{ name: 'Molho tarê', quantity: 1 }])
+
+        const pedidoCriado = mockServer.state.orders[mockServer.state.orders.length - 1]
+        assert.equal(pedidoCriado.total_amount, 23)
+
+        const hrefPix = decodeURIComponent(
+            pagPage.document.querySelector('#btn_ir_whatsapp').getAttribute('href')
+        )
+        assert.ok(hrefPix.includes('2x Niguiri Salmão'))
+        assert.ok(hrefPix.includes('1x Hot Filadélfia'))
+        assert.ok(hrefPix.includes('1x Molho tarê (adicional)'))
+        assert.ok(hrefPix.includes('23,00'))
+        assert.equal(hrefPix.includes('0,01'), false)
+
+        // 2) Carrinho corrompido sem menu_item_id nem unit_id válido aborta envio no frontend sem forjar pedido
+        const qtdReqAntes = mockServer.state.requests.length
+        const pagInvalido = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
+            initialStorage: {
+                shima_carrinho: JSON.stringify([{ nome: 'Item adulterado', quantidade: 1, precoUnitario: 1 }]),
+            },
+        })
+        await pagInvalido.submitForm('#form_pagamento')
+        await pagInvalido.flushAsync(30)
+        assert.equal(mockServer.state.requests.length, qtdReqAntes)
+        assert.ok(
+            pagInvalido.document.querySelector('#mensagemPagamento').textContent.includes('Seu carrinho não possui itens válidos')
+        )
+    })
+
+    it('REG-023: js/api.js aplica whitelist estrita em SHIMA_API_URL e usa https://api.shimaoriental.tech em hosts externos', () => {
+        const origensProibidas = [
+            'https://evil.example',
+            'http://api.shimaoriental.tech',
+            'https://api.shimaoriental.tech:8443',
+            'http://localhost:3000/caminho?x=1',
+            'https://user:pass@api.shimaoriental.tech',
+            'javascript:alert(1)',
+        ]
+        for (const origemRuim of origensProibidas) {
+            const pagLocal = loadHtmlPage('html/login.html', { apiUrl: origemRuim })
+            assert.equal(
+                pagLocal.context.window.SHIMA_API.API_URL,
+                'http://localhost:3000',
+                `SHIMA_API_URL não permitida deve ser rejeitada: ${origemRuim}`
+            )
+        }
+
+        const pagProd = loadHtmlPage('html/login.html', {
+            hostname: 'staging.shimaoriental.tech',
+            apiUrl: '',
+        })
+        assert.equal(pagProd.context.window.SHIMA_API.API_URL, 'https://api.shimaoriental.tech')
+
+        const pagProdApiExplicit = loadHtmlPage('html/login.html', {
+            hostname: 'shimaoriental.tech',
+            apiUrl: 'https://api.shimaoriental.tech/',
+        })
+        assert.equal(pagProdApiExplicit.context.window.SHIMA_API.API_URL, 'https://api.shimaoriental.tech')
+    })
+
+    it('REG-024: deploy estático VPS (Nginx/Caddy), .env.example e package.json cumprem hardening de exposição e segurança', () => {
+        const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
+        assert.equal(pkg.dependencies, undefined, 'Frontend estático não deve declarar dependencies de runtime')
+
+        const gitignore = fs.readFileSync(path.join(ROOT_DIR, '.gitignore'), 'utf8')
+        assert.ok(gitignore.includes('.env'))
+        assert.ok(gitignore.includes('.env.*'))
+        assert.equal(gitignore.includes('AGENTS.MD'), false)
+
+        const envExample = fs.readFileSync(path.join(ROOT_DIR, '.env.example'), 'utf8')
+        assert.ok(!/password=|jwtsecret=|token=/i.test(envExample))
+
+        const nginxConf = fs.readFileSync(path.join(ROOT_DIR, 'deploy/nginx-frontend.conf'), 'utf8')
+        assert.ok(nginxConf.includes("frame-ancestors 'none'"))
+        assert.ok(nginxConf.includes('X-Frame-Options "DENY"'))
+        assert.ok(nginxConf.includes('X-Content-Type-Options "nosniff"'))
+        assert.ok(nginxConf.includes('Backend|tests|docs|deploy|node_modules'))
+
+        const caddyConf = fs.readFileSync(path.join(ROOT_DIR, 'deploy/Caddyfile.frontend'), 'utf8')
+        assert.ok(caddyConf.includes("frame-ancestors 'none'"))
+        assert.ok(caddyConf.includes('X-Frame-Options "DENY"'))
+        assert.ok(caddyConf.includes('/Backend/*'))
+        assert.ok(caddyConf.includes('/tests/*'))
+    })
+
+    it('REG-025: access token nunca é gravado em localStorage, chaves legadas são limpas no boot e sessão multi-página usa cookie HttpOnly', async () => {
+        const cpf = gerarCpfValido(25)
+        const phone = '27988551100'
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Cookie HttpOnly',
+            password: 'SenhaCookie123!',
+            cpf,
+            phone,
+            role: 'user',
+        })
+
+        // 1) Chaves legadas shima_token e shima_token_exp são removidas imediatamente ao carregar js/api.js
+        const cookieJar = new Map()
+        const loginPage = loadHtmlPage('html/login.html', {
+            apiUrl: mockServer.url,
+            cookieJar,
+            initialStorage: {
+                shima_token: 'legado.jwt.antigo',
+                shima_token_exp: '9999999999999',
+            },
+        })
+        assert.equal(loginPage.localStorage.getItem('shima_token'), null)
+        assert.equal(loginPage.localStorage.getItem('shima_token_exp'), null)
+
+        // 2) Login mantém token só em memória + cookie HttpOnly shima_access_token
+        await loginPage.setInput('#identificador', phone)
+        await loginPage.setInput('#senha', 'SenhaCookie123!')
+        await loginPage.submitForm('#formLogin')
+        await loginPage.flushAsync(40)
+
+        assert.equal(loginPage.localStorage.getItem('shima_token'), null)
+        assert.equal(loginPage.localStorage.getItem('shima_token_exp'), null)
+        assert.ok(loginPage.context.window.SHIMA_API.buscarToken())
+        assert.ok(cookieJar.get('shima_access_token'))
+        assert.ok(cookieJar.get('shima_refresh_token'))
+
+        // 3) Nova página autentica via cookie HttpOnly sem precisar de shima_token no localStorage
+        const indexPage = loadHtmlPage('html/index.html', {
+            apiUrl: mockServer.url,
+            cookieJar,
+            initialStorage: {
+                shima_usuario: loginPage.localStorage.getItem('shima_usuario'),
+            },
+        })
+        await indexPage.flushAsync(50)
+
+        assert.equal(indexPage.localStorage.getItem('shima_token'), null)
+        assert.equal(indexPage.document.querySelector('#menuUsuario').hidden, false)
+        assert.equal(indexPage.document.querySelector('#nomeUsuario').textContent, 'Cliente Cookie HttpOnly')
+
+        // 4) Logout limpa memória, resumo e ambos os cookies HttpOnly
+        await indexPage.document.querySelector('#btnMenuSair').click()
+        await indexPage.flushAsync(40)
+        assert.equal(indexPage.context.window.SHIMA_API.buscarToken(), null)
+        assert.equal(cookieJar.get('shima_access_token'), undefined)
+        assert.equal(cookieJar.get('shima_refresh_token'), undefined)
+        assert.equal(indexPage.localStorage.getItem('shima_usuario'), null)
+    })
+
+    it('REG-026: cardapio.js bloqueia imagens .svg, .html, rotas internas, traversal e hosts privados/HTTP em produção', async () => {
+        const imgServer = await createMockBackendServer({
+            menuItems: [
+                {
+                    id: 501,
+                    name: 'Prato SVG Bloqueado',
+                    category: 'Yakisoba',
+                    quantity: 1,
+                    price: 30,
+                    ingredients: 'Teste',
+                    images: [{ url: 'https://cdn.example.com/ataque.svg' }],
+                },
+                {
+                    id: 502,
+                    name: 'Prato Traversal Bloqueado',
+                    category: 'Yakisoba',
+                    quantity: 1,
+                    price: 31,
+                    ingredients: 'Teste',
+                    images: [{ url: '/img/../logout.png' }],
+                },
+                {
+                    id: 503,
+                    name: 'Prato Rota Interna',
+                    category: 'Yakisoba',
+                    quantity: 1,
+                    price: 32,
+                    ingredients: 'Teste',
+                    images: [{ url: '/logout' }],
+                },
+                {
+                    id: 504,
+                    name: 'Prato Metadata Cloud',
+                    category: 'Yakisoba',
+                    quantity: 1,
+                    price: 33,
+                    ingredients: 'Teste',
+                    images: [{ url: 'http://169.254.169.254/latest/meta-data.png' }],
+                },
+                {
+                    id: 505,
+                    name: 'Prato Raster Valido',
+                    category: 'Yakisoba',
+                    quantity: 1,
+                    price: 34,
+                    ingredients: 'Teste',
+                    images: [{ url: 'https://cdn.example.com/pratos/yakisoba.webp' }],
+                },
+            ],
+        })
+
+        try {
+            const cardapioPage = loadHtmlPage('html/cardapio.html', {
+                apiUrl: imgServer.url,
+                hash: '#yakisoba',
+            })
+            await cardapioPage.flushAsync(60)
+
+            const articles = cardapioPage.document.querySelectorAll('#yakisoba article')
+            assert.equal(articles.length, 5)
+            const srcs = articles.map((art) => art.querySelector('img').getAttribute('src'))
+            assert.equal(srcs[0], '../img/image_combinado_tela_inicial.png')
+            assert.equal(srcs[1], '../img/image_combinado_tela_inicial.png')
+            assert.equal(srcs[2], '../img/image_combinado_tela_inicial.png')
+            assert.equal(srcs[3], '../img/image_combinado_tela_inicial.png')
+            assert.equal(srcs[4], 'https://cdn.example.com/pratos/yakisoba.webp')
+        } finally {
+            await imgServer.close()
+        }
+    })
+
+    it('REG-027: integração VPS unificada (/opt/SHIMA + /opt/SHIMA-FRONT) protege segredos, volumes, CSP de imagens e bloqueios 404', () => {
+        const caddyFront = fs.readFileSync(path.join(ROOT_DIR, 'deploy/Caddyfile.frontend'), 'utf8')
+        assert.ok(caddyFront.includes('root * /opt/SHIMA-FRONT'))
+        assert.ok(caddyFront.includes("img-src 'self' https: data:"))
+        assert.ok(caddyFront.includes('redir https://{$FRONTEND_DOMAIN:shimaoriental.tech}{uri} 301'))
+        assert.ok(caddyFront.includes('/deploy/*'))
+        assert.ok(caddyFront.includes('*.sh'))
+
+        const nginxFront = fs.readFileSync(path.join(ROOT_DIR, 'deploy/nginx-frontend.conf'), 'utf8')
+        assert.ok(nginxFront.includes('root /opt/SHIMA-FRONT;'))
+        assert.ok(nginxFront.includes("img-src 'self' https: data:"))
+        assert.ok(nginxFront.includes('return 301 https://shimaoriental.tech$request_uri;'))
+
+        const integrarScript = fs.readFileSync(path.join(ROOT_DIR, 'deploy/integrar-vps.sh'), 'utf8')
+        assert.ok(integrarScript.includes('BACKEND_DIR="${BACKEND_DIR:-/opt/SHIMA}"'))
+        assert.ok(integrarScript.includes('FRONTEND_DIR="${FRONTEND_DIR:-/opt/SHIMA-FRONT}"'))
+        assert.ok(integrarScript.includes('docker compose down'))
+        assert.ok(integrarScript.includes('docker compose up -d --build'))
+        assert.equal(/docker compose down[^\n]*\s-v\b/.test(integrarScript), false, 'Script VPS nunca pode apagar volumes com -v')
+        assert.equal(integrarScript.includes('atualizar_variavel_env "JWTSECRET"'), false, 'Script VPS não deve sobrescrever JWTSECRET')
+        assert.equal(integrarScript.includes('atualizar_variavel_env "MYSQL_ROOT_PASSWORD"'), false, 'Script VPS não deve sobrescrever senha do MySQL')
+
+        const verificarScript = fs.readFileSync(path.join(ROOT_DIR, 'deploy/verificar-vps.sh'), 'utf8')
+        assert.ok(verificarScript.includes('/.env'))
+        assert.ok(verificarScript.includes('/.git/HEAD'))
+        assert.ok(verificarScript.includes('/deploy/integrar-vps.sh'))
+        assert.ok(verificarScript.includes("frame-ancestors 'none'"))
+        assert.ok(verificarScript.includes("img-src 'self' https: data:"))
+
+        const backendCaddyPath = path.join(ROOT_DIR, 'Backend/SHIMA/Caddyfile')
+        const backendComposePath = path.join(ROOT_DIR, 'Backend/SHIMA/docker-compose.yml')
+        if (fs.existsSync(backendCaddyPath) && fs.existsSync(backendComposePath)) {
+            const backendCaddy = fs.readFileSync(backendCaddyPath, 'utf8')
+            const backendCompose = fs.readFileSync(backendComposePath, 'utf8')
+            assert.ok(backendCompose.includes('${FRONTEND_ROOT:-.}:/srv/frontend:ro'))
+            assert.ok(backendCompose.includes('FRONTEND_DOMAIN:'))
+            assert.ok(backendCompose.includes('FRONTEND_WWW_DOMAIN:'))
+            assert.ok(backendCaddy.includes('reverse_proxy api:3000'))
+            assert.ok(backendCaddy.includes('root * /srv/frontend'))
+            assert.ok(backendCaddy.includes("img-src 'self' https: data:"))
+            assert.ok(backendCaddy.includes("frame-ancestors 'none'"))
+            assert.ok(backendCaddy.includes('path /html/* /css/* /js/* /img/* /app.js'))
+            assert.ok(backendCaddy.includes('redir https://{$FRONTEND_DOMAIN:shimaoriental.tech}{uri} 301'))
         }
     })
 })

@@ -40,6 +40,11 @@
         'Referência inválida: máximo de 255 caracteres': 'A referência deve ter no máximo 255 caracteres.',
         'A senha atual (currentPassword) é obrigatória para alterar CPF ou senha':
             'Informe a senha atual para alterar CPF ou senha.',
+        'A senha atual (currentPassword) é obrigatória para alterar CPF, telefone ou senha':
+            'Informe a senha atual para alterar CPF, telefone ou senha.',
+        'A senha atual (currentPassword) é obrigatória para excluir a conta':
+            'Informe sua senha atual para excluir a conta.',
+        'A senha atual informada é inválida': 'Informe sua senha atual corretamente.',
         'Senha atual inválida': 'Senha atual inválida.',
         'Nenhum dado válido informado para atualização': 'Informe ao menos um campo para atualizar.',
         'Nenhum dado válido informado para atualização do pedido': 'Informe ao menos um campo para atualizar.',
@@ -57,6 +62,10 @@
         'URL da imagem inválida: informe uma URL http(s) ou caminho relativo iniciado por /':
             'Informe uma URL de imagem válida (http/https ou caminho iniciado por /).',
         'Cliente ou item do cardápio não encontrado': 'Cliente ou item do cardápio não encontrado.',
+        'Peça unitária do combo não encontrada': 'Uma ou mais peças do combo não estão mais disponíveis.',
+        'Adicional inválido ou não disponível no cardápio': 'Um ou mais adicionais selecionados não estão disponíveis.',
+        'unit_items deve ser uma lista com 1 a 50 itens': 'Revise as peças selecionadas do combo e tente novamente.',
+        'addons deve ser uma lista com 1 a 50 itens': 'Revise os adicionais selecionados e tente novamente.',
         'Pedidos cancelados não podem ser reabertos': 'Pedidos cancelados não podem ser reabertos.',
         'Observações inválidas: máximo de 1000 caracteres': 'As observações devem ter no máximo 1000 caracteres.',
         'Valor total do pedido inválido': 'Informe um valor total válido.',
@@ -67,7 +76,7 @@
             'Telefone do cliente não encontrado para envio no WhatsApp.',
     }
 
-    // Espelha localhost vs 127.0.0.1 em dev para que o cookie HttpOnly (SameSite=Lax) seja enviado
+    // Espelha localhost vs 127.0.0.1 em dev e força HTTPS em domínios externos de produção
     function resolverUrlApiPadrao() {
         let host = ''
         if (window.location && typeof window.location.hostname === 'string') {
@@ -76,13 +85,30 @@
         if (host === '127.0.0.1') {
             return 'http://127.0.0.1:3000'
         }
-        if (host === 'shimaoriental.tech' || host === 'www.shimaoriental.tech') {
-            return 'https://api.shimaoriental.tech'
+        if (host === 'localhost' || host === '') {
+            return 'http://localhost:3000'
         }
-        return 'http://localhost:3000'
+        return 'https://api.shimaoriental.tech'
     }
 
     const API_URL_PADRAO = resolverUrlApiPadrao()
+
+    function urlApiEstaNaWhitelist(url) {
+        if (url.username || url.password || url.search || url.hash) {
+            return false
+        }
+        if (url.pathname && url.pathname !== '/') {
+            return false
+        }
+        const host = url.hostname.toLowerCase()
+        if (url.protocol === 'https:' && host === 'api.shimaoriental.tech' && !url.port) {
+            return true
+        }
+        if (url.protocol === 'http:' && (host === 'localhost' || host === '127.0.0.1')) {
+            return true
+        }
+        return false
+    }
 
     function resolverUrlApi(valorConfigurado) {
         if (typeof valorConfigurado !== 'string' || !valorConfigurado.trim()) {
@@ -90,10 +116,10 @@
         }
         try {
             const url = new URL(valorConfigurado.trim())
-            if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+            if (!urlApiEstaNaWhitelist(url)) {
                 return API_URL_PADRAO
             }
-            return url.href.replace(/\/+$/, '')
+            return url.origin
         } catch (_erro) {
             return API_URL_PADRAO
         }
@@ -101,8 +127,18 @@
 
     const API_URL = resolverUrlApi(window.SHIMA_API_URL)
 
+    // Access token mantido apenas em memória (nunca gravado no localStorage); sessão entre páginas usa cookie HttpOnly
+    let tokenEmMemoria = null
+    let expEmMemoria = null
     let timerRenovacao = null
     let promessaRenovacao = null
+
+    function limparChavesLegadasToken() {
+        localStorage.removeItem(CHAVE_TOKEN)
+        localStorage.removeItem(CHAVE_TOKEN_EXP)
+    }
+
+    limparChavesLegadasToken()
 
     function ehIdPositivo(valor) {
         if (typeof valor === 'number') {
@@ -181,12 +217,8 @@
         if (payload && typeof payload.exp === 'number' && Number.isFinite(payload.exp)) {
             return payload.exp * 1000
         }
-        const salvo = localStorage.getItem(CHAVE_TOKEN_EXP)
-        if (salvo) {
-            const expNumero = Number(salvo)
-            if (Number.isFinite(expNumero) && expNumero > 0) {
-                return expNumero
-            }
+        if (token && token === tokenEmMemoria && expEmMemoria !== null) {
+            return expEmMemoria
         }
         return null
     }
@@ -209,7 +241,7 @@
     }
 
     function buscarToken() {
-        return localStorage.getItem(CHAVE_TOKEN)
+        return tokenEmMemoria
     }
 
     function buscarUsuarioSalvo() {
@@ -256,15 +288,16 @@
     }
 
     function salvarSessao(token, usuario, manterConectado) {
+        limparChavesLegadasToken()
         let tokenAtualizado = false
         if (typeof token === 'string' && token.trim()) {
-            localStorage.setItem(CHAVE_TOKEN, token)
+            tokenEmMemoria = token
             const payload = lerPayloadToken(token)
             let expMs = Date.now() + TEMPO_SESSAO_TOKEN_MS
             if (payload && typeof payload.exp === 'number' && Number.isFinite(payload.exp)) {
                 expMs = payload.exp * 1000
             }
-            localStorage.setItem(CHAVE_TOKEN_EXP, String(expMs))
+            expEmMemoria = expMs
             tokenAtualizado = true
         }
         if (usuario && typeof usuario === 'object' && ehIdPositivo(usuario.id) && typeof usuario.name === 'string') {
@@ -285,8 +318,9 @@
 
     function limparSessao() {
         cancelarRenovacaoAutomatica()
-        localStorage.removeItem(CHAVE_TOKEN)
-        localStorage.removeItem(CHAVE_TOKEN_EXP)
+        tokenEmMemoria = null
+        expEmMemoria = null
+        limparChavesLegadasToken()
         localStorage.removeItem(CHAVE_USUARIO)
         localStorage.removeItem(CHAVE_MANTER)
     }

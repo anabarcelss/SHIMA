@@ -12,9 +12,9 @@ Os testes rodam com módulos nativos do **Node.js** (`node:test`, `node:assert/s
 tests/
 ├── runTests.js                  # Orquestrador CLI acionado por `npm test`
 ├── integration.test.js          # Fluxos ponta a ponta (cadastro, login, refresh 15m, cardápio/carrinho/pagamento, admin)
-├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-021)
-├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect (SEC-001 a SEC-006)
-├── liveBackend.test.js          # Integração ao vivo contra ../shima (Express + MySQL)
+├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-026)
+├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-008)
+├── liveBackend.test.js          # Integração ao vivo contra Backend/SHIMA (ou ../shima) com Express + MySQL
 └── helpers/
     ├── domSandbox.js            # Parseia os HTMLs reais, simula Cookie Jar HttpOnly/localStorage/select/fetch real
     └── mockBackendServer.js     # Espelha CORS, Helmet, JWT HS256, cookie HttpOnly, CRUD completo e stub do bot WhatsApp
@@ -41,7 +41,7 @@ tests/
 
 1. **CORS e Headers de Segurança:** preflight `OPTIONS` com origem `http://127.0.0.1:5500`, `Access-Control-Allow-Credentials: true`, cabeçalhos permitidos (`Content-Type`, `Authorization`) e rejeição (`403`) de headers não autorizados.
 2. **Cadastro Completo + Auto-Login:** preenche `html/cadastro.html` com máscaras, ViaCEP (`01001-000` atualizando `#es` oculto para `SP`), **"Sem número?"** (`S/N`), `#crie__senha`, envia `POST /register` sem pontuação, faz auto-login `POST /login` (recebendo token + cookie `HttpOnly`) e redireciona para `cardapio.html`.
-3. **Login por WhatsApp e por CPF:** login com máscara + DDI `+55` preservando DDD `55`, modo CPF, envio de `rememberMe`, salvamento do JWT no `localStorage` + cookie `HttpOnly` no Cookie Jar e redirecionamento para `cardapio.html`.
+3. **Login por WhatsApp e por CPF:** login com máscara + DDI `+55` preservando DDD `55`, modo CPF, envio de `rememberMe`, access token mantido apenas em memória + cookies `HttpOnly` (`shima_access_token` e `shima_refresh_token`) sem gravar JWT no `localStorage` e redirecionamento para `cardapio.html`.
 4. **Menu de Sessão em `index.html`:** consulta `GET /users/:id`, exibe nome no botão do topo, dropdown **Perfil** / **Pedidos** / **Sair** limpando `localStorage` e revogando sessão.
 5. **Tratamento Seguro de Erros HTTP e Rede:** mensagens amigáveis para `400`, `401`, `413`, `429` (`RateLimit-Reset`) e `status 0` sem vazar termos técnicos.
 6. **Sessão 15 min + Refresh Token `HttpOnly` + Retry 401 + Logout:** valida expiração do JWT, renovação automática em `index.html` via `POST /refresh`, rotação do cookie `HttpOnly`, retry transparente ao receber `401` em chamada protegida e revogação definitiva em `POST /logout`.
@@ -62,6 +62,8 @@ tests/
 | `SEC-004` | Minimização de dados, anti-Path Traversal, anti-Prototype Pollution e URL segura | `shima_usuario` salva apenas `{ id, name }`; `user.id` malicioso no JWT é barrado antes de qualquer `fetch`; `__proto__` no `localStorage` não polui `Object.prototype`; `SHIMA_API_URL` inválida volta ao fallback seguro. |
 | `SEC-005` | CSP estrita e Referrer-Policy em todas as 7 páginas | Valida `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, ausência de `'unsafe-inline'`/`'unsafe-eval'`/wildcard/meta `frame-ancestors` e `<meta name="referrer" content="no-referrer">`. |
 | `SEC-006` | Anti-Open Redirect, Stored XSS (carrinho/cardápio/pagamento/admin), isolamento do refresh token e guarda admin | Bloqueia `?redirect=` externo, `javascript:`, `../` e query/XSS; valida `shima_carrinho`, `/menu` e `admin.html` (`notes`, clientes e unidades com `_innerHTMLWrites === 0`); garante acesso negado a usuário comum em `admin.html`, ausência de `role` no `localStorage` e refresh token fora do `localStorage`. |
+| `SEC-007` | Whitelist de `SHIMA_API_URL`, integridade de preços no checkout Pix e hardening VPS | Impede exfiltração de JWT via `SHIMA_API_URL` fora da whitelist; comprova que adulterar preços/nomes no `localStorage` não altera o total nem o resumo Pix gerado a partir da resposta da API; audita `deploy/nginx-frontend.conf` (`frame-ancestors 'none'`, `HSTS`, bloqueio de dotfiles). |
+| `SEC-008` | Anti-CSRF em mutações por cookie e auto-exclusão `DELETE /users/:id` com `currentPassword` | Bloqueia mutação autenticada por cookie com `Sec-Fetch-Site: cross-site` (`403`); comprova que auto-exclusão por não-admin retorna `400` sem `currentPassword`, `401` com senha incorreta e `200` com senha correta limpando `shima_access_token` e `shima_refresh_token`. |
 
 ---
 
@@ -71,7 +73,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-021`
+### Catálogo `REG-001` a `REG-026`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -96,6 +98,12 @@ tests/
 | `REG-019` | Validações duplicadas no frontend impedindo delegação integral ao backend | `login.html` e `cadastro.html` enviam os dados ao backend, que valida e retorna mensagens seguras mapeadas em `MENSAGENS_VALIDACAO_SEGURAS`. |
 | `REG-020` | Redirect automático prematuro no checkout Dinheiro e perda do carrinho em erro `401`/API | Pagamento em Dinheiro cria como `Confirmado` com `#btn_acompanhar_whatsapp` sem `window.location.assign`; falha fecha o modal mantendo `shima_carrinho`. |
 | `REG-021` | Colisão de escopo entre `sessao.js` e `admin.js` em `admin.html` ou falha silenciosa se bot WhatsApp estiver offline no `PUT /pedidos/:id` | IIFE isola `admin.js`, exige `role === 'admin'` via servidor e exibe `whatsappWarning` amigável preservando atualização do status no banco. |
+| `REG-022` | Fallback inseguro `menu_item_id: 1` em "Monte seu Combo", adicionais sem precificação server-side e resumo Pix baseado no `localStorage` | `cardapio.js` grava `pecasComboDetalhadas` e `adicionaisDetalhados`; `pagamento.js` envia `unit_items` e `addons` sem fallback `id: 1`, bloqueia carrinho corrompido sem itens válidos e monta o link Pix exclusivamente com a resposta da API. |
+| `REG-023` | `window.SHIMA_API_URL` aceitando origens arbitrárias e fallback para `http://localhost:3000` em domínios externos | Rejeita origens fora da whitelist (`https://evil.example`, `http://api.shimaoriental.tech`, URLs com path/query/credenciais) e usa `https://api.shimaoriental.tech` como padrão fora de `localhost`/`127.0.0.1`. |
+| `REG-024` | Risco de exposição de `.env`/`.git`/`tests/`/`Backend/` na VPS e ausência de `frame-ancestors 'none'` via cabeçalho HTTP | Valida ausência de `dependencies` de runtime em `package.json`, `.gitignore` sem `.env`, `.env.example` sem segredos e regras de bloqueio + cabeçalhos de segurança em `deploy/nginx-frontend.conf` e `deploy/Caddyfile.frontend`. |
+| `REG-025` | Exposição do access token JWT (15 min) em `localStorage` (`shima_token`) | Comprova limpeza imediata de chaves legadas `shima_token`/`shima_token_exp` no boot, manutenção do JWT exclusivamente em memória + cookie `HttpOnly` `shima_access_token` na navegação multi-página e limpeza completa no `POST /logout`. |
+| `REG-026` | Imagens `.svg`/`.html`/rotas internas (`/logout`), path traversal (`..`/`\`) e hosts privados/metadata em `js/cardapio.js` | Comprova fallback para `IMAGEM_PADRAO` em URLs `.svg`, traversal, `/logout` e `169.254.169.254`, liberando apenas URLs raster válidas (`.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`). |
+| `REG-027` | Integração VPS unificada (`/opt/SHIMA` + `/opt/SHIMA-FRONT`), preservação de segredos/volumes e alinhamento de `img-src` na CSP | Valida montagem `:ro` de `FRONTEND_ROOT`, redirect `301` de `www` para domínio raiz, `img-src 'self' https: data:`, `frame-ancestors 'none'`, bloqueio `404` em `/deploy/*` e `*.sh`, ausência de `down -v` e preservação de segredos em `deploy/integrar-vps.sh` e `deploy/verificar-vps.sh`. |
 
 ---
 

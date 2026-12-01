@@ -7,6 +7,21 @@ const { API_URL, requisicaoApi } = window.SHIMA_API
 const CHAVE_CARRINHO = 'shima_carrinho'
 const IMAGEM_PADRAO = '../img/image_combinado_tela_inicial.png'
 
+const MAPA_IMAGENS_COMBOS = {
+    'combo shima start': '../img/imagens_combos/combo_shima_start.jpg',
+    'combo shima uno': '../img/imagens_combos/combo_shima_uno.jpg',
+    'combo shima mix': '../img/imagens_combos/combo_shima_mix.jpg',
+    'combo shima fresh': '../img/imagens_combos/combo_shima_fresh.jpg',
+    'combo shima fusion': '../img/imagens_combos/combo_shima_fusion.jpg',
+    'combo shima classic': '../img/imagens_combos/combo_shima_classic.jpg',
+    'combo shima crunch': '../img/imagens_combos/combo_shima_crunch.jpg',
+    'combo shima black': '../img/imagens_combos/combo_shima_black.jpg',
+    'combo shima hot': '../img/imagens_combos/combo_shima_hot.jpg',
+    'combo shima salmao': '../img/imagens_combos/combo_shima_salmao.jpg',
+    'combo shima familia': '../img/imagens_combos/combo_shima_familia.jpg',
+    'combo shima gold': '../img/imagens_combos/combo_shima_gold.jpg',
+}
+
 const SECOES_VALIDAS = [
     'combos_individuais',
     'combos_classic',
@@ -133,6 +148,46 @@ function salvarCarrinho() {
     atualizarBarraCarrinho()
 }
 
+const EXTENSOES_IMAGEM_SEGURAS = /\.(jpe?g|png|webp|avif)$/i
+
+function temExtensaoImagemSegura(caminho) {
+    if (typeof caminho !== 'string' || !caminho) return false
+    return EXTENSOES_IMAGEM_SEGURAS.test(caminho)
+}
+
+function ehHostPrivadoOuInterno(hostname, permitirLoopbackLocal) {
+    if (typeof hostname !== 'string' || !hostname.trim()) return true
+    const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+    if (!host) return true
+
+    const ehLoopback =
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host === '::1' ||
+        /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+    if (ehLoopback) {
+        return !permitirLoopbackLocal
+    }
+
+    if (host === '0.0.0.0' || host === '::') return true
+    if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true
+    if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)) return true
+    if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true
+    if (/^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host)) return true
+    if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(host)) return true
+    if (/^fe[89ab][0-9a-f]:/i.test(host) || /^f[cd][0-9a-f]{2}:/i.test(host)) return true
+    if (!host.includes('.') && !host.includes(':')) return true
+    return false
+}
+
+function estaEmAmbienteLocal() {
+    let hostPagina = ''
+    if (window.location && typeof window.location.hostname === 'string') {
+        hostPagina = window.location.hostname.toLowerCase()
+    }
+    return hostPagina === 'localhost' || hostPagina === '127.0.0.1' || hostPagina === ''
+}
+
 function resolverUrlImagem(item) {
     let urlBruta = ''
     if (item && Array.isArray(item.images) && item.images.length > 0 && item.images[0]) {
@@ -142,23 +197,68 @@ function resolverUrlImagem(item) {
     }
 
     if (!urlBruta) {
+        const nomeNormalizado = normalizarTexto(item && item.name)
+        for (const [chave, caminho] of Object.entries(MAPA_IMAGENS_COMBOS)) {
+            if (nomeNormalizado.startsWith(chave)) {
+                return caminho
+            }
+        }
+        return IMAGEM_PADRAO
+    }
+
+    // Rejeita traversal, contrabarra e caracteres de controle antes de montar qualquer src
+    if (/[\x00-\x1F\x7F\\]/.test(urlBruta) || urlBruta.includes('..')) {
+        return IMAGEM_PADRAO
+    }
+    if (/%2e%2e|%5c/i.test(urlBruta)) {
         return IMAGEM_PADRAO
     }
 
     if (urlBruta.startsWith('/') && !urlBruta.startsWith('//')) {
-        return `${API_URL}${urlBruta}`
+        const apenasCaminho = urlBruta.split(/[?#]/)[0]
+        try {
+            const decodificado = decodeURIComponent(apenasCaminho)
+            if (/[\x00-\x1F\x7F\\]/.test(decodificado)) return IMAGEM_PADRAO
+            const segmentos = decodificado.split('/')
+            if (segmentos.includes('.') || segmentos.includes('..')) return IMAGEM_PADRAO
+            if (!temExtensaoImagemSegura(decodificado)) return IMAGEM_PADRAO
+            return `${API_URL}${urlBruta}`
+        } catch (_erro) {
+            return IMAGEM_PADRAO
+        }
     }
 
     try {
         const parsed = new URL(urlBruta)
-        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-            return parsed.href
+        if (parsed.username || parsed.password) {
+            return IMAGEM_PADRAO
         }
+        const ambienteLocal = estaEmAmbienteLocal()
+        if (ambienteLocal) {
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                return IMAGEM_PADRAO
+            }
+            if (ehHostPrivadoOuInterno(parsed.hostname, true)) {
+                return IMAGEM_PADRAO
+            }
+        } else {
+            if (parsed.protocol !== 'https:') {
+                return IMAGEM_PADRAO
+            }
+            if (ehHostPrivadoOuInterno(parsed.hostname, false)) {
+                return IMAGEM_PADRAO
+            }
+        }
+
+        const caminhoDecodificado = decodeURIComponent(parsed.pathname || '')
+        if (/[\x00-\x1F\x7F\\]/.test(caminhoDecodificado)) return IMAGEM_PADRAO
+        const segmentosUrl = caminhoDecodificado.split('/')
+        if (segmentosUrl.includes('.') || segmentosUrl.includes('..')) return IMAGEM_PADRAO
+        if (!temExtensaoImagemSegura(caminhoDecodificado)) return IMAGEM_PADRAO
+        return parsed.href
     } catch (_erro) {
         return IMAGEM_PADRAO
     }
-
-    return IMAGEM_PADRAO
 }
 
 function extrairListaDados(dados) {
@@ -219,6 +319,7 @@ if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
 
         let totalAdicionais = 0
         const adicionaisEscolhidos = []
+        const adicionaisDetalhados = []
 
         for (const linha of ITENS_ADICIONAIS_MODAL) {
             const spanQtd = linha.querySelector('.contador span')
@@ -228,6 +329,10 @@ if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
                 const nomeAdicional = String(linha.dataset.nome || '')
                 totalAdicionais += precoUnitario * qtd
                 adicionaisEscolhidos.push(`${qtd}x ${nomeAdicional}`)
+                adicionaisDetalhados.push({
+                    name: nomeAdicional,
+                    quantity: qtd,
+                })
             }
         }
 
@@ -240,7 +345,9 @@ if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
             precoUnitario: precoUnitarioFinal,
             precoTotal: precoUnitarioFinal,
             adicionais: adicionaisEscolhidos,
+            adicionaisDetalhados,
             pecasCombo: itemEmSelecao.pecasCombo || [],
+            pecasComboDetalhadas: itemEmSelecao.pecasComboDetalhadas || [],
             observacao: CAMPO_OBSERVACAO ? CAMPO_OBSERVACAO.value.trim() : '',
         }
 
@@ -447,10 +554,17 @@ if (BTN_ADICIONAR_COMBO) {
 
         mostrarAvisoCardapio(MENSAGEM_MONTE_COMBO, '')
         const pecasEscolhidas = []
+        const pecasDetalhadas = []
         for (const reg of itensMonteCombo) {
             const qtd = reg.getQuantidade()
             if (qtd > 0) {
-                pecasEscolhidas.push(`${qtd}x ${String(reg.peca.name || '')}`)
+                const nomePeca = String(reg.peca.name || '')
+                pecasEscolhidas.push(`${qtd}x ${nomePeca}`)
+                pecasDetalhadas.push({
+                    unit_id: Number(reg.peca.id),
+                    name: nomePeca,
+                    quantity: qtd,
+                })
             }
         }
 
@@ -458,6 +572,7 @@ if (BTN_ADICIONAR_COMBO) {
             nome: 'Combo Personalizado',
             precoBase: totalAtual,
             pecasCombo: pecasEscolhidas,
+            pecasComboDetalhadas: pecasDetalhadas,
             aoConfirmar: () => {
                 for (const reg of itensMonteCombo) {
                     reg.zerar()

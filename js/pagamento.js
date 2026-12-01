@@ -114,17 +114,44 @@ function montarObservacoesPedido(itens, metodoPagamento, valorTroco) {
     return linhas.join('; ').slice(0, 1000)
 }
 
-function montarResumoPixWhatsapp(pedidoCriado, itens, valorTotal, observacoes) {
+function montarResumoPixWhatsapp(pedidoCriado) {
     const numeroPedido = pedidoCriado && pedidoCriado.id ? `#${pedidoCriado.id}` : ''
-    const linhasItens = itens.map((item) => {
-        const qtd = Number(item.quantidade || 1)
-        const nome = String(item.nome || 'Item')
-        return `- ${qtd}x ${nome}`
-    })
-    const totalFinal =
-        pedidoCriado && pedidoCriado.total_amount != null
-            ? formatarMoeda(pedidoCriado.total_amount)
-            : formatarMoeda(valorTotal)
+    const linhasItens = []
+
+    if (pedidoCriado && Array.isArray(pedidoCriado.order_items)) {
+        for (const oi of pedidoCriado.order_items) {
+            const qtd = Number(oi.quantity || 1)
+            const menu = oi.menuItem || oi.Menu_item || {}
+            const nome = String(oi.name || menu.name || `Item #${oi.menu_item_id || ''}`)
+            linhasItens.push(`- ${qtd}x ${nome}`)
+        }
+    }
+
+    if (pedidoCriado && Array.isArray(pedidoCriado.unit_items)) {
+        for (const ui of pedidoCriado.unit_items) {
+            const qtd = Number(ui.quantity || 1)
+            const nome = String(ui.name || `Peça #${ui.unit_id || ''}`)
+            linhasItens.push(`- ${qtd}x ${nome}`)
+        }
+    }
+
+    if (pedidoCriado && Array.isArray(pedidoCriado.addons)) {
+        for (const addon of pedidoCriado.addons) {
+            const qtd = Number(addon.quantity || 1)
+            const nome = String(addon.name || 'Adicional')
+            linhasItens.push(`- ${qtd}x ${nome} (adicional)`)
+        }
+    }
+
+    if (linhasItens.length === 0) {
+        linhasItens.push('- Itens conforme pedido registrado')
+    }
+
+    const totalFinal = formatarMoeda(pedidoCriado ? pedidoCriado.total_amount : 0)
+    const observacoesServidor =
+        pedidoCriado && typeof pedidoCriado.notes === 'string' && pedidoCriado.notes.trim()
+            ? pedidoCriado.notes.trim()
+            : ''
 
     const partes = [
         `Olá! Gostaria de confirmar meu pedido ${numeroPedido} no Shima (pagamento via Pix).`.trim(),
@@ -133,8 +160,8 @@ function montarResumoPixWhatsapp(pedidoCriado, itens, valorTotal, observacoes) {
         ...linhasItens,
         `Total: ${totalFinal}`,
     ]
-    if (observacoes) {
-        partes.push(`Observações: ${observacoes}`)
+    if (observacoesServidor) {
+        partes.push(`Observações: ${observacoesServidor}`)
     }
     return partes.join('\n')
 }
@@ -223,7 +250,7 @@ if (FORM_PAGAMENTO) {
 
         const radioSelecionado = document.querySelector('input[name="metodo_pagamento"]:checked')
         const metodoPagamento = radioSelecionado ? radioSelecionado.value : 'Pix'
-        const valorTotal = renderizarResumo()
+        renderizarResumo()
         const valorTroco = INPUT_TROCO ? INPUT_TROCO.value : ''
         const observacoesPedido = montarObservacoesPedido(carrinho, metodoPagamento, valorTroco)
 
@@ -239,6 +266,9 @@ if (FORM_PAGAMENTO) {
         }
 
         const orderItemsApi = []
+        const unitItemsApi = []
+        const addonsApi = []
+
         for (const item of carrinho) {
             const qtd = Number(item.quantidade || 1)
             const menuItemId = Number(item.menu_item_id)
@@ -248,12 +278,61 @@ if (FORM_PAGAMENTO) {
                     quantity: qtd,
                 })
             }
+
+            if (Array.isArray(item.pecasComboDetalhadas)) {
+                for (const peca of item.pecasComboDetalhadas) {
+                    const unitId = Number(peca && peca.unit_id)
+                    const pecaQtd = Number(peca && peca.quantity ? peca.quantity : 0)
+                    if (Number.isInteger(unitId) && unitId > 0 && Number.isInteger(pecaQtd) && pecaQtd > 0) {
+                        unitItemsApi.push({
+                            unit_id: unitId,
+                            quantity: pecaQtd * qtd,
+                        })
+                    }
+                }
+            }
+
+            if (Array.isArray(item.adicionaisDetalhados)) {
+                for (const adicional of item.adicionaisDetalhados) {
+                    const nomeAdicional = typeof (adicional && adicional.name) === 'string'
+                        ? adicional.name.trim()
+                        : ''
+                    const addonQtd = Number(adicional && adicional.quantity ? adicional.quantity : 0)
+                    if (nomeAdicional && Number.isInteger(addonQtd) && addonQtd > 0) {
+                        addonsApi.push({
+                            name: nomeAdicional,
+                            quantity: addonQtd * qtd,
+                        })
+                    }
+                }
+            }
+        }
+
+        if (orderItemsApi.length === 0 && unitItemsApi.length === 0) {
+            if (MODAL_CARREGAMENTO && typeof MODAL_CARREGAMENTO.close === 'function') {
+                MODAL_CARREGAMENTO.close()
+            }
+            enviando = false
+            if (BTN_FINALIZAR) BTN_FINALIZAR.disabled = false
+            mostrarMensagemPagamento(
+                'Seu carrinho não possui itens válidos. Adicione novamente pelo cardápio.',
+                'erro'
+            )
+            return
         }
 
         try {
             const payloadPedido = {
-                order_items: orderItemsApi.length > 0 ? orderItemsApi : [{ menu_item_id: 1, quantity: 1 }],
                 payment_method: metodoPagamento,
+            }
+            if (orderItemsApi.length > 0) {
+                payloadPedido.order_items = orderItemsApi
+            }
+            if (unitItemsApi.length > 0) {
+                payloadPedido.unit_items = unitItemsApi
+            }
+            if (addonsApi.length > 0) {
+                payloadPedido.addons = addonsApi
             }
             if (observacoesPedido) {
                 payloadPedido.notes = observacoesPedido
@@ -282,7 +361,6 @@ if (FORM_PAGAMENTO) {
 
             const pedidoCriado = res.dados || {}
             pedidoAtualId = pedidoCriado.id || null
-            const itensResumo = [...carrinho]
             localStorage.removeItem(CHAVE_CARRINHO)
 
             if (pedidoCriado.status === 'Confirmado') {
@@ -301,12 +379,7 @@ if (FORM_PAGAMENTO) {
                     BTN_IR_WHATSAPP.hidden = true
                 }
             } else {
-                const resumoTexto = montarResumoPixWhatsapp(
-                    pedidoCriado,
-                    itensResumo,
-                    valorTotal,
-                    observacoesPedido
-                )
+                const resumoTexto = montarResumoPixWhatsapp(pedidoCriado)
                 const urlWhatsapp = `https://wa.me/${WHATSAPP_RESTAURANTE}?text=${encodeURIComponent(resumoTexto)}`
                 if (TITULO_CONFIRMACAO) {
                     TITULO_CONFIRMACAO.textContent = 'Pedido registrado! Aguardando Pix'

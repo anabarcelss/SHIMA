@@ -3,6 +3,7 @@
 // Isola o escopo do menu de sessão para não colidir com outros scripts da página
 (function () {
 const {
+    CHAVE_USUARIO,
     ehIdPositivo,
     buscarToken,
     buscarUsuarioSalvo,
@@ -142,7 +143,21 @@ async function carregarSessao() {
         return
     }
 
-    // Se o token local expirou ou não existe, tenta recuperar sessão pelo cookie HttpOnly
+    // Sem token em memória (nova página): usa resumo mínimo e autentica pelo cookie HttpOnly shima_access_token
+    const usuarioBruto = localStorage.getItem(CHAVE_USUARIO)
+    if (usuarioBruto !== null) {
+        const usuarioSalvo = buscarUsuarioSalvo()
+        if (!usuarioSalvo) {
+            limparSessao()
+            mostrarDeslogado()
+            return
+        }
+        mostrarLogado(usuarioSalvo.name || 'Minha conta')
+        await sincronizarPerfilServidor(usuarioSalvo.id)
+        return
+    }
+
+    // Se não há resumo salvo, tenta recuperar sessão pelo cookie HttpOnly de refresh
     const renovado = await renovarToken()
     if (!renovado.ok || !renovado.token) {
         limparSessao()

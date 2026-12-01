@@ -14,6 +14,7 @@ tests/
 ├── regression.test.js       # Suíte de não-regressão (REG-001..REG-047)
 ├── inputValidation.test.js  # Suíte de sanitização e validação de input
 ├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (22 testes: AUD-01..AUD-16, Q1-A..Q5, Promoções e storeStatus)
+├── cicd.test.js             # Suíte isolada da esteira CI/CD sem MySQL (CICD-01..CICD-10)
 ├── sendRandomOrder.js       # Utilitário CLI (dev local): sorteia um pedido real do banco e envia no WhatsApp
 └── dispatchLastOrder.js     # Utilitário CLI executável: libera pedido para entrega como admin e notifica
 ```
@@ -41,12 +42,13 @@ tests/
 
 | Comando | O que executa | Envia WhatsApp real? | Código de saída esperado |
 |---|---|---|---|
-| `npm run test` | Bateria completa automatizada: `api.test.js` + `whatsappBot.test.js` + `regression.test.js` + `inputValidation.test.js` + `securityHardening.test.js` + validação CLI sem argumentos | Não | `0` (tudo passou) ou `1` (alguma falha) |
+| `npm run test` | Bateria completa automatizada: `api.test.js` + `whatsappBot.test.js` + `regression.test.js` + `inputValidation.test.js` + `securityHardening.test.js` + `cicd.test.js` + validação CLI sem argumentos | Não | `0` (tudo passou) ou `1` (alguma falha) |
 | `npm run test -- --api` (ou `npm run test:api`) | Apenas a suíte HTTP `tests/api.test.js` | Não | `0` ou `1` |
 | `npm run test -- --bot` (ou `npm run test:bot`) | Apenas a suíte funcional `tests/whatsappBot.test.js` | Não | `0` ou `1` |
 | `npm run test -- --regression` (ou `npm run test:regression`) | Apenas a suíte de não-regressão `tests/regression.test.js` | Não | `0` ou `1` |
 | `npm run test -- --validation` (ou `npm run test:validation`) | Apenas a suíte de sanitização e validação `tests/inputValidation.test.js` | Não | `0` ou `1` |
 | `npm run test -- --security` (ou `npm run test:security`) | Apenas a suíte isolada de hardening de segurança `tests/securityHardening.test.js` (**não exige MySQL**) | Não | `0` ou `1` |
+| `npm run test -- --cicd` (ou `npm run test:cicd`) | Apenas a suíte da esteira CI/CD `tests/cicd.test.js` (**não exige MySQL**) | Não | `0` ou `1` |
 | `npm run test -- --random <numero>` (ou `npm run test:random -- <numero>`) | Executa `tests/sendRandomOrder.js <numero>` | Sim | `0` (enviado) ou `1` (erro/args inválidos) |
 | `npm run test -- --dispatch <numero> [id]` (ou `npm run test:dispatch -- <numero> [id]`) | Executa `tests/dispatchLastOrder.js <numero> [id]` como admin | Sim | `0` (enviado) ou `1` (erro/args inválidos) |
 | `npm run test -- <numero>` (ou `--all <numero>`) | Bateria automatizada completa + envio aleatório + despacho de um pedido temporário limpo ao final | Sim | `0` ou `1` |
@@ -255,6 +257,22 @@ Executável via `npm run test:security` **sem necessidade de MySQL ativo**, cobr
 20. **Catálogo de Taxas de Entrega, Normalização e ViaCEP (`T1`, `T2`, `T3` — sem MySQL):**
     - *Input:* carregamento do catálogo (`deliveryFeeCatalog.js`), simulação repetida da migration `20261201170000`, variações de nomes vindas do ViaCEP (`"Joana D'Arc"`, `"joana d’arc"`, `"Joana Darc"`, `"Moscoso"`, `"Penha"`, `"São Pedro"`) e chamadas ao helper `lookupCep` (`'29055-200'`, `'123'`, `'00000000'`, `'99999999'` retornando `{ erro: true }` e falha de rede simulada).
     - *Retorno esperado:* exatamente 2 cidades (`Vitória/ES` com 80 bairros nas 9 regionais e taxas oficiais e `Vila Velha/ES` com 0 bairros), execução idempotente sem duplicações, casamento exato com `JOANA D´ARC`, `DO MOSCOSO` e `DA PENHA` (sem colidir com `JARDIM DA PENHA`), endereço sanitizado para CEP válido, erro `400` para formato inválido, `404` quando inexistente no ViaCEP e `503` quando indisponível.
+
+---
+
+## 6.2 Suíte da Esteira CI/CD (`tests/cicd.test.js`)
+
+Executável via `npm run test:cicd` **sem necessidade de MySQL ativo**, validando em repositórios Git temporários isolados e com dublês de `docker`/`curl`/smoke test todos os cenários da esteira automática para VPS:
+
+- **`CICD-01` (Validação estrita de branch e anti-injection):** chamar `scripts/deploy-backend-vps.sh` com `--help`, e depois tentar executar com `DEPLOY_BRANCH` vazio, `feature/x`, `main` ou payloads de shell injection (`backend-dev; rm -rf /`, `$(whoami)`) → `--help` sai com `0`; toda branch inválida encerra com erro antes de rodar qualquer comando `docker`/`curl`/`smoke`, mantendo o `HEAD` intacto.
+- **`CICD-02` (Deploy inteligente preservando `.env` e Bot WhatsApp):** simular commit alterando apenas uma rota (`src/routes/orderRoutes.js`) e executar o deploy direto e via `bash -s` (stdin, como no GitHub Actions) → atualiza para o novo commit preservando `.env`, executa `migrate` e `api`, valida `/health` e smoke test, **sem** rodar backup extra e **sem** reiniciar os containers `bot` ou `caddy`.
+- **`CICD-03` (Backup automático do MySQL antes de novas migrations):** simular commit adicionando uma migration em `src/migrations/` com sucesso e depois uma segunda migration com falha simulada do `backup-mysql.sh` → no sucesso, executa o backup **antes** de `docker compose run --rm migrate`; na falha do backup, aborta antes de tocar no banco (`migrate` não é chamado) e faz rollback para o commit anterior.
+- **`CICD-04` (Rebuild seletivo do Bot WhatsApp):** simular commit alterando `src/cfg/whatsappWeb.js` → reconstrói/reinicia `bot` e aguarda `shima-bot` ficar `healthy`, além de atualizar `api`.
+- **`CICD-05` (Reload do proxy Caddy):** simular commit alterando `Caddyfile` → atualiza `api`, garante `caddy` rodando, executa `caddy reload` e aguarda `shima-proxy` ficar `healthy`.
+- **`CICD-06` (Rollback automático em falha de healthcheck ou smoke test):** simular commit novo com `shima-api` respondendo `unhealthy` e outro commit onde o smoke test pós-deploy falha → em ambos os cenários o deploy encerra com erro (alertando no GitHub Actions), restaura o `HEAD` para o commit estável anterior, sobe novamente o container `api` anterior e mantém `.env` intacto.
+- **`CICD-07` (Virada de branch `backend-dev` → `backend`):** executar o script com `DEPLOY_BRANCH=backend` sobre um clone que estava em `backend-dev` → alterna automaticamente para a branch `backend` de produção no commit esperado preservando `.env`.
+- **`CICD-09` (Auditoria e hardening de `.github/workflows/deploy-backend.yml`):** verificar gatilhos em `backend-dev` e `workflow_dispatch`, `permissions: contents: read`, `concurrency` com `cancel-in-progress: false`, job `test` com MySQL 8.4 + migrations + seeders + `npm run test`, `needs: [test]` no deploy, uso exclusivo de `secrets.*` + `known_hosts` com `StrictHostKeyChecking=yes` (sem `StrictHostKeyChecking=no`) e ausência de interpolação insegura `${{ github.event.* }}`.
+- **`CICD-10` (Contrato da documentação `CICD.md` e referências):** confirmar que `CICD.md` traz nas primeiras 45 linhas o tutorial direto de troca de `frontend-dev`/`backend-dev` para `main`/`backend`, além de explicar a esteira, secrets, backup e rollback, com links atualizados em `README.md`, `AGENTS.md` e `tests.md`.
 
 ---
 

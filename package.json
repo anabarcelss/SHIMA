@@ -10,6 +10,7 @@
     "test:regression": "node ./tests/runTests.js --regression",
     "test:validation": "node ./tests/runTests.js --validation",
     "test:security": "node ./tests/runTests.js --security",
+    "test:cicd": "node ./tests/runTests.js --cicd",
     "test:random": "node ./tests/sendRandomOrder.js",
     "test:dispatch": "node ./tests/dispatchLastOrder.js",
     "dev": "node --watch ./server.js",

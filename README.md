@@ -4,6 +4,7 @@ API REST em Node.js (CommonJS, Express 5, Sequelize 6 e MySQL) para gestão de c
 
 ## Documentação
 
+- [Esteira CI/CD e Troca de Dev para Prod (`CICD.md`) — Deploy automático para VPS, tutorial de virada `dev -> prod`, secrets e rollback](CICD.md)
 - [Arquitetura Docker e Deploy (`docker.md`) — Containers separados (`mysql`, `migrate`, `bot`, `api`), rede interna e operação](docker.md)
 - [Bot do WhatsApp (`whatsappWeb.js`) — Guia de uso e referência das funções](docs/whatsapp-bot.md)
 - [Bateria de Testes (`tests/`) — Endpoints da API, Bot WhatsApp e resultados possíveis](tests.md)
@@ -36,6 +37,9 @@ npm run test
 
 # 5.1. Rodar apenas a suíte de hardening de segurança (sem dependência de MySQL)
 npm run test:security
+
+# 5.2. Rodar apenas a suíte da esteira CI/CD (sem dependência de MySQL)
+npm run test:cicd
 
 # 6. Gerar backup consistente do MySQL e validar restauração ponta a ponta
 npm run db:backup

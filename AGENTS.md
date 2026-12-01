@@ -42,6 +42,7 @@ API REST para um restaurante de sushi ("Shimã Sushi"), com CRUD de **clientes**
 | Rodar apenas testes de não-regressão | `npm run test:regression` |
 | Rodar apenas testes de validação | `npm run test:validation` |
 | Rodar apenas testes de hardening de segurança (sem MySQL) | `npm run test:security` |
+| Rodar apenas testes da esteira CI/CD (sem MySQL) | `npm run test:cicd` |
 | Enviar pedido aleatório via CLI (WhatsApp) | `npm run test:random -- <numero>` |
 | Liberar pedido como Admin via CLI (WhatsApp) | `npm run test:dispatch -- <numero> [order_id]` |
 | Iniciar bot do WhatsApp | `node src/cfg/whatsappWeb.js` |
@@ -66,7 +67,11 @@ Dockerfile.api            # Imagem enxuta da API e do job migrate (sem Chromium)
 Dockerfile.bot            # Imagem isolada do Bot WhatsApp (Chromium + tini + gosu)
 docker-compose.yml        # Orquestra mysql, migrate, bot, api e caddy na rede shima-net
 Caddyfile                 # Reverse proxy Caddy com HTTPS automático para api:3000
+CICD.md                   # Guia de CI/CD automático para VPS e tutorial de troca dev -> prod logo no topo
 docker.md                 # Documentação completa dos containers, volumes, rede e operação Docker
+.github/
+  workflows/
+    deploy-backend.yml    # Pipeline GitHub Actions (CI MySQL + npm run test -> CD SSH VPS)
 .dockerignore             # Exclusões do contexto de build Docker
 .env.example              # Modelo das variáveis de ambiente necessárias (sem segredos reais)
 .env.production.example   # Modelo endurecido de variáveis de ambiente para deploy em VPS
@@ -80,6 +85,7 @@ tests/
   regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-047)
   inputValidation.test.js # Suíte de sanitização e validação de input
   securityHardening.test.js # Suíte de hardening de segurança, taxas de entrega, ViaCEP, Promoções e storeStatus sem dependência de MySQL
+  cicd.test.js            # Suíte da esteira CI/CD (scripts/deploy-backend-vps.sh, workflow e CICD.md) sem dependência de MySQL
   sendRandomOrder.js      # CLI executável (dev local) para sortear e enviar pedido real do DB no WhatsApp
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp
 src/
@@ -106,6 +112,7 @@ scripts/
   verify-backup-restore.sh# Teste automatizado ponta a ponta de backup e restore em banco temporário
   shima-backup.cron       # Template cron diário com flock para backup na VPS
   bot-entrypoint.sh       # Ajusta permissões dos volumes .wwebjs_auth/.wwebjs_cache e executa como node
+  deploy-backend-vps.sh   # Deploy inteligente na VPS (backup pré-migration, rebuild seletivo e rollback automático)
   seedUsers.js            # Gera usuários fake via HTTP
 ```
 

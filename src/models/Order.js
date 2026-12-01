@@ -31,6 +31,10 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'order_id',
         as: 'order_items'
       });
+      Order.belongsTo(models.Address, {
+        foreignKey: 'address_id',
+        as: 'deliveryAddressRecord'
+      });
     }
   }
   Order.init({
@@ -38,12 +42,39 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.INTEGER,
       allowNull: false
     },
+    address_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null
+    },
     order_date: DataTypes.DATE,
     order_items_id: {
       type: DataTypes.INTEGER,
       allowNull: true
     },
     total_amount: DataTypes.FLOAT,
+    delivery_fee: {
+      type: DataTypes.DECIMAL(10, 2),
+      allowNull: false,
+      defaultValue: 0,
+      get() {
+        const val = this.getDataValue('delivery_fee');
+        return val === null || val === undefined ? 0 : Number(val);
+      }
+    },
+    delivery_fee_to_be_arranged: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+      get() {
+        return Boolean(this.getDataValue('delivery_fee_to_be_arranged'));
+      }
+    },
+    delivery_address: {
+      type: DataTypes.STRING(300),
+      allowNull: true,
+      defaultValue: null
+    },
     status: {
       type: DataTypes.STRING,
       allowNull: false,

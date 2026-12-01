@@ -4110,4 +4110,232 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             else process.env.WHATSAPP_WATCHDOG_AUTO_RESTART = prevAutoRestart;
         }
     });
+
+    it('REG-039: taxas de entrega (80 bairros Vitória + Vila Velha vazia), ViaCEP (GET /cep/:cep), endereços nomeados e seleção em pedidos', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const { setViaCepFetcher, resetViaCepFetcher } = require('../src/cfg/viaCep.js');
+        const { formatOrderMessage, formatDispatchMessage } = require('../src/cfg/whatsappWeb.js');
+
+        // 1) Migrations aplicadas e estado inicial exato de cities / delivery_fees
+        const [metaRows] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name IN ('20261201170000-create-cities-and-delivery-fees.js', '20261201171000-add-name-to-addresses.js', '20261201172000-add-delivery-fields-to-orders.js') ORDER BY name ASC"
+        );
+        assert.equal(metaRows.length, 3);
+
+        const cities = await dataSource.City.findAll({ order: [['id', 'ASC']] });
+        assert.deepEqual(
+            cities.map((c) => c.name),
+            ['Vitória', 'Vila Velha']
+        );
+        const vitoriaCity = cities[0];
+        const vilaVelhaCity = cities[1];
+        assert.equal(await dataSource.Delivery_fee.count({ where: { city_id: vitoriaCity.id } }), 80);
+        assert.equal(await dataSource.Delivery_fee.count({ where: { city_id: vilaVelhaCity.id } }), 0);
+
+        const regAdminCpf = buildValidCpf(39);
+        const regOtherCpf = buildValidCpf(40);
+        const hashedPw = await EncryptPassword('Reg039Pass123!');
+        let regAdminId = null;
+        let regOtherId = null;
+        const createdAddrIds = [];
+        const createdOrderIds = [];
+
+        try {
+            const adminUser = await dataSource.Customer.create({
+                name: 'Admin REG039',
+                password: hashedPw,
+                cpf: regAdminCpf,
+                address: 'Rua Reg, 39',
+                phone: '27988460539',
+                role: 'admin',
+            });
+            regAdminId = adminUser.id;
+
+            const otherUser = await dataSource.Customer.create({
+                name: 'Outro REG039',
+                password: hashedPw,
+                cpf: regOtherCpf,
+                address: 'Rua Outro, 40',
+                phone: '27988460540',
+                role: 'user',
+            });
+            regOtherId = otherUser.id;
+
+            const userJwt = await generateToken({ id: tempCustomerId, cpf: tempCustomerCpf, role: 'user' });
+            const otherJwt = await generateToken({ id: regOtherId, cpf: regOtherCpf, role: 'user' });
+            const adminJwt = await generateToken({ id: regAdminId, cpf: regAdminCpf, role: 'admin' });
+
+            setViaCepFetcher(async (url) => {
+                if (url.includes('/29045900/')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        async json() {
+                            return {
+                                cep: '29045-900',
+                                logradouro: 'Av. Maruípe',
+                                complemento: '',
+                                bairro: "Joana D'Arc",
+                                localidade: 'Vitória',
+                                uf: 'ES',
+                            };
+                        },
+                    };
+                }
+                if (url.includes('/29100001/')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        async json() {
+                            return {
+                                cep: '29100-001',
+                                logradouro: 'Rua Henrique Moscoso',
+                                complemento: '',
+                                bairro: 'Centro',
+                                localidade: 'Vila Velha',
+                                uf: 'ES',
+                            };
+                        },
+                    };
+                }
+                return { ok: true, status: 200, async json() { return { erro: true }; } };
+            });
+
+            await withEphemeralServer(async (url) => {
+                // 2) GET /cep/:cep normaliza JOANA D'ARC -> JOANA D´ARC (R$ 6,00) e isola Centro/Vila Velha (a combinar)
+                const vixCepRes = await fetch(`${url}/cep/29045-900`);
+                assert.equal(vixCepRes.status, 200);
+                const vixCepJson = await vixCepRes.json();
+                assert.equal(vixCepJson.delivery.covered, true);
+                assert.equal(vixCepJson.delivery.fee, 6);
+                assert.equal(vixCepJson.delivery.region, 'IV - Maruípe');
+
+                const vvCepRes = await fetch(`${url}/cep/29100-001`);
+                assert.equal(vvCepRes.status, 200);
+                const vvCepJson = await vvCepRes.json();
+                assert.equal(vvCepJson.delivery.covered, false);
+                assert.equal(vvCepJson.delivery.to_be_arranged, true);
+                assert.equal(vvCepJson.delivery.fee, null);
+
+                // 3) Auto-preenchimento ViaCEP + nomes em múltiplos endereços
+                const addr1Res = await fetch(`${url}/addresses/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({ name: 'Consultório', CEP: '29045-900', numero_casa: '88' }),
+                });
+                assert.equal(addr1Res.status, 201);
+                const addr1 = await addr1Res.json();
+                createdAddrIds.push(addr1.id);
+                assert.equal(addr1.name, 'Consultório');
+                assert.equal(addr1.rua, 'Av. Maruípe');
+                assert.equal(addr1.cidade, 'Vitória');
+
+                const addr2Res = await fetch(`${url}/addresses/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({ apelido: 'Praia VV', CEP: '29100-001', numero_casa: '15' }),
+                });
+                assert.equal(addr2Res.status, 201);
+                const addr2 = await addr2Res.json();
+                createdAddrIds.push(addr2.id);
+                assert.equal(addr2.name, 'Praia VV');
+                assert.equal(addr2.cidade, 'Vila Velha');
+
+                const otherAddrRes = await fetch(`${url}/addresses/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${otherJwt}` },
+                    body: JSON.stringify({
+                        name: 'Casa Outro',
+                        CEP: '29010-000',
+                        estado: 'ES',
+                        rua: 'Rua Terceiro',
+                        numero_casa: '1',
+                        bairro: 'Centro',
+                        cidade: 'Vitória',
+                    }),
+                });
+                assert.equal(otherAddrRes.status, 201);
+                const otherAddr = await otherAddrRes.json();
+                createdAddrIds.push(otherAddr.id);
+
+                // 4) Pedido com address_id coberto soma taxa (49.9 + 6.0 = 55.9) ignorando total forjado
+                const orderCoveredRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items_id: tempMenuItemId,
+                        address_id: addr1.id,
+                        deliveryFee: 0,
+                        total_amount: 1,
+                    }),
+                });
+                assert.equal(orderCoveredRes.status, 201);
+                const orderCovered = await orderCoveredRes.json();
+                createdOrderIds.push(orderCovered.id);
+                assert.equal(orderCovered.delivery_fee, 6);
+                assert.equal(orderCovered.delivery_fee_to_be_arranged, false);
+                assert.equal(orderCovered.total_amount, 55.9);
+
+                // 5) Pedido em Vila Velha não bloqueia e marca a combinar
+                const orderVvRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items_id: tempMenuItemId,
+                        address_id: addr2.id,
+                    }),
+                });
+                assert.equal(orderVvRes.status, 201);
+                const orderVv = await orderVvRes.json();
+                createdOrderIds.push(orderVv.id);
+                assert.equal(orderVv.delivery_fee, 0);
+                assert.equal(orderVv.delivery_fee_to_be_arranged, true);
+                assert.equal(orderVv.total_amount, 49.9);
+
+                // 6) Anti-IDOR em address_id -> 403
+                const idorOrderRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items_id: tempMenuItemId,
+                        address_id: otherAddr.id,
+                    }),
+                });
+                assert.equal(idorOrderRes.status, 403);
+
+                // 7) Formatação WhatsApp sem dupla contagem + A combinar
+                const fullCovered = await orderServices.getOrderWithDetailsById(orderCovered.id);
+                const msgCovered = formatOrderMessage(fullCovered);
+                assert.ok(msgCovered.includes('[Consultório]'));
+                assert.ok(msgCovered.includes('💰 *Preço:* R$ 49,90'));
+                assert.ok(msgCovered.includes('🛵 *Taxa de entrega:* R$ 6,00'));
+                assert.ok(msgCovered.includes('🧾 *Total:* R$ 55,90'));
+
+                const fullVv = await orderServices.getOrderWithDetailsById(orderVv.id);
+                const msgVv = formatDispatchMessage(fullVv);
+                assert.ok(msgVv.includes('[Praia VV]'));
+                assert.ok(msgVv.includes('🛵 *Taxa de entrega:* A combinar'));
+                assert.ok(msgVv.includes('🧾 *Total:* R$ 49,90'));
+
+                // Verifica leitura admin via GET /pedidos/:id
+                const checkAdmin = await fetch(`${url}/pedidos/${orderCovered.id}`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(checkAdmin.status, 200);
+            });
+        } finally {
+            resetViaCepFetcher();
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdAddrIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: createdAddrIds } }).catch(() => {});
+            }
+            if (regAdminId || regOtherId) {
+                await dataSource.Customer.destroy({
+                    where: { id: [regAdminId, regOtherId].filter(Boolean) },
+                }).catch(() => {});
+            }
+        }
+    });
 });

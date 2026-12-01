@@ -154,6 +154,11 @@ const schemas = {
         properties: {
             id: { type: 'integer', example: 1 },
             customer_id: { type: 'integer', example: 1 },
+            name: {
+                type: 'string',
+                description: 'Nome/apelido escolhido pelo cliente para identificar o endereço (ex.: "Principal", "Casa", "Trabalho").',
+                example: 'Casa',
+            },
             CEP: { type: 'string', example: '29010000' },
             estado: { type: 'string', example: 'ES' },
             rua: { type: 'string', example: 'Rua das Flores' },
@@ -172,9 +177,31 @@ const schemas = {
     AddressInput: {
         type: 'object',
         description:
-            'Endereço estruturado. Aceita o campo canônico `CEP` ou o alias `cep` (desde que não haja conflito entre ambos).',
+            'Endereço estruturado. Aceita o campo canônico `CEP` ou o alias `cep`, e `name` (aliases `apelido`/`label`, padrão `"Principal"`).',
         required: ['CEP', 'estado', 'rua', 'numero_casa', 'bairro', 'cidade'],
         properties: {
+            name: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 80,
+                default: 'Principal',
+                description: 'Nome/apelido opcional do endereço (ex.: "Casa", "Trabalho").',
+                example: 'Casa',
+            },
+            apelido: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 80,
+                description: 'Alias opcional de `name`.',
+                example: 'Casa',
+            },
+            label: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 80,
+                description: 'Alias opcional de `name`.',
+                example: 'Casa',
+            },
             CEP: {
                 type: 'string',
                 description: '8 dígitos válidos (aceita máscara como "29010-000"; não pode ser "00000000").',
@@ -235,6 +262,9 @@ const schemas = {
         minProperties: 1,
         description: 'Campos opcionais para atualização parcial de endereço (ao menos um campo válido deve ser informado).',
         properties: {
+            name: { type: 'string', minLength: 2, maxLength: 80, example: 'Escritório' },
+            apelido: { type: 'string', minLength: 2, maxLength: 80, description: 'Alias opcional para `name`.', example: 'Escritório' },
+            label: { type: 'string', minLength: 2, maxLength: 80, description: 'Alias opcional para `name`.', example: 'Escritório' },
             CEP: { type: 'string', example: '29010-000' },
             cep: { type: 'string', example: '29010000' },
             estado: { type: 'string', minLength: 2, maxLength: 60, example: 'ES' },
@@ -253,9 +283,9 @@ const schemas = {
     },
     CreateAddressRequest: {
         type: 'object',
-        required: ['CEP', 'estado', 'rua', 'numero_casa', 'bairro', 'cidade'],
+        required: ['CEP', 'numero_casa'],
         description:
-            'Criação de endereço. Aceita `CEP` ou alias `cep`. Apenas administradores podem enviar `customer_id` diferente do usuário do JWT.',
+            'Criação de endereço nomeado vinculado ao cliente. Regra do ViaCEP: se `rua`, `bairro`, `cidade` ou `estado` forem omitidos, o servidor consulta automaticamente o ViaCEP pelo `CEP` informado para preenchê-los. `name` (aliases `apelido`/`label`) assume `"Principal"` quando omitido.',
         properties: {
             customer_id: {
                 type: 'integer',
@@ -264,6 +294,28 @@ const schemas = {
                 description:
                     'ID do cliente dono do endereço (opcional; usuários comuns só podem omitir ou informar o próprio ID, caso contrário recebem 403).',
                 example: 1,
+            },
+            name: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 80,
+                default: 'Principal',
+                description: 'Nome do endereço (ex.: "Casa", "Trabalho"). Padrão: "Principal".',
+                example: 'Trabalho',
+            },
+            apelido: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 80,
+                description: 'Alias opcional para `name`.',
+                example: 'Trabalho',
+            },
+            label: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 80,
+                description: 'Alias opcional para `name`.',
+                example: 'Trabalho',
             },
             CEP: { type: 'string', example: '29010-000' },
             cep: { type: 'string', example: '29010000' },
@@ -758,9 +810,32 @@ const schemas = {
         properties: {
             id: { type: 'integer', example: 1 },
             customer_id: { type: 'integer', example: 1 },
+            address_id: {
+                type: 'integer',
+                nullable: true,
+                description: 'ID do endereço cadastrado selecionado para entrega (ou `null` em pedidos sem endereço vinculado).',
+                example: 1,
+            },
             order_date: { type: 'string', format: 'date-time' },
             order_items_id: { type: 'integer', example: 1 },
-            total_amount: { type: 'number', format: 'float', example: 140 },
+            total_amount: { type: 'number', format: 'float', example: 150 },
+            delivery_fee: {
+                type: 'number',
+                format: 'float',
+                description: 'Taxa de entrega calculada no servidor pelo bairro/cidade do endereço selecionado.',
+                example: 10,
+            },
+            delivery_fee_to_be_arranged: {
+                type: 'boolean',
+                description: 'Indica `true` quando o bairro selecionado ainda não tem taxa fixa na tabela ("a combinar").',
+                example: false,
+            },
+            delivery_address: {
+                type: 'string',
+                nullable: true,
+                description: 'Snapshot textual do endereço escolhido (com `[Nome]`) gravado no momento do pedido.',
+                example: '[Trabalho] Av. Dante Michelini, 1500 - Jardim Camburi, Vitória/ES - CEP 29090010',
+            },
             status: { $ref: '#/components/schemas/OrderStatus' },
             payment_method: { $ref: '#/components/schemas/PaymentMethod' },
             notes: {
@@ -901,6 +976,15 @@ const schemas = {
                 minimum: 1,
                 maximum: 2147483647,
                 description: 'Opcional; usuário comum recebe 403 ao tentar criar pedido para outro cliente.',
+                example: 1,
+            },
+            address_id: {
+                type: 'integer',
+                nullable: true,
+                minimum: 1,
+                maximum: 2147483647,
+                description:
+                    'ID de um dos endereços do cliente em `/addresses/`. Quando informado, o servidor calcula a `delivery_fee` pelo bairro/cidade e soma automaticamente ao `total_amount` (bairros não cadastrados ficam com taxa a combinar).',
                 example: 1,
             },
             order_date: {
@@ -1097,6 +1181,87 @@ const schemas = {
                 maximum: 100000,
                 example: 4.1,
             },
+        },
+    },
+    City: {
+        type: 'object',
+        properties: {
+            id: { type: 'integer', example: 1 },
+            name: { type: 'string', example: 'Vitória' },
+            normalized_name: { type: 'string', example: 'vitoria' },
+            state: { type: 'string', example: 'ES' },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+        },
+    },
+    DeliveryFee: {
+        type: 'object',
+        properties: {
+            id: { type: 'integer', example: 1 },
+            city_id: { type: 'integer', example: 1 },
+            neighborhood: { type: 'string', example: 'JARDIM CAMBURI' },
+            normalized_neighborhood: { type: 'string', example: 'jardim camburi' },
+            region: { type: 'string', example: 'VIII - Jardim Camburi' },
+            fee: { type: 'number', format: 'float', example: 14 },
+            city: { $ref: '#/components/schemas/City' },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+        },
+    },
+    CreateDeliveryFeeRequest: {
+        type: 'object',
+        description:
+            'Cadastro de taxa de entrega para um bairro vinculado a uma cidade (exclusivo admin). Aceita `city_id` ou `cidade`/`city` e aliases em português (`bairro`, `regiao`, `taxa`).',
+        properties: {
+            city_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 2 },
+            cidade: { type: 'string', minLength: 2, maxLength: 120, example: 'Vila Velha' },
+            city: { type: 'string', minLength: 2, maxLength: 120, example: 'Vila Velha' },
+            estado: { type: 'string', minLength: 2, maxLength: 2, example: 'ES' },
+            bairro: { type: 'string', minLength: 2, maxLength: 120, example: 'Praia da Costa' },
+            neighborhood: { type: 'string', minLength: 2, maxLength: 120, example: 'Praia da Costa' },
+            regiao: { type: 'string', minLength: 2, maxLength: 120, example: 'Vila Velha - Orla' },
+            region: { type: 'string', minLength: 2, maxLength: 120, example: 'Vila Velha - Orla' },
+            taxa: { type: 'number', minimum: 0, maximum: 10000, example: 12.5 },
+            fee: { type: 'number', minimum: 0, maximum: 10000, example: 12.5 },
+        },
+    },
+    UpdateDeliveryFeeRequest: {
+        type: 'object',
+        minProperties: 1,
+        description: 'Atualização parcial de taxa de entrega (exclusivo admin).',
+        properties: {
+            city_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 2 },
+            cidade: { type: 'string', minLength: 2, maxLength: 120, example: 'Vila Velha' },
+            bairro: { type: 'string', minLength: 2, maxLength: 120, example: 'Praia da Costa' },
+            regiao: { type: 'string', minLength: 2, maxLength: 120, example: 'Vila Velha - Orla' },
+            taxa: { type: 'number', minimum: 0, maximum: 10000, example: 15 },
+            fee: { type: 'number', minimum: 0, maximum: 10000, example: 15 },
+        },
+    },
+    CepDeliveryInfo: {
+        type: 'object',
+        properties: {
+            covered: { type: 'boolean', example: true },
+            to_be_arranged: { type: 'boolean', example: false },
+            city_id: { type: 'integer', nullable: true, example: 1 },
+            city: { type: 'string', nullable: true, example: 'Vitória' },
+            neighborhood: { type: 'string', nullable: true, example: 'PRAIA DO CANTO' },
+            region: { type: 'string', nullable: true, example: 'V - Praia do Canto' },
+            fee: { type: 'number', format: 'float', nullable: true, example: 10 },
+            message: { type: 'string', nullable: true, example: 'Taxa de entrega a combinar para esta localidade.' },
+        },
+    },
+    CepLookupResponse: {
+        type: 'object',
+        properties: {
+            CEP: { type: 'string', example: '29055200' },
+            cep: { type: 'string', example: '29055-200' },
+            rua: { type: 'string', example: 'Rua Aleixo Netto' },
+            bairro: { type: 'string', example: 'Praia do Canto' },
+            cidade: { type: 'string', example: 'Vitória' },
+            estado: { type: 'string', example: 'ES' },
+            complemento: { type: 'string', nullable: true, example: null },
+            delivery: { $ref: '#/components/schemas/CepDeliveryInfo' },
         },
     },
 };

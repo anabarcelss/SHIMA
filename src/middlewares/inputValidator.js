@@ -253,6 +253,7 @@ function validateAddressField(address) {
 }
 
 const ADDRESS_FIELD_KEYS = ['CEP', 'cep', 'estado', 'rua', 'numero_casa', 'bairro', 'cidade', 'referencia'];
+const ADDRESS_NAME_KEYS = ['name', 'address_name', 'apelido', 'label'];
 
 // Formata os campos estruturados da tabela addresses em texto resumido para customers.address
 function formatAddressSummary(addr) {
@@ -262,10 +263,57 @@ function formatAddressSummary(addr) {
     return withRef.slice(0, 255);
 }
 
-// Sanitiza e valida os campos da tabela addresses (CEP, estado, rua, numero_casa, bairro, cidade, referencia)
-function extractValidatedAddressFields(rawSource, { requireAllCoreFields }) {
+// Formata o endereço escolhido no pedido incluindo seu nome/apelido para histórico e WhatsApp
+function formatOrderDeliveryAddress(addr) {
+    const summary = formatAddressSummary(addr);
+    if (!summary) return '';
+    const label = typeof addr.name === 'string' ? sanitizeText(addr.name) : '';
+    if (!label) return summary.slice(0, 300);
+    return `[${label}] ${summary}`.slice(0, 300);
+}
+
+function validateAddressLabelText(label) {
+    if (!label || label.length < 2 || label.length > 80 || !/[a-zA-ZÀ-ÿ0-9]/.test(label)) {
+        return 'Nome do endereço inválido: informe entre 2 e 80 caracteres válidos';
+    }
+    return null;
+}
+
+// Sanitiza e valida os campos da tabela addresses (name/apelido, CEP, estado, rua, numero_casa, bairro, cidade, referencia)
+function extractValidatedAddressFields(
+    rawSource,
+    { requireAllCoreFields, allowViaCepAutoFill = false, ignorePlainNameKey = false }
+) {
     const raw = stripDangerousKeys(rawSource);
     const cleaned = {};
+    const missingViaCepFields = [];
+
+    const allowedNameKeys = ignorePlainNameKey
+        ? ['address_name', 'apelido', 'label']
+        : ADDRESS_NAME_KEYS;
+    const presentNameKeys = allowedNameKeys.filter((key) => raw[key] !== undefined);
+    if (presentNameKeys.length > 0) {
+        const sanitizedNames = [];
+        for (const key of presentNameKeys) {
+            if (typeof raw[key] !== 'string') {
+                return { error: `Formato inválido para o campo ${key}` };
+            }
+            const sanitized = sanitizeText(raw[key]);
+            const nameErr = validateAddressLabelText(sanitized);
+            if (nameErr) {
+                return { error: nameErr };
+            }
+            sanitizedNames.push(sanitized);
+        }
+        if (new Set(sanitizedNames).size > 1) {
+            return {
+                error: 'Conflito entre os campos de nome do endereço informados (name/apelido/label)',
+            };
+        }
+        cleaned.name = sanitizedNames[0];
+    } else if (requireAllCoreFields) {
+        cleaned.name = 'Principal';
+    }
 
     const cepKeys = ['CEP', 'cep'].filter((key) => raw[key] !== undefined);
     if (cepKeys.length > 0) {
@@ -311,9 +359,13 @@ function extractValidatedAddressFields(rawSource, { requireAllCoreFields }) {
             }
             cleaned[rule.key] = sanitized;
         } else if (requireAllCoreFields) {
-            return {
-                error: 'Todos os campos obrigatórios do endereço (CEP, estado, rua, numero_casa, bairro, cidade) devem ser informados',
-            };
+            if (allowViaCepAutoFill) {
+                missingViaCepFields.push(rule.key);
+            } else {
+                return {
+                    error: 'Todos os campos obrigatórios do endereço (CEP, estado, rua, numero_casa, bairro, cidade) devem ser informados',
+                };
+            }
         }
     }
 
@@ -348,7 +400,10 @@ function extractValidatedAddressFields(rawSource, { requireAllCoreFields }) {
         cleaned.referencia = null;
     }
 
-    return { cleaned };
+    return {
+        cleaned,
+        needsViaCepAutoFill: missingViaCepFields.length > 0,
+    };
 }
 
 // Valida parâmetros numéricos positivos na URL (:id)
@@ -432,7 +487,10 @@ function validateRegisterInput(req, res, next) {
 
     const { cleaned: cleanedAddress, error: addressError } = extractValidatedAddressFields(
         addressSource,
-        { requireAllCoreFields: true }
+        {
+            requireAllCoreFields: true,
+            ignorePlainNameKey: addressSource === raw,
+        }
     );
     if (addressError) {
         return next(new RequisicaoIncorreta(addressError));
@@ -567,7 +625,7 @@ function validateCustomerUpdateInput(req, res, next) {
     } else if (hasFlatAddress) {
         const { cleaned: cleanedAddress, error: addressError } = extractValidatedAddressFields(
             raw,
-            { requireAllCoreFields: false }
+            { requireAllCoreFields: false, ignorePlainNameKey: true }
         );
         if (addressError) return next(new RequisicaoIncorreta(addressError));
         if (Object.keys(cleanedAddress).length > 0) {
@@ -758,6 +816,16 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
             return { error: 'customer_id deve ser um inteiro positivo' };
         }
         cleaned.customer_id = Number(String(raw.customer_id).trim());
+    }
+
+    if (raw.address_id !== undefined) {
+        if (raw.address_id === null) {
+            cleaned.address_id = null;
+        } else if (!isValidPositiveInt(raw.address_id)) {
+            return { error: 'address_id deve ser um inteiro positivo' };
+        } else {
+            cleaned.address_id = Number(String(raw.address_id).trim());
+        }
     }
 
     if (requireAllCoreFields) {
@@ -1489,14 +1557,17 @@ function validateUpdateMenuImageInput(req, res, next) {
     return next();
 }
 
-// Sanitiza e valida criação de endereço (/addresses)
+// Sanitiza e valida criação de endereço (/addresses), permitindo preenchimento posterior via ViaCEP
 function validateCreateAddressInput(req, res, next) {
     if (!isPlainObject(req.body) || Object.keys(req.body).length === 0) {
         return next(new RequisicaoIncorreta('Dados para criação não fornecidos'));
     }
 
     const raw = stripDangerousKeys(req.body);
-    const { cleaned, error } = extractValidatedAddressFields(raw, { requireAllCoreFields: true });
+    const { cleaned, needsViaCepAutoFill, error } = extractValidatedAddressFields(raw, {
+        requireAllCoreFields: true,
+        allowViaCepAutoFill: true,
+    });
     if (error) {
         return next(new RequisicaoIncorreta(error));
     }
@@ -1508,6 +1579,7 @@ function validateCreateAddressInput(req, res, next) {
         cleaned.customer_id = Number(String(raw.customer_id).trim());
     }
 
+    req.viaCepAutoFillNeeded = Boolean(needsViaCepAutoFill);
     req.body = cleaned;
     return next();
 }
@@ -2021,6 +2093,214 @@ function validateMenuQuery(req, res, next) {
     return next();
 }
 
+// Valida parâmetro :cep na rota pública GET /cep/:cep
+function validateCepParam(req, res, next) {
+    const cep = sanitizeCep(req.params.cep);
+    if (!isValidCep(cep)) {
+        return next(new RequisicaoIncorreta('CEP inválido: informe 8 dígitos válidos'));
+    }
+    req.params.cep = cep;
+    return next();
+}
+
+function validateFeeNeighborhoodText(value) {
+    if (!value || value.length < 2 || value.length > 120 || !/[a-zA-ZÀ-ÿ]/.test(value)) {
+        return 'Bairro inválido: informe entre 2 e 120 caracteres com letras';
+    }
+    return null;
+}
+
+function validateFeeRegionText(value) {
+    if (!value || value.length < 2 || value.length > 120 || !/[a-zA-ZÀ-ÿ]/.test(value)) {
+        return 'Região inválida: informe entre 2 e 120 caracteres com letras';
+    }
+    return null;
+}
+
+function validateFeeCityText(value) {
+    if (!value || value.length < 2 || value.length > 120 || !/[a-zA-ZÀ-ÿ]/.test(value)) {
+        return 'Cidade inválida: informe entre 2 e 120 caracteres com letras';
+    }
+    return null;
+}
+
+// Valida filtros opcionais em GET /delivery-fees/ (?cidade=, ?bairro=, ?regiao= e aliases em inglês)
+function validateDeliveryFeeQuery(req, res, next) {
+    const query = req.query || {};
+    const filters = {};
+
+    const cityResult = resolveAliasedTextField(
+        query,
+        'city',
+        'cidade',
+        (val) => {
+            if (/^\d+$/.test(val)) {
+                return isValidPositiveInt(val) ? null : 'Filtro de cidade inválido';
+            }
+            return validateFeeCityText(val);
+        },
+        (key) => `Formato inválido para o filtro ${key}`
+    );
+    if (cityResult.error) return next(new RequisicaoIncorreta(cityResult.error));
+    if (cityResult.present) filters.city = cityResult.value;
+
+    const bairroResult = resolveAliasedTextField(
+        query,
+        'neighborhood',
+        'bairro',
+        validateFeeNeighborhoodText,
+        (key) => `Formato inválido para o filtro ${key}`
+    );
+    if (bairroResult.error) return next(new RequisicaoIncorreta(bairroResult.error));
+    if (bairroResult.present) filters.bairro = bairroResult.value;
+
+    const regiaoResult = resolveAliasedTextField(
+        query,
+        'region',
+        'regiao',
+        validateFeeRegionText,
+        (key) => `Formato inválido para o filtro ${key}`
+    );
+    if (regiaoResult.error) return next(new RequisicaoIncorreta(regiaoResult.error));
+    if (regiaoResult.present) filters.regiao = regiaoResult.value;
+
+    req.deliveryFeeFilters = filters;
+    return next();
+}
+
+// Sanitiza e valida campos permitidos de Delivery_fee (POST/PUT /delivery-fees/)
+function extractValidatedDeliveryFeeFields(rawSource, { requireCoreFields }) {
+    const raw = stripDangerousKeys(rawSource);
+    const cleaned = {};
+
+    if (raw.city_id !== undefined) {
+        if (!isValidPositiveInt(raw.city_id)) {
+            return { error: 'city_id deve ser um inteiro positivo' };
+        }
+        cleaned.city_id = Number(String(raw.city_id).trim());
+    }
+
+    const cityResult = resolveAliasedTextField(
+        raw,
+        'city',
+        'cidade',
+        validateFeeCityText,
+        (key) => `Formato inválido para o campo ${key}`
+    );
+    if (cityResult.error) return { error: cityResult.error };
+    if (cityResult.present) cleaned.cityName = cityResult.value;
+
+    if (raw.city_id !== undefined && cityResult.present) {
+        return { error: 'Informe apenas city_id ou cidade/city, não ambos' };
+    }
+
+    const stateKeys = ['state', 'estado', 'uf'].filter((key) => raw[key] !== undefined);
+    if (stateKeys.length > 0) {
+        const states = [];
+        for (const key of stateKeys) {
+            if (typeof raw[key] !== 'string') {
+                return { error: `Formato inválido para o campo ${key}` };
+            }
+            const uf = sanitizeText(raw[key]).toUpperCase();
+            if (!/^[A-Z]{2}$/.test(uf)) {
+                return { error: 'UF inválida: informe 2 letras válidas (ex.: ES)' };
+            }
+            states.push(uf);
+        }
+        if (new Set(states).size > 1) {
+            return { error: 'Conflito entre campos de estado/UF informados' };
+        }
+        cleaned.state = states[0];
+    }
+
+    const neighborhoodResult = resolveAliasedTextField(
+        raw,
+        'neighborhood',
+        'bairro',
+        validateFeeNeighborhoodText,
+        (key) => `Formato inválido para o campo ${key}`
+    );
+    if (neighborhoodResult.error) return { error: neighborhoodResult.error };
+    if (neighborhoodResult.present) cleaned.neighborhood = neighborhoodResult.value;
+
+    const regionResult = resolveAliasedTextField(
+        raw,
+        'region',
+        'regiao',
+        validateFeeRegionText,
+        (key) => `Formato inválido para o campo ${key}`
+    );
+    if (regionResult.error) return { error: regionResult.error };
+    if (regionResult.present) cleaned.region = regionResult.value;
+
+    const feeKeys = ['fee', 'taxa'].filter((key) => raw[key] !== undefined);
+    if (feeKeys.length > 0) {
+        const parsedFees = [];
+        for (const key of feeKeys) {
+            const parsed = parseValidNumber(raw[key]);
+            if (Number.isNaN(parsed) || parsed < 0 || parsed > 10000) {
+                return { error: 'Taxa de entrega inválida: informe um valor numérico entre 0 e 10000' };
+            }
+            parsedFees.push(Number(parsed.toFixed(2)));
+        }
+        if (parsedFees.length > 1 && parsedFees[0] !== parsedFees[1]) {
+            return { error: 'Conflito entre campos fee e taxa informados' };
+        }
+        cleaned.fee = parsedFees[0];
+    }
+
+    if (requireCoreFields) {
+        if (cleaned.city_id === undefined && !cleaned.cityName) {
+            return { error: 'Informe city_id ou cidade para a taxa de entrega' };
+        }
+        if (!cleaned.neighborhood || !cleaned.region || cleaned.fee === undefined) {
+            return {
+                error: 'Todos os campos obrigatórios (cidade/city_id, bairro, regiao, taxa) devem ser informados',
+            };
+        }
+    }
+
+    return { cleaned };
+}
+
+function validateCreateDeliveryFeeInput(req, res, next) {
+    if (!isPlainObject(req.body) || Object.keys(req.body).length === 0) {
+        return next(new RequisicaoIncorreta('Dados para criação não fornecidos'));
+    }
+
+    const { cleaned, error } = extractValidatedDeliveryFeeFields(req.body, {
+        requireCoreFields: true,
+    });
+    if (error) {
+        return next(new RequisicaoIncorreta(error));
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+function validateUpdateDeliveryFeeInput(req, res, next) {
+    if (!isPlainObject(req.body) || Object.keys(req.body).length === 0) {
+        return next(new RequisicaoIncorreta());
+    }
+
+    const { cleaned, error } = extractValidatedDeliveryFeeFields(req.body, {
+        requireCoreFields: false,
+    });
+    if (error) {
+        return next(new RequisicaoIncorreta(error));
+    }
+
+    if (Object.keys(cleaned).length === 0) {
+        return next(
+            new RequisicaoIncorreta('Nenhum dado válido informado para atualização da taxa de entrega')
+        );
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     ALLOWED_ERROR_REPORT_TYPES,
@@ -2039,11 +2319,13 @@ module.exports = {
     isValidCep,
     isValidMenuImageUrl,
     formatAddressSummary,
+    formatOrderDeliveryAddress,
     normalizePaymentMethod,
     normalizeErrorReportType,
     normalizeConnectionType,
     normalizeErrorReportStatus,
     validateIdParam,
+    validateCepParam,
     validatePaginationQuery,
     validateRegisterInput,
     validateLoginInput,
@@ -2064,6 +2346,9 @@ module.exports = {
     validateUnitQuery,
     validateCreateUnitInput,
     validateUpdateUnitInput,
+    validateDeliveryFeeQuery,
+    validateCreateDeliveryFeeInput,
+    validateUpdateDeliveryFeeInput,
     validateDeviceProfileInput,
     validateCreateErrorReportInput,
     validateUpdateErrorReportInput,

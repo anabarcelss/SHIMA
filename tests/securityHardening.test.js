@@ -1498,4 +1498,193 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             else process.env.WHATSAPP_WATCHDOG_AUTO_RESTART = prevAutoRestart;
         }
     });
+
+    it('Taxas de entrega, catálogo dos 80 bairros de Vitória/Vila Velha, normalização e ViaCEP (T1, T2, T3 — sem MySQL)', async () => {
+        const {
+            INITIAL_CITIES,
+            REGION_FEES,
+            VITORIA_NEIGHBORHOODS,
+            normalizeLocationName,
+            buildNeighborhoodLookupCandidates,
+        } = require('../src/cfg/deliveryFeeCatalog.js');
+        const migration = require('../src/migrations/20261201170000-create-cities-and-delivery-fees.js');
+        const { lookupCep } = require('../src/cfg/viaCep.js');
+
+        // T1: Integridade das 2 cidades, 80 bairros de Vitória e valores por regional
+        assert.equal(INITIAL_CITIES.length, 2);
+        assert.deepEqual(
+            INITIAL_CITIES.map((c) => `${c.name}/${c.state}`),
+            ['Vitória/ES', 'Vila Velha/ES']
+        );
+        assert.deepEqual(REGION_FEES, {
+            'I - Centro': 10,
+            'II - Santo Antônio': 6,
+            'III - Jucutuquara': 8,
+            'IV - Maruípe': 6,
+            'V - Praia do Canto': 10,
+            'VI - Goiabeiras': 10,
+            'VII - São Pedro': 2,
+            'VIII - Jardim Camburi': 14,
+            'IX - Jardim da Penha': 10,
+        });
+        assert.equal(VITORIA_NEIGHBORHOODS.length, 80);
+
+        const expectedRegionCounts = {
+            'I - Centro': 8,
+            'II - Santo Antônio': 12,
+            'III - Jucutuquara': 14,
+            'IV - Maruípe': 12,
+            'V - Praia do Canto': 9,
+            'VI - Goiabeiras': 7,
+            'VII - São Pedro': 10,
+            'VIII - Jardim Camburi': 2,
+            'IX - Jardim da Penha': 6,
+        };
+        const actualCounts = {};
+        const seenNormalized = new Set();
+        for (const row of VITORIA_NEIGHBORHOODS) {
+            actualCounts[row.region] = (actualCounts[row.region] || 0) + 1;
+            assert.equal(row.fee, REGION_FEES[row.region], `Taxa incorreta para ${row.neighborhood}`);
+            const norm = normalizeLocationName(row.neighborhood);
+            assert.equal(seenNormalized.has(norm), false, `Bairro duplicado no catálogo: ${row.neighborhood}`);
+            seenNormalized.add(norm);
+        }
+        assert.deepEqual(actualCounts, expectedRegionCounts);
+
+        // T1 (parte 2): Simulação idempotente da migration create-cities-and-delivery-fees
+        let nextCityId = 1;
+        let nextFeeId = 1;
+        const dbCities = [];
+        const dbFees = [];
+        const createTableCalls = [];
+
+        const mockQueryInterface = {
+            async createTable(tableName) {
+                createTableCalls.push(tableName);
+            },
+            async addIndex() {},
+            sequelize: {
+                async query(sql) {
+                    if (sql.includes('FROM cities')) {
+                        return [dbCities.map((c) => ({ ...c }))];
+                    }
+                    if (sql.includes('FROM delivery_fees')) {
+                        return [dbFees.map((f) => ({ ...f }))];
+                    }
+                    return [[]];
+                },
+            },
+            async bulkInsert(table, rows) {
+                if (table === 'cities') {
+                    for (const row of rows) {
+                        dbCities.push({ id: nextCityId++, ...row });
+                    }
+                    return;
+                }
+                if (table === 'delivery_fees') {
+                    for (const row of rows) {
+                        dbFees.push({ id: nextFeeId++, ...row });
+                    }
+                }
+            },
+        };
+
+        await migration.up(mockQueryInterface, {
+            INTEGER: 'INTEGER',
+            STRING: (len) => `STRING(${len})`,
+            DECIMAL: (p, s) => `DECIMAL(${p},${s})`,
+            DATE: 'DATE',
+        });
+        assert.deepEqual(createTableCalls, ['cities', 'delivery_fees']);
+        assert.equal(dbCities.length, 2);
+        assert.equal(dbFees.length, 80);
+        const vitoriaId = dbCities.find((c) => c.name === 'Vitória').id;
+        const vilaVelhaId = dbCities.find((c) => c.name === 'Vila Velha').id;
+        assert.equal(dbFees.filter((f) => f.city_id === vitoriaId).length, 80);
+        assert.equal(dbFees.filter((f) => f.city_id === vilaVelhaId).length, 0);
+
+        // Segunda execução da migration não duplica cidades nem bairros
+        await migration.up(mockQueryInterface, {
+            INTEGER: 'INTEGER',
+            STRING: (len) => `STRING(${len})`,
+            DECIMAL: (p, s) => `DECIMAL(${p},${s})`,
+            DATE: 'DATE',
+        });
+        assert.equal(dbCities.length, 2);
+        assert.equal(dbFees.length, 80);
+
+        // T2: Normalização ViaCEP <-> Planilha
+        const catalogJoana = normalizeLocationName('JOANA D´ARC');
+        assert.ok(buildNeighborhoodLookupCandidates("Joana D'Arc").includes(catalogJoana));
+        assert.ok(buildNeighborhoodLookupCandidates('joana d’arc').includes(catalogJoana));
+        assert.ok(buildNeighborhoodLookupCandidates('Joana Darc').includes(catalogJoana));
+
+        const catalogMoscoso = normalizeLocationName('DO MOSCOSO');
+        assert.ok(buildNeighborhoodLookupCandidates('Moscoso').includes(catalogMoscoso));
+
+        const catalogDaPenha = normalizeLocationName('DA PENHA');
+        const catalogJardimPenha = normalizeLocationName('JARDIM DA PENHA');
+        const penhaCandidates = buildNeighborhoodLookupCandidates('Penha');
+        assert.ok(penhaCandidates.includes(catalogDaPenha));
+        assert.equal(penhaCandidates.includes(catalogJardimPenha), false);
+
+        assert.equal(normalizeLocationName('São Pedro'), normalizeLocationName('SAO PEDRO'));
+
+        // T3: Helper lookupCep com fetcher mockado
+        const validViaCep = await lookupCep('29055-200', {
+            fetcher: async (url) => {
+                assert.equal(url, 'https://viacep.com.br/ws/29055200/json/');
+                return {
+                    ok: true,
+                    status: 200,
+                    async json() {
+                        return {
+                            cep: '29055-200',
+                            logradouro: '<b>Rua Aleixo Netto</b>',
+                            complemento: '',
+                            bairro: 'Praia do Canto',
+                            localidade: 'Vitória',
+                            uf: 'es',
+                        };
+                    },
+                };
+            },
+        });
+        assert.deepEqual(validViaCep, {
+            CEP: '29055200',
+            cep: '29055-200',
+            rua: 'Rua Aleixo Netto',
+            bairro: 'Praia do Canto',
+            cidade: 'Vitória',
+            estado: 'ES',
+            complemento: null,
+        });
+
+        await assert.rejects(() => lookupCep('123'), (err) => err.status === 400);
+        await assert.rejects(() => lookupCep('00000000'), (err) => err.status === 400);
+
+        await assert.rejects(
+            () =>
+                lookupCep('99999999', {
+                    fetcher: async () => ({
+                        ok: true,
+                        status: 200,
+                        async json() {
+                            return { erro: true };
+                        },
+                    }),
+                }),
+            (err) => err.status === 404 && err.message.includes('CEP não encontrado')
+        );
+
+        await assert.rejects(
+            () =>
+                lookupCep('29010000', {
+                    fetcher: async () => {
+                        throw new Error('connect ETIMEDOUT');
+                    },
+                }),
+            (err) => err.status === 503 && err.message.includes('ViaCEP temporariamente indisponível')
+        );
+    });
 });

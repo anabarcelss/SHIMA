@@ -1,15 +1,21 @@
 const Controller = require('./Controller.js');
 const OrderServices = require("../services/OrderServices.js");
+const DeliveryFeeServices = require("../services/DeliveryFeeServices.js");
 const BaseError = require("../errors/BaseError.js");
 const NotFound = require("../errors/NotFound.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const { loadAuthenticatedUser } = require("../middlewares/authorize.js");
-const { normalizePaymentMethod, ALLOWED_PAYMENT_METHODS } = require("../middlewares/inputValidator.js");
+const {
+    normalizePaymentMethod,
+    ALLOWED_PAYMENT_METHODS,
+    formatOrderDeliveryAddress,
+} = require("../middlewares/inputValidator.js");
 const { resolveCanonicalAddon } = require("../cfg/addonCatalog.js");
 const { createBotClient } = require("../cfg/botClient.js");
 const dataSource = require("../models");
 
 const orderServices = new OrderServices();
+const deliveryFeeServices = new DeliveryFeeServices();
 const AUTO_ACCEPTED_PAYMENT_METHODS = new Set([
     'Dinheiro',
     'Cartão Crédito',
@@ -175,6 +181,50 @@ class OrderController extends Controller {
                 const menuItemById = new Map(lockedMenuItems.map((item) => [Number(item.id), item]));
                 const unitById = new Map(loadedUnits.map((unit) => [Number(unit.id), unit]));
 
+                let resolvedAddressId = null;
+                let resolvedDeliveryFee = 0;
+                let deliveryFeeToBeArranged = false;
+                let resolvedDeliveryAddress = null;
+
+                if (req.body.address_id !== undefined && req.body.address_id !== null) {
+                    const selectedAddress = await dataSource.Address.findByPk(req.body.address_id, {
+                        transaction,
+                    });
+                    if (!selectedAddress) {
+                        if (authUser.role !== 'admin') {
+                            throw new BaseError(
+                                'Acesso negado: endereço não pertence ao cliente.',
+                                403
+                            );
+                        }
+                        throw new RequisicaoIncorreta('Endereço não encontrado');
+                    }
+                    if (Number(selectedAddress.customer_id) !== Number(targetCustomerId)) {
+                        throw new BaseError(
+                            'Acesso negado: endereço não pertence ao cliente.',
+                            403
+                        );
+                    }
+
+                    resolvedAddressId = Number(selectedAddress.id);
+                    resolvedDeliveryAddress = formatOrderDeliveryAddress(selectedAddress.toJSON());
+                    const feeResolution = await deliveryFeeServices.resolveDeliveryFeeForLocation(
+                        {
+                            cidade: selectedAddress.cidade,
+                            bairro: selectedAddress.bairro,
+                            estado: selectedAddress.estado,
+                        },
+                        { transaction }
+                    );
+                    if (feeResolution.covered) {
+                        resolvedDeliveryFee = Number(Number(feeResolution.fee).toFixed(2));
+                        deliveryFeeToBeArranged = false;
+                    } else {
+                        resolvedDeliveryFee = 0;
+                        deliveryFeeToBeArranged = true;
+                    }
+                }
+
                 for (const [menuId, totalQty] of qtyByMenuId.entries()) {
                     const menuItem = menuItemById.get(menuId);
                     if (
@@ -246,6 +296,8 @@ class OrderController extends Controller {
                     throw new RequisicaoIncorreta("Valor total do pedido inválido");
                 }
 
+                const finalTotalAmount = Number((serverTotalAmount + resolvedDeliveryFee).toFixed(2));
+
                 let resolvedNotes = req.body.notes ?? null;
                 if (!resolvedNotes && (resolvedUnitItems.length > 0 || resolvedAddons.length > 0)) {
                     const autoParts = [];
@@ -272,12 +324,16 @@ class OrderController extends Controller {
                 const newOrder = await this.entityService.createRegistry(
                     {
                         customer_id: targetCustomerId,
+                        address_id: resolvedAddressId,
                         order_date: new Date(),
                         order_items_id:
                             requestedItems.length > 0
                                 ? Number(requestedItems[0].menu_item_id)
                                 : null,
-                        total_amount: serverTotalAmount,
+                        total_amount: finalTotalAmount,
+                        delivery_fee: resolvedDeliveryFee,
+                        delivery_fee_to_be_arranged: deliveryFeeToBeArranged,
+                        delivery_address: resolvedDeliveryAddress,
                         status: initialStatus,
                         payment_method: resolvedPaymentMethod,
                         notes: resolvedNotes,

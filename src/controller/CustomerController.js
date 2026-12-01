@@ -83,6 +83,7 @@ class CustomerController extends Controller {
                 if (address && typeof address === 'object') {
                     addrRecord = await addressServices.createRegistry({
                         customer_id: createdCustomer.id,
+                        name: address.name || 'Principal',
                         CEP: address.CEP,
                         estado: address.estado,
                         rua: address.rua,

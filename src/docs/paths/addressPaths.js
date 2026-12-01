@@ -47,9 +47,9 @@ module.exports = {
         },
         post: {
             tags: ['Endereços'],
-            summary: 'Cadastrar novo endereço',
+            summary: 'Cadastrar novo endereço nomeado (com auto-preenchimento ViaCEP)',
             description:
-                'Cria um endereço vinculado ao usuário autenticado (ou ao `customer_id` informado quando `admin`) e atualiza automaticamente o resumo `customers.address`.',
+                'Cria um endereço nomeado (`name`/`apelido`/`label`, padrão `"Principal"`) vinculado ao usuário autenticado (ou ao `customer_id` informado quando `admin`) e atualiza automaticamente o resumo `customers.address`. O cliente pode cadastrar múltiplos endereços. Regra do ViaCEP: caso `rua`, `bairro`, `cidade` ou `estado` sejam omitidos junto a `CEP` + `numero_casa`, o servidor consulta o ViaCEP automaticamente.',
             security: [{ bearerAuth: [] }],
             requestBody: {
                 required: true,

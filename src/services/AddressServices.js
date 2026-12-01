@@ -6,6 +6,7 @@ class AddressServices extends Services {
         super('Address', {
             createFields: [
                 'customer_id',
+                'name',
                 'CEP',
                 'estado',
                 'rua',
@@ -15,6 +16,7 @@ class AddressServices extends Services {
                 'referencia',
             ],
             updateFields: [
+                'name',
                 'CEP',
                 'estado',
                 'rua',

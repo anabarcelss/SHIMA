@@ -84,9 +84,12 @@ const {
 Busca o pedido no MySQL pelo ID informado (via `OrderServices.getOrderWithDetailsById(orderId)`), combina os dados do banco com os dados extras enviados pelo app e envia a mensagem padronizada de confirmação para o WhatsApp do cliente.
 
 #### Dados carregados automaticamente do banco (MySQL / Sequelize)
-- **`Order`**: `id`, `customer_id`, `order_date`, `order_items_id`, `total_amount`, `status`, `payment_method`, `createdAt`
-- **`Customer`**: `id`, `name`, `email`, `address`, `phone`, `role` (`password` é explicitamente excluído)
-- **`Menu_item`**: `id`, `name`, `category`, `ingredients`, `price`, `description`, `quantity`, `stock`
+- **`Order`**: `id`, `customer_id`, `address_id`, `order_date`, `order_items_id`, `total_amount`, `delivery_fee`, `delivery_fee_to_be_arranged`, `delivery_address`, `status`, `payment_method`, `notes`, `createdAt`
+- **`Customer`**: `id`, `name`, `email`, `address`, `phone`, `role` (`password` e `cpf` são explicitamente excluídos)
+- **`Address` (`deliveryAddressRecord`)**: `id`, `name`, `CEP`, `estado`, `rua`, `numero_casa`, `bairro`, `cidade`, `referencia` (usado como endereço selecionado no pedido quando presente)
+- **`Menu_item` / `Order_item`**: `id`, `name`, `category`, `ingredients`, `price`, `description`, `quantity`, `stock`
+
+> **Cálculo de preço e taxa de entrega sem dupla contagem:** quando o pedido é criado com `address_id`, `order.total_amount` já inclui `order.delivery_fee`. Tanto `formatOrderMessage` quanto `formatDispatchMessage` descontam `order.delivery_fee` de `order.total_amount` ao exibir `💰 *Preço:*` (subtotal dos itens), usam o snapshot `order.delivery_address` (ou `deliveryAddressRecord`) em vez de depender apenas do endereço legado de `customers.address`, e exibem `🛵 *Taxa de entrega:* A combinar` automaticamente quando `order.delivery_fee_to_be_arranged` for `true`.
 
 #### Parâmetros
 
@@ -101,14 +104,14 @@ Busca o pedido no MySQL pelo ID informado (via `OrderServices.getOrderWithDetail
 |---|---|---|---|
 | `phone` / `customerPhone` / `customer_phone` | `string` | `order.Customer.phone` | Número de destino no WhatsApp (somente fora de `APP_ENV=production`; em produção qualquer sobrescrita é rejeitada com `400` em `botApp.js` e ignorada em `whatsappWeb.js`, enviando exclusivamente para `order.Customer.phone` persistido no MySQL). |
 | `customerName` / `customer_name` | `string` | `order.Customer.name` ou `'Cliente'` | Nome exibido na mensagem. |
-| `address` | `string` | `order.Customer.address` ou `'Não informado'` | Endereço de entrega. |
+| `address` | `string` | `order.delivery_address`, `order.deliveryAddressRecord` ou `order.Customer.address` | Endereço de entrega exibido na mensagem (prioriza o endereço escolhido no pedido). |
 | `addressNumber` / `numero` | `string \| number` | — | Número ou complemento anexado ao endereço (`", Nº <valor>"`) caso ainda não conste em `address`. |
 | `items` | `Array<string \| object> \| string` | `order.Menu_item` | Lista detalhada de itens. Objetos aceitam `{ name \| title, quantity \| qty, price \| unitPrice }`. |
 | `quantity` | `number` | `1` | Quantidade aplicada ao `order.Menu_item` quando `items` não é informado. |
 | `orderDate` / `order_date` | `Date \| string \| number` | `order.order_date \|\| order.createdAt \|\| new Date()` | Data/hora do pedido (formatada em `America/Sao_Paulo`). |
 | `estimatedTime` / `estimated_time` | `number \| string` | `'40 a 50 minutos'` | Tempo estimado de preparo/entrega (números são convertidos para `"<N> minutos"`). |
-| `price` / `subtotal` | `number` | `order.total_amount` (ou `0`) | Valor dos itens antes da taxa de entrega. |
-| `deliveryFee` / `delivery_fee` | `number` | `0` | Taxa de entrega. Quando `0`, exibe `Grátis (R$ 0,00)`. |
+| `price` / `subtotal` | `number` | `order.total_amount - order.delivery_fee` | Valor dos itens antes da taxa de entrega (evitando dupla contagem quando `order.total_amount` já inclui a taxa). |
+| `deliveryFee` / `delivery_fee` | `number` | `order.delivery_fee` (ou `0`) | Taxa de entrega. Exibe `A combinar` quando `delivery_fee_to_be_arranged` for `true`, ou `Grátis (R$ 0,00)` quando `0`. |
 | `totalWithDelivery` | `number` | `itemsPrice + deliveryFee` | Total final exibido na mensagem. |
 | `payment_method` / `paymentMethod` | `string` | `order.payment_method` | Forma de pagamento exibida na mensagem (`Cartão Crédito`, `Cartão Débito`, `Cartão Crédito e Débito`, `Pix`, `Voucher` ou `Dinheiro`). |
 

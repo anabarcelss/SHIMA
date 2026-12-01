@@ -280,6 +280,67 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
             const dispatchOverrideMsg = formatDispatchMessage(sampleOrder, { paymentMethod: 'Dinheiro' });
             assert.ok(dispatchOverrideMsg.includes('💳 *Forma de pagamento:* Dinheiro'));
         });
+
+        it('formatOrderMessage e formatDispatchMessage devem exibir endereço do pedido, taxa real sem dupla contagem e "A combinar"', () => {
+            const coveredOrder = {
+                id: 101,
+                status: 'Confirmado',
+                order_date: new Date('2026-12-01T18:00:00Z'),
+                total_amount: 78.9,
+                delivery_fee: 14.0,
+                delivery_fee_to_be_arranged: false,
+                delivery_address: '[Trabalho] Av. Dante Michelini, 1500 - Jardim Camburi, Vitória/ES - CEP 29090010',
+                payment_method: 'Pix',
+                Customer: {
+                    name: 'Cliente Taxa Jardim Camburi',
+                    phone: '27988460599',
+                    address: 'Rua Outro Endereço, 10 - Centro',
+                },
+                Menu_item: { name: 'Combo Salmão', price: 64.9 },
+            };
+
+            const coveredOrderMsg = formatOrderMessage(coveredOrder);
+            assert.ok(
+                coveredOrderMsg.includes('[Trabalho] Av. Dante Michelini, 1500 - Jardim Camburi, Vitória/ES - CEP 29090010'),
+                'Deve exibir o endereço selecionado no pedido'
+            );
+            assert.ok(coveredOrderMsg.includes('💰 *Preço:* R$ 64,90'), 'Preço dos itens não deve somar a taxa duas vezes');
+            assert.ok(coveredOrderMsg.includes('🛵 *Taxa de entrega:* R$ 14,00'));
+            assert.ok(coveredOrderMsg.includes('🧾 *Total:* R$ 78,90'));
+
+            const coveredDispatchMsg = formatDispatchMessage(coveredOrder);
+            assert.ok(
+                coveredDispatchMsg.includes('[Trabalho] Av. Dante Michelini, 1500 - Jardim Camburi, Vitória/ES - CEP 29090010')
+            );
+            assert.ok(coveredDispatchMsg.includes('💰 *Preço:* R$ 64,90'));
+            assert.ok(coveredDispatchMsg.includes('🛵 *Taxa de entrega:* R$ 14,00'));
+            assert.ok(coveredDispatchMsg.includes('🧾 *Total:* R$ 78,90'));
+
+            const toArrangeOrder = {
+                id: 102,
+                status: 'Confirmado',
+                order_date: new Date('2026-12-01T18:05:00Z'),
+                total_amount: 64.9,
+                delivery_fee: 0,
+                delivery_fee_to_be_arranged: true,
+                delivery_address: '[Praia] Av. Champagnat, 100 - Praia da Costa, Vila Velha/ES - CEP 29101010',
+                payment_method: 'Pix',
+                Customer: {
+                    name: 'Cliente Vila Velha',
+                    phone: '27988460599',
+                    address: 'Rua Outro Endereço, 10 - Centro',
+                },
+                Menu_item: { name: 'Combo Salmão', price: 64.9 },
+            };
+
+            const toArrangeOrderMsg = formatOrderMessage(toArrangeOrder);
+            assert.ok(toArrangeOrderMsg.includes('🛵 *Taxa de entrega:* A combinar'));
+            assert.ok(toArrangeOrderMsg.includes('🧾 *Total:* R$ 64,90'));
+
+            const toArrangeDispatchMsg = formatDispatchMessage(toArrangeOrder);
+            assert.ok(toArrangeDispatchMsg.includes('🛵 *Taxa de entrega:* A combinar'));
+            assert.ok(toArrangeDispatchMsg.includes('🧾 *Total:* R$ 64,90'));
+        });
     });
 
     describe('2. Envio de texto e pedidos (sendTextMessage, sendCustomerOrder, sendRandomCustomerOrder)', () => {

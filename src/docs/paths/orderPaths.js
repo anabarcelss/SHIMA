@@ -6,7 +6,7 @@ module.exports = {
             tags: ['Pedidos'],
             summary: 'Criar novo pedido',
             description:
-                'Cria um pedido vinculado ao cliente autenticado (apenas `admin` pode informar `customer_id` de outro cliente). Aceita `order_items`/`order_items_id` (cardápio), `unit_items` (peças unitárias da tabela `units`) e `addons` (adicionais do catálogo canônico). O `total_amount` é sempre calculado integralmente no servidor; o `status` inicial é definido em `"Confirmado"` para Dinheiro/Cartão/Voucher e `"Pendente"` para `"Pix"`.',
+                'Cria um pedido vinculado ao cliente autenticado (apenas `admin` pode informar `customer_id` de outro cliente). Aceita `order_items`/`order_items_id` (cardápio), `unit_items` (peças unitárias da tabela `units`), `addons` (adicionais do catálogo canônico) e `address_id` (seleção de um dos endereços do cliente). Quando `address_id` é informado, a taxa de entrega (`delivery_fee`) é calculada no servidor pelo bairro/cidade e somada automaticamente ao `total_amount` (ou marcada como a combinar quando fora da tabela). O `status` inicial é definido em `"Confirmado"` para Dinheiro/Cartão/Voucher e `"Pendente"` para `"Pix"`.',
             security: [{ bearerAuth: [] }],
             requestBody: {
                 required: true,

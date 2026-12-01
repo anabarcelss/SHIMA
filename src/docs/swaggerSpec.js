@@ -3,6 +3,7 @@ const { securitySchemes, parameters, schemas, responses } = require('./schemas.j
 const generalPaths = require('./paths/generalPaths.js');
 const authCustomerPaths = require('./paths/authCustomerPaths.js');
 const addressPaths = require('./paths/addressPaths.js');
+const deliveryFeePaths = require('./paths/deliveryFeePaths.js');
 const menuPaths = require('./paths/menuPaths.js');
 const menuImagePaths = require('./paths/menuImagePaths.js');
 const unitPaths = require('./paths/unitPaths.js');
@@ -15,7 +16,7 @@ const swaggerSpec = {
         title: 'Shimã Sushi API',
         version: '1.0.0',
         description: [
-            'API REST do restaurante **Shimã Sushi** para cadastro e autenticação de clientes, endereços, cardápio com imagens, pedidos e notificações de despacho via WhatsApp Web.',
+            'API REST do restaurante **Shimã Sushi** para cadastro e autenticação de clientes, múltiplos endereços nomeados (com regra obrigatória de consulta ViaCEP), taxas de entrega por cidade/bairro/região, cardápio com imagens, pedidos e notificações de despacho via WhatsApp Web.',
             '',
             '### Autenticação e Segurança',
             '- **JWT (`bearerAuth`)**: tokens assinados em `HS256` (`issuer: "shima-api"`, validade de 15 minutos) emitidos em `POST /login`.',
@@ -42,7 +43,9 @@ const swaggerSpec = {
         { name: 'Geral', description: 'Verificação de saúde e status da API' },
         { name: 'Autenticação', description: 'Cadastro de clientes e login via CPF/senha com emissão de JWT' },
         { name: 'Clientes', description: 'Consulta, atualização e remoção de clientes (RBAC/anti-IDOR)' },
-        { name: 'Endereços', description: 'Gerenciamento dos endereços estruturados vinculados aos clientes' },
+        { name: 'Endereços', description: 'Gerenciamento de múltiplos endereços estruturados e nomeados vinculados aos clientes' },
+        { name: 'CEP / ViaCEP', description: 'Consulta obrigatória de CEP via ViaCEP integrada às taxas de entrega' },
+        { name: 'Taxas de Entrega', description: 'Cidades, bairros e regionais com taxa de entrega (Vitória e Vila Velha)' },
         { name: 'Cardápio', description: 'Consulta pública e administração dos itens do cardápio' },
         { name: 'Imagens do Cardápio', description: 'Gerenciamento de imagens e definição automática de imagem principal' },
         { name: 'Unidades', description: 'Consulta pública e administração das peças unitárias (Monte seu Combo)' },
@@ -53,6 +56,7 @@ const swaggerSpec = {
         ...generalPaths,
         ...authCustomerPaths,
         ...addressPaths,
+        ...deliveryFeePaths,
         ...menuPaths,
         ...menuImagePaths,
         ...unitPaths,

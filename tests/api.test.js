@@ -315,6 +315,9 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                 for (const schemaName of [
                     'Customer',
                     'Address',
+                    'City',
+                    'DeliveryFee',
+                    'CepLookupResponse',
                     'MenuItem',
                     'MenuImage',
                     'Unit',
@@ -436,7 +439,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     expressKeys,
                     'As rotas documentadas no OpenAPI devem corresponder exatamente às rotas registradas no Express'
                 );
-                assert.equal(openApiKeys.length, 54);
+                assert.equal(openApiKeys.length, 61);
 
                 for (const [key, expressOp] of expressMap.entries()) {
                     const docOp = openApiMap.get(key);
@@ -2301,6 +2304,458 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     process.env.APP_ENV = prevAppEnv;
                 }
             }
+        });
+    });
+
+    describe('7. Taxas de Entrega, ViaCEP, Múltiplos Endereços Nomeados e Seleção no Pedido', () => {
+        const createdDeliveryFeeIds = [];
+        const tempAddressIds = [];
+        const tempOrderIds = [];
+        let deliveryTestMenuItemId = null;
+        let addrPrincipalId = null;
+        let addrJardimCamburiId = null;
+        let addrSaoPedroId = null;
+        let addrVilaVelhaId = null;
+
+        before(async () => {
+            const tempItem = await dataSource.Menu_item.create({
+                name: `Combo Entrega API ${uniqueSuffix}`,
+                category: 'Combos',
+                ingredients: 'Salmão fresco e cream cheese',
+                price: 64.9,
+                description: 'Item temporário para teste de taxa de entrega',
+                quantity: 20,
+                stock: 50,
+            });
+            deliveryTestMenuItemId = tempItem.id;
+        });
+
+        after(async () => {
+            const { resetViaCepFetcher } = require('../src/cfg/viaCep.js');
+            resetViaCepFetcher();
+            if (tempOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: tempOrderIds } }).catch(() => {});
+            }
+            if (tempAddressIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: tempAddressIds } }).catch(() => {});
+            }
+            if (createdDeliveryFeeIds.length > 0) {
+                await dataSource.Delivery_fee.destroy({ where: { id: createdDeliveryFeeIds } }).catch(() => {});
+            }
+            if (deliveryTestMenuItemId) {
+                await dataSource.Menu_item.destroy({ where: { id: deliveryTestMenuItemId } }).catch(() => {});
+            }
+        });
+
+        it('T4 & T5: leitura pública e CRUD admin de cidades e taxas de entrega preservando Vila Velha vazia ao final', async () => {
+            const citiesRes = await apiRequest('/delivery-fees/cities');
+            assert.equal(citiesRes.status, 200);
+            assert.equal(citiesRes.data.length, 2);
+            assert.deepEqual(
+                citiesRes.data.map((c) => c.name),
+                ['Vitória', 'Vila Velha']
+            );
+
+            const allFeesRes = await apiRequest('/delivery-fees/');
+            assert.equal(allFeesRes.status, 200);
+            assert.equal(allFeesRes.data.length, 80);
+
+            const saoPedroRes = await apiRequest('/delivery-fees/?regiao=S%C3%A3o%20Pedro');
+            assert.equal(saoPedroRes.status, 200);
+            assert.equal(saoPedroRes.data.length, 10);
+            assert.ok(saoPedroRes.data.every((f) => Number(f.fee) === 2 && f.region === 'VII - São Pedro'));
+
+            const joanaRes = await apiRequest("/delivery-fees/?bairro=Joana%20D'Arc&cidade=Vit%C3%B3ria");
+            assert.equal(joanaRes.status, 200);
+            assert.equal(joanaRes.data.length, 1);
+            assert.equal(joanaRes.data[0].neighborhood, 'JOANA D´ARC');
+            assert.equal(joanaRes.data[0].region, 'IV - Maruípe');
+            assert.equal(Number(joanaRes.data[0].fee), 6);
+
+            const vvListRes = await apiRequest('/delivery-fees/?cidade=Vila%20Velha');
+            assert.equal(vvListRes.status, 200);
+            assert.deepEqual(vvListRes.data, []);
+
+            // T5: Bloqueios 401 e 403
+            assert.equal(
+                (await apiRequest('/delivery-fees/', {
+                    method: 'POST',
+                    body: { cidade: 'Vila Velha', bairro: 'Praia da Costa', regiao: 'Vila Velha', taxa: 12.5 },
+                })).status,
+                401
+            );
+            assert.equal(
+                (await apiRequest('/delivery-fees/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: { cidade: 'Vila Velha', bairro: 'Praia da Costa', regiao: 'Vila Velha', taxa: 12.5 },
+                })).status,
+                403
+            );
+
+            // CRUD admin em Vila Velha com limpeza obrigatória
+            let tempFeeId = null;
+            try {
+                const createdFee = await apiRequest('/delivery-fees/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        cidade: 'Vila Velha',
+                        bairro: 'Praia da Costa',
+                        regiao: 'Vila Velha - Orla',
+                        taxa: 12.5,
+                    },
+                });
+                assert.equal(createdFee.status, 201);
+                assert.equal(createdFee.data.fee, 12.5);
+                assert.equal(createdFee.data.city.name, 'Vila Velha');
+                tempFeeId = createdFee.data.id;
+                createdDeliveryFeeIds.push(tempFeeId);
+
+                const dupFee = await apiRequest('/delivery-fees/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        cidade: 'Vila Velha',
+                        bairro: 'Praia da Costa',
+                        regiao: 'Vila Velha - Orla',
+                        taxa: 15,
+                    },
+                });
+                assert.equal(dupFee.status, 400);
+
+                const updatedFee = await apiRequest(`/delivery-fees/${tempFeeId}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { taxa: 15 },
+                });
+                assert.equal(updatedFee.status, 200);
+
+                const getUpdated = await apiRequest(`/delivery-fees/${tempFeeId}`);
+                assert.equal(getUpdated.status, 200);
+                assert.equal(getUpdated.data.fee, 15);
+
+                const delFee = await apiRequest(`/delivery-fees/${tempFeeId}`, {
+                    method: 'DELETE',
+                    token: adminToken,
+                });
+                assert.equal(delFee.status, 200);
+                tempFeeId = null;
+                createdDeliveryFeeIds.length = 0;
+
+                const vvAfterDel = await apiRequest('/delivery-fees/?cidade=Vila%20Velha');
+                assert.equal(vvAfterDel.status, 200);
+                assert.deepEqual(vvAfterDel.data, []);
+            } finally {
+                if (tempFeeId) {
+                    await dataSource.Delivery_fee.destroy({ where: { id: tempFeeId } }).catch(() => {});
+                }
+            }
+        });
+
+        it('T7: GET /cep/:cep deve consultar ViaCEP, retornar taxa de Vitória e isolar Centro de Vila Velha como a combinar', async () => {
+            const { setViaCepFetcher, resetViaCepFetcher } = require('../src/cfg/viaCep.js');
+            try {
+                setViaCepFetcher(async (url) => {
+                    if (url.includes('/29055200/')) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            async json() {
+                                return {
+                                    cep: '29055-200',
+                                    logradouro: 'Rua Aleixo Netto',
+                                    complemento: '',
+                                    bairro: 'Praia do Canto',
+                                    localidade: 'Vitória',
+                                    uf: 'ES',
+                                };
+                            },
+                        };
+                    }
+                    if (url.includes('/29100001/')) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            async json() {
+                                return {
+                                    cep: '29100-001',
+                                    logradouro: 'Rua Henrique Moscoso',
+                                    complemento: '',
+                                    bairro: 'Centro',
+                                    localidade: 'Vila Velha',
+                                    uf: 'ES',
+                                };
+                            },
+                        };
+                    }
+                    return {
+                        ok: true,
+                        status: 200,
+                        async json() {
+                            return { erro: true };
+                        },
+                    };
+                });
+
+                const vixRes = await apiRequest('/cep/29055-200');
+                assert.equal(vixRes.status, 200);
+                assert.equal(vixRes.data.CEP, '29055200');
+                assert.equal(vixRes.data.cidade, 'Vitória');
+                assert.equal(vixRes.data.bairro, 'Praia do Canto');
+                assert.equal(vixRes.data.delivery.covered, true);
+                assert.equal(vixRes.data.delivery.to_be_arranged, false);
+                assert.equal(vixRes.data.delivery.city, 'Vitória');
+                assert.equal(vixRes.data.delivery.region, 'V - Praia do Canto');
+                assert.equal(vixRes.data.delivery.fee, 10);
+
+                // Centro/Vila Velha NÃO herda taxa do Centro/Vitória
+                const vvRes = await apiRequest('/cep/29100-001');
+                assert.equal(vvRes.status, 200);
+                assert.equal(vvRes.data.cidade, 'Vila Velha');
+                assert.equal(vvRes.data.delivery.covered, false);
+                assert.equal(vvRes.data.delivery.to_be_arranged, true);
+                assert.equal(vvRes.data.delivery.city, 'Vila Velha');
+                assert.equal(vvRes.data.delivery.fee, null);
+
+                assert.equal((await apiRequest('/cep/123')).status, 400);
+                assert.equal((await apiRequest('/cep/99999999')).status, 404);
+            } finally {
+                resetViaCepFetcher();
+            }
+        });
+
+        it('T8: cliente pode adicionar múltiplos endereços nomeados e preencher campos faltantes via ViaCEP', async () => {
+            const { setViaCepFetcher, resetViaCepFetcher } = require('../src/cfg/viaCep.js');
+            try {
+                // Endereço sem name assume 'Principal'
+                const resDefault = await apiRequest('/addresses/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        CEP: '29010-000',
+                        estado: 'ES',
+                        rua: 'Rua Principal Teste',
+                        numero_casa: '10',
+                        bairro: 'Centro',
+                        cidade: 'Vitória',
+                    },
+                });
+                assert.equal(resDefault.status, 201);
+                assert.equal(resDefault.data.name, 'Principal');
+                addrPrincipalId = resDefault.data.id;
+                tempAddressIds.push(addrPrincipalId);
+
+                // Endereço com name explícito em Jardim Camburi (R$ 14,00)
+                const resTrabalho = await apiRequest('/addresses/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        name: 'Trabalho',
+                        CEP: '29090-010',
+                        estado: 'ES',
+                        rua: 'Av. Dante Michelini',
+                        numero_casa: '1500',
+                        bairro: 'Jardim Camburi',
+                        cidade: 'Vitória',
+                    },
+                });
+                assert.equal(resTrabalho.status, 201);
+                assert.equal(resTrabalho.data.name, 'Trabalho');
+                addrJardimCamburiId = resTrabalho.data.id;
+                tempAddressIds.push(addrJardimCamburiId);
+
+                // Auto-preenchimento via ViaCEP apenas com CEP + numero_casa + apelido
+                setViaCepFetcher(async (url) => {
+                    assert.ok(url.includes('/29030000/'));
+                    return {
+                        ok: true,
+                        status: 200,
+                        async json() {
+                            return {
+                                cep: '29030-000',
+                                logradouro: 'Rodovia Serafim Derenzi',
+                                complemento: '',
+                                bairro: 'São Pedro',
+                                localidade: 'Vitória',
+                                uf: 'ES',
+                            };
+                        },
+                    };
+                });
+
+                const resViaCep = await apiRequest('/addresses/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        apelido: 'Casa da Mãe',
+                        CEP: '29030-000',
+                        numero_casa: '45',
+                    },
+                });
+                assert.equal(resViaCep.status, 201);
+                assert.equal(resViaCep.data.name, 'Casa da Mãe');
+                assert.equal(resViaCep.data.rua, 'Rodovia Serafim Derenzi');
+                assert.equal(resViaCep.data.bairro, 'São Pedro');
+                assert.equal(resViaCep.data.cidade, 'Vitória');
+                assert.equal(resViaCep.data.estado, 'ES');
+                addrSaoPedroId = resViaCep.data.id;
+                tempAddressIds.push(addrSaoPedroId);
+
+                // Endereço fora da tabela (Vila Velha)
+                const resVilaVelha = await apiRequest('/addresses/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        label: 'Praia',
+                        CEP: '29101-010',
+                        estado: 'ES',
+                        rua: 'Av. Champagnat',
+                        numero_casa: '100',
+                        bairro: 'Praia da Costa',
+                        cidade: 'Vila Velha',
+                    },
+                });
+                assert.equal(resVilaVelha.status, 201);
+                assert.equal(resVilaVelha.data.name, 'Praia');
+                addrVilaVelhaId = resVilaVelha.data.id;
+                tempAddressIds.push(addrVilaVelhaId);
+
+                const putName = await apiRequest(`/addresses/${addrTrabalhoIdCompat(addrJardimCamburiId)}`, {
+                    method: 'PUT',
+                    token: userToken,
+                    body: { name: 'Escritório' },
+                });
+                assert.equal(putName.status, 200);
+
+                const listRes = await apiRequest('/addresses/', { token: userToken });
+                assert.equal(listRes.status, 200);
+                const updatedWork = listRes.data.find((a) => a.id === addrJardimCamburiId);
+                assert.equal(updatedWork.name, 'Escritório');
+                assert.ok(listRes.data.some((a) => a.name === 'Casa da Mãe'));
+                assert.ok(listRes.data.some((a) => a.name === 'Praia'));
+            } finally {
+                resetViaCepFetcher();
+            }
+
+            function addrTrabalhoIdCompat(id) {
+                return id;
+            }
+        });
+
+        it('T10, T11 & T12: seleção de address_id em POST /pedidos/ calcula taxa, soma em total_amount, trata Vila Velha e bloqueia IDOR', async () => {
+            // T10: Jardim Camburi (R$ 14,00) + anti-adulteração
+            const orderJC = await apiRequest('/pedidos/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    order_items_id: deliveryTestMenuItemId,
+                    address_id: addrJardimCamburiId,
+                    deliveryFee: 0,
+                    total_amount: 1,
+                },
+            });
+            assert.equal(orderJC.status, 201);
+            assert.equal(orderJC.data.address_id, addrJardimCamburiId);
+            assert.equal(orderJC.data.delivery_fee, 14);
+            assert.equal(orderJC.data.delivery_fee_to_be_arranged, false);
+            assert.equal(orderJC.data.total_amount, 78.9);
+            assert.ok(orderJC.data.delivery_address.includes('[Escritório]'));
+            assert.ok(orderJC.data.delivery_address.includes('Jardim Camburi'));
+            tempOrderIds.push(orderJC.data.id);
+
+            // T10: São Pedro (R$ 2,00)
+            const orderSP = await apiRequest('/pedidos/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    order_items_id: deliveryTestMenuItemId,
+                    address_id: addrSaoPedroId,
+                },
+            });
+            assert.equal(orderSP.status, 201);
+            assert.equal(orderSP.data.delivery_fee, 2);
+            assert.equal(orderSP.data.delivery_fee_to_be_arranged, false);
+            assert.equal(orderSP.data.total_amount, 66.9);
+            tempOrderIds.push(orderSP.data.id);
+
+            // T11: Vila Velha -> não bloqueia e marca delivery_fee_to_be_arranged = true
+            const orderVV = await apiRequest('/pedidos/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    order_items_id: deliveryTestMenuItemId,
+                    address_id: addrVilaVelhaId,
+                },
+            });
+            assert.equal(orderVV.status, 201);
+            assert.equal(orderVV.data.address_id, addrVilaVelhaId);
+            assert.equal(orderVV.data.delivery_fee, 0);
+            assert.equal(orderVV.data.delivery_fee_to_be_arranged, true);
+            assert.equal(orderVV.data.total_amount, 64.9);
+            assert.ok(orderVV.data.delivery_address.includes('Vila Velha'));
+            tempOrderIds.push(orderVV.data.id);
+
+            // T12: Anti-IDOR e compatibilidade sem address_id
+            const adminOwnAddr = await apiRequest('/addresses/', {
+                method: 'POST',
+                token: adminToken,
+                body: {
+                    name: 'Admin Base',
+                    CEP: '29010-000',
+                    estado: 'ES',
+                    rua: 'Rua do Admin',
+                    numero_casa: '1',
+                    bairro: 'Centro',
+                    cidade: 'Vitória',
+                },
+            });
+            assert.equal(adminOwnAddr.status, 201);
+            tempAddressIds.push(adminOwnAddr.data.id);
+
+            const idorRes = await apiRequest('/pedidos/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    order_items_id: deliveryTestMenuItemId,
+                    address_id: adminOwnAddr.data.id,
+                },
+            });
+            assert.equal(idorRes.status, 403);
+
+            const userMissingAddrRes = await apiRequest('/pedidos/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    order_items_id: deliveryTestMenuItemId,
+                    address_id: 999999,
+                },
+            });
+            assert.equal(userMissingAddrRes.status, 403);
+
+            const adminMissingAddrRes = await apiRequest('/pedidos/', {
+                method: 'POST',
+                token: adminToken,
+                body: {
+                    order_items_id: deliveryTestMenuItemId,
+                    address_id: 999999,
+                },
+            });
+            assert.equal(adminMissingAddrRes.status, 400);
+
+            const legacyOrder = await apiRequest('/pedidos/', {
+                method: 'POST',
+                token: userToken,
+                body: {
+                    order_items_id: deliveryTestMenuItemId,
+                },
+            });
+            assert.equal(legacyOrder.status, 201);
+            assert.equal(legacyOrder.data.address_id, null);
+            assert.equal(legacyOrder.data.delivery_fee, 0);
+            assert.equal(legacyOrder.data.delivery_fee_to_be_arranged, false);
+            assert.equal(legacyOrder.data.total_amount, 64.9);
+            tempOrderIds.push(legacyOrder.data.id);
         });
     });
 });

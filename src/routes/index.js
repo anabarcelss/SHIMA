@@ -7,6 +7,7 @@ const menuItemRoutes = require("./menuItemRoutes.js");
 const menuImageRoutes = require("./menuImageRoutes.js");
 const unitRoutes = require("./unitRoutes.js");
 const addressRoutes = require("./addressRoutes.js");
+const deliveryFeeRoutes = require("./deliveryFeeRoutes.js");
 const errorReportRoutes = require("./errorReportRoutes.js");
 const { mountSwagger } = require("../docs/mountSwagger.js");
 const { getPublicAppConfig } = require("../cfg/devFeatures.js");
@@ -86,8 +87,8 @@ const routes = (app) => {
     })
   );
   mountSwagger(app);
-  // Anexadas orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes e errorReportRoutes junto de customerRoutes com limite explícito de JSON (16kb)
-  app.use(express.json({ limit: "16kb" }), customerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, errorReportRoutes);
+  // Anexadas orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, deliveryFeeRoutes e errorReportRoutes junto de customerRoutes com limite explícito de JSON (16kb)
+  app.use(express.json({ limit: "16kb" }), customerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, deliveryFeeRoutes, errorReportRoutes);
 };
 
 routes.mountHealthRoute = mountHealthRoute;

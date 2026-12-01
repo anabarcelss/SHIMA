@@ -811,7 +811,12 @@ function formatOrderItems(order, appOrderData = {}) {
 
     if (order.Menu_item) {
         const unitPrice = Number(order.Menu_item.price);
-        const total = Number(order.total_amount);
+        const storedFee = Number(order.delivery_fee ?? 0);
+        const rawTotal = Number(order.total_amount);
+        const total =
+            Number.isFinite(storedFee) && storedFee > 0 && rawTotal > storedFee
+                ? Number((rawTotal - storedFee).toFixed(2))
+                : rawTotal;
         let inferredQty = 1;
         if (unitPrice > 0 && total > 0) {
             const ratio = Math.round(total / unitPrice);
@@ -829,6 +834,13 @@ function formatOrderItems(order, appOrderData = {}) {
     return '• Itens conforme pedido';
 }
 
+function buildOrderAddressFallback(addr) {
+    if (!addr || typeof addr !== 'object') return '';
+    const base = `${addr.rua || ''}, ${addr.numero_casa || ''} - ${addr.bairro || ''}, ${addr.cidade || ''}/${addr.estado || ''} - CEP ${addr.CEP || ''}`.trim();
+    const withRef = addr.referencia ? `${base} (${addr.referencia})` : base;
+    return addr.name ? `[${addr.name}] ${withRef}` : withRef;
+}
+
 // Extrai e normaliza os campos compartilhados entre confirmação e saída para entrega
 function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a 60 minutos') {
     const customer = order.Customer || {};
@@ -842,8 +854,12 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         customer.phone;
     const formattedPhone = formatPhoneDisplay(rawPhone);
 
-    const baseAddress =
-        sanitizeWhatsAppField(extraData.address || customer.address) || 'Não informado';
+    const resolvedAddressSource =
+        extraData.address ||
+        order.delivery_address ||
+        buildOrderAddressFallback(order.deliveryAddressRecord) ||
+        customer.address;
+    const baseAddress = sanitizeWhatsAppField(resolvedAddressSource) || 'Não informado';
     const addressNumber = extraData.addressNumber ?? extraData.numero;
     const numberText = addressNumber != null ? sanitizeWhatsAppField(addressNumber) : '';
     const fullAddress =
@@ -861,14 +877,34 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         estimatedTime = sanitizeWhatsAppField(rawEstimated) || defaultEstimatedTime;
     }
 
+    const storedDeliveryFee = Number(order.delivery_fee ?? 0);
+    const validStoredFee =
+        Number.isFinite(storedDeliveryFee) && storedDeliveryFee > 0 ? storedDeliveryFee : 0;
+
+    const deliveryFeeToBeArranged = Boolean(
+        extraData.deliveryFeeToBeArranged ??
+            extraData.delivery_fee_to_be_arranged ??
+            (order.delivery_fee_to_be_arranged && validStoredFee === 0)
+    );
+
+    const hasExtraFee =
+        extraData.deliveryFee !== undefined || extraData.delivery_fee !== undefined;
+    const rawDeliveryFee = hasExtraFee
+        ? Number(extraData.deliveryFee ?? extraData.delivery_fee ?? 0)
+        : validStoredFee;
+    const deliveryFee =
+        deliveryFeeToBeArranged || !Number.isFinite(rawDeliveryFee) ? 0 : rawDeliveryFee;
+
+    const orderTotalAmount = Number(order.total_amount ?? 0);
+    const baseOrderItemsPrice = Number.isFinite(orderTotalAmount)
+        ? Math.max(0, Number((orderTotalAmount - validStoredFee).toFixed(2)))
+        : 0;
+
     const rawItemsPrice =
         extraData.subtotal != null || extraData.price != null
             ? Number(extraData.subtotal ?? extraData.price)
-            : Number(order.total_amount ?? 0);
+            : baseOrderItemsPrice;
     const itemsPrice = Number.isFinite(rawItemsPrice) ? rawItemsPrice : 0;
-
-    const rawDeliveryFee = Number(extraData.deliveryFee ?? extraData.delivery_fee ?? 0);
-    const deliveryFee = Number.isFinite(rawDeliveryFee) ? rawDeliveryFee : 0;
 
     const rawTotal =
         extraData.totalWithDelivery != null
@@ -894,11 +930,19 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         estimatedTime,
         itemsPrice,
         deliveryFee,
+        deliveryFeeToBeArranged,
         totalAmount,
         paymentMethod,
         orderStatus,
         notes,
     };
+}
+
+function formatDeliveryFeeLine(deliveryFee, deliveryFeeToBeArranged) {
+    if (deliveryFeeToBeArranged) {
+        return 'A combinar';
+    }
+    return deliveryFee === 0 ? 'Grátis (R$ 0,00)' : formatCurrency(deliveryFee);
 }
 
 /**
@@ -916,6 +960,7 @@ function formatOrderMessage(order, appOrderData = {}) {
         estimatedTime,
         itemsPrice,
         deliveryFee,
+        deliveryFeeToBeArranged,
         totalAmount,
         paymentMethod,
         orderStatus,
@@ -943,7 +988,7 @@ function formatOrderMessage(order, appOrderData = {}) {
         `⏱️ *Tempo estimado:* ${estimatedTime}`,
         '',
         `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
-        `🛵 *Taxa de entrega:* ${deliveryFee === 0 ? 'Grátis (R$ 0,00)' : formatCurrency(deliveryFee)}`,
+        `🛵 *Taxa de entrega:* ${formatDeliveryFeeLine(deliveryFee, deliveryFeeToBeArranged)}`,
         `🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
         '',
         'Obrigado pela preferência! Em breve seu pedido sairá para entrega. 🥢',
@@ -965,6 +1010,7 @@ function formatDispatchMessage(order, dispatchData = {}) {
         estimatedTime: estimatedArrival,
         itemsPrice,
         deliveryFee,
+        deliveryFeeToBeArranged,
         totalAmount,
         paymentMethod,
         notes,
@@ -994,7 +1040,7 @@ function formatDispatchMessage(order, dispatchData = {}) {
         `⏱️ *Previsão de chegada:* ${estimatedArrival}`,
         '',
         `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
-        `🛵 *Taxa de entrega:* ${deliveryFee === 0 ? 'Grátis (R$ 0,00)' : formatCurrency(deliveryFee)}`,
+        `🛵 *Taxa de entrega:* ${formatDeliveryFeeLine(deliveryFee, deliveryFeeToBeArranged)}`,
         `🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
         '',
         'Fique atento(a) ao interfone ou celular para receber o entregador. Bom apetite! 🥢',

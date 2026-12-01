@@ -8,6 +8,12 @@ const CUSTOMER_PUBLIC_INCLUDE = {
     attributes: ['id', 'name', 'phone', 'address'],
 };
 
+const ADDRESS_PUBLIC_INCLUDE = {
+    model: dataSource.Address,
+    as: 'deliveryAddressRecord',
+    attributes: ['id', 'name', 'CEP', 'estado', 'rua', 'numero_casa', 'bairro', 'cidade', 'referencia'],
+};
+
 const ORDER_ITEMS_INCLUDE = {
     model: dataSource.Order_item,
     as: 'order_items',
@@ -25,14 +31,38 @@ const ORDER_ITEMS_INCLUDE = {
 class OrderServices extends Services {
     constructor() {
         super('Order', {
-            createFields: ['customer_id', 'order_date', 'order_items_id', 'total_amount', 'status', 'payment_method', 'notes'],
-            updateFields: ['customer_id', 'order_date', 'order_items_id', 'total_amount', 'status', 'payment_method', 'notes'],
+            createFields: [
+                'customer_id',
+                'address_id',
+                'order_date',
+                'order_items_id',
+                'total_amount',
+                'delivery_fee',
+                'delivery_fee_to_be_arranged',
+                'delivery_address',
+                'status',
+                'payment_method',
+                'notes',
+            ],
+            updateFields: [
+                'customer_id',
+                'address_id',
+                'order_date',
+                'order_items_id',
+                'total_amount',
+                'delivery_fee',
+                'delivery_fee_to_be_arranged',
+                'delivery_address',
+                'status',
+                'payment_method',
+                'notes',
+            ],
         });
     }
 
     async getAllRegistries({ pagination = null } = {}) {
         return this.findPaginatedOrBounded(pagination, {
-            include: [CUSTOMER_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
+            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
             order: [['id', 'ASC']],
         });
     }
@@ -40,18 +70,18 @@ class OrderServices extends Services {
     async getOrdersByCustomerId(customerId, { pagination = null } = {}) {
         return this.findPaginatedOrBounded(pagination, {
             where: { customer_id: Number(customerId) },
-            include: [CUSTOMER_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
+            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
             order: [['id', 'ASC']],
         });
     }
 
     async getRegistryById(id) {
         return dataSource[this.model].findByPk(id, {
-            include: [CUSTOMER_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
+            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
         });
     }
 
-    // Busca o pedido pelo ID trazendo os dados do cliente (sem senha), item principal e order_items detalhados
+    // Busca o pedido pelo ID trazendo os dados do cliente (sem senha), endereço de entrega, item principal e order_items detalhados
     async getOrderWithDetailsById(orderId) {
         return dataSource[this.model].findByPk(orderId, {
             include: [
@@ -59,6 +89,7 @@ class OrderServices extends Services {
                     model: dataSource.Customer,
                     attributes: { exclude: ['password', 'cpf'] },
                 },
+                ADDRESS_PUBLIC_INCLUDE,
                 {
                     model: dataSource.Menu_item,
                 },

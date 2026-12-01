@@ -2,6 +2,7 @@ const Controller = require('./Controller.js');
 const AddressServices = require('../services/AddressServices.js');
 const { loadAuthenticatedUser } = require('../middlewares/authorize.js');
 const { formatAddressSummary } = require('../middlewares/inputValidator.js');
+const { lookupCep } = require('../cfg/viaCep.js');
 const BaseError = require('../errors/BaseError.js');
 const NotFound = require('../errors/NotFound.js');
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
@@ -74,20 +75,45 @@ class AddressController extends Controller {
                 return next(new RequisicaoIncorreta('Cliente não encontrado'));
             }
 
-            const createdAddress = await dataSource.sequelize.transaction(async (transaction) => {
-                const record = await this.entityService.createRegistry(
-                    {
-                        customer_id: targetCustomerId,
-                        CEP: req.body.CEP,
-                        estado: req.body.estado,
-                        rua: req.body.rua,
-                        numero_casa: req.body.numero_casa,
-                        bairro: req.body.bairro,
-                        cidade: req.body.cidade,
-                        referencia: req.body.referencia ?? null,
-                    },
-                    { transaction }
+            const addressPayload = {
+                customer_id: targetCustomerId,
+                name: req.body.name || 'Principal',
+                CEP: req.body.CEP,
+                estado: req.body.estado,
+                rua: req.body.rua,
+                numero_casa: req.body.numero_casa,
+                bairro: req.body.bairro,
+                cidade: req.body.cidade,
+                referencia: req.body.referencia ?? null,
+            };
+
+            if (req.viaCepAutoFillNeeded) {
+                const cepData = await lookupCep(req.body.CEP);
+                addressPayload.rua = addressPayload.rua || cepData.rua;
+                addressPayload.bairro = addressPayload.bairro || cepData.bairro;
+                addressPayload.cidade = addressPayload.cidade || cepData.cidade;
+                addressPayload.estado = addressPayload.estado || cepData.estado;
+                if (addressPayload.referencia === null && cepData.complemento) {
+                    addressPayload.referencia = cepData.complemento.slice(0, 255);
+                }
+
+                const missingFields = ['estado', 'rua', 'bairro', 'cidade'].filter(
+                    (field) =>
+                        !addressPayload[field] || !/[a-zA-ZÀ-ÿ]/.test(String(addressPayload[field]))
                 );
+                if (missingFields.length > 0) {
+                    return next(
+                        new RequisicaoIncorreta(
+                            `CEP encontrado no ViaCEP sem os seguintes campos obrigatórios completos: ${missingFields.join(', ')}. Informe-os manualmente.`
+                        )
+                    );
+                }
+            }
+
+            const createdAddress = await dataSource.sequelize.transaction(async (transaction) => {
+                const record = await this.entityService.createRegistry(addressPayload, {
+                    transaction,
+                });
 
                 await this._syncCustomerAddressSummary(targetCustomerId, transaction);
                 return record;

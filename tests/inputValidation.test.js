@@ -1006,5 +1006,44 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
                 400
             );
         });
+
+        it('deve validar entradas inválidas de taxas de entrega (/delivery-fees/), CEP (/cep/:cep) e nome de endereço (/addresses/) (T6, T9)', async () => {
+            // T6: Validação/sanitização em /delivery-fees/ e /cep/:cep
+            const badFeePayloads = [
+                {},
+                { cidade: 'Vitória', bairro: 'Centro', regiao: 'I - Centro', taxa: -5 },
+                { cidade: 'Vitória', bairro: '<script>x</script>', regiao: 'I - Centro', taxa: 10 },
+                { cidade: 'Vitória', bairro: 'Centro Novo', regiao: 'I - Centro', fee: 10, taxa: 12 },
+                { cidade: 'Cidade Inexistente', bairro: 'Bairro Qualquer', regiao: 'Região X', taxa: 10 },
+            ];
+            for (const body of badFeePayloads) {
+                const res = await apiRequest('/delivery-fees/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para delivery-fee: ${JSON.stringify(body)}`);
+            }
+
+            assert.equal((await apiRequest('/delivery-fees/abc')).status, 400);
+            assert.equal((await apiRequest('/delivery-fees/0')).status, 400);
+            assert.equal((await apiRequest('/cep/abc')).status, 400);
+            assert.equal((await apiRequest('/cep/00000000')).status, 400);
+
+            // T9: Sanitização e validação de name/apelido/label em /addresses/
+            const badAddrNamePayloads = [
+                { ...validAddress, name: 'A' },
+                { ...validAddress, name: '<script>x</script>' },
+                { ...validAddress, name: 'Casa', apelido: 'Trabalho' },
+            ];
+            for (const body of badAddrNamePayloads) {
+                const res = await apiRequest('/addresses/', {
+                    method: 'POST',
+                    token: userToken,
+                    body,
+                });
+                assert.equal(res.status, 400, `Esperava 400 para nome do endereço: ${JSON.stringify(body)}`);
+            }
+        });
     });
 });

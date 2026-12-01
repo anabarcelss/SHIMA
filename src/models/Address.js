@@ -15,6 +15,10 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'customer_id',
         as: 'customer'
       });
+      Address.hasMany(models.Order, {
+        foreignKey: 'address_id',
+        as: 'orders'
+      });
     }
   }
 
@@ -22,6 +26,11 @@ module.exports = (sequelize, DataTypes) => {
     customer_id: {
       type: DataTypes.INTEGER,
       allowNull: false
+    },
+    name: {
+      type: DataTypes.STRING(80),
+      allowNull: false,
+      defaultValue: 'Principal'
     },
     CEP: {
       type: DataTypes.STRING(9),

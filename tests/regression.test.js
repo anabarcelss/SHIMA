@@ -5023,4 +5023,19 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
         }
     });
+
+    it('REG-047: Caddyfile configura Cache-Control no-cache para HTML/CSS/JS mantendo /favicon.ico liberado e bloqueios 404', () => {
+        const caddyfile = fs.readFileSync(path.join(rootDir, 'Caddyfile'), 'utf8');
+        const revalMatch = caddyfile.match(/@revalidate\s*\{[\s\S]*?\}/);
+        assert.ok(revalMatch, 'Caddyfile deve definir matcher @revalidate');
+        assert.ok(revalMatch[0].includes('/html/*'));
+        assert.ok(revalMatch[0].includes('/css/*'));
+        assert.ok(revalMatch[0].includes('/js/*'));
+        assert.ok(revalMatch[0].includes('/app.js'));
+        assert.ok(caddyfile.includes('header @revalidate Cache-Control "no-cache"'));
+
+        const allowedMatch = caddyfile.match(/@allowed\s*\{[\s\S]*?\}/);
+        assert.ok(allowedMatch && allowedMatch[0].includes('/favicon.ico'));
+        assert.ok(caddyfile.includes('respond @blocked 404'));
+    });
 });

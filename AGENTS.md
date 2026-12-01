@@ -77,7 +77,7 @@ tests/
   runTests.js             # Orquestrador da bateria executado por `npm run test`
   api.test.js             # Bateria dos endpoints HTTP da API
   whatsappBot.test.js     # Bateria funcional do bot de WhatsApp
-  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-046)
+  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-047)
   inputValidation.test.js # Suíte de sanitização e validação de input
   securityHardening.test.js # Suíte de hardening de segurança, taxas de entrega, ViaCEP, Promoções e storeStatus sem dependência de MySQL
   sendRandomOrder.js      # CLI executável (dev local) para sortear e enviar pedido real do DB no WhatsApp

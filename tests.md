@@ -11,7 +11,7 @@ tests/
 ├── runTests.js              # Orquestrador principal acionado por `npm run test`
 ├── api.test.js              # Bateria automatizada dos endpoints HTTP da API
 ├── whatsappBot.test.js      # Bateria automatizada do Bot WhatsApp
-├── regression.test.js       # Suíte de não-regressão (REG-001..REG-046)
+├── regression.test.js       # Suíte de não-regressão (REG-001..REG-047)
 ├── inputValidation.test.js  # Suíte de sanitização e validação de input
 ├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (22 testes: AUD-01..AUD-16, Q1-A..Q5, Promoções e storeStatus)
 ├── sendRandomOrder.js       # Utilitário CLI (dev local): sorteia um pedido real do banco e envia no WhatsApp
@@ -183,7 +183,7 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 - **Novo Bug ou Vulnerabilidade = Novo Teste de Não-Regressão:** para cada bug ou falha corrigida, é obrigatório criar automaticamente um teste correspondente em `tests/regression.test.js` (ou na suíte pertinente em `tests/`).
 - **Portão de Continuidade:** o desenvolvimento só continua quando `npm run test` inteiro retornar código `0` com **0 falhas**.
 
-### Catálogo dos casos `REG-001` a `REG-046`
+### Catálogo dos casos `REG-001` a `REG-047`
 
 | ID | Bug / Estado Protegido | Resultado `PASS` | Possíveis Causas de Regressão (`FAIL`) |
 |---|---|---|---|
@@ -226,6 +226,7 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 | `REG-044` | Encomenda antecipada com loja fechada (`is_preorder: true`, `preorder_note`) exigindo aprovação do admin mesmo em Dinheiro ou Cartão | Com a loja fechada, cliente envia encomenda em Dinheiro ou Cartão Crédito recebendo `201` com `is_preorder: true`, `preorder_note` salvo e `status: 'Pendente'`, descontando estoque na criação e restaurando ao cancelar; após reabrir a loja, pedidos normais em Dinheiro voltam a nascer `Confirmado`. | Auto-confirmar encomenda paga em dinheiro/cartão sem avaliação do admin ou deixar estoque inconsistente no cancelamento. |
 | `REG-045` | Resumo do Perfil do Cliente (`GET /users/:id/profile-summary`) com anti-IDOR, pedidos, endereços e combos mais pedidos | Rejeita anônimo (`401`) e outro usuário (`403`); retorna `user` (sem senha), `addresses`, `orders` em ordem decrescente e `favorite_combos` ordenados pelos itens mais pedidos, excluindo pedidos com status `Cancelado`. | Expor `password`, vazar perfil de terceiro ou incluir itens cancelados no ranking de combos favoritos. |
 | `REG-046` | Dashboard Administrativo (`GET /pedidos/dashboard`) com métricas do dia/período (Brasília), pagamentos e combos populares | Exige `admin` (`401`/`403`) e rejeita `period`/`date` inválidos (`400`); calcula pedidos do dia, faturamento total, pendentes, encomendas, cancelados à parte, breakdown por forma de pagamento e ranking de combos populares excluindo cancelados do faturamento. | Expor indicadores financeiros para usuário comum, somar pedidos cancelados no faturamento ou colidir rota `/pedidos/dashboard` com `/pedidos/:id`. |
+| `REG-047` | Cache antigo preso no navegador impedindo carregamento imediato de HTML/CSS/JS novos após deploy na VPS | O `Caddyfile` define o matcher `@revalidate` para `/html/*`, `/css/*`, `/js/*` e `/app.js` enviando `Cache-Control "no-cache"`, mantendo `/favicon.ico` em `@allowed` e bloqueio `404` em `@blocked`. | Remover `Cache-Control: no-cache` para HTML/CSS/JS no proxy Caddy ou quebrar `@allowed`/`@blocked`. |
 
 ---
 

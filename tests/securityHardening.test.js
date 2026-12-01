@@ -944,4 +944,98 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         assert.ok(genScript.includes('FRONTEND_WWW_DOMAIN=www.shimaoriental.tech'));
         assert.ok(genScript.includes('FRONTEND_ROOT=/opt/SHIMA-FRONT'));
     });
+
+    it('Migration idempotente 20261201120000-sync-entradas-and-bebidas-menu.js sincroniza Entradas + 15 Bebidas sobre banco de 26 itens sem sobrescrever stock', async () => {
+        const menuSeeder = require('../src/seeders/20261129120002-seed-menu-items.js');
+        const syncMigration = require('../src/migrations/20261201120000-sync-entradas-and-bebidas-menu.js');
+
+        const { MENU_ITEMS } = menuSeeder;
+        const { TARGET_ITEMS } = syncMigration;
+
+        assert.equal(MENU_ITEMS.length, 42);
+        assert.equal(TARGET_ITEMS.length, 16);
+
+        const entradas = TARGET_ITEMS.filter((i) => i.category === 'Entradas');
+        const bebidas = TARGET_ITEMS.filter((i) => i.category === 'Bebidas');
+        assert.equal(entradas.length, 1);
+        assert.equal(entradas[0].name, 'Bolinhas de Salmão (10 unidades)');
+        assert.equal(entradas[0].price, 33);
+        assert.equal(bebidas.length, 15);
+
+        const precosEsperadosBebidas = {
+            'Coca-Cola 1,5L': 12,
+            'Coca-Cola Zero 1,5L': 12,
+            'Coca-Cola Lata (350ml)': 7,
+            'Coca-Cola Zero Lata (350ml)': 7,
+            'Guaraná 1,5L': 12,
+            'Guaraná Lata (350ml)': 7,
+            'Fanta Uva Lata (350ml)': 7,
+            'Fanta Laranja Lata (350ml)': 7,
+            'Sprite Lata (350ml)': 7,
+            'Água com Gás': 4,
+            'Água sem Gás': 3,
+            'H2OH! Limão 500ml': 10,
+            'H2OH! Limoneto 500ml': 10,
+            'Suco de Laranja Natural 300ml': 8,
+            'Suco de Laranja Natural 500ml': 12,
+        };
+        for (const [nome, preco] of Object.entries(precosEsperadosBebidas)) {
+            const encontrado = bebidas.find((b) => b.name === nome);
+            assert.ok(encontrado, `Bebida ausente no catálogo: ${nome}`);
+            assert.equal(encontrado.price, preco, `Preço divergente para ${nome}`);
+        }
+
+        const guarana15 = bebidas.find((b) => b.name === 'Guaraná 1,5L');
+        const guaranaLata = bebidas.find((b) => b.name === 'Guaraná Lata (350ml)');
+        assert.ok(guarana15.description.includes('Guaraná Antarctica'));
+        assert.ok(guaranaLata.description.includes('Guaraná Antarctica'));
+
+        // Simula banco em produção contendo apenas os 26 itens iniciais (sem Entradas nem Bebidas)
+        let nextId = 1;
+        const dbRows = MENU_ITEMS.slice(0, 26).map((item) => ({
+            id: nextId++,
+            ...item,
+            stock: 17,
+        }));
+        const bulkInsertCalls = [];
+        const bulkUpdateCalls = [];
+
+        const mockQueryInterface = {
+            sequelize: {
+                async query(sql) {
+                    if (sql.includes('SELECT id, name, category FROM menu_items')) {
+                        return [dbRows.map((r) => ({ id: r.id, name: r.name, category: r.category }))];
+                    }
+                    return [[]];
+                },
+            },
+            async bulkInsert(table, rows) {
+                assert.equal(table, 'menu_items');
+                bulkInsertCalls.push(rows);
+                for (const row of rows) {
+                    dbRows.push({ id: nextId++, ...row });
+                }
+            },
+            async bulkUpdate(table, values, where) {
+                assert.equal(table, 'menu_items');
+                assert.equal(Object.prototype.hasOwnProperty.call(values, 'stock'), false, 'Update não deve sobrescrever stock em produção');
+                bulkUpdateCalls.push({ values, where });
+                const target = dbRows.find((r) => r.id === where.id);
+                if (target) Object.assign(target, values);
+            },
+        };
+
+        // 1ª execução: insere exatamente os 16 itens faltantes sem alterar stock dos 26 existentes
+        await syncMigration.up(mockQueryInterface);
+        assert.equal(bulkInsertCalls.length, 1);
+        assert.equal(bulkInsertCalls[0].length, 16);
+        assert.equal(dbRows.length, 42);
+        assert.ok(dbRows.slice(0, 26).every((r) => r.stock === 17));
+
+        // 2ª execução (idempotência): não duplica nenhum registro e preserva stock
+        await syncMigration.up(mockQueryInterface);
+        assert.equal(bulkInsertCalls.length, 1);
+        assert.equal(dbRows.length, 42);
+        assert.equal(bulkUpdateCalls.length, 16);
+    });
 });

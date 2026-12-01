@@ -11,9 +11,9 @@ tests/
 ├── runTests.js              # Orquestrador principal acionado por `npm run test`
 ├── api.test.js              # Bateria automatizada dos endpoints HTTP da API
 ├── whatsappBot.test.js      # Bateria automatizada do Bot WhatsApp
-├── regression.test.js       # Suíte de não-regressão (REG-001..REG-031)
+├── regression.test.js       # Suíte de não-regressão (REG-001..REG-032)
 ├── inputValidation.test.js  # Suíte de sanitização e validação de input
-├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (AUD-01..AUD-16 e Q1-A..Q5 — 11 testes)
+├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (AUD-01..AUD-16, Q1-A..Q5 e migration de Entradas/Bebidas — 13 testes)
 ├── sendRandomOrder.js       # Utilitário CLI (dev local): sorteia um pedido real do banco e envia no WhatsApp
 └── dispatchLastOrder.js     # Utilitário CLI executável: libera pedido para entrega como admin e notifica
 ```
@@ -183,7 +183,7 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 - **Novo Bug ou Vulnerabilidade = Novo Teste de Não-Regressão:** para cada bug ou falha corrigida, é obrigatório criar automaticamente um teste correspondente em `tests/regression.test.js` (ou na suíte pertinente em `tests/`).
 - **Portão de Continuidade:** o desenvolvimento só continua quando `npm run test` inteiro retornar código `0` com **0 falhas**.
 
-### Catálogo dos casos `REG-001` a `REG-031`
+### Catálogo dos casos `REG-001` a `REG-032`
 
 | ID | Bug / Estado Protegido | Resultado `PASS` | Possíveis Causas de Regressão (`FAIL`) |
 |---|---|---|---|
@@ -211,6 +211,7 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 | `REG-026` | Fase 3 — Pool Sequelize (`max: 15`, `min: 2`), índices compostos, paginação (`?page`/`?limit`) e baixa atômica multi-item (`order_items` + `LOCK.UPDATE`) | `pool` com `max: 15`/`min: 2`/`acquire: 30000`/`idle: 10000`, índices em `orders`/`menu_items`/`addresses`/`order_items`, paginação com `distinct: true` (`{ data, meta }`), preservação de array sem query, 2 compras concorrentes garantindo `1x 201` + `1x 400` sem overselling e restauração atômica de `stock` ao cancelar pedido (`PUT` `'Cancelado'`). | Uso do pool padrão (`max: 5`), ausência de índices, contagem inflada por `JOIN`, overselling sob concorrência ou falha ao restaurar estoque no cancelamento. |
 | `REG-030` | Hardening completo de auditoria (`AUD-01`..`AUD-16`): `orders.customer_id NOT NULL`, precificação server-side de `unit_items` + `addons`, `currentPassword` + revogação de refresh tokens ao alterar `phone`, `403` uniforme anti-oracle e RBAC no router de despacho | Migration `20261201100000-harden-orders-customer-not-null.js` registrada (`Null: 'NO'`); pedido com `unit_items` + `addons` ignora `total_amount` adulterado e calcula total no servidor; cliente comum recebe `403` uniforme em pedido inexistente ou alheio; despacho bloqueia não-admin no router (`403`); troca de `phone` sem `currentPassword` retorna `400` e com senha revoga refresh tokens (`401` em `/refresh`). | Permitir `customer_id NULL`, aceitar preço adulterado em combos/adicionais, reintroduzir oráculo `404`/`403` para não-admin ou permitir troca de `phone` sem confirmação de senha/revogação. |
 | `REG-031` | Cookie `HttpOnly` `shima_access_token` + anti-CSRF em mutações e auto-exclusão `DELETE /users/:id` com `currentPassword` | `POST /login` emite `shima_access_token` e `shima_refresh_token` (`HttpOnly`); `GET /users/:id` autentica pelo cookie; mutação com `Sec-Fetch-Site: cross-site` retorna `403`; `DELETE /users/:id` por cliente exige `currentPassword` (`400`/`401`/`200`), revoga refresh tokens e limpa ambos os cookies. | Permitir auto-exclusão sem senha, omitir cookie `HttpOnly` de acesso ou liberar CSRF cross-site em mutações por cookie. |
+| `REG-032` | Sincronização automática de `Entradas` (`Bolinhas de Salmão (10 unidades)`) e 15 `Bebidas` via migration `20261201120000-sync-entradas-and-bebidas-menu.js` em produção (`RUN_SEEDERS=false`) | Migration registrada em `SequelizeMeta`, idempotente em execuções repetidas sem sobrescrever `stock` de itens existentes, e `GET /menu/` servindo `Entradas` + 15 `Bebidas` individuais (incluindo Guaraná Antarctica na descrição e H2OH! Limão/Limoneto). | Ausência de `Entradas`/`Bebidas` após `db:migrate`, duplicação de itens ou sobrescrita de estoque em produção. |
 
 ---
 

@@ -3294,4 +3294,42 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
         }
     });
+
+    it('REG-032: migration 20261201120000-sync-entradas-and-bebidas-menu.js registrada em SequelizeMeta, idempotente e servindo Entradas + 15 Bebidas no GET /menu/', async () => {
+        const syncMigration = require('../src/migrations/20261201120000-sync-entradas-and-bebidas-menu.js');
+        const { TARGET_ITEMS } = syncMigration;
+
+        assert.equal(TARGET_ITEMS.length, 16);
+
+        const [migrations] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name = '20261201120000-sync-entradas-and-bebidas-menu.js'"
+        );
+        assert.equal(migrations.length, 1);
+
+        const queryInterface = dataSource.sequelize.getQueryInterface();
+        await syncMigration.up(queryInterface, dataSource.Sequelize);
+        await syncMigration.up(queryInterface, dataSource.Sequelize);
+
+        const targetNames = TARGET_ITEMS.map((item) => item.name);
+        const dbTargets = await dataSource.Menu_item.findAll({
+            where: { name: targetNames },
+            order: [['id', 'ASC']],
+        });
+        assert.equal(dbTargets.length, 16, 'Migration de Entradas e Bebidas deve ser idempotente sem duplicar itens');
+
+        await withEphemeralServer(async (url) => {
+            const res = await fetch(`${url}/menu/`);
+            assert.equal(res.status, 200);
+            const body = await res.json();
+            assert.ok(Array.isArray(body));
+
+            const entradas = body.filter((item) => item.category === 'Entradas');
+            const bebidas = body.filter((item) => item.category === 'Bebidas');
+            assert.ok(entradas.some((item) => item.name === 'Bolinhas de Salmão (10 unidades)' && Number(item.price) === 33));
+            assert.ok(bebidas.length >= 15);
+            assert.ok(bebidas.some((item) => item.name === 'Guaraná 1,5L' && String(item.description).includes('Guaraná Antarctica')));
+            assert.ok(bebidas.some((item) => item.name === 'H2OH! Limão 500ml' && Number(item.price) === 10));
+            assert.ok(bebidas.some((item) => item.name === 'H2OH! Limoneto 500ml' && Number(item.price) === 10));
+        });
+    });
 });

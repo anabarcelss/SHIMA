@@ -174,7 +174,7 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         assert.equal(indexPage.document.querySelector('#btnPedirAgora').hidden, false)
         assert.equal(
             indexPage.document.querySelector('#btnAcessarCardapio').getAttribute('href'),
-            'login.html?redirect=cardapio.html'
+            'cardapio.html'
         )
 
         const checkRevogado = await fetch(`${liveUrl}/refresh`, {
@@ -341,5 +341,29 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         const unitCriada = await dataSource.Unit.findOne({ where: { name: `Unit Live ${sufixo}` } })
         assert.ok(unitCriada)
         createdUnitIds.push(unitCriada.id)
+
+        // 5) Fluxo ao vivo de relato de erro (GET /app-config + perfil de dispositivo 1x + novo ID no 2º relato + admin)
+        const cfgLive = await (await fetch(`${liveUrl}/app-config`)).json()
+        assert.equal(cfgLive.errorReportsEnabled, true)
+
+        const relatoPage = loadHtmlPage('html/relatar-erro.html', {
+            apiUrl: liveUrl,
+            initialCookies: { shima_access_token: tokenCliente },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userCliente.id, name: 'Cliente Pedido Live' }) },
+        })
+        await relatoPage.flushAsync(250)
+        await relatoPage.setInput('#deviceType', 'Android Live Test')
+        await relatoPage.setInput('#connectionType', 'Wi-Fi')
+        await relatoPage.setInput('#carrierOrProvider', 'Vivo Fibra')
+        await relatoPage.setInput('#errorType', 'WhatsApp')
+        await relatoPage.setInput('#errorComment', 'Teste integrado ao vivo de relato de erro.')
+        await relatoPage.submitForm('#formRelatarErro')
+        await relatoPage.flushAsync(300)
+        assert.ok(relatoPage.document.querySelector('#mensagemRelato').textContent.includes('enviado com sucesso'))
+
+        const reportRow = await dataSource.Error_report.findOne({ where: { customer_id: userCliente.id } })
+        assert.ok(reportRow)
+        await dataSource.Error_report.destroy({ where: { id: reportRow.id } }).catch(() => {})
+        await dataSource.Customer_device_profile.destroy({ where: { customer_id: userCliente.id } }).catch(() => {})
     })
 })

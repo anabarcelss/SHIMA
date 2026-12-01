@@ -61,6 +61,7 @@
 
             <nav class="admin__tabs" aria-label="Módulos administrativos">
                 <button type="button" class="admin__tab ativa" data-aba="pedidos">Pedidos</button>
+                <button type="button" class="admin__tab" data-aba="destaques" id="tabDestaques">Destaques</button>
                 <button type="button" class="admin__tab" data-aba="cardapio">Cardápio e Imagens</button>
                 <button type="button" class="admin__tab" data-aba="unidades">Peças Unitárias</button>
                 <button type="button" class="admin__tab" data-aba="clientes">Clientes</button>
@@ -143,6 +144,44 @@
                 <div id="listaPedidos" class="admin__lista"></div>
             </section>
 
+            <!-- ABA DESTAQUES DA PÁGINA INICIAL -->
+            <section id="aba_destaques" class="admin__painel" hidden>
+                <div class="admin__barra">
+                    <h3>Destaques da Página Inicial</h3>
+                    <button type="button" id="btnRecarregarDestaques" class="container__botao container__botao--secundario">Atualizar</button>
+                </div>
+
+                <form id="formDestaque" class="admin__form">
+                    <h4>Escolher combo em destaque e alterar foto</h4>
+                    <div class="admin__grid">
+                        <label>
+                            Combo / Item do Cardápio
+                            <select id="destaqueMenuItemId">
+                                <option value="">Selecione um combo...</option>
+                            </select>
+                        </label>
+                        <label>
+                            Ordem na Home (opcional)
+                            <input type="text" id="destaqueOrdem" inputmode="numeric" placeholder="Ex: 1, 2, 3">
+                        </label>
+                        <label>
+                            URL da Foto Principal (opcional)
+                            <input type="text" id="destaqueImageUrl" placeholder="Ex: https://... ou /img/combinado.png">
+                        </label>
+                        <label>
+                            Ou enviar foto (celular ou computador)
+                            <input type="file" id="destaqueImageFile" accept="image/jpeg,image/png,image/webp,image/avif">
+                        </label>
+                    </div>
+                    <div class="admin__form__acoes">
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarDestaque">Salvar destaque</button>
+                        <button type="button" class="container__botao container__botao--secundario" id="btnLimparDestaque">Limpar formulário</button>
+                    </div>
+                </form>
+
+                <div id="listaDestaquesAdmin" class="admin__lista"></div>
+            </section>
+
             <!-- ABA CARDÁPIO E IMAGENS -->
             <section id="aba_cardapio" class="admin__painel" hidden>
                 <div class="admin__barra">
@@ -187,6 +226,14 @@
                             URL da Imagem (criação)
                             <input type="text" id="menuImageUrl" placeholder="Ex: https://... ou /img/prato.png">
                         </label>
+                        <label>
+                            Ordem nos Destaques (opcional)
+                            <input type="text" id="menuFeaturedOrder" inputmode="numeric" placeholder="Ex: 1, 2, 3">
+                        </label>
+                        <label class="admin__check">
+                            <input type="checkbox" id="menuIsFeatured">
+                            Em destaque na página inicial
+                        </label>
                     </div>
                     <label class="admin__campo__largo">
                         Ingredientes
@@ -222,6 +269,10 @@
                         <label>
                             URL ou Caminho da Imagem
                             <input type="text" id="menuImageUrlInput" placeholder="Ex: /img/combinado.png">
+                        </label>
+                        <label>
+                            Ou enviar arquivo (JPG, PNG, WEBP, AVIF)
+                            <input type="file" id="menuImageFileInput" accept="image/jpeg,image/png,image/webp,image/avif">
                         </label>
                         <label class="admin__check">
                             <input type="checkbox" id="menuImagePrimary">

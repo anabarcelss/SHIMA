@@ -160,6 +160,13 @@ section:nth-of-type(2) span {
     margin: 0 6px;
 }
 
+#listaDestaques {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
 section:nth-of-type(2) article:first-of-type,
 .card__atalho--destaque {
     grid-column: 1 / -1;
@@ -478,6 +485,50 @@ button:disabled {
     box-shadow: none;
 }
 
+.header__auth {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.header__auth[hidden] {
+    display: none;
+}
+
+.header__auth__entrar {
+    padding: 6px 12px;
+    font-size: 11px;
+    line-height: 1.2;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.header__auth__entrar strong {
+    font-weight: 700;
+}
+
+.header__auth__cadastro {
+    color: rgba(247, 245, 236, 0.8);
+    font-family: Poppins, sans-serif;
+    font-size: 10.5px;
+    line-height: 1.2;
+    text-decoration: none;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.header__auth__cadastro strong {
+    color: var(--dourado-texto);
+    font-weight: 600;
+}
+
+.header__auth__cadastro:hover strong {
+    text-decoration: underline;
+}
+
 @media (max-width: 600px) {
     #nomeUsuario {
         max-width: 125px;
@@ -502,6 +553,18 @@ button:disabled {
     .header__acoes #nomeUsuario {
         max-width: 105px;
     }
+
+    .header__auth__entrar {
+        padding: 5px 8px;
+        font-size: 9.5px;
+        white-space: normal;
+        max-width: 165px;
+    }
+
+    .header__auth__cadastro {
+        font-size: 9.5px;
+        white-space: normal;
+    }
 }
 
 @media (max-width: 390px) {
@@ -517,6 +580,16 @@ button:disabled {
 
     .header__acoes #nomeUsuario {
         max-width: 92px;
+    }
+
+    .header__auth__entrar {
+        padding: 4px 7px;
+        font-size: 9px;
+        max-width: 145px;
+    }
+
+    .header__auth__cadastro {
+        font-size: 9px;
     }
 }
 

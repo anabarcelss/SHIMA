@@ -207,12 +207,20 @@ async function createMockBackendServer(initialOptions = {}) {
         orders: [],
         sentOrders: [],
         sentDispatches: [],
+        deviceProfiles: [],
+        errorReports: [],
+        errorReportsEnabled:
+            initialOptions.errorReportsEnabled !== undefined
+                ? Boolean(initialOptions.errorReportsEnabled)
+                : true,
         botReady: initialOptions.botReady !== undefined ? Boolean(initialOptions.botReady) : true,
         nextOrderId: 1,
         nextMenuId: 100,
         nextUnitId: 100,
         nextImageId: 1,
         nextAddressId: 1,
+        nextDeviceProfileId: 1,
+        nextErrorReportId: 1,
         forceRateLimitRemaining: initialOptions.forceRateLimitRemaining ?? null,
         rateLimitResetSeconds: initialOptions.rateLimitResetSeconds ?? 120,
         failNextLoginAfterRegister: Boolean(initialOptions.failNextLoginAfterRegister),
@@ -311,13 +319,17 @@ async function createMockBackendServer(initialOptions = {}) {
             return
         }
 
+        const cleanPathEarly = (req.url || '/').split('?')[0].replace(/\/+$/, '') || '/'
+        const isImageUploadReq = req.method === 'POST' && /^\/menu\/\d+\/images\/upload$/.test(cleanPathEarly)
+        const maxAllowedBytes = isImageUploadReq ? 5 * 1024 * 1024 : MAX_BODY_BYTES
+
         const chunks = []
         let totalBytes = 0
         let tooLarge = false
 
         req.on('data', (chunk) => {
             totalBytes += chunk.length
-            if (totalBytes > MAX_BODY_BYTES) {
+            if (totalBytes > maxAllowedBytes) {
                 tooLarge = true
             } else {
                 chunks.push(chunk)
@@ -334,7 +346,8 @@ async function createMockBackendServer(initialOptions = {}) {
                 return
             }
 
-            const rawText = Buffer.concat(chunks).toString('utf8')
+            const rawBuffer = Buffer.concat(chunks)
+            const rawText = isImageUploadReq ? '' : rawBuffer.toString('utf8')
             let body = {}
             if (rawText) {
                 try {
@@ -698,13 +711,29 @@ async function createMockBackendServer(initialOptions = {}) {
 
             // /menu e /menu/:id
             if (req.method === 'GET' && cleanPath === '/menu') {
-                const comImagens = state.menuItems.map((item) => {
-                    const extras = state.menuImages.filter((img) => img.menu_item_id === item.id)
+                const parsedUrl = new URL(req.url || '/menu', 'http://localhost')
+                const featuredParam = parsedUrl.searchParams.get('featured')
+                let comImagens = state.menuItems.map((item) => {
+                    const extras = state.menuImages
+                        .filter((img) => img.menu_item_id === item.id)
+                        .sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)) || a.id - b.id)
                     return {
+                        is_featured: false,
+                        featured_order: null,
                         ...item,
                         images: extras.length > 0 ? extras : [...(item.images || [])],
                     }
                 })
+                if (featuredParam === 'true' || featuredParam === '1') {
+                    comImagens = comImagens
+                        .filter((item) => item.is_featured === true)
+                        .sort((a, b) => {
+                            const ordA = a.featured_order != null ? Number(a.featured_order) : 9999
+                            const ordB = b.featured_order != null ? Number(b.featured_order) : 9999
+                            if (ordA !== ordB) return ordA - ordB
+                            return a.id - b.id
+                        })
+                }
                 sendJson(res, 200, comImagens)
                 return
             }
@@ -786,6 +815,46 @@ async function createMockBackendServer(initialOptions = {}) {
                     sendJson(res, 200, { msg: 'Item excluído' })
                     return
                 }
+            }
+
+            // POST /menu/:id/images/upload (upload binário com validação de magic bytes)
+            const uploadImgMatch = cleanPath.match(/^\/menu\/(\d+)\/images\/upload$/)
+            if (uploadImgMatch && req.method === 'POST') {
+                if (!requireAdmin()) return
+                const menuItemId = Number(uploadImgMatch[1])
+                if (!state.menuItems.some((m) => m.id === menuItemId)) {
+                    sendJson(res, 404, { msg: 'Item do cardápio não encontrado', status: 404 })
+                    return
+                }
+                let ext = null
+                if (rawBuffer.length >= 12) {
+                    if (rawBuffer[0] === 0xff && rawBuffer[1] === 0xd8 && rawBuffer[2] === 0xff) ext = 'jpg'
+                    else if (rawBuffer[0] === 0x89 && rawBuffer[1] === 0x50 && rawBuffer[2] === 0x4e && rawBuffer[3] === 0x47) ext = 'png'
+                    else if (rawBuffer.toString('ascii', 0, 4) === 'RIFF' && rawBuffer.toString('ascii', 8, 12) === 'WEBP') ext = 'webp'
+                }
+                if (!ext) {
+                    sendJson(res, 400, {
+                        msg: 'Arquivo de imagem inválido: envie JPG, PNG, WEBP ou AVIF de até 5MB',
+                        status: 400,
+                    })
+                    return
+                }
+                const parsedUpUrl = new URL(req.url || '/', 'http://localhost')
+                const isPrimary = parsedUpUrl.searchParams.get('is_primary') === 'true'
+                if (isPrimary) {
+                    for (const img of state.menuImages) {
+                        if (img.menu_item_id === menuItemId) img.is_primary = false
+                    }
+                }
+                const novaImg = {
+                    id: state.nextImageId++,
+                    menu_item_id: menuItemId,
+                    url: `/uploads/menu/${crypto.randomUUID()}.${ext}`,
+                    is_primary: isPrimary || !state.menuImages.some((i) => i.menu_item_id === menuItemId && i.is_primary),
+                }
+                state.menuImages.push(novaImg)
+                sendJson(res, 201, novaImg)
+                return
             }
 
             // /menu/:id/images e /menu-images
@@ -1354,6 +1423,241 @@ async function createMockBackendServer(initialOptions = {}) {
                     state.addresses.splice(idx, 1)
                     sendJson(res, 200, { msg: 'Endereço excluído' })
                     return
+                }
+            }
+
+            // GET /app-config
+            if (cleanPath === '/app-config' && req.method === 'GET') {
+                const devAtivo = Boolean(state.errorReportsEnabled)
+                sendJson(res, 200, {
+                    environment: devAtivo ? 'development' : 'production',
+                    isDevelopment: devAtivo,
+                    errorReportsEnabled: devAtivo,
+                    swaggerEnabled: devAtivo,
+                })
+                return
+            }
+
+            // /error-reports* (ativo apenas quando state.errorReportsEnabled === true)
+            if (cleanPath === '/error-reports/my-device' || cleanPath === '/error-reports' || /^\/error-reports\/\d+$/.test(cleanPath)) {
+                if (!state.errorReportsEnabled) {
+                    sendJson(res, 404, { msg: 'Recurso não disponível neste ambiente.', status: 404 })
+                    return
+                }
+
+                const TIPOS_ERRO = ['WhatsApp', 'Pedido', 'Cadastro', 'Login']
+                const TIPOS_CONEXAO = ['Wi-Fi', 'Dados móveis', 'Outro']
+                const STATUS_RELATO = ['Aberto', 'Em análise', 'Resolvido']
+
+                if (cleanPath === '/error-reports/my-device') {
+                    const authUser = requireAuth()
+                    if (!authUser) return
+
+                    if (req.method === 'GET') {
+                        const perfil = state.deviceProfiles.find((p) => p.customer_id === authUser.id) || null
+                        sendJson(res, 200, { deviceProfile: perfil })
+                        return
+                    }
+                    if (req.method === 'PUT') {
+                        const devType = String(body.device_type || '').trim()
+                        const connType = String(body.connection_type || '').trim()
+                        const carrier = String(body.carrier_or_provider || '').trim()
+                        if (!devType || !connType || !carrier) {
+                            sendJson(res, 400, {
+                                msg: 'Informe o tipo do dispositivo, o tipo de conexão e a operadora ou provedor de internet',
+                                status: 400,
+                            })
+                            return
+                        }
+                        if (!TIPOS_CONEXAO.includes(connType)) {
+                            sendJson(res, 400, {
+                                msg: `Tipo de conexão inválido. Opções permitidas: ${TIPOS_CONEXAO.join(', ')}`,
+                                status: 400,
+                            })
+                            return
+                        }
+                        let perfil = state.deviceProfiles.find((p) => p.customer_id === authUser.id)
+                        if (perfil) {
+                            perfil.device_type = devType
+                            perfil.connection_type = connType
+                            perfil.carrier_or_provider = carrier
+                        } else {
+                            perfil = {
+                                id: state.nextDeviceProfileId++,
+                                customer_id: authUser.id,
+                                device_type: devType,
+                                connection_type: connType,
+                                carrier_or_provider: carrier,
+                            }
+                            state.deviceProfiles.push(perfil)
+                        }
+                        sendJson(res, 200, { msg: 'Dados do dispositivo salvos com sucesso', deviceProfile: perfil })
+                        return
+                    }
+                }
+
+                if (cleanPath === '/error-reports') {
+                    if (req.method === 'POST') {
+                        const authHeader = req.headers.authorization || ''
+                        const cookies = parseCookieHeader(req.headers.cookie)
+                        let authUser = null
+                        if (authHeader || cookies[ACCESS_COOKIE_NAME]) {
+                            const rawToken = authHeader
+                                ? (authHeader.startsWith('Bearer ') ? authHeader.slice(7) : authHeader)
+                                : cookies[ACCESS_COOKIE_NAME]
+                            const payload = verifyJwt(rawToken)
+                            if (payload && payload.user) {
+                                authUser = state.users.find((u) => u.id === Number(payload.user.id)) || null
+                            }
+                        }
+
+                        const errorType = String(body.error_type || '').trim()
+                        const comment = String(body.comment || '').trim()
+                        if (!TIPOS_ERRO.includes(errorType)) {
+                            sendJson(res, 400, {
+                                msg: `Tipo de erro inválido. Opções permitidas: ${TIPOS_ERRO.join(', ')}`,
+                                status: 400,
+                            })
+                            return
+                        }
+                        if (comment.length < 5 || comment.length > 2000) {
+                            sendJson(res, 400, {
+                                msg: 'Descreva o erro ocorrido (entre 5 e 2000 caracteres)',
+                                status: 400,
+                            })
+                            return
+                        }
+
+                        const hasDeviceFields =
+                            body.device_type !== undefined ||
+                            body.connection_type !== undefined ||
+                            body.carrier_or_provider !== undefined
+
+                        let deviceProfile = null
+                        let deviceType = String(body.device_type || '').trim()
+                        let connectionType = String(body.connection_type || '').trim()
+                        let carrierOrProvider = String(body.carrier_or_provider || '').trim()
+
+                        if (authUser) {
+                            if (hasDeviceFields) {
+                                if (!deviceType || !connectionType || !carrierOrProvider) {
+                                    sendJson(res, 400, {
+                                        msg: 'Informe o tipo do dispositivo, o tipo de conexão e a operadora ou provedor de internet',
+                                        status: 400,
+                                    })
+                                    return
+                                }
+                                if (!TIPOS_CONEXAO.includes(connectionType)) {
+                                    sendJson(res, 400, {
+                                        msg: `Tipo de conexão inválido. Opções permitidas: ${TIPOS_CONEXAO.join(', ')}`,
+                                        status: 400,
+                                    })
+                                    return
+                                }
+                                deviceProfile = state.deviceProfiles.find((p) => p.customer_id === authUser.id)
+                                if (deviceProfile) {
+                                    deviceProfile.device_type = deviceType
+                                    deviceProfile.connection_type = connectionType
+                                    deviceProfile.carrier_or_provider = carrierOrProvider
+                                } else {
+                                    deviceProfile = {
+                                        id: state.nextDeviceProfileId++,
+                                        customer_id: authUser.id,
+                                        device_type: deviceType,
+                                        connection_type: connectionType,
+                                        carrier_or_provider: carrierOrProvider,
+                                    }
+                                    state.deviceProfiles.push(deviceProfile)
+                                }
+                            } else {
+                                deviceProfile = state.deviceProfiles.find((p) => p.customer_id === authUser.id) || null
+                                if (!deviceProfile) {
+                                    sendJson(res, 400, {
+                                        msg: 'Informe o tipo do dispositivo, o tipo de conexão e a operadora ou provedor de internet',
+                                        status: 400,
+                                    })
+                                    return
+                                }
+                                deviceType = deviceProfile.device_type
+                                connectionType = deviceProfile.connection_type
+                                carrierOrProvider = deviceProfile.carrier_or_provider
+                            }
+                        } else {
+                            if (!deviceType || !connectionType || !carrierOrProvider) {
+                                sendJson(res, 400, {
+                                    msg: 'Informe o tipo do dispositivo, o tipo de conexão e a operadora ou provedor de internet',
+                                    status: 400,
+                                })
+                                return
+                            }
+                            if (!TIPOS_CONEXAO.includes(connectionType)) {
+                                sendJson(res, 400, {
+                                    msg: `Tipo de conexão inválido. Opções permitidas: ${TIPOS_CONEXAO.join(', ')}`,
+                                    status: 400,
+                                })
+                                return
+                            }
+                        }
+
+                        const novoRelato = {
+                            id: state.nextErrorReportId++,
+                            customer_id: authUser ? authUser.id : null,
+                            device_profile_id: deviceProfile ? deviceProfile.id : null,
+                            error_type: errorType,
+                            comment,
+                            device_type: deviceType,
+                            connection_type: connectionType,
+                            carrier_or_provider: carrierOrProvider,
+                            contact_info: authUser ? null : (String(body.contact_info || '').trim() || null),
+                            page_origin: String(body.page_origin || '').trim() || null,
+                            status: 'Aberto',
+                            customer: authUser
+                                ? { id: authUser.id, name: authUser.name, phone: authUser.phone }
+                                : null,
+                        }
+                        state.errorReports.unshift(novoRelato)
+                        sendJson(res, 201, {
+                            msg: 'Relato de erro enviado com sucesso',
+                            report: novoRelato,
+                            deviceProfile,
+                        })
+                        return
+                    }
+
+                    if (req.method === 'GET') {
+                        if (!requireAdmin()) return
+                        sendJson(res, 200, state.errorReports)
+                        return
+                    }
+                }
+
+                const repMatch = cleanPath.match(/^\/error-reports\/(\d+)$/)
+                if (repMatch) {
+                    if (!requireAdmin()) return
+                    const repId = Number(repMatch[1])
+                    const idx = state.errorReports.findIndex((r) => r.id === repId)
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                        return
+                    }
+                    if (req.method === 'PUT') {
+                        const novoStatus = String(body.status || '').trim()
+                        if (!STATUS_RELATO.includes(novoStatus)) {
+                            sendJson(res, 400, {
+                                msg: `Status inválido. Opções permitidas: ${STATUS_RELATO.join(', ')}`,
+                                status: 400,
+                            })
+                            return
+                        }
+                        state.errorReports[idx] = { ...state.errorReports[idx], status: novoStatus }
+                        sendJson(res, 200, { msg: 'Alterado com sucesso', update: true })
+                        return
+                    }
+                    if (req.method === 'DELETE') {
+                        state.errorReports.splice(idx, 1)
+                        sendJson(res, 200, { msg: `ID ${repId} deletado com sucesso` })
+                        return
+                    }
                 }
             }
 

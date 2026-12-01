@@ -59,9 +59,10 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
    - Scripts que convivem em uma mesma página (`js/sessao.js` e `js/cardapio.js`) também usam IIFE `(function () { ... })()` após `"use strict";` para evitar colisão de identificadores no escopo global.
    - `app.js` (na raiz) cuida do cadastro (`html/cadastro.html`), consulta ViaCEP preenchendo `#es` oculto (fallback `'ES'`), auto-login e redirecionamento seguro.
    - `js/login.js` cuida do login (`html/login.html`), alternância WhatsApp/CPF, envio de `rememberMe` e redirecionamento pós-login para destino validado (`cardapio.html` por padrão).
-   - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`), sincronização via cookie `HttpOnly` `shima_access_token` e renovação automática via `POST /refresh` se expirar havendo `shima_refresh_token`, alternância dos links do cardápio conforme estado de autenticação, exibição em memória de `#linkMenuAdmin` quando `res.dados.role === 'admin'` e ação **Sair** (`POST /logout`).
-   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL com `#entradas` e fallback legado `#bolinha_de_salmao`, `/menu`, `/units`, validação estrita de imagens raster `.jpg/.jpeg/.png/.webp/.avif` sem traversal/hosts privados, omissão de foto de fallback + adição direta agrupada em `Bebidas` e modal de adicionais para comidas/entradas), a revisão do carrinho (`shima_carrinho`) e o envio do pedido (`POST /pedidos` com `notes`: Dinheiro/Cartão/Voucher auto-confirmados com opção **Acompanhar pedido pelo WhatsApp** via `POST /pedidos/:id/acompanhar-whatsapp`, vs Pix pendente com envio manual via WhatsApp do restaurante).
-   - `js/admin.js` (IIFE após `js/sessao.js`) protege e opera `html/admin.html`, validando `role === 'admin'` em `GET /users/:id` e oferecendo CRUD completo para Pedidos (confirmar Pix, alterar, cancelar, excluir e despachar via bot WhatsApp), Cardápio e Imagens, Peças Unitárias, Clientes e Endereços.
+   - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`, `html/relatar-erro.html`), sincronização via cookie `HttpOnly` `shima_access_token` e renovação automática via `POST /refresh` se expirar havendo `shima_refresh_token`, alternância entre o bloco compacto de login/cadastro (`#btnPedirAgora`) e `#menuUsuario` (mantendo links diretos da Home para `cardapio.html`), exibição em memória de `#linkMenuAdmin` quando `res.dados.role === 'admin'` e ação **Sair** (`POST /logout`).
+   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL com `#entradas` e fallback legado `#bolinha_de_salmao`, `/menu`, `/units`, validação estrita de imagens raster `.jpg/.jpeg/.png/.webp/.avif` sem traversal/hosts privados, omissão de foto de fallback + adição direta agrupada em `Bebidas` e modal de adicionais para comidas/entradas), a revisão do carrinho (`shima_carrinho`, redirecionando clientes deslogados para `login.html?redirect=pagamento.html` ao clicar em **Ir para o pagamento**) e o envio do pedido (`POST /pedidos` com `notes`: redireciona para `login.html?redirect=pagamento.html` em `401` preservando o carrinho; Dinheiro/Cartão/Voucher auto-confirmados com opção **Acompanhar pedido pelo WhatsApp** via `POST /pedidos/:id/acompanhar-whatsapp`, vs Pix pendente com envio manual via WhatsApp do restaurante).
+   - `js/admin.js` (IIFE após `js/sessao.js`) protege e opera `html/admin.html`, validando `role === 'admin'` em `GET /users/:id` e oferecendo CRUD completo para Pedidos (confirmar Pix, alterar, cancelar, excluir e despachar via bot WhatsApp), Cardápio e Imagens, Peças Unitárias, Clientes, Endereços e (quando `errorReportsEnabled === true` em `GET /app-config`) Relatos de Erro.
+   - `js/relatar-erro.js` (IIFE após `js/sessao.js`) opera `html/relatar-erro.html` exclusivamente quando `GET /app-config` indica modo dev (`errorReportsEnabled: true`), permitindo relatos de erro (WhatsApp, Pedido, Cadastro, Login) logados (salvando/reaproveitando o perfil de dispositivo/conexão/operadora no `customer_id` com edição) ou anônimos (com contato opcional). O botão flutuante `#btnRelatarErroDev` é injetado no evento `load` por `js/api.js` nas 6 telas do cliente apenas em modo dev.
 5. **Regras de DOM e eventos:**
    - Sempre leia `.value` (nunca passe o elemento HTML no JSON).
    - Sempre chame `evento.preventDefault()` no handler de `submit`.
@@ -88,7 +89,7 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
   - Proibido `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function` e URLs com esquema `javascript:`.
   - Proibido `<script>` inline ou handlers inline (`onclick=`, `onerror=`, etc.) nos arquivos `.html`.
 - **Anti-Open Redirect:**
-  - Qualquer parâmetro `?redirect=` usado após login/cadastro passa por `validarDestinoRelativo` / `resolverRedirecionamentoSeguro` em `js/api.js`, aceitando exclusivamente páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`) com `#ancora` opcional alfanumérica (`^[a-zA-Z0-9_-]+$`).
+  - Qualquer parâmetro `?redirect=` usado após login/cadastro passa por `validarDestinoRelativo` / `resolverRedirecionamentoSeguro` em `js/api.js`, aceitando exclusivamente páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`, `relatar-erro.html`) com `#ancora` opcional alfanumérica (`^[a-zA-Z0-9_-]+$`).
 - **CSP e Referrer:** todas as páginas em `html/` devem conter `<meta http-equiv="Content-Security-Policy" ...>` (com `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, sem `'unsafe-inline'`, sem `'unsafe-eval'`, sem wildcard `*` e sem `frame-ancestors` dentro de `<meta>`) e `<meta name="referrer" content="no-referrer">`.
 - **Links externos:** todo `<a target="_blank">` (e links externos para WhatsApp) deve incluir `rel="noopener noreferrer"`.
 - **Validação de entradas e origem:**
@@ -117,7 +118,7 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
    - Para cada bug que acontecer ou for corrigido, crie um teste dedicado em `tests/regression.test.js` reproduzindo exatamente o cenário do bug para garantir que ele nunca volte.
    - Atualize o catálogo em `tests.md` quando adicionar novos casos `REG-XXX`.
 3. **Portão obrigatório antes de concluir qualquer tarefa:**
-   - `node --check` sem erros nos 8 arquivos `.js`.
+   - `node --check` sem erros nos 9 arquivos `.js`.
    - `npm test` 100% verde (`exit code 0`, cobrindo integração + não-regressão + segurança/XSS).
    - Quando a mudança envolver contrato com a API, rode também `npm run test:live` contra o backend `shima` + MySQL e confirme `exit code 0`.
 
@@ -189,17 +190,20 @@ SHIMA/
 | `/users` e `/users/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` ou cookie `HttpOnly` `shima_access_token`; `DELETE /users/:id` por não-admin exige `{ currentPassword }` | `200/201` sem expor `password` (limpa cookies em auto-exclusão) ou `400/401/403/404/409` |
 | `/addresses` e `/addresses/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` | `200/201` endereços do cliente ou todos (admin) |
 | `/menu` e `/menu/:id` | `GET / POST / PUT / DELETE` | `GET` público; `POST/PUT/DELETE` admin JWT | `200/201` pratos do cardápio com imagens |
-| `/menu/:id/images` e `/menu-images/:id` | `GET / POST / PUT / DELETE` | `GET` público; escrita admin JWT | `200/201` gestão de imagens e `is_primary` |
+| `/menu/:id/images` e `/menu-images/:id` | `GET / POST / PUT / DELETE` | `GET` público; escrita admin JWT (`POST /menu/:id/images/upload` aceita binário JPG/PNG/WEBP/AVIF até 5MB com validação de magic bytes e `?is_primary=true`, servindo em `/uploads/menu/...`) | `200/201` gestão de imagens, upload e `is_primary` |
 | `/units` e `/units/:id` | `GET / POST / PUT / DELETE` | `GET` público; `POST/PUT/DELETE` admin JWT | `200/201` peças unitárias (Monte seu Combo) |
 | `/pedidos` e `/pedidos/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>`; `POST { order_items?, unit_items?, addons?, payment_method, notes? }` | `201` (`total_amount` 100% server-side; `Confirmado` p/ Dinheiro/Cartão/Voucher; `Pendente` p/ Pix); `PUT` notifica WhatsApp em `Confirmado`/`Saiu para entrega` |
 | `/pedidos/:id/acompanhar-whatsapp` | `POST` | `Authorization: Bearer <token>` (dono do pedido ou admin) | `200 { msg, orderId, chatId }` disparando bot com detalhes não-sensíveis ou `400/401/403/404/503` |
 | `/pedidos/:id/despachar` e `/pedidos/despachar-ultimo` | `PATCH` | `Authorization: Bearer <token>` (apenas admin) | `200 { msg, orderId, status: 'Saiu para entrega' }` + aviso ao cliente no WhatsApp ou `400/401/403/404/503` |
+| `/app-config` | `GET` | Pública (`Cache-Control: no-store`) | `200 { environment, isDevelopment, errorReportsEnabled, swaggerEnabled }` |
+| `/error-reports/my-device` | `GET / PUT` | `Authorization: Bearer <token>` ou cookie `HttpOnly` (ativo apenas fora de produção; `404` em `APP_ENV=production`) | `200 { deviceProfile }` / `200 { msg, deviceProfile }` (dispositivo, conexão `Wi-Fi`/`Dados móveis`/`Outro`, operadora/provedor vinculados ao `customer_id`) |
+| `/error-reports` e `/error-reports/:id` | `POST / GET / PUT / DELETE` | `POST` aceita logado ou deslogado; `GET/PUT/DELETE` exclusivos `admin` (`404` em `APP_ENV=production`) | `201 { msg, report, deviceProfile }` com `id` próprio; `GET/PUT/DELETE` gestão de status (`Aberto`/`Em análise`/`Resolvido`) |
 
 ## Comandos
 
 | Ação | Comando |
 |---|---|
-| Checar sintaxe JS | `node --check js/api.js && node --check app.js && node --check js/login.js && node --check js/sessao.js && node --check js/cardapio.js && node --check js/carrinho.js && node --check js/pagamento.js && node --check js/admin.js` |
+| Checar sintaxe JS | `node --check js/api.js && node --check app.js && node --check js/login.js && node --check js/sessao.js && node --check js/cardapio.js && node --check js/carrinho.js && node --check js/pagamento.js && node --check js/admin.js && node --check js/relatar-erro.js` |
 | Rodar todos os testes automatizados | `npm test` |
 | Rodar apenas integração | `npm run test:integration` |
 | Rodar apenas não-regressão | `npm run test:regression` |

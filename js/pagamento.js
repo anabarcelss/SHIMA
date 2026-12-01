@@ -1,7 +1,7 @@
  "use strict";
 
 (function () {
-const { requisicaoApi } = window.SHIMA_API
+const { requisicaoApi, montarUrlLoginComRedirecionamento } = window.SHIMA_API
 
 const CHAVE_CARRINHO = 'shima_carrinho'
 const WHATSAPP_RESTAURANTE = '5527996458193'
@@ -350,6 +350,7 @@ if (FORM_PAGAMENTO) {
                 }
                 if (res.status === 401) {
                     mostrarMensagemPagamento('Entre na sua conta antes de finalizar o pedido.', 'erro')
+                    window.location.assign(montarUrlLoginComRedirecionamento('pagamento.html'))
                     return
                 }
                 mostrarMensagemPagamento(

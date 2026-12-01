@@ -5,8 +5,16 @@
     const {
         buscarConfigAmbiente,
         requisicaoApi,
-        validarDestinoRelativo,
     } = window.SHIMA_API
+
+    const ORIGENS_PERMITIDAS = [
+        'index.html',
+        'login.html',
+        'cadastro.html',
+        'cardapio.html',
+        'carrinho.html',
+        'pagamento.html',
+    ]
 
     const BTN_VOLTAR_ORIGEM = document.querySelector('#btnVoltarOrigem')
     const AVISO_INDISPONIVEL = document.querySelector('#avisoAmbienteIndisponivel')
@@ -52,10 +60,9 @@
         }
         try {
             const params = new URLSearchParams(window.location.search)
-            const origemBruta = params.get('origem')
-            const validada = validarDestinoRelativo(origemBruta)
-            if (validada && validada !== 'relatar-erro.html') {
-                return validada
+            const origemBruta = (params.get('origem') || '').trim()
+            if (ORIGENS_PERMITIDAS.includes(origemBruta)) {
+                return origemBruta
             }
         } catch (_erro) {
             return ''

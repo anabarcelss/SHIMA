@@ -91,6 +91,18 @@
             'O campo de contato deve ter no máximo 120 caracteres.',
         'Status inválido. Opções permitidas: Aberto, Em análise, Resolvido':
             'Selecione um status válido para o relato.',
+        'Campo is_featured deve ser booleano (true ou false)':
+            'Informe se o item está em destaque corretamente.',
+        'Ordem de destaque inválida: informe um número inteiro entre 1 e 999':
+            'Informe uma ordem de destaque válida (número inteiro entre 1 e 999).',
+        'Arquivo de imagem vazio ou não enviado':
+            'Selecione uma imagem válida antes de enviar.',
+        'A imagem deve ter no máximo 5MB':
+            'A imagem selecionada excede o limite de 5MB.',
+        'Arquivo de imagem inválido: envie JPG, PNG, WEBP ou AVIF de até 5MB':
+            'Envie uma imagem válida no formato JPG, PNG, WEBP ou AVIF (até 5MB).',
+        'Parâmetro featured inválido: informe true ou false':
+            'Filtro de destaques inválido.',
     }
 
     // Espelha localhost vs 127.0.0.1 em dev e força HTTPS em domínios externos de produção
@@ -628,6 +640,148 @@
         }
     }
 
+    const LIMITE_UPLOAD_IMAGEM_BYTES = 5 * 1024 * 1024
+    const EXTENSAO_IMAGEM_RASTER = /\.(jpe?g|png|webp|avif)$/i
+
+    function ehHostPrivado(hostname) {
+        const host = String(hostname || '').toLowerCase()
+        if (!host) return true
+        if (host === 'localhost' || host === '::1' || host === '[::1]' || host.endsWith('.local')) {
+            return true
+        }
+        const partes = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+        if (!partes) return false
+        const [a, b] = [Number(partes[1]), Number(partes[2])]
+        return (
+            a === 127 ||
+            a === 10 ||
+            a === 0 ||
+            (a === 169 && b === 254) ||
+            (a === 192 && b === 168) ||
+            (a === 172 && b >= 16 && b <= 31)
+        )
+    }
+
+    // Valida URL raster (.jpg/.jpeg/.png/.webp/.avif) e resolve /uploads/... contra API_URL
+    function resolverUrlImagemSegura(urlBruta, imagemPadrao) {
+        const fallback = imagemPadrao || '../img/image_combinado_tela_inicial.png'
+        if (typeof urlBruta !== 'string') return fallback
+        const limpa = urlBruta.trim()
+        if (!limpa || /[\s<>"'`\\]/.test(limpa)) return fallback
+        if (limpa.includes('..') || /%2e%2e|%5c/i.test(limpa)) return fallback
+
+        if (limpa.startsWith('/') && !limpa.startsWith('//')) {
+            const semQuery = limpa.split(/[?#]/)[0]
+            if (!EXTENSAO_IMAGEM_RASTER.test(semQuery)) return fallback
+            if (limpa.startsWith('/uploads/')) {
+                return `${API_URL}${limpa}`
+            }
+            return limpa
+        }
+
+        try {
+            const parsed = new URL(limpa)
+            if (parsed.username || parsed.password) return fallback
+            if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return fallback
+            if (!EXTENSAO_IMAGEM_RASTER.test(parsed.pathname)) return fallback
+
+            const paginaLocal =
+                window.location &&
+                (window.location.hostname === 'localhost' ||
+                    window.location.hostname === '127.0.0.1' ||
+                    window.location.hostname === '')
+            if (!paginaLocal) {
+                if (parsed.protocol !== 'https:' || ehHostPrivado(parsed.hostname)) {
+                    return fallback
+                }
+            }
+            return parsed.href
+        } catch (_erro) {
+            return fallback
+        }
+    }
+
+    // Envia arquivo binário de imagem (mobile/desktop) com auth + retry automático em 401
+    async function enviarArquivoImagemApi(caminho, arquivo) {
+        if (!arquivo) {
+            return {
+                ok: false,
+                status: 400,
+                dados: null,
+                erro: 'Selecione uma imagem válida antes de enviar.',
+            }
+        }
+
+        const tamanho = typeof arquivo.size === 'number'
+            ? arquivo.size
+            : (typeof arquivo.byteLength === 'number' ? arquivo.byteLength : 0)
+        if (tamanho > LIMITE_UPLOAD_IMAGEM_BYTES) {
+            return {
+                ok: false,
+                status: 413,
+                dados: null,
+                erro: 'A imagem selecionada excede o limite de 5MB.',
+            }
+        }
+
+        const tipoMime = typeof arquivo.type === 'string' && arquivo.type.trim()
+            ? arquivo.type.trim()
+            : 'application/octet-stream'
+
+        async function executarUpload(tokenAtual) {
+            const headers = { 'Content-Type': tipoMime }
+            if (tokenAtual) {
+                headers.Authorization = `Bearer ${tokenAtual}`
+            }
+            const response = await fetch(`${API_URL}${caminho}`, {
+                method: 'POST',
+                mode: 'cors',
+                credentials: 'include',
+                referrerPolicy: 'no-referrer',
+                headers,
+                body: arquivo,
+            })
+            let dados = null
+            try {
+                dados = await response.json()
+            } catch (_e) {
+                dados = null
+            }
+            return {
+                ok: response.ok,
+                status: response.status,
+                dados,
+                erro: response.ok ? null : obterMensagemErroSegura(response.status, dados, response),
+            }
+        }
+
+        try {
+            let tokenAtual = buscarToken()
+            if (tokenAtual && tokenPertoDeExpirar(tokenAtual)) {
+                const renovado = await renovarToken()
+                if (renovado.ok && renovado.token) {
+                    tokenAtual = renovado.token
+                }
+            }
+
+            let resultado = await executarUpload(tokenAtual)
+            if (resultado.status === 401) {
+                const renovado = await renovarToken()
+                if (renovado.ok && renovado.token) {
+                    resultado = await executarUpload(renovado.token)
+                }
+            }
+            return resultado
+        } catch (_erro) {
+            return {
+                ok: false,
+                status: 0,
+                dados: null,
+                erro: obterMensagemErroSegura(0, null, null),
+            }
+        }
+    }
+
     // Bloqueia redirecionamentos externos (Open Redirect) permitindo apenas páginas internas + âncora simples
     function validarDestinoRelativo(destino) {
         if (typeof destino !== 'string') return null
@@ -726,6 +880,67 @@
         }
     }
 
+    const PAGINAS_BOTAO_RELATAR_ERRO = [
+        'index.html',
+        'login.html',
+        'cadastro.html',
+        'cardapio.html',
+        'carrinho.html',
+        'pagamento.html',
+    ]
+
+    function obterPaginaAtualParaRelato() {
+        let caminho = ''
+        if (window.location && typeof window.location.pathname === 'string' && window.location.pathname) {
+            caminho = window.location.pathname
+        } else if (window.location && typeof window.location.href === 'string') {
+            try {
+                caminho = new URL(window.location.href).pathname
+            } catch (_erro) {
+                caminho = ''
+            }
+        }
+        if (!caminho) return ''
+        const partes = caminho.split('/')
+        const arquivo = (partes[partes.length - 1] || '').trim()
+        if (PAGINAS_BOTAO_RELATAR_ERRO.includes(arquivo)) {
+            return arquivo
+        }
+        return ''
+    }
+
+    // Exibe o botão flutuante "Relatar erro" nas telas do cliente apenas quando o backend está em modo dev
+    async function inicializarBotaoRelatarErro() {
+        const paginaAtual = obterPaginaAtualParaRelato()
+        if (!paginaAtual) return
+        if (document.querySelector('#btnRelatarErroDev')) return
+
+        const config = await buscarConfigAmbiente()
+        if (!config || config.errorReportsEnabled !== true) {
+            return
+        }
+
+        const corpo = document.body || document.querySelector('body')
+        if (!corpo || document.querySelector('#btnRelatarErroDev')) return
+
+        const destino = `relatar-erro.html?origem=${encodeURIComponent(paginaAtual)}`
+        const link = document.createElement('a')
+        link.setAttribute('id', 'btnRelatarErroDev')
+        link.className = 'btn__relatar__erro'
+        link.setAttribute('href', destino)
+        link.href = destino
+        link.setAttribute('aria-label', 'Relatar feedback de erro')
+        link.textContent = 'Relatar erro'
+
+        corpo.appendChild(link)
+    }
+
+    if (typeof window.addEventListener === 'function') {
+        window.addEventListener('load', () => {
+            inicializarBotaoRelatarErro()
+        })
+    }
+
     window.SHIMA_API = {
         API_URL,
         TEMPO_SESSAO_TOKEN_MS,
@@ -755,7 +970,10 @@
         extrairTokenResposta,
         obterMensagemErroSegura,
         requisicaoApi,
+        enviarArquivoImagemApi,
+        resolverUrlImagemSegura,
         buscarConfigAmbiente,
+        inicializarBotaoRelatarErro,
         validarDestinoRelativo,
         resolverRedirecionamentoSeguro,
         montarUrlLoginComRedirecionamento,

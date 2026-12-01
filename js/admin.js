@@ -17,6 +17,9 @@ const {
     lerPayloadToken,
     renovarToken,
     requisicaoApi,
+    enviarArquivoImagemApi,
+    resolverUrlImagemSegura,
+    buscarConfigAmbiente,
 } = window.SHIMA_API
 
 const ADMIN_CARREGANDO = document.querySelector('#adminCarregando')
@@ -52,16 +55,28 @@ const INPUT_MENU_PRICE = document.querySelector('#menuPrice')
 const INPUT_MENU_QUANTITY = document.querySelector('#menuQuantity')
 const INPUT_MENU_STOCK = document.querySelector('#menuStock')
 const INPUT_MENU_IMAGE_URL = document.querySelector('#menuImageUrl')
+const INPUT_MENU_FEATURED_ORDER = document.querySelector('#menuFeaturedOrder')
+const CHECK_MENU_IS_FEATURED = document.querySelector('#menuIsFeatured')
 const INPUT_MENU_INGREDIENTS = document.querySelector('#menuIngredients')
 const INPUT_MENU_DESCRIPTION = document.querySelector('#menuDescription')
 const BTN_LIMPAR_MENU = document.querySelector('#btnLimparMenuItem')
 const LISTA_MENU_ITEMS = document.querySelector('#listaMenuItems')
+
+const BTN_RECARREGAR_DESTAQUES = document.querySelector('#btnRecarregarDestaques')
+const FORM_DESTAQUE = document.querySelector('#formDestaque')
+const SELECT_DESTAQUE_MENU_ID = document.querySelector('#destaqueMenuItemId')
+const INPUT_DESTAQUE_ORDEM = document.querySelector('#destaqueOrdem')
+const INPUT_DESTAQUE_IMAGE_URL = document.querySelector('#destaqueImageUrl')
+const INPUT_DESTAQUE_IMAGE_FILE = document.querySelector('#destaqueImageFile')
+const BTN_LIMPAR_DESTAQUE = document.querySelector('#btnLimparDestaque')
+const LISTA_DESTAQUES_ADMIN = document.querySelector('#listaDestaquesAdmin')
 
 const BTN_RECARREGAR_IMAGENS = document.querySelector('#btnRecarregarImagens')
 const FORM_MENU_IMAGE = document.querySelector('#formMenuImage')
 const INPUT_IMAGE_ID = document.querySelector('#menuImageId')
 const INPUT_IMAGE_ITEM_ID = document.querySelector('#menuImageItemId')
 const INPUT_IMAGE_URL = document.querySelector('#menuImageUrlInput')
+const INPUT_IMAGE_FILE = document.querySelector('#menuImageFileInput')
 const CHECK_IMAGE_PRIMARY = document.querySelector('#menuImagePrimary')
 const BTN_LIMPAR_IMAGE = document.querySelector('#btnLimparMenuImage')
 const LISTA_MENU_IMAGES = document.querySelector('#listaMenuImages')
@@ -107,7 +122,15 @@ const INPUT_ENDERECO_REFERENCIA = document.querySelector('#enderecoReferencia')
 const BTN_LIMPAR_ENDERECO = document.querySelector('#btnLimparEndereco')
 const LISTA_ENDERECOS = document.querySelector('#listaEnderecos')
 
+const TAB_RELATOS = document.querySelector('#tabRelatos')
+const FILTRO_TIPO_RELATO = document.querySelector('#filtroTipoRelato')
+const FILTRO_STATUS_RELATO = document.querySelector('#filtroStatusRelato')
+const BTN_RECARREGAR_RELATOS = document.querySelector('#btnRecarregarRelatos')
+const LISTA_RELATOS = document.querySelector('#listaRelatos')
+
 let pedidosEmCache = []
+let menuItemsEmCache = []
+let relatosEmCache = []
 let filtroImagemPorPrato = null
 
 function mostrarMensagemAdmin(texto, tipo) {
@@ -373,6 +396,113 @@ async function carregarPedidos() {
     renderizarPedidos()
 }
 
+function popularSelectDestaques(itens) {
+    if (!SELECT_DESTAQUE_MENU_ID) return
+    const valorAtual = SELECT_DESTAQUE_MENU_ID.value
+    SELECT_DESTAQUE_MENU_ID.replaceChildren()
+
+    const optPadrao = document.createElement('option')
+    optPadrao.value = ''
+    optPadrao.textContent = 'Selecione um combo...'
+    SELECT_DESTAQUE_MENU_ID.appendChild(optPadrao)
+
+    for (const item of itens) {
+        const opt = document.createElement('option')
+        opt.value = String(item.id)
+        const sufixoDestaque = item.is_featured ? ' ★' : ''
+        opt.textContent = `#${item.id} — ${item.name} (${item.category || 'Cardápio'})${sufixoDestaque}`
+        SELECT_DESTAQUE_MENU_ID.appendChild(opt)
+    }
+
+    if (valorAtual) {
+        SELECT_DESTAQUE_MENU_ID.value = valorAtual
+    }
+}
+
+function renderizarDestaquesAdmin(itens) {
+    if (!LISTA_DESTAQUES_ADMIN) return
+    LISTA_DESTAQUES_ADMIN.replaceChildren()
+
+    const destaques = itens
+        .filter((item) => item && item.is_featured === true)
+        .sort((a, b) => {
+            const ordA = Number.isInteger(Number(a.featured_order)) && Number(a.featured_order) > 0 ? Number(a.featured_order) : 9999
+            const ordB = Number.isInteger(Number(b.featured_order)) && Number(b.featured_order) > 0 ? Number(b.featured_order) : 9999
+            if (ordA !== ordB) return ordA - ordB
+            return Number(a.id) - Number(b.id)
+        })
+
+    if (destaques.length === 0) {
+        LISTA_DESTAQUES_ADMIN.appendChild(
+            criarTexto(
+                'p',
+                'Nenhum combo destacado ainda. Escolha um item acima para exibir nos Destaques da página inicial.',
+                'admin__vazio'
+            )
+        )
+        return
+    }
+
+    for (const item of destaques) {
+        const card = document.createElement('article')
+        card.className = 'admin__card'
+
+        const topo = document.createElement('div')
+        topo.className = 'admin__card__topo'
+        topo.appendChild(criarTexto('h4', `#${item.id} — ${item.name}`, 'admin__card__titulo'))
+        const rotuloOrdem = item.featured_order ? `Destaque #${item.featured_order}` : 'Em destaque'
+        topo.appendChild(criarTexto('span', rotuloOrdem, 'admin__badge admin__badge--confirmado'))
+        card.appendChild(topo)
+
+        const urlPrincipal =
+            Array.isArray(item.images) && item.images.length > 0 && item.images[0]
+                ? item.images[0].url
+                : ''
+        if (urlPrincipal) {
+            const thumb = document.createElement('img')
+            thumb.className = 'admin__card__thumb'
+            const srcSeguro = resolverUrlImagemSegura(urlPrincipal, '../img/image_combinado_tela_inicial.png')
+            thumb.setAttribute('src', srcSeguro)
+            thumb.src = srcSeguro
+            thumb.setAttribute('alt', String(item.name || 'Foto do destaque'))
+            card.appendChild(thumb)
+        }
+
+        card.appendChild(
+            criarTexto(
+                'p',
+                `Categoria: ${item.category || '-'} | Preço: ${formatarMoeda(item.price)}`,
+                'admin__card__texto'
+            )
+        )
+
+        const acoes = document.createElement('div')
+        acoes.className = 'admin__card__acoes'
+        acoes.appendChild(
+            criarBotaoAcao('Editar / Trocar foto', 'admin__btn--destaque', () => {
+                if (SELECT_DESTAQUE_MENU_ID) SELECT_DESTAQUE_MENU_ID.value = String(item.id)
+                if (INPUT_DESTAQUE_ORDEM) {
+                    INPUT_DESTAQUE_ORDEM.value = item.featured_order != null ? String(item.featured_order) : ''
+                }
+                if (INPUT_DESTAQUE_IMAGE_URL) INPUT_DESTAQUE_IMAGE_URL.value = urlPrincipal || ''
+                if (INPUT_DESTAQUE_IMAGE_FILE) INPUT_DESTAQUE_IMAGE_FILE.value = ''
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Remover dos destaques', 'admin__btn--perigo', () => {
+                executarAcaoAdmin(
+                    `/menu/${item.id}`,
+                    { method: 'PUT', body: { is_featured: false, featured_order: null } },
+                    `Prato #${item.id} removido dos destaques da Home.`,
+                    carregarMenuItems
+                )
+            })
+        )
+        card.appendChild(acoes)
+        LISTA_DESTAQUES_ADMIN.appendChild(card)
+    }
+}
+
 function renderizarMenuItems(itens) {
     if (!LISTA_MENU_ITEMS) return
     LISTA_MENU_ITEMS.replaceChildren()
@@ -385,7 +515,16 @@ function renderizarMenuItems(itens) {
     for (const item of itens) {
         const card = document.createElement('article')
         card.className = 'admin__card'
-        card.appendChild(criarTexto('h4', `#${item.id} — ${item.name}`, 'admin__card__titulo'))
+
+        const topo = document.createElement('div')
+        topo.className = 'admin__card__topo'
+        topo.appendChild(criarTexto('h4', `#${item.id} — ${item.name}`, 'admin__card__titulo'))
+        if (item.is_featured) {
+            const labelBadge = item.featured_order ? `Destaque #${item.featured_order}` : 'Destaque'
+            topo.appendChild(criarTexto('span', labelBadge, 'admin__badge admin__badge--confirmado'))
+        }
+        card.appendChild(topo)
+
         card.appendChild(
             criarTexto(
                 'p',
@@ -410,6 +549,23 @@ function renderizarMenuItems(itens) {
                 if (INPUT_MENU_INGREDIENTS) INPUT_MENU_INGREDIENTS.value = item.ingredients || ''
                 if (INPUT_MENU_DESCRIPTION) INPUT_MENU_DESCRIPTION.value = item.description || ''
                 if (INPUT_MENU_IMAGE_URL) INPUT_MENU_IMAGE_URL.value = ''
+                if (CHECK_MENU_IS_FEATURED) CHECK_MENU_IS_FEATURED.checked = Boolean(item.is_featured)
+                if (INPUT_MENU_FEATURED_ORDER) {
+                    INPUT_MENU_FEATURED_ORDER.value = item.featured_order != null ? String(item.featured_order) : ''
+                }
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao(item.is_featured ? 'Remover destaque' : 'Destacar na Home', '', () => {
+                const novoEstado = !item.is_featured
+                executarAcaoAdmin(
+                    `/menu/${item.id}`,
+                    { method: 'PUT', body: { is_featured: novoEstado, featured_order: novoEstado ? item.featured_order || null : null } },
+                    novoEstado
+                        ? `Prato #${item.id} adicionado aos Destaques da Home!`
+                        : `Prato #${item.id} removido dos Destaques da Home.`,
+                    carregarMenuItems
+                )
             })
         )
         acoes.appendChild(
@@ -440,7 +596,10 @@ async function carregarMenuItems() {
         mostrarMensagemAdmin(res.erro || 'Não foi possível carregar o cardápio.', 'erro')
         return
     }
-    renderizarMenuItems(extrairLista(res.dados))
+    menuItemsEmCache = extrairLista(res.dados)
+    renderizarMenuItems(menuItemsEmCache)
+    popularSelectDestaques(menuItemsEmCache)
+    renderizarDestaquesAdmin(menuItemsEmCache)
 }
 
 function renderizarMenuImages(imagens) {
@@ -689,6 +848,122 @@ async function carregarEnderecos() {
     renderizarEnderecos(extrairLista(res.dados))
 }
 
+function classeBadgeStatusRelato(status) {
+    if (status === 'Aberto') return 'admin__badge admin__badge--pendente'
+    if (status === 'Em análise') return 'admin__badge admin__badge--confirmado'
+    if (status === 'Resolvido') return 'admin__badge admin__badge--saiu'
+    return 'admin__badge'
+}
+
+function renderizarRelatos() {
+    if (!LISTA_RELATOS) return
+    LISTA_RELATOS.replaceChildren()
+
+    const tipoFiltro = lerTexto(FILTRO_TIPO_RELATO)
+    const statusFiltro = lerTexto(FILTRO_STATUS_RELATO)
+
+    const filtrados = relatosEmCache.filter((relato) => {
+        if (tipoFiltro && relato.error_type !== tipoFiltro) return false
+        if (statusFiltro && relato.status !== statusFiltro) return false
+        return true
+    })
+
+    if (filtrados.length === 0) {
+        LISTA_RELATOS.appendChild(criarTexto('p', 'Nenhum relato de erro encontrado.', 'admin__vazio'))
+        return
+    }
+
+    for (const relato of filtrados) {
+        const card = document.createElement('article')
+        card.className = 'admin__card'
+
+        const topo = document.createElement('div')
+        topo.className = 'admin__card__topo'
+        topo.appendChild(
+            criarTexto('h4', `Relato #${relato.id} — ${relato.error_type || 'Outro'}`, 'admin__card__titulo')
+        )
+        topo.appendChild(criarTexto('span', relato.status || 'Aberto', classeBadgeStatusRelato(relato.status)))
+        card.appendChild(topo)
+
+        let infoCliente = 'Cliente: Visitante (não logado)'
+        if (relato.customer && relato.customer.name) {
+            const fone = relato.customer.phone ? ` — ${mascaraTelefone(relato.customer.phone)}` : ''
+            infoCliente = `Cliente: ${relato.customer.name} (ID #${relato.customer.id}${fone})`
+        } else if (relato.customer_id) {
+            infoCliente = `Cliente: ID #${relato.customer_id}`
+        } else if (relato.contact_info) {
+            infoCliente = `Visitante — Contato: ${relato.contact_info}`
+        }
+        card.appendChild(criarTexto('p', infoCliente, 'admin__card__texto'))
+
+        const resumoAmbiente = `Aparelho: ${relato.device_type || '-'} | Conexão: ${relato.connection_type || '-'} | Operadora/Provedor: ${relato.carrier_or_provider || '-'}`
+        card.appendChild(criarTexto('p', resumoAmbiente, 'admin__card__texto'))
+
+        if (relato.page_origin) {
+            card.appendChild(criarTexto('p', `Tela de origem: ${relato.page_origin}`, 'admin__card__texto'))
+        }
+
+        card.appendChild(criarTexto('p', `Relato: ${relato.comment || ''}`, 'admin__card__texto'))
+
+        const acoes = document.createElement('div')
+        acoes.className = 'admin__card__acoes'
+
+        if (relato.status !== 'Em análise') {
+            acoes.appendChild(
+                criarBotaoAcao('Marcar em análise', 'admin__btn--destaque', () => {
+                    executarAcaoAdmin(
+                        `/error-reports/${relato.id}`,
+                        { method: 'PUT', body: { status: 'Em análise' } },
+                        `Relato #${relato.id} marcado como Em análise.`,
+                        carregarRelatos
+                    )
+                })
+            )
+        }
+
+        if (relato.status !== 'Resolvido') {
+            acoes.appendChild(
+                criarBotaoAcao('Marcar resolvido', 'admin__btn--sucesso', () => {
+                    executarAcaoAdmin(
+                        `/error-reports/${relato.id}`,
+                        { method: 'PUT', body: { status: 'Resolvido' } },
+                        `Relato #${relato.id} marcado como Resolvido.`,
+                        carregarRelatos
+                    )
+                })
+            )
+        }
+
+        acoes.appendChild(
+            criarBotaoAcao('Excluir', 'admin__btn--perigo', () => {
+                executarAcaoAdmin(
+                    `/error-reports/${relato.id}`,
+                    { method: 'DELETE' },
+                    `Relato #${relato.id} excluído.`,
+                    carregarRelatos
+                )
+            })
+        )
+
+        card.appendChild(acoes)
+        LISTA_RELATOS.appendChild(card)
+    }
+}
+
+async function carregarRelatos() {
+    const res = await requisicaoApi('/error-reports/', { method: 'GET', comAuth: true })
+    if (!res.ok) {
+        if (res.status === 404) {
+            if (TAB_RELATOS) TAB_RELATOS.hidden = true
+            return
+        }
+        mostrarMensagemAdmin(res.erro || 'Não foi possível carregar os relatos de erro.', 'erro')
+        return
+    }
+    relatosEmCache = extrairLista(res.dados)
+    renderizarRelatos()
+}
+
 for (const btn of BOTOES_ABAS) {
     btn.addEventListener('click', () => {
         ativarAba(btn.dataset.aba || 'pedidos')
@@ -697,6 +972,18 @@ for (const btn of BOTOES_ABAS) {
 
 if (FILTRO_STATUS_PEDIDO) {
     FILTRO_STATUS_PEDIDO.addEventListener('change', renderizarPedidos)
+}
+
+if (FILTRO_TIPO_RELATO) {
+    FILTRO_TIPO_RELATO.addEventListener('change', renderizarRelatos)
+}
+
+if (FILTRO_STATUS_RELATO) {
+    FILTRO_STATUS_RELATO.addEventListener('change', renderizarRelatos)
+}
+
+if (BTN_RECARREGAR_RELATOS) {
+    BTN_RECARREGAR_RELATOS.addEventListener('click', carregarRelatos)
 }
 
 if (BTN_DESPACHAR_ULTIMO) {
@@ -752,11 +1039,89 @@ if (FORM_PEDIDO) {
     })
 }
 
+if (BTN_RECARREGAR_DESTAQUES) BTN_RECARREGAR_DESTAQUES.addEventListener('click', carregarMenuItems)
+if (BTN_LIMPAR_DESTAQUE) {
+    BTN_LIMPAR_DESTAQUE.addEventListener('click', () => {
+        if (FORM_DESTAQUE && typeof FORM_DESTAQUE.reset === 'function') FORM_DESTAQUE.reset()
+        if (INPUT_DESTAQUE_IMAGE_FILE) INPUT_DESTAQUE_IMAGE_FILE.value = ''
+    })
+}
+
+if (FORM_DESTAQUE) {
+    FORM_DESTAQUE.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        mostrarMensagemAdmin('', null)
+
+        const pratoId = lerTexto(SELECT_DESTAQUE_MENU_ID)
+        if (!ehIdPositivo(pratoId)) {
+            mostrarMensagemAdmin('Selecione um combo do cardápio para destacar.', 'erro')
+            return
+        }
+
+        const corpoDestaque = { is_featured: true }
+        const ordem = lerValorInteiro(INPUT_DESTAQUE_ORDEM)
+        if (ordem !== undefined) {
+            corpoDestaque.featured_order = ordem
+        }
+
+        const resDestaque = await requisicaoApi(`/menu/${Number(pratoId)}`, {
+            method: 'PUT',
+            comAuth: true,
+            body: corpoDestaque,
+        })
+        if (!resDestaque.ok) {
+            mostrarMensagemAdmin(resDestaque.erro || 'Não foi possível destacar este combo.', 'erro')
+            return
+        }
+
+        const arquivoSelecionado =
+            INPUT_DESTAQUE_IMAGE_FILE && INPUT_DESTAQUE_IMAGE_FILE.files && INPUT_DESTAQUE_IMAGE_FILE.files[0]
+                ? INPUT_DESTAQUE_IMAGE_FILE.files[0]
+                : null
+        const urlInformada = lerTexto(INPUT_DESTAQUE_IMAGE_URL)
+
+        if (arquivoSelecionado) {
+            const resUpload = await enviarArquivoImagemApi(
+                `/menu/${Number(pratoId)}/images/upload?is_primary=true`,
+                arquivoSelecionado
+            )
+            if (!resUpload.ok) {
+                mostrarMensagemAdmin(
+                    resUpload.erro || 'Combo destacado, mas não foi possível enviar a foto.',
+                    'erro'
+                )
+                await carregarMenuItems()
+                return
+            }
+        } else if (urlInformada) {
+            const resUrl = await requisicaoApi(`/menu/${Number(pratoId)}/images`, {
+                method: 'POST',
+                comAuth: true,
+                body: { url: urlInformada, is_primary: true },
+            })
+            if (!resUrl.ok) {
+                mostrarMensagemAdmin(
+                    resUrl.erro || 'Combo destacado, mas a URL da foto é inválida.',
+                    'erro'
+                )
+                await carregarMenuItems()
+                return
+            }
+        }
+
+        if (typeof FORM_DESTAQUE.reset === 'function') FORM_DESTAQUE.reset()
+        if (INPUT_DESTAQUE_IMAGE_FILE) INPUT_DESTAQUE_IMAGE_FILE.value = ''
+        mostrarMensagemAdmin(`Combo #${Number(pratoId)} salvo nos Destaques da página inicial!`, 'sucesso')
+        await Promise.all([carregarMenuItems(), carregarMenuImages()])
+    })
+}
+
 if (BTN_RECARREGAR_CARDAPIO) BTN_RECARREGAR_CARDAPIO.addEventListener('click', carregarMenuItems)
 if (BTN_LIMPAR_MENU) {
     BTN_LIMPAR_MENU.addEventListener('click', () => {
         if (FORM_MENU_ITEM && typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
         if (INPUT_MENU_ID) INPUT_MENU_ID.value = ''
+        if (CHECK_MENU_IS_FEATURED) CHECK_MENU_IS_FEATURED.checked = false
     })
 }
 
@@ -773,6 +1138,10 @@ if (FORM_MENU_ITEM) {
         adicionarSeDefinido(corpo, 'stock', lerValorInteiro(INPUT_MENU_STOCK))
         adicionarSeDefinido(corpo, 'ingredients', lerTexto(INPUT_MENU_INGREDIENTS))
         adicionarSeDefinido(corpo, 'description', lerTexto(INPUT_MENU_DESCRIPTION))
+        if (CHECK_MENU_IS_FEATURED) {
+            corpo.is_featured = Boolean(CHECK_MENU_IS_FEATURED.checked)
+        }
+        adicionarSeDefinido(corpo, 'featured_order', lerValorInteiro(INPUT_MENU_FEATURED_ORDER))
 
         if (idEdicao && ehIdPositivo(idEdicao)) {
             await executarAcaoAdmin(
@@ -782,6 +1151,7 @@ if (FORM_MENU_ITEM) {
                 async () => {
                     if (typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
                     if (INPUT_MENU_ID) INPUT_MENU_ID.value = ''
+                    if (CHECK_MENU_IS_FEATURED) CHECK_MENU_IS_FEATURED.checked = false
                     await carregarMenuItems()
                 }
             )
@@ -795,6 +1165,7 @@ if (FORM_MENU_ITEM) {
             'Prato cadastrado com sucesso!',
             async () => {
                 if (typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
+                if (CHECK_MENU_IS_FEATURED) CHECK_MENU_IS_FEATURED.checked = false
                 await carregarMenuItems()
             }
         )
@@ -811,6 +1182,7 @@ if (BTN_LIMPAR_IMAGE) {
     BTN_LIMPAR_IMAGE.addEventListener('click', () => {
         if (FORM_MENU_IMAGE && typeof FORM_MENU_IMAGE.reset === 'function') FORM_MENU_IMAGE.reset()
         if (INPUT_IMAGE_ID) INPUT_IMAGE_ID.value = ''
+        if (INPUT_IMAGE_FILE) INPUT_IMAGE_FILE.value = ''
         if (CHECK_IMAGE_PRIMARY) CHECK_IMAGE_PRIMARY.checked = false
     })
 }
@@ -820,8 +1192,37 @@ if (FORM_MENU_IMAGE) {
         evento.preventDefault()
         const idEdicao = lerTexto(INPUT_IMAGE_ID)
         const pratoId = lerTexto(INPUT_IMAGE_ITEM_ID)
+        const ehPrincipal = Boolean(CHECK_IMAGE_PRIMARY && CHECK_IMAGE_PRIMARY.checked)
+        const arquivoSelecionado =
+            INPUT_IMAGE_FILE && INPUT_IMAGE_FILE.files && INPUT_IMAGE_FILE.files[0]
+                ? INPUT_IMAGE_FILE.files[0]
+                : null
+
+        // Upload direto de arquivo (celular ou computador) para o prato escolhido
+        if (arquivoSelecionado && !idEdicao) {
+            mostrarMensagemAdmin('', null)
+            if (!ehIdPositivo(pratoId)) {
+                mostrarMensagemAdmin('Informe o ID do prato para enviar a foto.', 'erro')
+                return
+            }
+            const resUpload = await enviarArquivoImagemApi(
+                `/menu/${Number(pratoId)}/images/upload?is_primary=${ehPrincipal ? 'true' : 'false'}`,
+                arquivoSelecionado
+            )
+            if (!resUpload.ok) {
+                mostrarMensagemAdmin(resUpload.erro || 'Não foi possível enviar a foto.', 'erro')
+                return
+            }
+            if (typeof FORM_MENU_IMAGE.reset === 'function') FORM_MENU_IMAGE.reset()
+            if (INPUT_IMAGE_FILE) INPUT_IMAGE_FILE.value = ''
+            if (CHECK_IMAGE_PRIMARY) CHECK_IMAGE_PRIMARY.checked = false
+            mostrarMensagemAdmin('Foto enviada e salva com sucesso!', 'sucesso')
+            await Promise.all([carregarMenuImages(), carregarMenuItems()])
+            return
+        }
+
         const corpo = {
-            is_primary: Boolean(CHECK_IMAGE_PRIMARY && CHECK_IMAGE_PRIMARY.checked),
+            is_primary: ehPrincipal,
         }
         adicionarSeDefinido(corpo, 'url', lerTexto(INPUT_IMAGE_URL))
 
@@ -835,7 +1236,7 @@ if (FORM_MENU_IMAGE) {
                     if (typeof FORM_MENU_IMAGE.reset === 'function') FORM_MENU_IMAGE.reset()
                     if (INPUT_IMAGE_ID) INPUT_IMAGE_ID.value = ''
                     if (CHECK_IMAGE_PRIMARY) CHECK_IMAGE_PRIMARY.checked = false
-                    await carregarMenuImages()
+                    await Promise.all([carregarMenuImages(), carregarMenuItems()])
                 }
             )
             return
@@ -855,7 +1256,7 @@ if (FORM_MENU_IMAGE) {
             async () => {
                 if (typeof FORM_MENU_IMAGE.reset === 'function') FORM_MENU_IMAGE.reset()
                 if (CHECK_IMAGE_PRIMARY) CHECK_IMAGE_PRIMARY.checked = false
-                await carregarMenuImages()
+                await Promise.all([carregarMenuImages(), carregarMenuItems()])
             }
         )
     })
@@ -1105,14 +1506,24 @@ async function verificarAcessoAdmin() {
     if (ADMIN_BLOQUEADO) ADMIN_BLOQUEADO.hidden = true
     if (ADMIN_CONTEUDO) ADMIN_CONTEUDO.hidden = false
 
-    await Promise.all([
+    const configAmbiente = await buscarConfigAmbiente()
+    const relatosAtivos = Boolean(configAmbiente && configAmbiente.errorReportsEnabled === true)
+    if (TAB_RELATOS) {
+        TAB_RELATOS.hidden = !relatosAtivos
+    }
+
+    const tarefas = [
         carregarPedidos(),
         carregarMenuItems(),
         carregarMenuImages(),
         carregarUnidades(),
         carregarClientes(),
         carregarEnderecos(),
-    ])
+    ]
+    if (relatosAtivos) {
+        tarefas.push(carregarRelatos())
+    }
+    await Promise.all(tarefas)
 }
 
 verificarAcessoAdmin()

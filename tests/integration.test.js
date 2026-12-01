@@ -410,29 +410,45 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(indexPage.document.querySelector('#btnPedirAgora').hidden, false)
     })
 
-    it('deve ajustar links do cardápio em index.html (deslogado vs logado) e voltar ao destino exato após login', async () => {
-        // 1) Deslogado sem cookie: links apontam para login.html?redirect=...
+    it('deve liberar acesso direto ao cardápio em index.html, exibir login/cadastro no topo quando deslogado e exigir login ao realizar pedido', async () => {
+        // 1) Deslogado sem cookie: links do cardápio apontam direto para cardapio.html e topo exibe login/cadastro
         const pageDeslogado = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
         await pageDeslogado.flushAsync(40)
 
+        assert.equal(pageDeslogado.document.querySelector('#btnPedirAgora').hidden, false)
+        assert.equal(pageDeslogado.document.querySelector('#btnEntrarTopo').getAttribute('href'), 'login.html')
+        assert.equal(pageDeslogado.document.querySelector('#btnCadastrarTopo').getAttribute('href'), 'cadastro.html')
         assert.equal(
             pageDeslogado.document.querySelector('#btnAcessarCardapio').getAttribute('href'),
-            'login.html?redirect=cardapio.html'
+            'cardapio.html'
         )
         assert.equal(
             pageDeslogado.document.querySelector('#cardCombinados').getAttribute('href'),
-            'login.html?redirect=cardapio.html%23combos_individuais'
+            'cardapio.html#combos_individuais'
         )
         assert.equal(
             pageDeslogado.document.querySelector('#cardMonteSeuCombo').getAttribute('href'),
-            'login.html?redirect=cardapio.html%23monte_seu_combo'
+            'cardapio.html#monte_seu_combo'
         )
         assert.equal(
             pageDeslogado.document.querySelector('#cardYakisoba').getAttribute('href'),
-            'login.html?redirect=cardapio.html%23yakisoba'
+            'cardapio.html#yakisoba'
         )
 
-        // 2) Ao entrar com ?redirect=cardapio.html%23yakisoba, linkCadastro preserva destino e login segue para lá
+        // 2) Ao tentar ir para pagamento deslogado no carrinho, redireciona para login.html?redirect=pagamento.html
+        const carrinhoDeslogado = loadHtmlPage('html/carrinho.html', {
+            apiUrl: mockServer.url,
+            initialStorage: {
+                shima_carrinho: JSON.stringify([
+                    { id: 1, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 },
+                ]),
+            },
+        })
+        await carrinhoDeslogado.document.querySelector('#btn_ir_pagamento').click()
+        await carrinhoDeslogado.flushAsync(40)
+        assert.deepEqual(carrinhoDeslogado.redirects, ['login.html?redirect=pagamento.html'])
+
+        // 3) Ao entrar com ?redirect=pagamento.html, linkCadastro preserva destino e login segue para pagamento.html
         const cpf = gerarCpfValido(8)
         const userId = mockServer.state.nextId++
         mockServer.state.users.push({
@@ -445,19 +461,19 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         })
         const loginDestino = loadHtmlPage('html/login.html', {
             apiUrl: mockServer.url,
-            search: '?redirect=cardapio.html%23yakisoba',
+            search: '?redirect=pagamento.html',
         })
         assert.equal(
             loginDestino.document.querySelector('#linkCadastro').getAttribute('href'),
-            'cadastro.html?redirect=cardapio.html%23yakisoba'
+            'cadastro.html?redirect=pagamento.html'
         )
         await loginDestino.setInput('#identificador', '27988776655')
         await loginDestino.setInput('#senha', 'SenhaNav123!')
         await loginDestino.submitForm('#formLogin')
         await loginDestino.flushAsync(30)
-        assert.deepEqual(loginDestino.redirects, ['cardapio.html#yakisoba'])
+        assert.deepEqual(loginDestino.redirects, ['pagamento.html'])
 
-        // 3) Logado em index.html: links apontam direto para cardapio.html e seções
+        // 4) Logado em index.html: bloco de login/cadastro oculta, menuUsuario aparece e links continuam apontando para o cardápio
         const pageLogado = loadHtmlPage('html/index.html', {
             apiUrl: mockServer.url,
             cookieJar: loginDestino.cookieJar,
@@ -465,6 +481,8 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         })
         await pageLogado.flushAsync(40)
 
+        assert.equal(pageLogado.document.querySelector('#btnPedirAgora').hidden, true)
+        assert.equal(pageLogado.document.querySelector('#menuUsuario').hidden, false)
         assert.equal(pageLogado.document.querySelector('#btnAcessarCardapio').getAttribute('href'), 'cardapio.html')
         assert.equal(
             pageLogado.document.querySelector('#cardCombinados').getAttribute('href'),
@@ -757,5 +775,201 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await adminPage.submitForm('#formEndereco')
         await adminPage.flushAsync(40)
         assert.ok(mockServer.state.addresses.some((a) => a.rua === 'Rua Secundária' && a.customer_id === clienteCriado.id))
+    })
+
+    it('Fluxo Dev Relatar Erro: botão visível apenas em dev, perfil do aparelho salvo 1x no customer_id com edição, relato deslogado e gestão no Painel Admin', async () => {
+        // 1) Em modo dev (errorReportsEnabled: true), botão "Relatar erro" aparece nas telas do cliente após load
+        const homeDev = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
+        await homeDev.context.window.dispatchEvent({ type: 'load' })
+        await homeDev.flushAsync(50)
+        const btnDev = homeDev.document.querySelector('#btnRelatarErroDev')
+        assert.ok(btnDev, 'Botão Relatar erro deve aparecer em modo dev')
+        assert.equal(btnDev.textContent, 'Relatar erro')
+        assert.equal(btnDev.href, 'relatar-erro.html?origem=index.html')
+
+        // 2) Relato anônimo (sem login — ex.: erro no cadastro ou login)
+        const relatoAnon = loadHtmlPage('html/relatar-erro.html', {
+            apiUrl: mockServer.url,
+            search: '?origem=cadastro.html',
+        })
+        await relatoAnon.flushAsync(60)
+        assert.equal(relatoAnon.document.querySelector('#formRelatarErro').hidden, false)
+        assert.equal(relatoAnon.document.querySelector('#blocoContatoAnonimo').hidden, false)
+        await relatoAnon.setInput('#deviceType', 'Motorola Moto G84')
+        await relatoAnon.setInput('#connectionType', 'Wi-Fi')
+        await relatoAnon.setInput('#carrierOrProvider', 'Vivo Fibra')
+        await relatoAnon.setInput('#contactInfo', 'Visitante Teste (27) 99999-1111')
+        await relatoAnon.setInput('#errorType', 'Cadastro')
+        await relatoAnon.setInput('#errorComment', 'Não consegui finalizar meu cadastro no celular.')
+        await relatoAnon.submitForm('#formRelatarErro')
+        await relatoAnon.flushAsync(60)
+        assert.ok(relatoAnon.document.querySelector('#mensagemRelato').textContent.includes('enviado com sucesso'))
+        assert.equal(mockServer.state.errorReports.length, 1)
+        assert.equal(mockServer.state.errorReports[0].customer_id, null)
+        assert.equal(mockServer.state.errorReports[0].page_origin, 'cadastro.html')
+
+        // 3) Cliente logado: 1º relato salva dados do aparelho no customer_id; 2º relato reaproveita sem redigitar
+        const cpfCliente = gerarCpfValido(31)
+        const clienteId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: clienteId,
+            name: 'Cliente Feedback Dev',
+            password: 'SenhaFeedback123!',
+            cpf: cpfCliente,
+            phone: '27988443131',
+            address: 'Rua Dev, 10',
+            role: 'user',
+        })
+        const tokenCliente = mockServer.signJwt({ id: clienteId, cpf: cpfCliente, role: 'user' })
+
+        const relatoLogado1 = loadHtmlPage('html/relatar-erro.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCliente },
+            initialStorage: { shima_usuario: JSON.stringify({ id: clienteId, name: 'Cliente Feedback Dev' }) },
+        })
+        await relatoLogado1.flushAsync(60)
+        assert.equal(relatoLogado1.document.querySelector('#blocoDispositivoSalvo').hidden, true)
+        assert.equal(relatoLogado1.document.querySelector('#blocoCamposDispositivo').hidden, false)
+        assert.equal(relatoLogado1.document.querySelector('#blocoContatoAnonimo').hidden, true)
+
+        await relatoLogado1.setInput('#deviceType', 'Android - Galaxy S23')
+        await relatoLogado1.setInput('#connectionType', 'Dados móveis')
+        await relatoLogado1.setInput('#carrierOrProvider', 'Claro 5G')
+        await relatoLogado1.setInput('#errorType', 'WhatsApp')
+        await relatoLogado1.setInput('#errorComment', 'Mensagem do WhatsApp demorou para aparecer.')
+        await relatoLogado1.submitForm('#formRelatarErro')
+        await relatoLogado1.flushAsync(60)
+        assert.ok(relatoLogado1.document.querySelector('#mensagemRelato').textContent.includes('enviado com sucesso'))
+        assert.equal(relatoLogado1.document.querySelector('#blocoDispositivoSalvo').hidden, false)
+        assert.equal(relatoLogado1.document.querySelector('#blocoCamposDispositivo').hidden, true)
+
+        // 2ª abertura da página: carrega automaticamente o perfil salvo e permite enviar apenas erro + comentário
+        const relatoLogado2 = loadHtmlPage('html/relatar-erro.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCliente },
+            initialStorage: { shima_usuario: JSON.stringify({ id: clienteId, name: 'Cliente Feedback Dev' }) },
+        })
+        await relatoLogado2.flushAsync(60)
+        assert.equal(relatoLogado2.document.querySelector('#blocoDispositivoSalvo').hidden, false)
+        assert.ok(relatoLogado2.document.querySelector('#resumoDispositivo').textContent.includes('Android - Galaxy S23'))
+        assert.equal(relatoLogado2.document.querySelector('#blocoCamposDispositivo').hidden, true)
+
+        await relatoLogado2.setInput('#errorType', 'Pedido')
+        await relatoLogado2.setInput('#errorComment', 'Botão de finalizar pedido não respondeu.')
+        await relatoLogado2.submitForm('#formRelatarErro')
+        await relatoLogado2.flushAsync(60)
+        assert.equal(mockServer.state.errorReports.length, 3)
+        assert.equal(mockServer.state.errorReports[0].customer_id, clienteId)
+        assert.equal(mockServer.state.errorReports[0].device_type, 'Android - Galaxy S23')
+
+        // Edição do aparelho salvo via botão "Editar dados do aparelho"
+        await relatoLogado2.document.querySelector('#btnEditarDispositivo').click()
+        assert.equal(relatoLogado2.document.querySelector('#blocoCamposDispositivo').hidden, false)
+        await relatoLogado2.setInput('#deviceType', 'iPhone 15')
+        await relatoLogado2.setInput('#connectionType', 'Wi-Fi')
+        await relatoLogado2.setInput('#carrierOrProvider', 'TIM Fibra')
+        await relatoLogado2.document.querySelector('#btnSalvarDispositivo').click()
+        await relatoLogado2.flushAsync(60)
+        assert.ok(relatoLogado2.document.querySelector('#resumoDispositivo').textContent.includes('iPhone 15'))
+
+        // 4) Admin visualiza relatos na aba "Relatos de Erro", muda status e exclui
+        const cpfAdmin = gerarCpfValido(32)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Relatos',
+            password: 'SenhaAdminRelatos123!',
+            cpf: cpfAdmin,
+            phone: '27988443232',
+            address: 'Rua Admin, 1',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Relatos' }) },
+        })
+        await adminPage.flushAsync(70)
+        assert.equal(adminPage.document.querySelector('#tabRelatos').hidden, false)
+        const listaRelatos = adminPage.document.querySelector('#listaRelatos')
+        assert.ok(listaRelatos.textContent.includes('Mensagem do WhatsApp demorou'))
+        assert.ok(listaRelatos.textContent.includes('Claro 5G'))
+
+        const btnResolvido = listaRelatos
+            .querySelectorAll('.admin__btn')
+            .find((b) => b.textContent === 'Marcar resolvido')
+        assert.ok(btnResolvido)
+        await btnResolvido.click()
+        await adminPage.flushAsync(60)
+        assert.ok(mockServer.state.errorReports.some((r) => r.status === 'Resolvido'))
+
+        // 5) Em produção (errorReportsEnabled: false), botão não aparece e página exibe aviso indisponível
+        const prevFlag = mockServer.state.errorReportsEnabled
+        mockServer.state.errorReportsEnabled = false
+        try {
+            const homeProd = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
+            await homeProd.context.window.dispatchEvent({ type: 'load' })
+            await homeProd.flushAsync(50)
+            assert.equal(homeProd.document.querySelector('#btnRelatarErroDev'), null)
+
+            const relatoProd = loadHtmlPage('html/relatar-erro.html', { apiUrl: mockServer.url })
+            await relatoProd.flushAsync(50)
+            assert.equal(relatoProd.document.querySelector('#formRelatarErro').hidden, true)
+            assert.equal(relatoProd.document.querySelector('#avisoAmbienteIndisponivel').hidden, false)
+        } finally {
+            mockServer.state.errorReportsEnabled = prevFlag
+        }
+    })
+
+    it('Fluxo Destaques da Home + Upload de foto pelo Painel Admin: destacar combo, subir foto PNG e renderizar na página inicial', async () => {
+        const cpfAdmin = gerarCpfValido(35)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Destaques',
+            password: 'SenhaAdminDestaques123!',
+            cpf: cpfAdmin,
+            phone: '27988443535',
+            address: 'Rua Admin, 35',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Destaques' }) },
+        })
+        await adminPage.flushAsync(70)
+
+        // Seleciona o Combo Salmão Individual (#1), define ordem 1 e anexa arquivo PNG válido
+        const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+        const fakeFile = new Blob([pngBytes], { type: 'image/png' })
+        await adminPage.setInput('#destaqueMenuItemId', '1')
+        await adminPage.setInput('#destaqueOrdem', '1')
+        adminPage.document.querySelector('#destaqueImageFile').files = [fakeFile]
+        await adminPage.submitForm('#formDestaque')
+        await adminPage.flushAsync(80)
+
+        assert.ok(adminPage.document.querySelector('#mensagemAdmin').textContent.includes('Destaques'))
+        const itemDestacado = mockServer.state.menuItems.find((m) => m.id === 1)
+        assert.equal(itemDestacado.is_featured, true)
+        assert.equal(itemDestacado.featured_order, 1)
+        const imgEnviada = mockServer.state.menuImages.find((img) => img.menu_item_id === 1 && img.is_primary)
+        assert.ok(imgEnviada && imgEnviada.url.startsWith('/uploads/menu/'))
+
+        // Página inicial carrega dinamicamente o destaque com a foto enviada e link para a seção correta
+        const homePage = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
+        await homePage.context.window.dispatchEvent({ type: 'load' })
+        await homePage.flushAsync(70)
+
+        const listaDestaques = homePage.document.querySelector('#listaDestaques')
+        assert.ok(listaDestaques.textContent.includes('Combo Salmão Individual'))
+        const primeiroCard = listaDestaques.querySelector('a')
+        assert.equal(primeiroCard.getAttribute('href'), 'cardapio.html#combos_individuais')
+        const imgHome = primeiroCard.querySelector('img')
+        assert.equal(imgHome.getAttribute('src'), `${mockServer.url}${imgEnviada.url}`)
+        assert.equal(listaDestaques._innerHTMLWrites, 0)
     })
 })

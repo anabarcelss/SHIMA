@@ -73,7 +73,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-029`
+### Catálogo `REG-001` a `REG-032`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -106,6 +106,9 @@ tests/
 | `REG-027` | Integração VPS unificada (`/opt/SHIMA` + `/opt/SHIMA-FRONT`), preservação de segredos/volumes e alinhamento de `img-src` na CSP | Valida montagem `:ro` de `FRONTEND_ROOT`, redirect `301` de `www` para domínio raiz, `img-src 'self' https: data:`, `frame-ancestors 'none'`, bloqueio `404` em `/deploy/*` e `*.sh`, ausência de `down -v` e preservação de segredos em `deploy/integrar-vps.sh` e `deploy/verificar-vps.sh`. |
 | `REG-028` | Aba `Entradas` vazia por falta de mapeamento em `MAPA_CATEGORIAS`, sufixo `(10 peças)` duplicado em `Bolinhas de Salmão (10 unidades)`, foto de sushi como fallback em `Bebidas` e abertura do modal de molhos ao adicionar bebidas | Valida aba/seção `#entradas`, redirecionamento do hash legado `#bolinha_de_salmao`, exibição de `Bolinhas de Salmão (10 unidades)` sem `(10 peças)` abrindo modal, omissão de `<img>` em `Bebidas` sem foto (e exibição normal com foto válida), adição direta agrupada (`quantidade: 2`, feedback `"Adicionado!"`) e envio de `order_items` no checkout. |
 | `REG-029` | Scroll horizontal no cabeçalho do Cardápio em celulares (`iPhone 12 / 390px`) e desconfiguração do Painel Admin pelos seletores `section:nth-of-type(...)` da Home | Valida contenção global `overflow-x: clip`, estilos compartilhados de `.header__acoes` e `.container__botao--secundario`, cabeçalho compacto em 1 linha com truncamento via CSS (`text-overflow: ellipsis`) em `#nomeUsuario` sem alterar o `textContent` no JS, isolamento `.admin__main section:nth-of-type(n)` em `css/admin.css`, formulários em 1 coluna (`1fr`) e `.admin__tabs` / `.admin__lista` com scroll lateral interno contido na largura da tela (`scroll-snap`). |
+| `REG-030` | Botão "Relatar erro" visível em produção ou injeção insegura de HTML na tela de feedback de erro | Comprova que todas as 6 telas do cliente carregam `js/api.js`, que `#btnRelatarErroDev` é renderizado via `createElement`/`textContent` (`_innerHTMLWrites === 0`) apenas quando `GET /app-config` retorna `errorReportsEnabled: true`, e que em produção (`errorReportsEnabled: false`) o botão permanece ausente. |
+| `REG-031` | Bloqueio de acesso ao cardápio na Home deslogado, ausência do bloco de login/cadastro no topo ou falha ao exigir login no checkout | Comprova que Home e Cardápio exibem **"Já possui uma conta? Entre agora"** + **"Primeira vez? Cadastre-se"** no topo quando deslogados, que `#btnAcessarCardapio` aponta direto para `cardapio.html` e que tentar avançar ao pagamento ou finalizar pedido deslogado preserva `shima_carrinho` e redireciona para `login.html?redirect=pagamento.html`. |
+| `REG-032` | Seção `DESTAQUES` da Home, fallback estático quando vazio e upload seguro de foto pelo Painel Admin | Valida presença de `DESTAQUES` e `#listaDestaques` em `index.html`, `#tabDestaques`/`#destaqueImageFile`/`#menuImageFileInput` em `admin.html`, preservação dos 3 cards padrão quando nenhum item está destacado e renderização segura sem `innerHTML`. |
 
 ---
 
@@ -118,4 +121,4 @@ Executa ponta a ponta contra o servidor Express + MySQL do repositório `../shim
 4. Abertura de `cardapio.html#yakisoba` consumindo os itens reais (`/menu` e `/units`) e sessão no topo.
 5. Clique em **Sair** chamando `POST /logout`, revogando o token no MySQL e confirmando erro `401` em tentativa posterior no `/refresh`.
 6. Checkout real em `pagamento.html`: pedido em Dinheiro criado no MySQL como `Confirmado` com `notes` e pedido Pix criado como `Pendente`.
-7. Acesso real de administrador em `index.html` (`#linkMenuAdmin` visível em memória sem salvar `role` no `localStorage`) e `admin.html` confirmando pedido Pix no MySQL (`Confirmado`) e criando/limpando peça unitária em `/units`.
+7. Acesso real de administrador em `index.html` (`#linkMenuAdmin` visível em memória sem salvar `role` no `localStorage`) e `admin.html` confirmando pedido Pix no MySQL (`Confirmado`), criando/limpando peça unitária em `/units` e validando o fluxo real de `GET /app-config` + envio de relato de erro em `relatar-erro.html` com persistência e limpeza no MySQL.

@@ -1,5 +1,14 @@
 "use strict";
 
+(function () {
+const {
+    buscarToken,
+    buscarUsuarioSalvo,
+    tokenExpirado,
+    renovarToken,
+    montarUrlLoginComRedirecionamento,
+} = window.SHIMA_API
+
 const CHAVE_CARRINHO = 'shima_carrinho'
 
 const LISTA_CARRINHO = document.querySelector('#lista_carrinho')
@@ -8,6 +17,9 @@ const RESUMO_CARRINHO = document.querySelector('#resumo_carrinho')
 const RESUMO_QTD = document.querySelector('#resumo_qtd')
 const RESUMO_TOTAL = document.querySelector('#resumo_total')
 const BTN_LIMPAR_CARRINHO = document.querySelector('#btn_limpar_carrinho')
+const BTN_IR_PAGAMENTO = document.querySelector('#btn_ir_pagamento')
+
+let verificandoPagamento = false
 
 function carregarCarrinho() {
     try {
@@ -181,4 +193,31 @@ if (BTN_LIMPAR_CARRINHO) {
     })
 }
 
+// Exige conta autenticada ao avançar para o pagamento, preservando o carrinho
+if (BTN_IR_PAGAMENTO) {
+    BTN_IR_PAGAMENTO.addEventListener('click', async (evento) => {
+        const token = buscarToken()
+        const usuarioSalvo = buscarUsuarioSalvo()
+        if ((token && !tokenExpirado(token)) || usuarioSalvo) {
+            return
+        }
+
+        evento.preventDefault()
+        if (verificandoPagamento) return
+        verificandoPagamento = true
+
+        try {
+            const renovado = await renovarToken()
+            if (renovado && renovado.ok && renovado.token) {
+                window.location.assign('pagamento.html')
+                return
+            }
+            window.location.assign(montarUrlLoginComRedirecionamento('pagamento.html'))
+        } finally {
+            verificandoPagamento = false
+        }
+    })
+}
+
 renderizarCarrinho()
+})();

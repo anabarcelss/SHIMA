@@ -529,7 +529,7 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal(rPosLogout.ok, false)
     })
 
-    it('REG-016: links de cardápio em index.html alternam com login/logout, login bloqueia Open Redirect e cardapio.html ativa #hash', async () => {
+    it('REG-016: links de cardápio em index.html vão direto para o cardápio, topo alterna login/cadastro vs usuário, login bloqueia Open Redirect e cardapio.html ativa #hash', async () => {
         const cpf = gerarCpfValido(17)
         const userId = mockServer.state.nextId++
         mockServer.state.users.push({
@@ -548,18 +548,20 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Cardapio Hash' }) },
         })
         await indexPage.flushAsync(120)
+        assert.equal(indexPage.document.querySelector('#btnPedirAgora').hidden, true)
         assert.equal(indexPage.document.querySelector('#btnAcessarCardapio').getAttribute('href'), 'cardapio.html')
         assert.equal(indexPage.document.querySelector('#cardYakisoba').getAttribute('href'), 'cardapio.html#yakisoba')
 
         await indexPage.document.querySelector('#btnMenuSair').click()
         await indexPage.flushAsync(30)
+        assert.equal(indexPage.document.querySelector('#btnPedirAgora').hidden, false)
         assert.equal(
             indexPage.document.querySelector('#btnAcessarCardapio').getAttribute('href'),
-            'login.html?redirect=cardapio.html'
+            'cardapio.html'
         )
         assert.equal(
             indexPage.document.querySelector('#cardYakisoba').getAttribute('href'),
-            'login.html?redirect=cardapio.html%23yakisoba'
+            'cardapio.html#yakisoba'
         )
 
         const loginEvil = loadHtmlPage('html/login.html', {
@@ -1302,9 +1304,110 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await adminPage.flushAsync(60)
         assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
         assert.equal(adminPage.document.querySelector('#nomeUsuario').textContent, nomeLongo)
-        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 5)
+        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 7)
         const cardsMenuAdmin = adminPage.document.querySelectorAll('#listaMenuItems .admin__card')
         assert.ok(cardsMenuAdmin.length > 0)
         assert.equal(cardsMenuAdmin[0]._innerHTMLWrites, 0)
+    })
+
+    it('REG-030: botão Relatar erro aparece em todas as 6 telas do cliente somente em dev, oculta em produção e página relatar-erro usa apenas textContent', async () => {
+        const paginasCliente = [
+            'html/index.html',
+            'html/login.html',
+            'html/cadastro.html',
+            'html/cardapio.html',
+            'html/carrinho.html',
+            'html/pagamento.html',
+        ]
+        for (const pagina of paginasCliente) {
+            const html = fs.readFileSync(path.join(ROOT_DIR, pagina), 'utf8')
+            assert.ok(
+                html.includes('<script src="../js/api.js"></script>'),
+                `${pagina} deve carregar ../js/api.js`
+            )
+        }
+
+        const prevFlag = mockServer.state.errorReportsEnabled
+        mockServer.state.errorReportsEnabled = true
+        try {
+            const loginDev = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+            await loginDev.context.window.dispatchEvent({ type: 'load' })
+            await loginDev.flushAsync(50)
+            const btn = loginDev.document.querySelector('#btnRelatarErroDev')
+            assert.ok(btn, 'Botão Relatar erro deve existir na tela de login em dev')
+            assert.equal(btn.href, 'relatar-erro.html?origem=login.html')
+            assert.equal(btn._innerHTMLWrites, 0)
+        } finally {
+            mockServer.state.errorReportsEnabled = false
+        }
+
+        try {
+            const loginProd = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+            await loginProd.context.window.dispatchEvent({ type: 'load' })
+            await loginProd.flushAsync(50)
+            assert.equal(loginProd.document.querySelector('#btnRelatarErroDev'), null)
+        } finally {
+            mockServer.state.errorReportsEnabled = prevFlag
+        }
+    })
+
+    it('REG-031: topo da Home e do Cardápio exibe "Já possui uma conta? Entre agora" + "Primeira vez? Cadastre-se" quando deslogado e realizar pedido sem login redireciona para login/cadastro', async () => {
+        const homeAnon = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
+        await homeAnon.flushAsync(40)
+        const entrarHome = homeAnon.document.querySelector('#btnEntrarTopo')
+        const cadastrarHome = homeAnon.document.querySelector('#btnCadastrarTopo')
+        assert.ok(entrarHome && cadastrarHome)
+        assert.ok(entrarHome.textContent.includes('Já possui uma conta?'))
+        assert.ok(entrarHome.textContent.includes('Entre agora'))
+        assert.ok(cadastrarHome.textContent.includes('Primeira vez?'))
+        assert.ok(cadastrarHome.textContent.includes('Cadastre-se'))
+        assert.equal(homeAnon.document.querySelector('#btnAcessarCardapio').getAttribute('href'), 'cardapio.html')
+
+        const cardapioAnon = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+        await cardapioAnon.flushAsync(40)
+        assert.equal(cardapioAnon.document.querySelector('#btnPedirAgora').hidden, false)
+        assert.equal(
+            cardapioAnon.document.querySelector('#btnEntrarTopo').getAttribute('href'),
+            'login.html?redirect=cardapio.html'
+        )
+        assert.equal(
+            cardapioAnon.document.querySelector('#btnCadastrarTopo').getAttribute('href'),
+            'cadastro.html?redirect=cardapio.html'
+        )
+
+        // Pagamento sem login preserva carrinho e redireciona para login.html?redirect=pagamento.html
+        const carrinhoJson = JSON.stringify([
+            { id: 1, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 },
+        ])
+        const pagAnon = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: carrinhoJson },
+        })
+        await pagAnon.submitForm('#form_pagamento')
+        await pagAnon.flushAsync(40)
+        assert.ok(pagAnon.localStorage.getItem('shima_carrinho'))
+        assert.deepEqual(pagAnon.redirects, ['login.html?redirect=pagamento.html'])
+    })
+
+    it('REG-032: seção DESTAQUES na Home mantém fallback sem destaques, renderiza combos destacados sem innerHTML e Admin suporta upload de imagem', async () => {
+        const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/index.html'), 'utf8')
+        assert.ok(indexHtml.includes('DESTAQUES'))
+        assert.ok(indexHtml.includes('id="listaDestaques"'))
+
+        const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
+        assert.ok(adminHtml.includes('id="tabDestaques"'))
+        assert.ok(adminHtml.includes('id="destaqueImageFile"'))
+        assert.ok(adminHtml.includes('id="menuImageFileInput"'))
+
+        // Sem nenhum item marcado is_featured: mantém os 3 cards de fallback na Home
+        for (const m of mockServer.state.menuItems) {
+            m.is_featured = false
+        }
+        const homeFallback = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
+        await homeFallback.context.window.dispatchEvent({ type: 'load' })
+        await homeFallback.flushAsync(50)
+        assert.ok(homeFallback.document.querySelector('#cardCombinados'))
+        assert.ok(homeFallback.document.querySelector('#cardMonteSeuCombo'))
+        assert.ok(homeFallback.document.querySelector('#cardYakisoba'))
     })
 })

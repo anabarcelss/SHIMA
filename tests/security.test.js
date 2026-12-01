@@ -17,6 +17,7 @@ const JS_PRODUCAO = [
     'js/carrinho.js',
     'js/pagamento.js',
     'js/admin.js',
+    'js/relatar-erro.js',
 ]
 const HTML_PRODUCAO = [
     'html/index.html',
@@ -26,6 +27,7 @@ const HTML_PRODUCAO = [
     'html/carrinho.html',
     'html/pagamento.html',
     'html/admin.html',
+    'html/relatar-erro.html',
 ]
 
 function gerarCpfValido(semente = 1) {

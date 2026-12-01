@@ -15,7 +15,10 @@
         <a href="index.html">
             <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="logo shima">
         </a>
-        <a href="login.html" class="container__botao" id="btnPedirAgora">Pedir agora</a>
+        <div class="header__auth" id="btnPedirAgora">
+            <a href="login.html" class="container__botao header__auth__entrar" id="btnEntrarTopo"><span>Já possui uma conta?</span> <strong>Entre agora</strong></a>
+            <a href="cadastro.html" class="header__auth__cadastro" id="btnCadastrarTopo"><span>Primeira vez?</span> <strong>Cadastre-se</strong></a>
+        </div>
         <div class="usuario__menu" id="menuUsuario" hidden>
             <button type="button" class="container__botao usuario__botao" id="btnUsuario" aria-expanded="false" aria-haspopup="true">
                 <span id="nomeUsuario">Minha conta</span>
@@ -34,13 +37,14 @@
         <p class="subtitulo">SEU SUSHI FAVORITO ESTÁ AQUI <span>&mdash;</span> 和食</p>
         <h1>Bateu a fome?<br>Vai de SHIMA!</h1>
         <h2>O melhor da culinária oriental pertinho de você. Peça agora online e receba fresquinho em casa.</h2>
-        <a href="login.html?redirect=cardapio.html" class="container__botao_cardapio" id="btnAcessarCardapio" data-destino-cardapio="cardapio.html">Acesse o cardápio<span>&rarr;</span></a>
+        <a href="cardapio.html" class="container__botao_cardapio" id="btnAcessarCardapio" data-destino-cardapio="cardapio.html">Acesse o cardápio<span>&rarr;</span></a>
         <img src="../img/image_inicial_sushi.jpg" alt="imagem inicial">
     </section>
-    <section>
-        <p class="cards"><span>&mdash;</span>SABORES DA CASA</p>
-        <h2>Um clássico para cada vontade.</h2>
-        <a href="login.html?redirect=cardapio.html%23combos_individuais" class="card__atalho card__atalho--destaque" id="cardCombinados" data-destino-cardapio="cardapio.html#combos_individuais">
+    <section id="secaoDestaques">
+        <p class="cards"><span>&mdash;</span>DESTAQUES</p>
+        <h2>Os favoritos da casa escolhidos para você.</h2>
+        <div id="listaDestaques">
+        <a href="cardapio.html#combos_individuais" class="card__atalho card__atalho--destaque" id="cardCombinados" data-destino-cardapio="cardapio.html#combos_individuais">
             <article>
                 <img src="../img/image_combinado_tela_inicial.png" alt="img_combinados">
                 <div>
@@ -49,7 +53,7 @@
                 </div>
             </article>
         </a>
-        <a href="login.html?redirect=cardapio.html%23monte_seu_combo" class="card__atalho" id="cardMonteSeuCombo" data-destino-cardapio="cardapio.html#monte_seu_combo">
+        <a href="cardapio.html#monte_seu_combo" class="card__atalho" id="cardMonteSeuCombo" data-destino-cardapio="cardapio.html#monte_seu_combo">
             <article>
                 <img src="../img/image_monte_seu_combo.png" alt="image_monte_seu_combo">
                 <div>
@@ -58,7 +62,7 @@
                 </div>
             </article>
         </a>
-        <a href="login.html?redirect=cardapio.html%23yakisoba" class="card__atalho" id="cardYakisoba" data-destino-cardapio="cardapio.html#yakisoba">
+        <a href="cardapio.html#yakisoba" class="card__atalho" id="cardYakisoba" data-destino-cardapio="cardapio.html#yakisoba">
             <article>
                 <img src="../img/image_temaki.png" alt="image_temaki">
                 <div>
@@ -67,6 +71,7 @@
                 </div>
             </article>
         </a>
+        </div>
     </section>
     <section>
         <p class="final"><span>&mdash;</span>NOSSA HISTÓRIA</p>
@@ -90,13 +95,12 @@
         </div>
         <div class="footer__info">
             <p>📍 R. Canindé, 39 - São Pedro, Vitória - ES, 29030-120, Brasil</p>
-            <p>🕒 [Dias da semana, das 18h às 23h]</p>
+            <p>🕒 [Dias da semana], das 18:30h às 22:30h</p>
         </div>
         <p class="footer__copyright">© 2026 Shima Culinária Oriental — Todos os direitos reservados.</p>
     </footer>
     <script src="../js/api.js"></script>
     <script src="../js/sessao.js"></script>
-    <script src="../js/feedbackBotao.js"></script>
 </body>
 
 </html>

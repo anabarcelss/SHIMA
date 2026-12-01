@@ -14,7 +14,7 @@ tests/
 ├── regression.test.js       # Suíte de não-regressão (REG-001..REG-047)
 ├── inputValidation.test.js  # Suíte de sanitização e validação de input
 ├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (22 testes: AUD-01..AUD-16, Q1-A..Q5, Promoções e storeStatus)
-├── cicd.test.js             # Suíte isolada da esteira CI/CD sem MySQL (CICD-01..CICD-10)
+├── cicd.test.js             # Suíte isolada da esteira CI/CD sem MySQL (CICD-01..CICD-11)
 ├── sendRandomOrder.js       # Utilitário CLI (dev local): sorteia um pedido real do banco e envia no WhatsApp
 └── dispatchLastOrder.js     # Utilitário CLI executável: libera pedido para entrega como admin e notifica
 ```
@@ -273,6 +273,7 @@ Executável via `npm run test:cicd` **sem necessidade de MySQL ativo**, validand
 - **`CICD-07` (Virada de branch `backend-dev` → `backend`):** executar o script com `DEPLOY_BRANCH=backend` sobre um clone que estava em `backend-dev` → alterna automaticamente para a branch `backend` de produção no commit esperado preservando `.env`.
 - **`CICD-09` (Auditoria e hardening de `.github/workflows/deploy-backend.yml`):** verificar gatilhos em `backend-dev` e `workflow_dispatch`, `permissions: contents: read`, `concurrency` com `cancel-in-progress: false`, job `test` com MySQL 8.4 + migrations + seeders + `npm run test`, `needs: [test]` no deploy, uso exclusivo de `secrets.*` + `known_hosts` com `StrictHostKeyChecking=yes` (sem `StrictHostKeyChecking=no`) e ausência de interpolação insegura `${{ github.event.* }}`.
 - **`CICD-10` (Contrato da documentação `CICD.md` e referências):** confirmar que `CICD.md` traz nas primeiras 45 linhas o tutorial direto de troca de `frontend-dev`/`backend-dev` para `main`/`backend`, além de explicar a esteira, secrets, backup e rollback, com links atualizados em `README.md`, `AGENTS.md` e `tests.md`.
+- **`CICD-11` (Sanitização SSH e pré-validação de `known_hosts`):** verificar em `.github/workflows/deploy-backend.yml` a remoção de `\r`/espaços dos segredos SSH, a pré-checagem via `ssh-keygen -F` (tratando porta `22` e `[host]:porta`), a detecção diagnóstica de chave `.pub` de usuário colada por engano em `VPS_HOST_KEY` mantendo `StrictHostKeyChecking=yes`, e o comando atualizado em `CICD.md`.
 
 ---
 

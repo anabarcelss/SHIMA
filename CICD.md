@@ -95,13 +95,14 @@ Execute estes passos **apenas uma vez** para ativar a esteira automática na VPS
 3. **Permita ao usuário de deploy usar Docker e acessar `/opt/SHIMA` e `/opt/SHIMA-FRONT`:**
    ```bash
    sudo usermod -aG docker <usuario>
-   sudo chown -R <usuario>:<usuario> /opt/SHIMA /opt/SHIMA-FRONT
+   sudo chown -R root:root /opt/SHIMA /opt/SHIMA-FRONT
    ```
    > **Importante:** certifique-se de que `/opt/SHIMA` e `/opt/SHIMA-FRONT` sejam clones Git reais (`git status` funcionando) apontando para `origin` (`https://github.com/anabarcelss/SHIMA.git`) e que `/opt/SHIMA/.env` já esteja preenchido na VPS.
-4. **Capture a impressão digital pública do servidor (`VPS_HOST_KEY`)** para evitar ataques MITM (nunca desative a verificação de host):
+4. **Capture a impressão digital pública do servidor (`VPS_HOST_KEY`)** para evitar ataques MITM (nunca desative a verificação de host). Use **exatamente o mesmo IP ou domínio** que será colocado em `VPS_HOST` (e a mesma porta SSH, se não for `22`):
    ```bash
-   ssh-keyscan -p 22 -H <IP_OU_HOST_DA_VPS>
+   ssh-keyscan -p 22 -t ed25519,ecdsa,rsa <IP_OU_HOST_DA_VPS>
    ```
+   > **Atenção:** **não** cole aqui o conteúdo de `~/.ssh/shima_cicd.pub` (que é a chave do usuário). Cole a saída completa do `ssh-keyscan` acima, onde cada linha começa com o IP/host (ex.: `187.77.243.139 ssh-ed25519 AAAA...`). Se preferir hashear o IP, adicione `-H` no comando.
 
 ### 3.2 Configurar Secrets e Variables no GitHub
 
@@ -114,7 +115,7 @@ No repositório **`anabarcelss/SHIMA`** no GitHub, acesse **Settings → Secrets
 | `VPS_HOST` | IP público ou domínio SSH da VPS | `187.77.243.139` |
 | `VPS_USER` | Usuário SSH na VPS com permissão no Docker e em `/opt/SHIMA*` | `deploy` (ou `root`) |
 | `VPS_SSH_KEY` | Conteúdo completo da chave privada `~/.ssh/shima_cicd` (`-----BEGIN OPENSSH PRIVATE KEY----- ...`) | *(cole o conteúdo inteiro)* |
-| `VPS_HOST_KEY` | Saída do comando `ssh-keyscan -p <porta> -H <VPS_HOST>` | `\|1\|... ssh-ed25519 AAAA...` |
+| `VPS_HOST_KEY` | Saída completa de `ssh-keyscan -p <porta> -t ed25519,ecdsa,rsa <VPS_HOST>` (**nunca** `shima_cicd.pub`) | `187.77.243.139 ssh-ed25519 AAAA...` |
 
 #### Secrets/Variables opcionais
 
@@ -143,7 +144,7 @@ No repositório **`anabarcelss/SHIMA`** no GitHub, acesse **Settings → Secrets
 
 | Sintoma | Causa provável e como resolver |
 |---|---|
-| `Secret obrigatório 'VPS_HOST_KEY' não configurado` ou `Host key verification failed` | Gere novamente com `ssh-keyscan -p <porta> -H <VPS_HOST>` e atualize o secret `VPS_HOST_KEY` no GitHub. |
+| `Secret obrigatório 'VPS_HOST_KEY' não configurado`, `VPS_HOST_KEY não contém chave válida` ou `Host key verification failed` | Confira se `VPS_HOST` tem o mesmo IP/domínio passado ao `ssh-keyscan` (e se `VPS_PORT` bate com `-p`). Gere novamente com `ssh-keyscan -p <porta> -t ed25519,ecdsa,rsa <VPS_HOST>` (sem colar `shima_cicd.pub`) e atualize o secret `VPS_HOST_KEY` no GitHub. |
 | `Permission denied` ao executar `docker compose` na VPS | O usuário `VPS_USER` não está no grupo `docker`. Na VPS, rode `sudo usermod -aG docker <usuario>`. |
 | `DEPLOY_BRANCH inválida ou ausente` | O script bloqueia qualquer branch fora de `backend-dev`/`backend` (backend) ou `frontend-dev`/`main` (frontend) por segurança. |
 | Deploy falhou e fez rollback automático | Abra os logs do step de deploy no GitHub Actions para ver se o erro foi no `migrate`, no healthcheck (`/health`) ou no `verificar-vps.sh`. A versão anterior já foi restaurada na VPS; se o erro foi em uma migration parcial, restaure o backup pré-migration gerado automaticamente em `/opt/SHIMA/backups/` com `npm run db:restore -- ./backups/<arquivo>.sql.gz`. |

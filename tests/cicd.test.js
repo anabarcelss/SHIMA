@@ -516,4 +516,30 @@ describe('Esteira CI/CD — Backend SHIMA (tests/cicd.test.js)', () => {
         assert.ok(testsMd.includes('test:cicd'), 'tests.md deve documentar npm run test:cicd');
         assert.ok(testsMd.includes('CICD-01'), 'tests.md deve descrever os casos CICD-01..CICD-10');
     });
+
+    it('CICD-11: workflow SSH sanitiza CRLF/espaços, pré-valida known_hosts com ssh-keygen -F e diagnostica VPS_HOST_KEY inválido', () => {
+        const yml = fs.readFileSync(workflowPath, 'utf8');
+        const doc = fs.readFileSync(cicdDocPath, 'utf8');
+
+        assert.ok(yml.includes("tr -d '\\r'"), 'Workflow deve remover \\r (CRLF) de segredos SSH');
+        assert.ok(yml.includes('ssh-keygen -F'), 'Workflow deve pré-validar known_hosts com ssh-keygen -F');
+        assert.ok(
+            /\[.*?\]:\$\{EFFECTIVE_PORT\}/.test(yml),
+            'Pré-validação known_hosts deve tratar formato [host]:porta para porta != 22'
+        );
+        assert.ok(
+            yml.includes('ssh-ed25519|ssh-rsa|ecdsa-sha2-'),
+            'Workflow deve detectar chave pública .pub de usuário colada por engano em VPS_HOST_KEY'
+        );
+        assert.ok(yml.includes('StrictHostKeyChecking=yes'), 'StrictHostKeyChecking=yes deve permanecer ativo');
+
+        assert.ok(
+            doc.includes('-t ed25519,ecdsa,rsa'),
+            'CICD.md deve documentar ssh-keyscan com -t ed25519,ecdsa,rsa'
+        );
+        assert.ok(
+            doc.includes('shima_cicd.pub'),
+            'CICD.md deve alertar explicitamente para não colar shima_cicd.pub em VPS_HOST_KEY'
+        );
+    });
 });

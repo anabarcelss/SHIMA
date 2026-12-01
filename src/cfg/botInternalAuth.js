@@ -10,6 +10,23 @@ const CHROMIUM_LOCK_FILES = [
     'DevToolsActivePort',
 ];
 
+const CHROMIUM_VOLATILE_SESSION_DIRS = [
+    'component_crx_cache',
+    'WasmTtsEngine',
+    'OnDeviceHeadSuggestModel',
+    'GrShaderCache',
+    'GraphiteDawnCache',
+    'ShaderCache',
+];
+
+const CHROMIUM_VOLATILE_DEFAULT_DIRS = [
+    'Cache',
+    'Code Cache',
+    'GPUCache',
+    'DawnWebGPUCache',
+    'DawnGraphiteCache',
+];
+
 /**
  * Resolve o token interno compartilhado entre a API e o servidor HTTP do Bot.
  * Se BOT_INTERNAL_TOKEN não estiver definido, deriva uma chave determinística via HMAC-SHA256 do JWTSECRET.
@@ -170,11 +187,72 @@ function cleanStaleChromiumLocks(authDir) {
     return removed;
 }
 
+/**
+ * Remove apenas caches descartáveis do Chromium dentro de .wwebjs_auth/session-*
+ * preservando integralmente os dados de autenticação (IndexedDB, Local Storage, Cookies, Sessions).
+ * @param {string} authDir Diretório raiz de autenticação (.wwebjs_auth)
+ * @returns {string[]} Lista dos diretórios de cache removidos
+ */
+function cleanVolatileChromiumCaches(authDir) {
+    if (!authDir || !fs.existsSync(authDir)) {
+        return [];
+    }
+
+    const removed = [];
+    let entries;
+    try {
+        entries = fs.readdirSync(authDir, { withFileTypes: true });
+    } catch (_) {
+        return [];
+    }
+
+    for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const sessionDir = path.join(authDir, entry.name);
+
+        for (const volatileDir of CHROMIUM_VOLATILE_SESSION_DIRS) {
+            const targetPath = path.join(sessionDir, volatileDir);
+            try {
+                fs.lstatSync(targetPath);
+            } catch (_) {
+                continue;
+            }
+            fs.rmSync(targetPath, { recursive: true, force: true });
+            removed.push(targetPath);
+        }
+
+        const defaultProfileDir = path.join(sessionDir, 'Default');
+        let hasDefaultDir = false;
+        try {
+            hasDefaultDir = fs.statSync(defaultProfileDir).isDirectory();
+        } catch (_) {
+            hasDefaultDir = false;
+        }
+        if (!hasDefaultDir) continue;
+
+        for (const volatileDir of CHROMIUM_VOLATILE_DEFAULT_DIRS) {
+            const targetPath = path.join(defaultProfileDir, volatileDir);
+            try {
+                fs.lstatSync(targetPath);
+            } catch (_) {
+                continue;
+            }
+            fs.rmSync(targetPath, { recursive: true, force: true });
+            removed.push(targetPath);
+        }
+    }
+
+    return removed;
+}
+
 module.exports = {
     CHROMIUM_LOCK_FILES,
+    CHROMIUM_VOLATILE_SESSION_DIRS,
+    CHROMIUM_VOLATILE_DEFAULT_DIRS,
     resolveBotInternalToken,
     verifyBotInternalToken,
     resolveBotPort,
     resolveBotInternalUrl,
     cleanStaleChromiumLocks,
+    cleanVolatileChromiumCaches,
 };

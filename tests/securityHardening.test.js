@@ -1367,4 +1367,135 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
         assert.equal(pkg.scripts['db:sync-root'], 'bash ./scripts/sync-mysql-root.sh');
     });
+
+    it('REG-038 (sem MySQL): limpeza segura de caches voláteis preserva sessão WhatsApp, flags de RAM/cache do Chromium, limite 3G no Compose e watchdog sem loop infinito', async () => {
+        const os = require('node:os');
+        const { cleanVolatileChromiumCaches } = require('../src/cfg/botInternalAuth.js');
+        assert.equal(typeof cleanVolatileChromiumCaches, 'function');
+
+        // 1) Cenário 1: cleanVolatileChromiumCaches remove apenas caches voláteis e preserva IndexedDB/Local Storage/Cookies
+        const tmpAuth = fs.mkdtempSync(path.join(os.tmpdir(), 'shima-wwebjs-cache-test-'));
+        try {
+            const sessionDir = path.join(tmpAuth, 'session-shima');
+            const defaultDir = path.join(sessionDir, 'Default');
+            const volatileDefault = ['Cache', 'Code Cache', 'GPUCache', 'DawnWebGPUCache', 'DawnGraphiteCache'];
+            const volatileSession = ['component_crx_cache', 'WasmTtsEngine', 'OnDeviceHeadSuggestModel'];
+
+            for (const dirName of volatileDefault) {
+                const dirPath = path.join(defaultDir, dirName);
+                fs.mkdirSync(dirPath, { recursive: true });
+                fs.writeFileSync(path.join(dirPath, 'cache.bin'), 'volatile');
+            }
+            for (const dirName of volatileSession) {
+                const dirPath = path.join(sessionDir, dirName);
+                fs.mkdirSync(dirPath, { recursive: true });
+                fs.writeFileSync(path.join(dirPath, 'component.dat'), 'volatile');
+            }
+
+            // Arquivos críticos de autenticação da sessão WhatsApp
+            const indexedDbDir = path.join(defaultDir, 'IndexedDB');
+            const localStorageDir = path.join(defaultDir, 'Local Storage');
+            fs.mkdirSync(indexedDbDir, { recursive: true });
+            fs.mkdirSync(localStorageDir, { recursive: true });
+            fs.writeFileSync(path.join(indexedDbDir, 'wa.ldb'), 'session-data');
+            fs.writeFileSync(path.join(localStorageDir, 'leveldb'), 'session-ls');
+            fs.writeFileSync(path.join(defaultDir, 'Cookies'), 'session-cookies');
+
+            const removed = cleanVolatileChromiumCaches(tmpAuth);
+            assert.ok(removed.length >= 8, `Esperava >= 8 diretórios de cache removidos, obteve ${removed.length}`);
+
+            for (const dirName of volatileDefault) {
+                assert.equal(fs.existsSync(path.join(defaultDir, dirName)), false, `${dirName} deve ser removido`);
+            }
+            for (const dirName of volatileSession) {
+                assert.equal(fs.existsSync(path.join(sessionDir, dirName)), false, `${dirName} deve ser removido`);
+            }
+            assert.equal(fs.existsSync(path.join(indexedDbDir, 'wa.ldb')), true, 'IndexedDB deve ser preservado');
+            assert.equal(fs.existsSync(path.join(localStorageDir, 'leveldb')), true, 'Local Storage deve ser preservado');
+            assert.equal(fs.existsSync(path.join(defaultDir, 'Cookies')), true, 'Cookies devem ser preservados');
+        } finally {
+            fs.rmSync(tmpAuth, { recursive: true, force: true });
+        }
+
+        // 2) Cenário 2: flags de contenção de RAM/cache no Chromium e limpeza/SIGKILL na recuperação
+        const whatsappMod = require('../src/cfg/whatsappWeb.js');
+        const waSource = fs.readFileSync(path.join(rootDir, 'src/cfg/whatsappWeb.js'), 'utf8');
+        const expectedFlags = [
+            '--disk-cache-size=52428800',
+            '--media-cache-size=16777216',
+            '--disable-component-update',
+            '--disable-site-isolation-trials',
+            '--js-flags=--max-old-space-size=512',
+        ];
+        for (const flag of expectedFlags) {
+            assert.ok(waSource.includes(flag), `src/cfg/whatsappWeb.js deve incluir flag ${flag}`);
+            if (Array.isArray(whatsappMod.bot?.options?.puppeteer?.args)) {
+                assert.ok(
+                    whatsappMod.bot.options.puppeteer.args.includes(flag),
+                    `bot.options.puppeteer.args deve incluir ${flag}`
+                );
+            }
+        }
+        assert.ok(waSource.includes('SIGKILL'), 'recoverFrozenBrowser deve encerrar processo zumbi com SIGKILL se necessário');
+        assert.ok(waSource.includes('cleanVolatileChromiumCaches'), 'recoverFrozenBrowser deve limpar caches voláteis');
+
+        // 3) Cenário 3: docker-compose.yml (3G + reserva 1G), .env.production.example e botServer.js
+        const compose = fs.readFileSync(path.join(rootDir, 'docker-compose.yml'), 'utf8');
+        assert.ok(compose.includes('memory: ${BOT_MEMORY_LIMIT:-3G}'), 'docker-compose.yml deve definir memory: ${BOT_MEMORY_LIMIT:-3G}');
+        assert.ok(compose.includes('memory: 1G'), 'docker-compose.yml deve preservar memory: 1G (reservations / REG-023)');
+
+        const prodEnv = fs.readFileSync(path.join(rootDir, '.env.production.example'), 'utf8');
+        assert.ok(prodEnv.includes('BOT_MEMORY_LIMIT=3G'), '.env.production.example deve conter BOT_MEMORY_LIMIT=3G');
+
+        const botServerSource = fs.readFileSync(path.join(rootDir, 'src/botServer.js'), 'utf8');
+        assert.ok(botServerSource.includes('cleanVolatileChromiumCaches'), 'src/botServer.js deve chamar cleanVolatileChromiumCaches');
+        assert.ok(botServerSource.includes('BOT_SKIP_CACHE_CLEANUP'), 'src/botServer.js deve respeitar BOT_SKIP_CACHE_CLEANUP');
+
+        // 4) Cenário 4: Watchdog NÃO entra em loop de restart por timeout de bot.getState() com aba viva
+        const origInfo = whatsappMod.bot.info;
+        const origPupPage = whatsappMod.bot.pupPage;
+        const origPupBrowser = whatsappMod.bot.pupBrowser;
+        const origGetState = whatsappMod.bot.getState;
+        const origDestroy = whatsappMod.bot.destroy;
+        const prevWdTimeout = process.env.WHATSAPP_WATCHDOG_TIMEOUT_MS;
+        const prevSyncGrace = process.env.WHATSAPP_SYNC_GRACE_MS;
+        const prevAutoRestart = process.env.WHATSAPP_WATCHDOG_AUTO_RESTART;
+
+        try {
+            let destroyCalls = 0;
+            whatsappMod.bot.info = { wid: { user: '5527988460599', _serialized: '5527988460599@c.us' } };
+            whatsappMod.bot.pupPage = { isClosed: () => false };
+            whatsappMod.bot.pupBrowser = { isConnected: () => true };
+            whatsappMod.bot.destroy = async () => {
+                destroyCalls += 1;
+            };
+            whatsappMod.bot.getState = () => new Promise(() => {});
+            whatsappMod.bot.emit('ready');
+
+            process.env.WHATSAPP_WATCHDOG_TIMEOUT_MS = '25';
+            process.env.WHATSAPP_SYNC_GRACE_MS = '1';
+            delete process.env.WHATSAPP_WATCHDOG_AUTO_RESTART;
+            await new Promise((r) => setTimeout(r, 5));
+
+            for (let i = 0; i < 4; i++) {
+                const res = await whatsappMod.runWatchdogCheck();
+                assert.equal(res.skipped, false, `Rodada ${i + 1} do watchdog não deve ser pulada`);
+                assert.equal(res.ok, false, `Rodada ${i + 1} do watchdog deve registrar timeout`);
+                assert.equal(res.recovered, false, `Rodada ${i + 1} não deve reiniciar Chromium vivo apenas por timeout de getState`);
+            }
+            assert.equal(destroyCalls, 0, 'Watchdog não deve destruir Chromium com aba viva por timeout de getState');
+        } finally {
+            whatsappMod.bot.info = origInfo;
+            whatsappMod.bot.pupPage = origPupPage;
+            whatsappMod.bot.pupBrowser = origPupBrowser;
+            whatsappMod.bot.getState = origGetState;
+            whatsappMod.bot.destroy = origDestroy;
+            if (prevWdTimeout === undefined) delete process.env.WHATSAPP_WATCHDOG_TIMEOUT_MS;
+            else process.env.WHATSAPP_WATCHDOG_TIMEOUT_MS = prevWdTimeout;
+            if (prevSyncGrace === undefined) delete process.env.WHATSAPP_SYNC_GRACE_MS;
+            else process.env.WHATSAPP_SYNC_GRACE_MS = prevSyncGrace;
+            if (prevAutoRestart === undefined) delete process.env.WHATSAPP_WATCHDOG_AUTO_RESTART;
+            else process.env.WHATSAPP_WATCHDOG_AUTO_RESTART = prevAutoRestart;
+        }
+    });
 });

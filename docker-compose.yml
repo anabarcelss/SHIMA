@@ -120,9 +120,9 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: ${BOT_MEMORY_LIMIT:-3G}
         reservations:
-          memory: 384M
+          memory: 1G
     logging:
       driver: "json-file"
       options:

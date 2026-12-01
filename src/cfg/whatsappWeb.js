@@ -5,7 +5,10 @@ const puppeteer = require('puppeteer');
 const qrcode = require('qrcode-terminal');
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const OrderServices = require('../services/OrderServices.js');
-const { cleanStaleChromiumLocks } = require('./botInternalAuth.js');
+const {
+    cleanStaleChromiumLocks,
+    cleanVolatileChromiumCaches,
+} = require('./botInternalAuth.js');
 const BaseError = require('../errors/BaseError.js');
 const NotFound = require('../errors/NotFound.js');
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
@@ -137,6 +140,11 @@ const bot = new Client({
             '--disable-renderer-backgrounding',
             '--disable-backgrounding-occluded-windows',
             '--disable-ipc-flooding-protection',
+            '--disk-cache-size=52428800',
+            '--media-cache-size=16777216',
+            '--disable-component-update',
+            '--disable-site-isolation-trials',
+            '--js-flags=--max-old-space-size=512',
             '--no-first-run',
         ],
     },
@@ -187,11 +195,15 @@ function recoverFrozenBrowser(reason) {
     console.warn(`[WhatsApp] Navegador congelado detectado (${lastError}). Reiniciando Chromium...`);
 
     initPromise = (async () => {
+        const browserProc =
+            bot && bot.pupBrowser && typeof bot.pupBrowser.process === 'function'
+                ? bot.pupBrowser.process()
+                : null;
         try {
             bot.info = null;
             await withOperationTimeout(
                 bot.destroy(),
-                8000,
+                5000,
                 'Timeout ao encerrar instância travada do Chromium.',
                 503
             ).catch(() => {});
@@ -199,10 +211,21 @@ function recoverFrozenBrowser(reason) {
             // Ignora erro de encerramento do processo congelado
         }
 
+        // Garante que nenhum processo Chromium zumbi permaneça segurando o perfil e RAM
+        if (browserProc && !browserProc.killed && browserProc.exitCode === null) {
+            try {
+                browserProc.kill('SIGKILL');
+            } catch (_) {
+                // Ignora caso o processo já tenha saído
+            }
+            await new Promise((r) => setTimeout(r, 500));
+        }
+
         try {
             cleanStaleChromiumLocks(authDataPath);
+            cleanVolatileChromiumCaches(authDataPath);
         } catch (_) {
-            // Ignora erro de limpeza de locks
+            // Ignora erro de limpeza de locks/caches
         }
 
         await bot.initialize();
@@ -236,12 +259,23 @@ async function runWatchdogCheck() {
         recoverFrozenBrowser('Página do Chromium fechada inesperadamente');
         return { skipped: false, ok: false, recovered: true, reason: 'page_closed' };
     }
+    if (
+        bot.pupBrowser &&
+        typeof bot.pupBrowser.isConnected === 'function' &&
+        !bot.pupBrowser.isConnected()
+    ) {
+        watchdogMissedChecks = 0;
+        recoverFrozenBrowser('Processo do Chromium desconectado');
+        return { skipped: false, ok: false, recovered: true, reason: 'browser_disconnected' };
+    }
     if (typeof bot.getState !== 'function') {
         return { skipped: true, reason: 'no_get_state' };
     }
 
     const watchdogTimeoutMs = parsePositiveIntEnv('WHATSAPP_WATCHDOG_TIMEOUT_MS', 15000);
     const maxFailures = parsePositiveIntEnv('WHATSAPP_WATCHDOG_MAX_FAILURES', 3);
+    const autoRestartOnTimeout =
+        String(process.env.WHATSAPP_WATCHDOG_AUTO_RESTART || '').trim().toLowerCase() === 'true';
 
     try {
         const state = await withOperationTimeout(
@@ -260,17 +294,28 @@ async function runWatchdogCheck() {
         const errMsg = String((err && err.message) || err || 'Watchdog falhou');
         const fatalCrash = isFatalBrowserError(err);
         watchdogMissedChecks += 1;
-        if (!isTestRunner) {
-            console.warn(
-                `[WhatsApp] Watchdog falhou (${watchdogMissedChecks}/${maxFailures}): ${errMsg}`
-            );
-        }
-        if (fatalCrash || watchdogMissedChecks >= maxFailures) {
+        if (fatalCrash || (autoRestartOnTimeout && watchdogMissedChecks >= maxFailures)) {
+            if (!isTestRunner) {
+                console.warn(
+                    `[WhatsApp] Watchdog falhou (${watchdogMissedChecks}/${maxFailures}): ${errMsg}`
+                );
+            }
             watchdogMissedChecks = 0;
             recoverFrozenBrowser(errMsg);
             return { skipped: false, ok: false, recovered: true, error: errMsg };
         }
-        return { skipped: false, ok: false, missedChecks: watchdogMissedChecks, error: errMsg };
+        if (!isTestRunner) {
+            console.warn(
+                `[WhatsApp] Watchdog: bot.getState() demorou >${watchdogTimeoutMs}ms (aba viva; mantendo sessão sem reiniciar)`
+            );
+        }
+        return {
+            skipped: false,
+            ok: false,
+            recovered: false,
+            missedChecks: watchdogMissedChecks,
+            error: errMsg,
+        };
     }
 }
 
@@ -627,7 +672,7 @@ async function resolveWhatsAppChatId(rawPhone, { lookupTimeoutMs } = {}) {
         if (err instanceof BaseError && err.status === 504) {
             if (!isSyncInProgress()) {
                 consecutiveTimeouts += 1;
-                if (consecutiveTimeouts >= 2) {
+                if (consecutiveTimeouts >= 4) {
                     recoverFrozenBrowser(`Timeouts consecutivos em getNumberId (${elapsedMs}ms)`);
                 }
             }
@@ -695,7 +740,7 @@ async function sendWhatsAppMessage(chatId, messageText, { sendTimeoutMs } = {}) 
         if (err instanceof BaseError && err.status === 504) {
             if (!isSyncInProgress()) {
                 consecutiveTimeouts += 1;
-                if (consecutiveTimeouts >= 2) {
+                if (consecutiveTimeouts >= 4) {
                     recoverFrozenBrowser(`Timeouts consecutivos em sendMessage (${elapsedMs}ms)`);
                 }
             }

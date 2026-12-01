@@ -35,7 +35,7 @@ flowchart LR
 |---|---|---|---|---|---|---|
 | `mysql` | `mysql-container` | `mysql:latest` | `shima-net`<br>Host: `127.0.0.1:3306:3306` | — | `unless-stopped` | Banco relacional MySQL com persistência em `mysql-data`, `--innodb-buffer-pool-size=256M`, healthcheck seguro via `MYSQL_PWD` (sem senha exposta na linha de comando) e limite de `768M` RAM. |
 | `migrate` | `shima-migrate` | `shima-api:latest` (`Dockerfile.api`) | `shima-net`<br>(sem portas) | `mysql` (`service_healthy`) | `"no"` | Container efêmero de inicialização (`256M` limite): aguarda o MySQL, roda `db:migrate`, provisiona `shima_app` (`SELECT/INSERT/UPDATE/DELETE`) e, se `RUN_SEEDERS=true`, aplica seeders. |
-| `bot` | `shima-bot` | `shima-bot:latest` (`Dockerfile.bot`) | `shima-net`<br>`expose: 3001` (somente rede interna) | `mysql` (`service_healthy`),<br>`migrate` (`service_completed_successfully`) | `unless-stopped` | Mantém `whatsapp-web.js` + Chromium (`/usr/bin/chromium`) conectado como `shima_app` (`1G` limite / `stop_grace_period: 15s`) e expõe `/internal/*` na porta `3001`. |
+| `bot` | `shima-bot` | `shima-bot:latest` (`Dockerfile.bot`) | `shima-net`<br>`expose: 3001` (somente rede interna) | `mysql` (`service_healthy`),<br>`migrate` (`service_completed_successfully`) | `unless-stopped` | Mantém `whatsapp-web.js` + Chromium (`/usr/bin/chromium`) conectado como `shima_app` (`BOT_MEMORY_LIMIT` padrão `3G` / reserva `1G` / `stop_grace_period: 15s`) e expõe `/internal/*` na porta `3001`. |
 | `api` | `shima-api` | `shima-api:latest` (`Dockerfile.api`) | `shima-net`<br>Host: `127.0.0.1:${DOCKER_API_PORT:-3000}:3000` | `mysql` (`service_healthy`),<br>`migrate` (`service_completed_successfully`),<br>`bot` (`service_healthy`) | `unless-stopped` | API Express 5 (`server.js`) com `init: true`, graceful shutdown (`stop_grace_period: 15s`), `GET /health` real, `trust proxy`, `helmet`, `cors`, rate limit (`300`/`100`/`15`), JWT, RBAC e limite `256M`. |
 | `caddy` | `shima-proxy` | `caddy:2-alpine` (`Caddyfile`) | `shima-net`<br>Host: `${HTTP_PORT:-80}:80`, `${HTTPS_PORT:-443}:443` | `api` (`service_healthy`) | `unless-stopped` | Reverse proxy (`128M` limite) com HTTPS automático (Let's Encrypt via `DOMAIN`), healthcheck ativo em `/health`, compressão `zstd`/`gzip`, remoção de `Server` e cabeçalhos defensivos (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`). |
 
@@ -76,9 +76,11 @@ flowchart LR
 | Volume Cache WhatsApp | `wwebjs_cache` | `/app/.wwebjs_cache` (`bot`) | Cache local da versão web do WhatsApp (`webVersionCache: local`). |
 | Certificados TLS Caddy | `caddy_data` / `caddy_config` | `/data` e `/config` (`caddy`) | Persiste certificados Let's Encrypt e chaves ACME entre reinícios do proxy para não atingir limites de emissão. |
 
-### Limpeza automática de `SingletonLock` no boot (`src/cfg/botInternalAuth.js`)
+### Limpeza automática de `SingletonLock` e caches voláteis no boot (`src/cfg/botInternalAuth.js`)
 
 Ao encerrar um container de forma abrupta, o Chromium pode deixar arquivos ou **symlinks quebrados** (`SingletonLock`, `SingletonCookie`, `SingletonSocket`, `DevToolsActivePort`) dentro de `/app/.wwebjs_auth/session-shima`. Como `fs.existsSync` retorna `false` para symlinks quebrados, a função `cleanStaleChromiumLocks(authDir)` (executada automaticamente por `src/botServer.js`, salvo `BOT_SKIP_LOCK_CLEANUP=true`) inspeciona via `fs.lstatSync` e remove com `fs.rmSync(..., { force: true })` tanto na raiz de `.wwebjs_auth` quanto em `session-*` e `session-*/Default`.
+
+Além dos locks, o perfil do Chromium acumula centenas de megabytes de caches HTTP/GPU descartáveis (~350 MB entre `Default/Cache`, `Default/Code Cache`, `Default/GPUCache`, `Default/Dawn*Cache`, `component_crx_cache`, `WasmTtsEngine`, `OnDeviceHeadSuggestModel`, `GrShaderCache` e similares), pressionando o limite de memória do cgroup. Por padrão (salvo `BOT_SKIP_CACHE_CLEANUP=true`), `cleanVolatileChromiumCaches(authDir)` remove apenas esses diretórios voláteis no boot e durante a recuperação automática, **preservando integralmente** `Default/IndexedDB`, `Default/Local Storage`, `Default/Cookies` e `Default/Session*` para nunca deslogar a sessão do WhatsApp.
 
 ---
 
@@ -120,12 +122,15 @@ Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado; cons
 | `BOT_INTERNAL_PORT` | `3001` | `bot` | Porta HTTP interna escutada por `src/botServer.js`. |
 | `BOT_INTERNAL_TOKEN` | Obrigatório (`>= 32` chars e `!== JWTSECRET`) em `APP_ENV=production`; derivado em `local` | `api`, `bot` | Segredo compartilhado no header `X-Bot-Internal-Token`. |
 | `BOT_HTTP_TIMEOUT_MS` | `45000` | `api` | Timeout (ms) das requisições HTTP da `api` para o `bot` (`504` ao expirar). |
+| `BOT_MEMORY_LIMIT` | `3G` (reserva `1G`) | `compose` (`bot`) | Limite máximo de memória do container `shima-bot`, dando folga para o *page cache* do Chromium em contas com histórico grande sem atingir `memory.max` / `sock_throttled`. |
 | `BOT_WAIT_READY_MS` | `8000` | `bot` | Tempo máximo (ms) aguardando o cliente do WhatsApp ficar pronto antes de retornar `503`. |
 | `WHATSAPP_STATE_TIMEOUT_MS` | `10000` | `bot` | Timeout (ms) ao revalidar `bot.getState()` quando o estado da sessão precisa ser checado. |
 | `WHATSAPP_LOOKUP_TIMEOUT_MS` / `WHATSAPP_SEND_TIMEOUT_MS` | `12000` / `15000` | `bot` | Timeouts (ms) por etapa para `getNumberId` e `sendMessage` no WhatsApp Web (executados em fila serializada FIFO). |
 | `WHATSAPP_CHATID_CACHE_TTL_MS` | `600000` (10 min) | `bot` | Cache em memória do `chatId` resolvido por telefone para acelerar despachos seguidos (limpo ao desconectar). |
+| `WHATSAPP_WATCHDOG_AUTO_RESTART` | `false` | `bot` | Quando `false` (padrão), o watchdog não reinicia o Chromium por lentidão pontual em `bot.getState()` se a aba e o navegador continuarem vivos (evita loop de reinícios). |
 | `PUPPETEER_PROTOCOL_TIMEOUT_MS` | `120000` | `bot` | Timeout (ms) do protocolo CDP (`protocolTimeout`) do Puppeteer no container `bot`. |
 | `BOT_SKIP_LOCK_CLEANUP` | `false` | `bot` | Quando `true`, desativa a remoção automática de locks órfãos no boot do `botServer.js`. |
+| `BOT_SKIP_CACHE_CLEANUP` | `false` | `bot` | Quando `true`, desativa a limpeza automática de caches voláteis do Chromium (`cleanVolatileChromiumCaches`) no boot do `botServer.js`. |
 | `CHROME_EXECUTABLE_PATH` | `/usr/bin/chromium` (no `bot`) | `bot` | Caminho do binário Chrome/Chromium usado pelo Puppeteer. |
 | `RUN_SEEDERS` | `false` | `migrate` | Quando `true`, executa `db:seed:all` se `customers` estiver vazia ou apenas o seeder idempotente do cardápio oficial (`42` itens). |
 | `SEED_USER_PASSWORD` / `SEED_ADMIN_PASSWORD` | Aleatória em runtime | `migrate` (quando seedar) | Senhas opcionais usadas por `src/seeders/20261129120001-seed-customers.js`. |

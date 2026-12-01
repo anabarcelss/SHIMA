@@ -5,6 +5,7 @@ const {
     resolveBotInternalToken,
     resolveBotPort,
     cleanStaleChromiumLocks,
+    cleanVolatileChromiumCaches,
 } = require('./cfg/botInternalAuth.js');
 const { createBotApp } = require('./botApp.js');
 
@@ -19,6 +20,17 @@ if (process.env.BOT_SKIP_LOCK_CLEANUP !== 'true') {
     if (removedLocks.length > 0) {
         console.log(
             `Locks órfãos do Chromium removidos no boot (${removedLocks.length}): ${removedLocks.map((item) => path.basename(item)).join(', ')}`
+        );
+    }
+}
+
+// Limpa caches voláteis descartáveis do Chromium preservando IndexedDB/Local Storage/Cookies da sessão WhatsApp
+if (process.env.BOT_SKIP_CACHE_CLEANUP !== 'true') {
+    const authDir = path.resolve(__dirname, '../.wwebjs_auth');
+    const removedCaches = cleanVolatileChromiumCaches(authDir);
+    if (removedCaches.length > 0) {
+        console.log(
+            `Caches voláteis do Chromium limpos no boot (${removedCaches.length} diretórios; sessão WhatsApp preservada).`
         );
     }
 }

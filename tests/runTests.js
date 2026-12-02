@@ -12,7 +12,7 @@ function printHelp() {
 Bateria de Testes — Shimã Sushi API & Bot WhatsApp
 
 Uso:
-  npm run test                             Executa toda a bateria automatizada (API + Bot + Não-Regressão + Validação + Segurança + CI/CD + CLI)
+  npm run test                             Executa toda a bateria automatizada (API + Bot + Não-Regressão + Validação + Segurança + CI/CD + Impressão Térmica + CLI)
   npm run test -- --api                    Executa apenas a bateria dos endpoints da API (tests/api.test.js)
   npm run test -- --bot                    Executa apenas a bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)
   npm run test -- --regression             Executa apenas a suíte de não-regressão (tests/regression.test.js)
@@ -41,7 +41,7 @@ function verifyCliValidation() {
         { file: 'tests/dispatchLastOrder.js', expectedText: 'Uso: node tests/dispatchLastOrder.js' },
     ];
 
-    console.log('\n[7/7] Validando comportamento dos scripts CLI sem argumentos...');
+    console.log('\n[8/8] Validando comportamento dos scripts CLI sem argumentos...');
     for (const { file, expectedText } of scripts) {
         const res = runNodeScript([path.join(rootDir, file)], { captureOutput: true });
         assert.equal(res.status, 1, `${file} deveria encerrar com código 1 sem argumentos`);
@@ -56,26 +56,26 @@ function verifyCliValidation() {
 function runAutomatedSuite() {
     const results = [];
 
-    console.log('\n[1/7] Executando bateria dos endpoints da API (tests/api.test.js)...');
+    console.log('\n[1/8] Executando bateria dos endpoints da API (tests/api.test.js)...');
     const apiRes = runNodeScript(['--test', path.join(__dirname, 'api.test.js')]);
     results.push({ name: 'API Endpoints (tests/api.test.js)', ok: apiRes.status === 0 });
 
-    console.log('\n[2/7] Executando bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)...');
+    console.log('\n[2/8] Executando bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)...');
     const botRes = runNodeScript(['--test', path.join(__dirname, 'whatsappBot.test.js')]);
     results.push({ name: 'Bot WhatsApp (tests/whatsappBot.test.js)', ok: botRes.status === 0 });
 
-    console.log('\n[3/7] Executando bateria de não-regressão (tests/regression.test.js)...');
+    console.log('\n[3/8] Executando bateria de não-regressão (tests/regression.test.js)...');
     const regRes = runNodeScript(['--test', path.join(__dirname, 'regression.test.js')]);
     results.push({ name: 'Não-Regressão (tests/regression.test.js)', ok: regRes.status === 0 });
 
-    console.log('\n[4/7] Executando suíte de sanitização e validação (tests/inputValidation.test.js)...');
+    console.log('\n[4/8] Executando suíte de sanitização e validação (tests/inputValidation.test.js)...');
     const valRes = runNodeScript(['--test', path.join(__dirname, 'inputValidation.test.js')]);
     results.push({
         name: 'Sanitização e Validação (tests/inputValidation.test.js)',
         ok: valRes.status === 0,
     });
 
-    console.log('\n[5/7] Executando suíte de hardening de segurança (tests/securityHardening.test.js)...');
+    console.log('\n[5/8] Executando suíte de hardening de segurança (tests/securityHardening.test.js)...');
     const secRes = runNodeScript(['--test', path.join(__dirname, 'securityHardening.test.js')]);
     results.push({
         name: 'Hardening de Segurança (tests/securityHardening.test.js)',

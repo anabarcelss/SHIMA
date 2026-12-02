@@ -82,7 +82,7 @@ tests/
   runTests.js             # Orquestrador da bateria executado por `npm run test`
   api.test.js             # Bateria dos endpoints HTTP da API
   whatsappBot.test.js     # Bateria funcional do bot de WhatsApp
-  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-047)
+  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-048)
   inputValidation.test.js # Suíte de sanitização e validação de input
   securityHardening.test.js # Suíte de hardening de segurança, taxas de entrega, ViaCEP, Promoções e storeStatus sem dependência de MySQL
   cicd.test.js            # Suíte da esteira CI/CD (scripts/deploy-backend-vps.sh, workflow e CICD.md) sem dependência de MySQL
@@ -90,7 +90,7 @@ tests/
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp
 src/
   routes/                 # index.js agrega customer/order/menuItem/menuImage/unit/address/deliveryFee/storeSetting/errorReport routes e monta Swagger
-  docs/                   # Especificação OpenAPI 3.0.3 (swaggerSpec.js, schemas.js, paths/) e mountSwagger.js (65 rotas)
+  docs/                   # Especificação OpenAPI 3.0.3 (swaggerSpec.js, schemas.js, paths/) e mountSwagger.js (69 rotas)
   controller/             # Controller.js (base genérica) + subclasses por entidade
   services/               # Services.js (base genérica com whitelist de campos) + subclasses
   models/                 # Modelos Sequelize; index.js carrega todos automaticamente (inclui Store_setting)
@@ -200,6 +200,10 @@ scripts/
 - CommonJS, `async/await`, classes para controllers/services.
 - Sem linter/formatter configurado — siga o estilo do arquivo que estiver editando.
 - Comentários curtos em português explicando o "porquê" da mudança.
+- **Importação de dependências (padrão obrigatório):**
+  - Dependências externas/npm devem ser declaradas em `package.json` (`dependencies` ou `devDependencies`) e importadas diretamente pelo nome do pacote (`require('nome-do-pacote')`), nunca com `path.resolve`/`path.join` apontando para `node_modules` ou diretórios externos.
+  - Módulos internos estáticos devem ser importados com caminho relativo literal (`require('../config/config.js')`), sem usar `path.resolve(...)` nem `path.join(__dirname, ...)`.
+  - Reserve `path.resolve`/`path.join` apenas para operações de sistema de arquivos (`fs`, uploads, sessão Chromium, `.sequelizerc`, validação anti-path-traversal) ou carregamento dinâmico de arquivos listados em tempo de execução (`src/models/index.js`).
 
 ## Variáveis de ambiente (`.env`, não versionado)
 

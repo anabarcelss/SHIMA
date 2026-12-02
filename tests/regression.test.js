@@ -5038,4 +5038,104 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         assert.ok(allowedMatch && allowedMatch[0].includes('/favicon.ico'));
         assert.ok(caddyfile.includes('respond @blocked 404'));
     });
+
+    it('REG-048: dependências usam importação padrão sem path.resolve/path.join estático e OpenAPI documenta todas as 69 rotas', () => {
+        const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+        const hasSocketIoClient =
+            Boolean(pkg.devDependencies && pkg.devDependencies['socket.io-client']) ||
+            Boolean(pkg.dependencies && pkg.dependencies['socket.io-client']);
+        assert.equal(
+            hasSocketIoClient,
+            true,
+            'package.json deve declarar socket.io-client em devDependencies (ou dependencies)'
+        );
+
+        const resolvedClientPath = require.resolve('socket.io-client');
+        assert.ok(
+            resolvedClientPath.startsWith(path.join(rootDir, 'node_modules') + path.sep),
+            `socket.io-client deve resolver dentro de node_modules local, recebeu: ${resolvedClientPath}`
+        );
+
+        const externalRepoPattern = new RegExp('Impress' + '[aã]o\\s+Shima', 'i');
+        const externalNodeModulesPattern = new RegExp('\\.\\.' + '/\\.\\./[^\\s\'"`]*node_modules');
+        const requirePathResolvePattern = new RegExp('require\\s*\\(\\s*' + 'path\\.resolve\\s*\\(');
+        const requireStaticJoinPattern = new RegExp(
+            'require\\s*\\(\\s*' + 'path\\.join\\s*\\(\\s*__dirname\\s*,\\s*[\'"`]'
+        );
+
+        function collectJsFiles(dirPath) {
+            const collected = [];
+            for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+                if (entry.name === 'node_modules' || entry.name === '.git' || entry.name.startsWith('.wwebjs')) {
+                    continue;
+                }
+                const fullPath = path.join(dirPath, entry.name);
+                if (entry.isDirectory()) {
+                    collected.push(...collectJsFiles(fullPath));
+                } else if (entry.name.endsWith('.js')) {
+                    collected.push(fullPath);
+                }
+            }
+            return collected;
+        }
+
+        const projectJsFiles = [
+            path.join(rootDir, 'app.js'),
+            path.join(rootDir, 'server.js'),
+            ...collectJsFiles(path.join(rootDir, 'src')),
+            ...collectJsFiles(path.join(rootDir, 'tests')),
+            ...collectJsFiles(path.join(rootDir, 'scripts')),
+        ];
+
+        for (const filePath of projectJsFiles) {
+            const relPath = path.relative(rootDir, filePath);
+            const content = fs.readFileSync(filePath, 'utf8');
+            assert.equal(
+                externalRepoPattern.test(content),
+                false,
+                `Arquivo ${relPath} não deve referenciar diretório irmão externo`
+            );
+            assert.equal(
+                externalNodeModulesPattern.test(content),
+                false,
+                `Arquivo ${relPath} não deve usar caminho relativo externo para node_modules fora do repositório`
+            );
+            assert.equal(
+                requirePathResolvePattern.test(content),
+                false,
+                `Arquivo ${relPath} não deve usar path.resolve dentro de require()`
+            );
+            assert.equal(
+                requireStaticJoinPattern.test(content),
+                false,
+                `Arquivo ${relPath} não deve usar path.join(__dirname, literal) dentro de require()`
+            );
+        }
+
+        const swaggerSpec = require('../src/docs/swaggerSpec.js');
+        const httpMethods = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'head']);
+        let totalOps = 0;
+        for (const [docPath, pathItem] of Object.entries(swaggerSpec.paths || {})) {
+            if (docPath === '/api-docs.json' || docPath.startsWith('/api-docs')) {
+                continue;
+            }
+            for (const method of Object.keys(pathItem || {})) {
+                if (httpMethods.has(method.toLowerCase())) {
+                    totalOps += 1;
+                }
+            }
+        }
+
+        assert.ok(swaggerSpec.paths['/impressora/status']?.get, 'OpenAPI deve documentar GET /impressora/status');
+        assert.ok(swaggerSpec.paths['/impressora/config']?.put, 'OpenAPI deve documentar PUT /impressora/config');
+        assert.ok(
+            swaggerSpec.paths['/pedidos/pendentes-impressao']?.get,
+            'OpenAPI deve documentar GET /pedidos/pendentes-impressao'
+        );
+        assert.ok(
+            swaggerSpec.paths['/pedidos/{id}/imprimir']?.post,
+            'OpenAPI deve documentar POST /pedidos/{id}/imprimir'
+        );
+        assert.equal(totalOps, 69, `OpenAPI deve documentar exatamente 69 operações, encontrou ${totalOps}`);
+    });
 });

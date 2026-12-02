@@ -3,7 +3,6 @@
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const path = require('node:path');
 const express = require('express');
 
 process.env.NODE_ENV = 'test';
@@ -17,9 +16,7 @@ if (!process.env.SALTROUNDS) {
 const PRINT_TOKEN = '8b4e9c1d2a7f6035c8e2a1b9d4f705368b4e9c1d2a7f6035c8e2a1b9d4f70536';
 process.env.PRINT_AGENT_TOKEN = PRINT_TOKEN;
 
-const { io: ioClient } = require(
-    path.resolve(__dirname, '../../Impressão Shima/node_modules/socket.io-client')
-);
+const { io: ioClient } = require('socket.io-client');
 
 const printSocket = require('../src/cfg/printSocket.js');
 const { PrintServices, buildPrintJobPayload, resolvePaperConfig } = require('../src/services/PrintServices.js');

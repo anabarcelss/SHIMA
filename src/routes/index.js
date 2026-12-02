@@ -3,6 +3,7 @@ const dataSource = require("../models");
 const customerRoutes = require("./customerRoutes.js");
 // Importadas as rotas de Order, Menu_item, Menu_image, Unit e Address para anexá-las ao roteador principal
 const orderRoutes = require("./orderRoutes.js");
+const printerRoutes = require("./printerRoutes.js");
 const menuItemRoutes = require("./menuItemRoutes.js");
 const menuImageRoutes = require("./menuImageRoutes.js");
 const unitRoutes = require("./unitRoutes.js");
@@ -101,8 +102,8 @@ const routes = (app) => {
     })
   );
   mountSwagger(app);
-  // Anexadas orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, deliveryFeeRoutes, errorReportRoutes e storeSettingRoutes junto de customerRoutes com limite explícito de JSON (16kb)
-  app.use(express.json({ limit: "16kb" }), customerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, deliveryFeeRoutes, errorReportRoutes, storeSettingRoutes);
+  // Anexadas printerRoutes antes de orderRoutes para garantir precedência de /pedidos/pendentes-impressao sobre /pedidos/:id
+  app.use(express.json({ limit: "16kb" }), customerRoutes, printerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, addressRoutes, deliveryFeeRoutes, errorReportRoutes, storeSettingRoutes);
 };
 
 routes.mountHealthRoute = mountHealthRoute;

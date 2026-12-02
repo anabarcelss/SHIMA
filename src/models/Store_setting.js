@@ -26,6 +26,21 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: true,
         defaultValue: null,
       },
+      default_delivery_minutes: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 50,
+      },
+      printer_paper_size_mm: {
+        type: DataTypes.STRING(16),
+        allowNull: false,
+        defaultValue: '80',
+      },
+      printer_columns: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 48,
+      },
     },
     {
       sequelize,

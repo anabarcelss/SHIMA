@@ -57,7 +57,7 @@ const ORDER_ITEMS_INCLUDE = {
         {
             model: dataSource.Menu_item,
             as: 'menuItem',
-            attributes: ['id', 'name', 'category', 'price'],
+            attributes: ['id', 'name', 'category', 'ingredients', 'price'],
         },
     ],
 };
@@ -79,6 +79,12 @@ class OrderServices extends Services {
                 'notes',
                 'is_preorder',
                 'preorder_note',
+                'change_for',
+                'courier_name',
+                'estimated_delivery_at',
+                'kitchen_printed_at',
+                'delivery_printed_at',
+                'last_print_error',
             ],
             updateFields: [
                 'customer_id',
@@ -94,6 +100,12 @@ class OrderServices extends Services {
                 'notes',
                 'is_preorder',
                 'preorder_note',
+                'change_for',
+                'courier_name',
+                'estimated_delivery_at',
+                'kitchen_printed_at',
+                'delivery_printed_at',
+                'last_print_error',
             ],
         });
     }

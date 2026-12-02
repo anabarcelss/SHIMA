@@ -1,4 +1,5 @@
 require("dotenv/config");
+const http = require("node:http");
 const { validateEnv, resolveServerPort } = require("./src/cfg/validateEnv.js");
 
 validateEnv();
@@ -6,21 +7,34 @@ validateEnv();
 const app = require("./app.js");
 const dataSource = require("./src/models");
 const { setupGracefulShutdown } = require("./src/cfg/gracefulShutdown.js");
+const { initPrintSocket, closePrintSocket } = require("./src/cfg/printSocket.js");
+const { PrintServices } = require("./src/services/PrintServices.js");
 
 const PORT = resolveServerPort();
+const printServices = new PrintServices();
+const server = http.createServer(app);
 
-const server = app.listen(PORT, "0.0.0.0", (err) => {
-  if (err) {
-    if (err.code === "EADDRINUSE") {
-      console.error(
-        `[Erro ao iniciar servidor] A porta ${PORT} já está em uso (EADDRINUSE). Encerre o processo que ocupa a porta ou defina outra porta em APP_PORT/PORT.`
-      );
-    } else {
-      console.error(`[Erro ao iniciar servidor] ${err.message || err}`);
-    }
-    process.exit(1);
+initPrintSocket(server, {
+  onPrintAck: async ({ orderId, ticketType, printedAt }) => {
+    await printServices.markOrderTicketPrinted({ orderId, ticketType, printedAt });
+  },
+  onPrintError: async ({ orderId, ticketType, errorMessage }) => {
+    await printServices.recordOrderPrintError({ orderId, ticketType, errorMessage });
+  },
+});
+
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(
+      `[Erro ao iniciar servidor] A porta ${PORT} já está em uso (EADDRINUSE). Encerre o processo que ocupa a porta ou defina outra porta em APP_PORT/PORT.`
+    );
+  } else {
+    console.error(`[Erro ao iniciar servidor] ${err.message || err}`);
   }
+  process.exit(1);
+});
 
+server.listen(PORT, "0.0.0.0", () => {
   console.log(`Servidor rodando na porta ${PORT}`);
 });
 
@@ -28,9 +42,10 @@ const shutdown = setupGracefulShutdown({
   server,
   app,
   db: dataSource,
+  onBeforeClose: closePrintSocket,
 });
 
-// Garante drenagem de requisições em voo e fechamento limpo do Sequelize em SIGTERM/SIGINT
+// Garante drenagem de requisições em voo e fechamento limpo do Socket.IO e Sequelize em SIGTERM/SIGINT
 process.once("SIGTERM", () => {
   shutdown("SIGTERM");
 });

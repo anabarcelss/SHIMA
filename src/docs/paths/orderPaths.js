@@ -323,4 +323,60 @@ module.exports = {
             },
         },
     },
+    '/pedidos/pendentes-impressao': {
+        get: {
+            tags: ['Impressão Térmica'],
+            summary: 'Listar pedidos pendentes de impressão (Agente Local)',
+            description:
+                'Retorna jobs pendentes de impressão (via Cozinha ou Motoboy ainda não confirmada) para pedidos confirmados nas últimas 12 horas. Autenticado pelo cabeçalho `x-print-agent-token`.',
+            responses: {
+                200: { description: 'Lista de jobs pendentes retornada.' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+            },
+        },
+    },
+    '/pedidos/{id}/imprimir': {
+        post: {
+            tags: ['Impressão Térmica'],
+            summary: 'Imprimir ou reimprimir comanda de pedido (Admin)',
+            description:
+                'Envia comando manual para o agente de impressão imprimir a via da Cozinha (`kitchen`), Motoboy (`delivery`) ou ambas (`both`), atualizando opcionalmente `courier_name` e `estimated_delivery_at`.',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: { description: 'Impressão confirmada pelo agente.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                502: { description: 'Erro na impressora térmica.' },
+                503: { description: 'Agente de impressão offline.' },
+            },
+        },
+    },
+    '/impressora/status': {
+        get: {
+            tags: ['Impressão Térmica'],
+            summary: 'Consultar status do agente e configuração da impressora (Admin)',
+            security: [{ bearerAuth: [] }],
+            responses: {
+                200: { description: 'Status e configuração retornados.' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+            },
+        },
+    },
+    '/impressora/config': {
+        put: {
+            tags: ['Impressão Térmica'],
+            summary: 'Atualizar configuração de papel e tempo padrão de entrega (Admin)',
+            security: [{ bearerAuth: [] }],
+            responses: {
+                200: { description: 'Configuração atualizada.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+            },
+        },
+    },
 };

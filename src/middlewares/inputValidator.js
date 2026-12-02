@@ -975,6 +975,48 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         cleaned.payment_method = 'Pix';
     }
 
+    if (raw.change_for !== undefined) {
+        if (raw.change_for === null || raw.change_for === '') {
+            cleaned.change_for = null;
+        } else {
+            let candidate = raw.change_for;
+            if (typeof candidate === 'string') {
+                candidate = candidate.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.');
+            }
+            const parsedChange = parseValidNumber(candidate);
+            if (Number.isNaN(parsedChange) || parsedChange <= 0 || parsedChange > 100000) {
+                return { error: 'Valor para troco inválido' };
+            }
+            cleaned.change_for = Number(parsedChange.toFixed(2));
+        }
+    }
+
+    if (raw.courier_name !== undefined) {
+        if (raw.courier_name === null) {
+            cleaned.courier_name = null;
+        } else if (typeof raw.courier_name !== 'string') {
+            return { error: 'Formato inválido para o nome do motoboy' };
+        } else {
+            const courierSanitized = sanitizeText(raw.courier_name);
+            if (courierSanitized.length > 100) {
+                return { error: 'Nome do motoboy inválido: máximo de 100 caracteres' };
+            }
+            cleaned.courier_name = courierSanitized || null;
+        }
+    }
+
+    if (raw.estimated_delivery_at !== undefined) {
+        if (raw.estimated_delivery_at === null || raw.estimated_delivery_at === '') {
+            cleaned.estimated_delivery_at = null;
+        } else {
+            const parsedEta = parseOrderDate(raw.estimated_delivery_at);
+            if (!parsedEta) {
+                return { error: 'Horário estimado de entrega inválido' };
+            }
+            cleaned.estimated_delivery_at = parsedEta;
+        }
+    }
+
     return { cleaned, usedItemsAsOrderItems };
 }
 
@@ -2406,6 +2448,131 @@ function validateDashboardQuery(req, res, next) {
     return next();
 }
 
+const ALLOWED_TICKET_TYPES = ['kitchen', 'delivery', 'both'];
+const ALLOWED_PAPER_SIZES = ['80', '72', '58', 'custom'];
+const PAPER_SIZE_COLUMNS_MAP = {
+    '80': 48,
+    '72': 42,
+    '58': 32,
+};
+
+// Sanitiza e valida disparo manual de impressão no painel admin (POST /pedidos/:id/imprimir)
+function validateManualPrintInput(req, res, next) {
+    const rawBody = req.body === undefined ? {} : req.body;
+    if (!isPlainObject(rawBody)) {
+        return next(new RequisicaoIncorreta('Dados para impressão inválidos'));
+    }
+
+    const raw = stripDangerousKeys(rawBody);
+    let ticketType = 'both';
+    if (raw.ticketType !== undefined) {
+        if (typeof raw.ticketType !== 'string') {
+            return next(new RequisicaoIncorreta('Tipo de comanda inválido'));
+        }
+        const normalizedType = sanitizeText(raw.ticketType).toLowerCase();
+        if (!ALLOWED_TICKET_TYPES.includes(normalizedType)) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Tipo de comanda inválido. Opções permitidas: ${ALLOWED_TICKET_TYPES.join(', ')}`
+                )
+            );
+        }
+        ticketType = normalizedType;
+    }
+
+    const cleaned = { ticketType };
+
+    if (raw.courier_name !== undefined) {
+        if (raw.courier_name === null) {
+            cleaned.courier_name = null;
+        } else if (typeof raw.courier_name !== 'string') {
+            return next(new RequisicaoIncorreta('Formato inválido para o nome do motoboy'));
+        } else {
+            const courierSanitized = sanitizeText(raw.courier_name);
+            if (courierSanitized.length > 100) {
+                return next(new RequisicaoIncorreta('Nome do motoboy inválido: máximo de 100 caracteres'));
+            }
+            cleaned.courier_name = courierSanitized || null;
+        }
+    }
+
+    if (raw.estimated_delivery_at !== undefined) {
+        if (raw.estimated_delivery_at === null || raw.estimated_delivery_at === '') {
+            cleaned.estimated_delivery_at = null;
+        } else {
+            const parsedEta = parseOrderDate(raw.estimated_delivery_at);
+            if (!parsedEta) {
+                return next(new RequisicaoIncorreta('Horário estimado de entrega inválido'));
+            }
+            cleaned.estimated_delivery_at = parsedEta;
+        }
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Sanitiza e valida configuração de papel e tempo padrão de entrega (PUT /impressora/config)
+function validatePrinterConfigInput(req, res, next) {
+    if (!isPlainObject(req.body) || Object.keys(req.body).length === 0) {
+        return next(new RequisicaoIncorreta('Dados de configuração da impressora não fornecidos'));
+    }
+
+    const raw = stripDangerousKeys(req.body);
+    const cleaned = {};
+
+    if (raw.default_delivery_minutes !== undefined) {
+        const mins = Number(raw.default_delivery_minutes);
+        if (!Number.isInteger(mins) || mins < 5 || mins > 300) {
+            return next(
+                new RequisicaoIncorreta('Tempo estimado padrão inválido: informe entre 5 e 300 minutos')
+            );
+        }
+        cleaned.default_delivery_minutes = mins;
+    }
+
+    if (raw.printer_paper_size_mm !== undefined) {
+        if (typeof raw.printer_paper_size_mm !== 'string' && typeof raw.printer_paper_size_mm !== 'number') {
+            return next(new RequisicaoIncorreta('Tamanho de papel inválido'));
+        }
+        const sizeStr = sanitizeText(String(raw.printer_paper_size_mm)).toLowerCase();
+        if (!ALLOWED_PAPER_SIZES.includes(sizeStr)) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Tamanho de papel inválido. Opções permitidas: ${ALLOWED_PAPER_SIZES.join(', ')}`
+                )
+            );
+        }
+        cleaned.printer_paper_size_mm = sizeStr;
+        if (raw.printer_columns === undefined && PAPER_SIZE_COLUMNS_MAP[sizeStr]) {
+            cleaned.printer_columns = PAPER_SIZE_COLUMNS_MAP[sizeStr];
+        }
+    }
+
+    if (raw.printer_columns !== undefined) {
+        const cols = Number(raw.printer_columns);
+        if (!Number.isInteger(cols) || cols < 24 || cols > 64) {
+            return next(
+                new RequisicaoIncorreta('Largura de colunas inválida: informe um inteiro entre 24 e 64')
+            );
+        }
+        cleaned.printer_columns = cols;
+    }
+
+    if (cleaned.printer_paper_size_mm === 'custom' && cleaned.printer_columns === undefined) {
+        return next(
+            new RequisicaoIncorreta('Informe a largura em colunas (24 a 64) para o papel personalizado')
+        );
+    }
+
+    if (Object.keys(cleaned).length === 0) {
+        return next(new RequisicaoIncorreta('Nenhuma configuração válida de impressora informada'));
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     ALLOWED_ERROR_REPORT_TYPES,
@@ -2457,6 +2624,8 @@ module.exports = {
     validateUpdateDeliveryFeeInput,
     validateStoreStatusInput,
     validateDashboardQuery,
+    validateManualPrintInput,
+    validatePrinterConfigInput,
     validateDeviceProfileInput,
     validateCreateErrorReportInput,
     validateUpdateErrorReportInput,

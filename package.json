@@ -11,6 +11,7 @@
     "test:validation": "node ./tests/runTests.js --validation",
     "test:security": "node ./tests/runTests.js --security",
     "test:cicd": "node ./tests/runTests.js --cicd",
+    "test:printer": "node ./tests/runTests.js --printer",
     "test:random": "node ./tests/sendRandomOrder.js",
     "test:dispatch": "node ./tests/dispatchLastOrder.js",
     "dev": "node --watch ./server.js",
@@ -51,6 +52,7 @@
     "qrcode-terminal": "^0.12.0",
     "sequelize": "^6.37.8",
     "sequelize-cli": "^6.6.5",
+    "socket.io": "^4.8.4",
     "whatsapp-web.js": "github:wwebjs/whatsapp-web.js"
   },
   "allowScripts": {

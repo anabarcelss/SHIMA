@@ -23,6 +23,7 @@ function setupGracefulShutdown({
     server,
     app,
     db,
+    onBeforeClose,
     timeoutMs,
     logger = console,
     exit = process.exit,
@@ -57,6 +58,10 @@ function setupGracefulShutdown({
             }
 
             try {
+                if (typeof onBeforeClose === "function") {
+                    await onBeforeClose();
+                }
+
                 if (server) {
                     // Fecha apenas sockets keep-alive ociosos para não interromper requisições em voo
                     if (typeof server.closeIdleConnections === "function") {

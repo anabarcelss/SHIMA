@@ -50,6 +50,7 @@ const swaggerSpec = {
         { name: 'Imagens do Cardápio', description: 'Gerenciamento de imagens e definição automática de imagem principal' },
         { name: 'Unidades', description: 'Consulta pública e administração das peças unitárias (Monte seu Combo)' },
         { name: 'Pedidos', description: 'Criação, consulta, manutenção e despacho de pedidos com notificação no WhatsApp' },
+        { name: 'Impressão Térmica', description: 'Integração Socket.IO e HTTP com o agente local de impressão térmica ESC/POS' },
         { name: 'Relatos de Erro', description: 'Feedback de erros e perfil de dispositivo do cliente (ativo apenas em desenvolvimento)' },
     ],
     paths: {

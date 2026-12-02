@@ -24,6 +24,12 @@ function validateEnv(env = process.env) {
         assertStrongSecret(rawBotToken, 'BOT_INTERNAL_TOKEN', { minLength: 32 });
     }
 
+    const rawPrintAgentToken =
+        env.PRINT_AGENT_TOKEN !== undefined ? String(env.PRINT_AGENT_TOKEN).trim() : '';
+    if (rawPrintAgentToken !== '') {
+        assertStrongSecret(rawPrintAgentToken, 'PRINT_AGENT_TOKEN', { minLength: 32 });
+    }
+
     if (env.BOT_INTERNAL_URL !== undefined && String(env.BOT_INTERNAL_URL).trim() !== '') {
         resolveBotInternalUrl(env);
     }
@@ -49,6 +55,11 @@ function validateEnv(env = process.env) {
         if (rawBotToken === jwtSecret) {
             throw new Error(
                 'Configuração insegura de produção: BOT_INTERNAL_TOKEN deve ser distinto de JWTSECRET.'
+            );
+        }
+        if (rawPrintAgentToken !== '' && (rawPrintAgentToken === jwtSecret || rawPrintAgentToken === rawBotToken)) {
+            throw new Error(
+                'Configuração insegura de produção: PRINT_AGENT_TOKEN deve ser distinto de JWTSECRET e BOT_INTERNAL_TOKEN.'
             );
         }
         if (corsOrigins.length === 0) {

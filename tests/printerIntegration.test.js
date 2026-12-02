@@ -1,0 +1,492 @@
+'use strict';
+
+const { describe, it, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const path = require('node:path');
+const express = require('express');
+
+process.env.NODE_ENV = 'test';
+if (!process.env.JWTSECRET || process.env.JWTSECRET.includes('CHANGE_ME')) {
+    process.env.JWTSECRET = '9f4d8c2a1b7e6053d4f8a2c9e1b704589f4d8c2a1b7e6053d4f8a2c9e1b70458';
+}
+if (!process.env.SALTROUNDS) {
+    process.env.SALTROUNDS = '4';
+}
+
+const PRINT_TOKEN = '8b4e9c1d2a7f6035c8e2a1b9d4f705368b4e9c1d2a7f6035c8e2a1b9d4f70536';
+process.env.PRINT_AGENT_TOKEN = PRINT_TOKEN;
+
+const { io: ioClient } = require(
+    path.resolve(__dirname, '../../Impressão Shima/node_modules/socket.io-client')
+);
+
+const printSocket = require('../src/cfg/printSocket.js');
+const { PrintServices, buildPrintJobPayload, resolvePaperConfig } = require('../src/services/PrintServices.js');
+const PrinterController = require('../src/controller/PrinterController.js');
+const { generateToken } = require('../src/middlewares/jwToken.js');
+const errorHandler = require('../src/middlewares/errorHandler.js');
+const handler404 = require('../src/middlewares/handler404.js');
+const {
+    validateManualPrintInput,
+    validatePrinterConfigInput,
+    validateCreateOrderInput,
+} = require('../src/middlewares/inputValidator.js');
+const dataSource = require('../src/models');
+
+function createInMemoryState() {
+    const now = new Date();
+    return {
+        settings: {
+            default_delivery_minutes: 50,
+            printer_paper_size_mm: '80',
+            printer_columns: 48,
+            updatedAt: now.toISOString(),
+        },
+        orders: [
+            {
+                id: 101,
+                customer_id: 1,
+                address_id: 10,
+                order_date: now,
+                estimated_delivery_at: new Date(now.getTime() + 50 * 60000),
+                total_amount: 65.0,
+                delivery_fee: 8.0,
+                delivery_fee_to_be_arranged: false,
+                delivery_address: 'Rua das Flores, 123 - Centro, Vitória/ES',
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+                change_for: 100.0,
+                courier_name: null,
+                notes: 'Sem cebola',
+                is_preorder: false,
+                preorder_note: null,
+                kitchen_printed_at: null,
+                delivery_printed_at: null,
+                last_print_error: null,
+                createdAt: now,
+                Customer: { id: 1, name: 'João Silva', phone: '27999998888', address: 'Rua das Flores, 123' },
+                deliveryAddressRecord: {
+                    id: 10,
+                    name: 'Casa',
+                    CEP: '29010000',
+                    estado: 'ES',
+                    rua: 'Rua das Flores',
+                    numero_casa: '123',
+                    bairro: 'Centro',
+                    cidade: 'Vitória',
+                    referencia: 'Portão azul',
+                },
+                order_items: [
+                    {
+                        id: 1,
+                        menu_item_id: 1,
+                        quantity: 1,
+                        unit_price: 45.0,
+                        subtotal: 45.0,
+                        menuItem: {
+                            id: 1,
+                            name: 'Combo Shima Start (20 peças)',
+                            category: 'Combos Simples',
+                            ingredients: '5 Maki, 5 Califórnia, 10 Hot Philadelphia',
+                            price: 45.0,
+                        },
+                    },
+                    {
+                        id: 2,
+                        menu_item_id: 5,
+                        quantity: 2,
+                        unit_price: 6.0,
+                        subtotal: 12.0,
+                        menuItem: {
+                            id: 5,
+                            name: 'Coca-Cola Lata 350ml',
+                            category: 'Bebidas',
+                            ingredients: null,
+                            price: 6.0,
+                        },
+                    },
+                ],
+            },
+            {
+                id: 102,
+                customer_id: 1,
+                address_id: null,
+                order_date: now,
+                estimated_delivery_at: null,
+                total_amount: 45.0,
+                delivery_fee: 0,
+                delivery_fee_to_be_arranged: false,
+                delivery_address: null,
+                status: 'Cancelado',
+                payment_method: 'Pix',
+                change_for: null,
+                courier_name: null,
+                notes: null,
+                is_preorder: false,
+                preorder_note: null,
+                kitchen_printed_at: null,
+                delivery_printed_at: null,
+                last_print_error: null,
+                createdAt: now,
+                Customer: { id: 1, name: 'João Silva', phone: '27999998888' },
+                deliveryAddressRecord: null,
+                order_items: [],
+            },
+        ],
+    };
+}
+
+describe('Integração Impressão Térmica no Backend (sem dependência de MySQL) — SHIMA', () => {
+    let server;
+    let baseUrl;
+    let state;
+    let printServices;
+    let origCustomerFindByPk;
+    let adminToken;
+    let userToken;
+
+    before(async () => {
+        state = createInMemoryState();
+        origCustomerFindByPk = dataSource.Customer.findByPk;
+        dataSource.Customer.findByPk = async (id) => {
+            if (Number(id) === 1) return { id: 1, role: 'user', name: 'Cliente Comum' };
+            if (Number(id) === 99) return { id: 99, role: 'admin', name: 'Admin Shima' };
+            return null;
+        };
+
+        adminToken = await generateToken({ id: 99, role: 'admin', cpf: '99999999999' });
+        userToken = await generateToken({ id: 1, role: 'user', cpf: '11111111111' });
+
+        const orderServicesMock = {
+            async getOrderWithDetailsById(orderId) {
+                return state.orders.find((o) => o.id === Number(orderId)) || null;
+            },
+            async updateRegistry(fields, id) {
+                const target = state.orders.find((o) => o.id === Number(id));
+                if (!target) return false;
+                Object.assign(target, fields);
+                return true;
+            },
+        };
+
+        const storeSettingServicesMock = {
+            async getPrinterSettings() {
+                return { ...state.settings };
+            },
+            async updatePrinterSettings(patch) {
+                const presets = { '80': 48, '72': 42, '58': 32 };
+                if (patch.default_delivery_minutes !== undefined) {
+                    state.settings.default_delivery_minutes = Number(patch.default_delivery_minutes);
+                }
+                if (patch.printer_paper_size_mm !== undefined) {
+                    state.settings.printer_paper_size_mm = patch.printer_paper_size_mm;
+                    if (patch.printer_columns === undefined && presets[patch.printer_paper_size_mm]) {
+                        state.settings.printer_columns = presets[patch.printer_paper_size_mm];
+                    }
+                }
+                if (patch.printer_columns !== undefined) {
+                    state.settings.printer_columns = Number(patch.printer_columns);
+                }
+                state.settings.updatedAt = new Date().toISOString();
+                return { ...state.settings };
+            },
+        };
+
+        const dbMock = {
+            Order: {
+                async update(fields, { where }) {
+                    const target = state.orders.find((o) => o.id === Number(where.id));
+                    if (!target) return [0];
+                    Object.assign(target, fields);
+                    return [1];
+                },
+                async findAll() {
+                    return state.orders.filter(
+                        (o) =>
+                            o.status === 'Confirmado' &&
+                            (!o.kitchen_printed_at || !o.delivery_printed_at)
+                    );
+                },
+            },
+        };
+
+        printServices = new PrintServices({
+            orderServices: orderServicesMock,
+            storeSettingServices: storeSettingServicesMock,
+            printSocket,
+            db: dbMock,
+        });
+
+        const controller = new PrinterController({
+            orderServices: orderServicesMock,
+            storeSettingServices: storeSettingServicesMock,
+            printServices,
+            printSocket,
+        });
+
+        const { tokenValidate } = require('../src/middlewares/jwToken.js');
+        const { requireRole } = require('../src/middlewares/authorize.js');
+        const { validateIdParam } = require('../src/middlewares/inputValidator.js');
+
+        const app = express();
+        app.use(express.json({ limit: '16kb' }));
+        app.get('/impressora/status', tokenValidate, requireRole('admin'), (req, res, next) =>
+            controller.getStatus(req, res, next)
+        );
+        app.put(
+            '/impressora/config',
+            tokenValidate,
+            requireRole('admin'),
+            validatePrinterConfigInput,
+            (req, res, next) => controller.updateConfig(req, res, next)
+        );
+        app.get('/pedidos/pendentes-impressao', PrinterController.requirePrintAgentToken, (req, res, next) =>
+            controller.getPendingPrints(req, res, next)
+        );
+        app.post(
+            '/pedidos/:id/imprimir',
+            tokenValidate,
+            validateIdParam,
+            requireRole('admin'),
+            validateManualPrintInput,
+            (req, res, next) => controller.printOrderManual(req, res, next)
+        );
+        app.get('/pedidos/:id', (req, res) => res.status(200).json({ shadowed: req.params.id }));
+        app.use(handler404);
+        app.use(errorHandler);
+
+        server = http.createServer(app);
+        printSocket.initPrintSocket(server, {
+            onPrintAck: async ({ orderId, ticketType, printedAt }) => {
+                await printServices.markOrderTicketPrinted({ orderId, ticketType, printedAt });
+            },
+            onPrintError: async ({ orderId, ticketType, errorMessage }) => {
+                await printServices.recordOrderPrintError({ orderId, ticketType, errorMessage });
+            },
+        });
+
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        baseUrl = `http://127.0.0.1:${server.address().port}`;
+    });
+
+    beforeEach(() => {
+        state.orders[0].kitchen_printed_at = null;
+        state.orders[0].delivery_printed_at = null;
+        state.orders[0].last_print_error = null;
+        state.orders[0].courier_name = null;
+    });
+
+    after(async () => {
+        dataSource.Customer.findByPk = origCustomerFindByPk;
+        await printSocket.closePrintSocket();
+        if (server) {
+            await new Promise((resolve) => server.close(resolve));
+        }
+    });
+
+    it('PRINT-01: buildPrintJobPayload e resolvePaperConfig geram payload completo com troco, ingredientes, ETA e retirada', () => {
+        const paper = resolvePaperConfig({ printer_paper_size_mm: '72', printer_columns: 42 });
+        assert.deepEqual(paper, { paperSizeMm: '72', columns: 42 });
+
+        const kitchenJob = buildPrintJobPayload(state.orders[0], {
+            ticketType: 'kitchen',
+            reprint: false,
+            paperConfig: paper,
+        });
+        assert.equal(kitchenJob.ticketType, 'kitchen');
+        assert.equal(kitchenJob.customer.name, 'João Silva');
+        assert.equal(kitchenJob.order.change_for, 100);
+        assert.equal(kitchenJob.order.change_to_return, 35);
+        assert.equal(kitchenJob.delivery.is_pickup, false);
+        assert.equal(kitchenJob.items[0].ingredients, '5 Maki, 5 Califórnia, 10 Hot Philadelphia');
+
+        const pickupJob = buildPrintJobPayload(state.orders[1], { ticketType: 'delivery', reprint: true });
+        assert.equal(pickupJob.delivery.is_pickup, true);
+        assert.equal(pickupJob.reprint, true);
+    });
+
+    it('PRINT-02: validadores sanitizam change_for, courier_name, estimated_delivery_at e config da impressora', () => {
+        const calls = [];
+        const nextFn = (err) => calls.push(err || null);
+
+        const reqOrder = {
+            body: {
+                order_items_id: 1,
+                payment_method: 'Dinheiro',
+                change_for: 'R$ 100,00',
+                courier_name: '<b>Carlos</b>',
+                estimated_delivery_at: '2026-12-02T23:25:00.000Z',
+            },
+        };
+        validateCreateOrderInput(reqOrder, {}, nextFn);
+        assert.equal(calls[0], null);
+        assert.equal(reqOrder.body.change_for, 100);
+        assert.equal(reqOrder.body.courier_name, 'Carlos');
+        assert.ok(reqOrder.body.estimated_delivery_at instanceof Date);
+
+        const badConfigCalls = [];
+        validatePrinterConfigInput(
+            { body: { printer_paper_size_mm: 'custom' } },
+            {},
+            (err) => badConfigCalls.push(err)
+        );
+        assert.equal(badConfigCalls[0].status, 400);
+    });
+
+    it('PRINT-03: RBAC de status/config, precedência de /pedidos/pendentes-impressao e rejeição sem token', async () => {
+        const noAuthRes = await fetch(`${baseUrl}/impressora/status`);
+        assert.equal(noAuthRes.status, 401);
+
+        const userRes = await fetch(`${baseUrl}/impressora/status`, {
+            headers: { Authorization: `Bearer ${userToken}` },
+        });
+        assert.equal(userRes.status, 403);
+
+        const pendingNoTok = await fetch(`${baseUrl}/pedidos/pendentes-impressao`);
+        assert.equal(pendingNoTok.status, 401);
+
+        const pendingOk = await fetch(`${baseUrl}/pedidos/pendentes-impressao`, {
+            headers: { 'x-print-agent-token': PRINT_TOKEN },
+        });
+        assert.equal(pendingOk.status, 200);
+        const pendingData = await pendingOk.json();
+        assert.equal(pendingData.jobs.length, 2);
+        assert.equal(pendingData.jobs[0].ticketType, 'kitchen');
+        assert.equal(pendingData.jobs[1].ticketType, 'delivery');
+    });
+
+    it('PRINT-04: Socket.IO autentica agente, propaga printer:config, trata print:ack e print:error', async () => {
+        // Token inválido deve ser rejeitado
+        const badClient = ioClient(baseUrl, {
+            auth: { token: 'token_invalido' },
+            reconnection: false,
+            transports: ['websocket'],
+        });
+        const badErr = await new Promise((resolve) => {
+            badClient.on('connect_error', (err) => resolve(err));
+        });
+        assert.ok(badErr.message.includes('Acesso negado'));
+        badClient.close();
+
+        // Sem agente conectado -> impressão manual retorna 503
+        const offlineRes = await fetch(`${baseUrl}/pedidos/101/imprimir`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${adminToken}`,
+            },
+            body: JSON.stringify({ ticketType: 'kitchen' }),
+        });
+        assert.equal(offlineRes.status, 503);
+
+        // Conecta agente válido
+        const receivedConfigs = [];
+        let failNextPrint = false;
+        const client = ioClient(baseUrl, {
+            auth: { token: PRINT_TOKEN },
+            reconnection: false,
+            transports: ['websocket'],
+        });
+
+        await new Promise((resolve) => {
+            client.on('connect', () => {
+                client.emit('agent:hello', {
+                    mode: 'mock',
+                    interface: 'mock',
+                    paperSizeMm: '80',
+                    columns: 48,
+                    version: '1.0.0',
+                });
+                setTimeout(resolve, 40);
+            });
+        });
+
+        client.on('printer:config', (cfg) => receivedConfigs.push(cfg));
+        client.on('print:job', (job) => {
+            if (failNextPrint) {
+                client.emit('print:error', {
+                    jobId: job.jobId,
+                    orderId: job.order.id,
+                    ticketType: job.ticketType,
+                    errorMessage: 'Sem papel na bandeja',
+                });
+                return;
+            }
+            client.emit('print:ack', {
+                jobId: job.jobId,
+                orderId: job.order.id,
+                ticketType: job.ticketType,
+                printedAt: new Date().toISOString(),
+                mode: 'mock',
+            });
+        });
+
+        try {
+            const statusRes = await fetch(`${baseUrl}/impressora/status`, {
+                headers: { Authorization: `Bearer ${adminToken}` },
+            });
+            assert.equal(statusRes.status, 200);
+            const statusBody = await statusRes.json();
+            assert.equal(statusBody.agent.online, true);
+
+            // Admin altera papel para 72mm e ETA para 35min -> propaga para agente
+            const cfgRes = await fetch(`${baseUrl}/impressora/config`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${adminToken}`,
+                },
+                body: JSON.stringify({
+                    printer_paper_size_mm: '72',
+                    default_delivery_minutes: 35,
+                }),
+            });
+            assert.equal(cfgRes.status, 200);
+            const cfgData = await cfgRes.json();
+            assert.equal(cfgData.config.printer_columns, 42);
+            await new Promise((r) => setTimeout(r, 40));
+            assert.equal(receivedConfigs[0].columns, 42);
+
+            // Impressão manual Motoboy com nome do motoboy -> 200 e atualiza delivery_printed_at
+            const printOk = await fetch(`${baseUrl}/pedidos/101/imprimir`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${adminToken}`,
+                },
+                body: JSON.stringify({ ticketType: 'delivery', courier_name: 'Lucas Motoboy' }),
+            });
+            assert.equal(printOk.status, 200);
+            assert.equal(state.orders[0].courier_name, 'Lucas Motoboy');
+            assert.ok(state.orders[0].delivery_printed_at);
+
+            // Pedido cancelado -> 400
+            const canceledRes = await fetch(`${baseUrl}/pedidos/102/imprimir`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${adminToken}`,
+                },
+                body: JSON.stringify({ ticketType: 'kitchen' }),
+            });
+            assert.equal(canceledRes.status, 400);
+
+            // Erro da impressora -> 502 e grava last_print_error
+            failNextPrint = true;
+            const printErrRes = await fetch(`${baseUrl}/pedidos/101/imprimir`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${adminToken}`,
+                },
+                body: JSON.stringify({ ticketType: 'kitchen' }),
+            });
+            assert.equal(printErrRes.status, 502);
+            assert.ok(String(state.orders[0].last_print_error).includes('Sem papel na bandeja'));
+        } finally {
+            client.disconnect();
+            await new Promise((r) => setTimeout(r, 40));
+        }
+    });
+});

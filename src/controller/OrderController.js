@@ -1,6 +1,8 @@
 const Controller = require('./Controller.js');
 const OrderServices = require("../services/OrderServices.js");
 const DeliveryFeeServices = require("../services/DeliveryFeeServices.js");
+const StoreSettingServices = require("../services/StoreSettingServices.js");
+const { PrintServices } = require("../services/PrintServices.js");
 const BaseError = require("../errors/BaseError.js");
 const NotFound = require("../errors/NotFound.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
@@ -16,6 +18,8 @@ const dataSource = require("../models");
 
 const orderServices = new OrderServices();
 const deliveryFeeServices = new DeliveryFeeServices();
+const storeSettingServices = new StoreSettingServices();
+const defaultPrintServices = new PrintServices({ orderServices, storeSettingServices });
 const AUTO_ACCEPTED_PAYMENT_METHODS = new Set([
     'Dinheiro',
     'Cartão Crédito',
@@ -28,6 +32,8 @@ class OrderController extends Controller {
     constructor(options = {}) {
         super(orderServices);
         this.botClient = options.botClient || null;
+        this.printServices = options.printServices || defaultPrintServices;
+        this.storeSettingServices = options.storeSettingServices || storeSettingServices;
     }
 
     // Admin visualiza todos os pedidos; cliente comum visualiza apenas os próprios pedidos
@@ -298,6 +304,25 @@ class OrderController extends Controller {
 
                 const finalTotalAmount = Number((serverTotalAmount + resolvedDeliveryFee).toFixed(2));
 
+                let resolvedChangeFor = null;
+                if (req.body.change_for !== undefined && req.body.change_for !== null) {
+                    if (resolvedPaymentMethod !== 'Dinheiro') {
+                        throw new RequisicaoIncorreta('Troco só pode ser informado para pagamento em Dinheiro');
+                    }
+                    const parsedChange = Number(Number(req.body.change_for).toFixed(2));
+                    if (parsedChange < finalTotalAmount) {
+                        throw new RequisicaoIncorreta(
+                            'Valor para troco deve ser maior ou igual ao total do pedido'
+                        );
+                    }
+                    resolvedChangeFor = parsedChange;
+                }
+
+                const resolvedCourierName =
+                    authUser.role === 'admin' && req.body.courier_name !== undefined
+                        ? req.body.courier_name
+                        : null;
+
                 let resolvedNotes = req.body.notes ?? null;
                 if (!resolvedNotes && (resolvedUnitItems.length > 0 || resolvedAddons.length > 0)) {
                     const autoParts = [];
@@ -327,6 +352,23 @@ class OrderController extends Controller {
                     initialStatus = 'Pendente';
                 }
 
+                let resolvedEstimatedDeliveryAt =
+                    authUser.role === 'admin' && req.body.estimated_delivery_at !== undefined
+                        ? req.body.estimated_delivery_at
+                        : null;
+                if (initialStatus === 'Confirmado' && !resolvedEstimatedDeliveryAt && !isPreorder) {
+                    let deliveryMinutes = 50;
+                    try {
+                        const printerSettings = await this.storeSettingServices.getPrinterSettings();
+                        if (printerSettings && printerSettings.default_delivery_minutes) {
+                            deliveryMinutes = Number(printerSettings.default_delivery_minutes);
+                        }
+                    } catch (_err) {
+                        deliveryMinutes = 50;
+                    }
+                    resolvedEstimatedDeliveryAt = new Date(Date.now() + deliveryMinutes * 60 * 1000);
+                }
+
                 const newOrder = await this.entityService.createRegistry(
                     {
                         customer_id: targetCustomerId,
@@ -345,6 +387,9 @@ class OrderController extends Controller {
                         notes: resolvedNotes,
                         is_preorder: isPreorder,
                         preorder_note: preorderNote,
+                        change_for: resolvedChangeFor,
+                        courier_name: resolvedCourierName,
+                        estimated_delivery_at: resolvedEstimatedDeliveryAt,
                     },
                     { transaction }
                 );
@@ -364,7 +409,13 @@ class OrderController extends Controller {
                         return {
                             ...oi.toJSON(),
                             menuItem: menu
-                                ? { id: menu.id, name: menu.name, category: menu.category, price: menu.price }
+                                ? {
+                                    id: menu.id,
+                                    name: menu.name,
+                                    category: menu.category,
+                                    ingredients: menu.ingredients || null,
+                                    price: menu.price,
+                                }
                                 : null,
                         };
                     }),
@@ -373,16 +424,35 @@ class OrderController extends Controller {
                 };
             });
 
+            if (createdOrderPayload.status === 'Confirmado') {
+                this._triggerAutoPrint(createdOrderPayload.id);
+            }
+
             return res.status(201).json(createdOrderPayload);
         } catch (erro) {
             return next(erro);
         }
     }
 
+    // Dispara impressão automática de Cozinha + Motoboy sem bloquear o fluxo HTTP principal
+    _triggerAutoPrint(orderId) {
+        if (!this.printServices || typeof this.printServices.dispatchOrderPrintJobs !== 'function') {
+            return;
+        }
+        Promise.resolve()
+            .then(() =>
+                this.printServices.dispatchOrderPrintJobs(orderId, {
+                    ticketTypes: ['kitchen', 'delivery'],
+                    reprint: false,
+                })
+            )
+            .catch(() => {});
+    }
+
     // Atualiza pedido sob transação com LOCK.UPDATE, restaurando estoque ao cancelar e bloqueando reabertura
     async updateData(req, res, next) {
         const id = Number(req.params.id);
-        const updatePayload = req.body;
+        const updatePayload = { ...req.body };
         if (!updatePayload || Object.keys(updatePayload).length === 0) {
             return next(new RequisicaoIncorreta());
         }
@@ -405,6 +475,44 @@ class OrderController extends Controller {
                     updatePayload.status !== 'Cancelado'
                 ) {
                     throw new RequisicaoIncorreta('Pedidos cancelados não podem ser reabertos');
+                }
+
+                const effectivePaymentMethod = updatePayload.payment_method || existing.payment_method;
+                const effectiveTotal = Number(
+                    updatePayload.total_amount !== undefined
+                        ? updatePayload.total_amount
+                        : existing.total_amount || 0
+                );
+                if (updatePayload.change_for !== undefined && updatePayload.change_for !== null) {
+                    if (effectivePaymentMethod !== 'Dinheiro') {
+                        throw new RequisicaoIncorreta('Troco só pode ser informado para pagamento em Dinheiro');
+                    }
+                    if (Number(updatePayload.change_for) < effectiveTotal) {
+                        throw new RequisicaoIncorreta(
+                            'Valor para troco deve ser maior ou igual ao total do pedido'
+                        );
+                    }
+                }
+
+                if (
+                    updatePayload.status === 'Confirmado' &&
+                    previousStatus !== 'Confirmado' &&
+                    !existing.estimated_delivery_at &&
+                    updatePayload.estimated_delivery_at === undefined &&
+                    !existing.is_preorder
+                ) {
+                    let deliveryMinutes = 50;
+                    try {
+                        const printerSettings = await this.storeSettingServices.getPrinterSettings();
+                        if (printerSettings && printerSettings.default_delivery_minutes) {
+                            deliveryMinutes = Number(printerSettings.default_delivery_minutes);
+                        }
+                    } catch (_err) {
+                        deliveryMinutes = 50;
+                    }
+                    updatePayload.estimated_delivery_at = new Date(
+                        Date.now() + deliveryMinutes * 60 * 1000
+                    );
                 }
 
                 if (existing.status !== 'Cancelado' && updatePayload.status === 'Cancelado') {
@@ -460,6 +568,10 @@ class OrderController extends Controller {
                 nextStatus === 'Saiu para entrega' &&
                 previousStatus !== 'Saiu para entrega' &&
                 previousStatus !== 'Entregue';
+
+            if (shouldNotifyConfirmed) {
+                this._triggerAutoPrint(id);
+            }
 
             if (shouldNotifyConfirmed || shouldNotifyDispatched) {
                 try {

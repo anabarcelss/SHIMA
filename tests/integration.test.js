@@ -921,12 +921,12 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         }
     })
 
-    it('Fluxo Destaques da Home + Upload de foto pelo Painel Admin: destacar combo, subir foto PNG e renderizar na página inicial', async () => {
+    it('Fluxo Upload de foto pelo Painel Admin (Cardápio e Imagens) e preservação dos 3 cards fixos em Sabores da Casa na Home', async () => {
         const cpfAdmin = gerarCpfValido(35)
         const adminId = mockServer.state.nextId++
         mockServer.state.users.push({
             id: adminId,
-            name: 'Admin Destaques',
+            name: 'Admin Upload Foto',
             password: 'SenhaAdminDestaques123!',
             cpf: cpfAdmin,
             phone: '27988443535',
@@ -938,38 +938,35 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
             initialCookies: { shima_access_token: tokenAdmin },
-            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Destaques' }) },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Upload Foto' }) },
         })
         await adminPage.flushAsync(70)
 
-        // Seleciona o Combo Salmão Individual (#1), define ordem 1 e anexa arquivo PNG válido
+        // Anexa arquivo PNG válido no formulário de Imagens do Cardápio (#formMenuImage) para o item #1
         const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
         const fakeFile = new Blob([pngBytes], { type: 'image/png' })
-        await adminPage.setInput('#destaqueMenuItemId', '1')
-        await adminPage.setInput('#destaqueOrdem', '1')
-        adminPage.document.querySelector('#destaqueImageFile').files = [fakeFile]
-        await adminPage.submitForm('#formDestaque')
+        await adminPage.setInput('#menuImageItemId', '1')
+        adminPage.document.querySelector('#menuImagePrimary').checked = true
+        adminPage.document.querySelector('#menuImageFileInput').files = [fakeFile]
+        await adminPage.submitForm('#formMenuImage')
         await adminPage.flushAsync(80)
 
-        assert.ok(adminPage.document.querySelector('#mensagemAdmin').textContent.includes('Destaques'))
-        const itemDestacado = mockServer.state.menuItems.find((m) => m.id === 1)
-        assert.equal(itemDestacado.is_featured, true)
-        assert.equal(itemDestacado.featured_order, 1)
+        assert.ok(adminPage.document.querySelector('#mensagemAdmin').textContent.includes('Foto enviada'))
         const imgEnviada = mockServer.state.menuImages.find((img) => img.menu_item_id === 1 && img.is_primary)
         assert.ok(imgEnviada && imgEnviada.url.startsWith('/uploads/menu/'))
 
-        // Página inicial carrega dinamicamente o destaque com a foto enviada e link para a seção correta
+        // Mesmo havendo item marcado como is_featured na API, a Home mantém sempre os 3 cards fixos originais
+        mockServer.state.menuItems[0].is_featured = true
         const homePage = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
         await homePage.context.window.dispatchEvent({ type: 'load' })
         await homePage.flushAsync(70)
 
-        const listaDestaques = homePage.document.querySelector('#listaDestaques')
-        assert.ok(listaDestaques.textContent.includes('Combo Salmão Individual'))
-        const primeiroCard = listaDestaques.querySelector('a')
-        assert.equal(primeiroCard.getAttribute('href'), 'cardapio.html#combos_individuais')
-        const imgHome = primeiroCard.querySelector('img')
-        assert.equal(imgHome.getAttribute('src'), `${mockServer.url}${imgEnviada.url}`)
-        assert.equal(listaDestaques._innerHTMLWrites, 0)
+        assert.ok(homePage.document.querySelector('#cardCombinados'))
+        assert.ok(homePage.document.querySelector('#cardMonteSeuCombo'))
+        assert.ok(homePage.document.querySelector('#cardYakisoba'))
+        assert.equal(homePage.document.querySelector('#cardCombinados').getAttribute('href'), 'cardapio.html#combos_individuais')
+        assert.equal(homePage.document.querySelector('#cardMonteSeuCombo').getAttribute('href'), 'cardapio.html#monte_seu_combo')
+        assert.equal(homePage.document.querySelector('#cardYakisoba').getAttribute('href'), 'cardapio.html#yakisoba')
     })
 
     it('Fluxo Perfil do Cliente: edição de dados, endereços com ViaCEP, pedidos realizados e Pedir Novamente', async () => {

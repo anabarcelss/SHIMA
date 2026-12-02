@@ -15,7 +15,6 @@ const {
     renovarToken,
     fazerLogout,
     requisicaoApi,
-    resolverUrlImagemSegura,
     validarDestinoRelativo,
 } = window.SHIMA_API
 
@@ -30,102 +29,6 @@ const LINK_ADMIN = document.querySelector('#linkMenuAdmin')
 const BTN_SAIR = document.querySelector('#btnMenuSair')
 const AVISO_MENU = document.querySelector('#avisoMenuUsuario')
 const LINKS_CARDAPIO = document.querySelectorAll('[data-destino-cardapio]')
-const LISTA_DESTAQUES = document.querySelector('#listaDestaques')
-
-const MAPA_SECOES_DESTAQUES = {
-    promocoes: 'promocoes',
-    'combos individuais': 'combos_individuais',
-    'combos simples': 'combos_individuais',
-    'combos classic': 'combos_classic',
-    'combos premium': 'combos_premium',
-    'monte seu combo': 'monte_seu_combo',
-    temaki: 'temaki',
-    entradas: 'entradas',
-    yakisoba: 'yakisoba',
-    bebidas: 'bebidas',
-}
-
-function resolverDestinoDestaque(item) {
-    const categoria = String((item && item.category) || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim()
-    const secao = MAPA_SECOES_DESTAQUES[categoria]
-    if (secao) {
-        return `cardapio.html#${secao}`
-    }
-    return 'cardapio.html'
-}
-
-function formatarPrecoDestaque(valor) {
-    const num = Number(valor)
-    if (!Number.isFinite(num) || num <= 0) return ''
-    return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-}
-
-// Carrega os combos marcados como destaque no Painel Admin (mantendo fallback estático se vazio/offline)
-async function carregarDestaquesHome() {
-    if (!LISTA_DESTAQUES) return
-
-    const res = await requisicaoApi('/menu/?featured=true', { method: 'GET' })
-    if (!res.ok) return
-
-    let lista = []
-    if (Array.isArray(res.dados)) {
-        lista = res.dados
-    } else if (res.dados && Array.isArray(res.dados.data)) {
-        lista = res.dados.data
-    }
-
-    const destaques = lista.filter((item) => item && item.is_featured === true)
-    if (destaques.length === 0) return
-
-    LISTA_DESTAQUES.replaceChildren()
-    destaques.forEach((item, indice) => {
-        const destino = validarDestinoRelativo(resolverDestinoDestaque(item)) || 'cardapio.html'
-        const link = document.createElement('a')
-        link.setAttribute('href', destino)
-        link.href = destino
-        link.className = indice === 0 ? 'card__atalho card__atalho--destaque' : 'card__atalho'
-        link.setAttribute('data-destino-cardapio', destino)
-
-        const article = document.createElement('article')
-
-        const img = document.createElement('img')
-        const urlPrincipal =
-            Array.isArray(item.images) && item.images.length > 0 && item.images[0]
-                ? item.images[0].url
-                : ''
-        const srcSeguro = resolverUrlImagemSegura(urlPrincipal, '../img/image_combinado_tela_inicial.png')
-        img.setAttribute('src', srcSeguro)
-        img.src = srcSeguro
-        img.setAttribute('alt', String(item.name || 'Destaque Shima'))
-
-        const textoBox = document.createElement('div')
-        const titulo = document.createElement('h3')
-        titulo.textContent = String(item.name || 'Combo em destaque')
-
-        const subtexto = document.createElement('p')
-        const precoTexto = formatarPrecoDestaque(item.price)
-        if (item.description && String(item.description).trim()) {
-            subtexto.textContent = precoTexto
-                ? `${String(item.description).trim()} • ${precoTexto}`
-                : String(item.description).trim()
-        } else if (precoTexto) {
-            subtexto.textContent = precoTexto
-        } else {
-            subtexto.textContent = 'Confira no cardápio'
-        }
-
-        textoBox.appendChild(titulo)
-        textoBox.appendChild(subtexto)
-        article.appendChild(img)
-        article.appendChild(textoBox)
-        link.appendChild(article)
-        LISTA_DESTAQUES.appendChild(link)
-    })
-}
 
 function extrairIdUsuario(payload) {
     if (!payload || typeof payload !== 'object') {
@@ -329,12 +232,6 @@ document.addEventListener('keydown', (evento) => {
         fecharDropdown()
     }
 })
-
-if (LISTA_DESTAQUES && typeof window.addEventListener === 'function') {
-    window.addEventListener('load', () => {
-        carregarDestaquesHome()
-    })
-}
 
 carregarSessao()
 })();

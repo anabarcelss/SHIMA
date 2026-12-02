@@ -1304,7 +1304,7 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await adminPage.flushAsync(60)
         assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
         assert.equal(adminPage.document.querySelector('#nomeUsuario').textContent, nomeLongo)
-        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 8)
+        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 7)
         const cardsMenuAdmin = adminPage.document.querySelectorAll('#listaMenuItems .admin__card')
         assert.ok(cardsMenuAdmin.length > 0)
         assert.equal(cardsMenuAdmin[0]._innerHTMLWrites, 0)
@@ -1351,27 +1351,26 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         }
     })
 
-    it('REG-031: topo da Home exibe "Pedir agora", Cardápio exibe login/cadastro quando deslogado e realizar pedido sem login redireciona para login/cadastro', async () => {
+    it('REG-031: topo da Home e do Cardápio exibem de forma consistente o botão "Pedir agora" quando deslogado e realizar pedido sem login redireciona para login/cadastro', async () => {
         const homeAnon = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
         await homeAnon.flushAsync(40)
         const entrarHome = homeAnon.document.querySelector('#btnEntrarTopo')
         assert.ok(entrarHome)
         assert.equal(entrarHome.getAttribute('href'), 'login.html')
         assert.equal(entrarHome.textContent, 'Pedir agora')
+        assert.equal(entrarHome.className, 'container__botao')
         assert.equal(homeAnon.document.querySelector('#btnCadastrarTopo'), null)
         assert.equal(homeAnon.document.querySelector('#btnAcessarCardapio').getAttribute('href'), 'cardapio.html')
 
         const cardapioAnon = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
         await cardapioAnon.flushAsync(40)
+        const entrarCardapio = cardapioAnon.document.querySelector('#btnEntrarTopo')
         assert.equal(cardapioAnon.document.querySelector('#btnPedirAgora').hidden, false)
-        assert.equal(
-            cardapioAnon.document.querySelector('#btnEntrarTopo').getAttribute('href'),
-            'login.html?redirect=cardapio.html'
-        )
-        assert.equal(
-            cardapioAnon.document.querySelector('#btnCadastrarTopo').getAttribute('href'),
-            'cadastro.html?redirect=cardapio.html'
-        )
+        assert.ok(entrarCardapio)
+        assert.equal(entrarCardapio.getAttribute('href'), 'login.html?redirect=cardapio.html')
+        assert.equal(entrarCardapio.textContent, 'Pedir agora')
+        assert.equal(entrarCardapio.className, 'container__botao')
+        assert.equal(cardapioAnon.document.querySelector('#btnCadastrarTopo'), null)
 
         // Pagamento sem login preserva carrinho e redireciona para login.html?redirect=pagamento.html
         const carrinhoJson = JSON.stringify([
@@ -1387,26 +1386,25 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.deepEqual(pagAnon.redirects, ['login.html?redirect=pagamento.html'])
     })
 
-    it('REG-032: seção DESTAQUES na Home mantém fallback sem destaques, renderiza combos destacados sem innerHTML e Admin suporta upload de imagem', async () => {
+    it('REG-032: Home volta para "SABORES DA CASA" com os 3 cards fixos (Combinados, Monte seu combo, Temaki e Yakisobas), aba Destaques removida e upload de foto mantido no Admin', async () => {
         const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/index.html'), 'utf8')
-        assert.ok(indexHtml.includes('DESTAQUES'))
-        assert.ok(indexHtml.includes('id="listaDestaques"'))
+        assert.ok(indexHtml.includes('SABORES DA CASA'))
+        assert.ok(indexHtml.includes('Um clássico para cada vontade.'))
+        assert.equal(indexHtml.includes('id="listaDestaques"'), false)
 
         const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
-        assert.ok(adminHtml.includes('id="tabDestaques"'))
-        assert.ok(adminHtml.includes('id="destaqueImageFile"'))
+        assert.equal(adminHtml.includes('id="tabDestaques"'), false)
         assert.ok(adminHtml.includes('id="menuImageFileInput"'))
 
-        // Sem nenhum item marcado is_featured: mantém os 3 cards de fallback na Home
-        for (const m of mockServer.state.menuItems) {
-            m.is_featured = false
-        }
-        const homeFallback = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
-        await homeFallback.context.window.dispatchEvent({ type: 'load' })
-        await homeFallback.flushAsync(50)
-        assert.ok(homeFallback.document.querySelector('#cardCombinados'))
-        assert.ok(homeFallback.document.querySelector('#cardMonteSeuCombo'))
-        assert.ok(homeFallback.document.querySelector('#cardYakisoba'))
+        // Mesmo com itens is_featured=true no mock, a Home preserva os 3 cards fixos originais
+        mockServer.state.menuItems[0].is_featured = true
+        const homeFixa = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
+        await homeFixa.context.window.dispatchEvent({ type: 'load' })
+        await homeFixa.flushAsync(50)
+        assert.ok(homeFixa.document.querySelector('#cardCombinados'))
+        assert.ok(homeFixa.document.querySelector('#cardMonteSeuCombo'))
+        assert.ok(homeFixa.document.querySelector('#cardYakisoba'))
+        mockServer.state.menuItems[0].is_featured = false
     })
 
     it('REG-033: favicon.ico na raiz, tags <link rel="icon" type="image/png"> em todas as 9 páginas HTML e liberação de /favicon.ico no deploy VPS', () => {

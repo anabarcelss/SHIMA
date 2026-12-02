@@ -67,21 +67,10 @@ const INPUT_MENU_PRICE = document.querySelector('#menuPrice')
 const INPUT_MENU_QUANTITY = document.querySelector('#menuQuantity')
 const INPUT_MENU_STOCK = document.querySelector('#menuStock')
 const INPUT_MENU_IMAGE_URL = document.querySelector('#menuImageUrl')
-const INPUT_MENU_FEATURED_ORDER = document.querySelector('#menuFeaturedOrder')
-const CHECK_MENU_IS_FEATURED = document.querySelector('#menuIsFeatured')
 const INPUT_MENU_INGREDIENTS = document.querySelector('#menuIngredients')
 const INPUT_MENU_DESCRIPTION = document.querySelector('#menuDescription')
 const BTN_LIMPAR_MENU = document.querySelector('#btnLimparMenuItem')
 const LISTA_MENU_ITEMS = document.querySelector('#listaMenuItems')
-
-const BTN_RECARREGAR_DESTAQUES = document.querySelector('#btnRecarregarDestaques')
-const FORM_DESTAQUE = document.querySelector('#formDestaque')
-const SELECT_DESTAQUE_MENU_ID = document.querySelector('#destaqueMenuItemId')
-const INPUT_DESTAQUE_ORDEM = document.querySelector('#destaqueOrdem')
-const INPUT_DESTAQUE_IMAGE_URL = document.querySelector('#destaqueImageUrl')
-const INPUT_DESTAQUE_IMAGE_FILE = document.querySelector('#destaqueImageFile')
-const BTN_LIMPAR_DESTAQUE = document.querySelector('#btnLimparDestaque')
-const LISTA_DESTAQUES_ADMIN = document.querySelector('#listaDestaquesAdmin')
 
 const BTN_RECARREGAR_IMAGENS = document.querySelector('#btnRecarregarImagens')
 const FORM_MENU_IMAGE = document.querySelector('#formMenuImage')
@@ -601,113 +590,6 @@ async function carregarPedidos() {
     renderizarPedidos()
 }
 
-function popularSelectDestaques(itens) {
-    if (!SELECT_DESTAQUE_MENU_ID) return
-    const valorAtual = SELECT_DESTAQUE_MENU_ID.value
-    SELECT_DESTAQUE_MENU_ID.replaceChildren()
-
-    const optPadrao = document.createElement('option')
-    optPadrao.value = ''
-    optPadrao.textContent = 'Selecione um combo...'
-    SELECT_DESTAQUE_MENU_ID.appendChild(optPadrao)
-
-    for (const item of itens) {
-        const opt = document.createElement('option')
-        opt.value = String(item.id)
-        const sufixoDestaque = item.is_featured ? ' ★' : ''
-        opt.textContent = `#${item.id} — ${item.name} (${item.category || 'Cardápio'})${sufixoDestaque}`
-        SELECT_DESTAQUE_MENU_ID.appendChild(opt)
-    }
-
-    if (valorAtual) {
-        SELECT_DESTAQUE_MENU_ID.value = valorAtual
-    }
-}
-
-function renderizarDestaquesAdmin(itens) {
-    if (!LISTA_DESTAQUES_ADMIN) return
-    LISTA_DESTAQUES_ADMIN.replaceChildren()
-
-    const destaques = itens
-        .filter((item) => item && item.is_featured === true)
-        .sort((a, b) => {
-            const ordA = Number.isInteger(Number(a.featured_order)) && Number(a.featured_order) > 0 ? Number(a.featured_order) : 9999
-            const ordB = Number.isInteger(Number(b.featured_order)) && Number(b.featured_order) > 0 ? Number(b.featured_order) : 9999
-            if (ordA !== ordB) return ordA - ordB
-            return Number(a.id) - Number(b.id)
-        })
-
-    if (destaques.length === 0) {
-        LISTA_DESTAQUES_ADMIN.appendChild(
-            criarTexto(
-                'p',
-                'Nenhum combo destacado ainda. Escolha um item acima para exibir nos Destaques da página inicial.',
-                'admin__vazio'
-            )
-        )
-        return
-    }
-
-    for (const item of destaques) {
-        const card = document.createElement('article')
-        card.className = 'admin__card'
-
-        const topo = document.createElement('div')
-        topo.className = 'admin__card__topo'
-        topo.appendChild(criarTexto('h4', `#${item.id} — ${item.name}`, 'admin__card__titulo'))
-        const rotuloOrdem = item.featured_order ? `Destaque #${item.featured_order}` : 'Em destaque'
-        topo.appendChild(criarTexto('span', rotuloOrdem, 'admin__badge admin__badge--confirmado'))
-        card.appendChild(topo)
-
-        const urlPrincipal =
-            Array.isArray(item.images) && item.images.length > 0 && item.images[0]
-                ? item.images[0].url
-                : ''
-        if (urlPrincipal) {
-            const thumb = document.createElement('img')
-            thumb.className = 'admin__card__thumb'
-            const srcSeguro = resolverUrlImagemSegura(urlPrincipal, '../img/image_combinado_tela_inicial.png')
-            thumb.setAttribute('src', srcSeguro)
-            thumb.src = srcSeguro
-            thumb.setAttribute('alt', String(item.name || 'Foto do destaque'))
-            card.appendChild(thumb)
-        }
-
-        card.appendChild(
-            criarTexto(
-                'p',
-                `Categoria: ${item.category || '-'} | Preço: ${formatarMoeda(item.price)}`,
-                'admin__card__texto'
-            )
-        )
-
-        const acoes = document.createElement('div')
-        acoes.className = 'admin__card__acoes'
-        acoes.appendChild(
-            criarBotaoAcao('Editar / Trocar foto', 'admin__btn--destaque', () => {
-                if (SELECT_DESTAQUE_MENU_ID) SELECT_DESTAQUE_MENU_ID.value = String(item.id)
-                if (INPUT_DESTAQUE_ORDEM) {
-                    INPUT_DESTAQUE_ORDEM.value = item.featured_order != null ? String(item.featured_order) : ''
-                }
-                if (INPUT_DESTAQUE_IMAGE_URL) INPUT_DESTAQUE_IMAGE_URL.value = urlPrincipal || ''
-                if (INPUT_DESTAQUE_IMAGE_FILE) INPUT_DESTAQUE_IMAGE_FILE.value = ''
-            })
-        )
-        acoes.appendChild(
-            criarBotaoAcao('Remover dos destaques', 'admin__btn--perigo', () => {
-                executarAcaoAdmin(
-                    `/menu/${item.id}`,
-                    { method: 'PUT', body: { is_featured: false, featured_order: null } },
-                    `Prato #${item.id} removido dos destaques da Home.`,
-                    carregarMenuItems
-                )
-            })
-        )
-        card.appendChild(acoes)
-        LISTA_DESTAQUES_ADMIN.appendChild(card)
-    }
-}
-
 function renderizarMenuItems(itens) {
     if (!LISTA_MENU_ITEMS) return
     LISTA_MENU_ITEMS.replaceChildren()
@@ -729,10 +611,6 @@ function renderizarMenuItems(itens) {
         topo.appendChild(criarTexto('h4', `#${item.id} — ${item.name}`, 'admin__card__titulo'))
         if (semEstoque) {
             topo.appendChild(criarTexto('span', 'Indisponível', 'admin__badge admin__badge--cancelado'))
-        }
-        if (item.is_featured) {
-            const labelBadge = item.featured_order ? `Destaque #${item.featured_order}` : 'Destaque'
-            topo.appendChild(criarTexto('span', labelBadge, 'admin__badge admin__badge--confirmado'))
         }
         card.appendChild(topo)
 
@@ -760,10 +638,6 @@ function renderizarMenuItems(itens) {
                 if (INPUT_MENU_INGREDIENTS) INPUT_MENU_INGREDIENTS.value = item.ingredients || ''
                 if (INPUT_MENU_DESCRIPTION) INPUT_MENU_DESCRIPTION.value = item.description || ''
                 if (INPUT_MENU_IMAGE_URL) INPUT_MENU_IMAGE_URL.value = ''
-                if (CHECK_MENU_IS_FEATURED) CHECK_MENU_IS_FEATURED.checked = Boolean(item.is_featured)
-                if (INPUT_MENU_FEATURED_ORDER) {
-                    INPUT_MENU_FEATURED_ORDER.value = item.featured_order != null ? String(item.featured_order) : ''
-                }
             })
         )
         if (semEstoque) {
@@ -789,19 +663,6 @@ function renderizarMenuItems(itens) {
                 })
             )
         }
-        acoes.appendChild(
-            criarBotaoAcao(item.is_featured ? 'Remover destaque' : 'Destacar na Home', '', () => {
-                const novoEstado = !item.is_featured
-                executarAcaoAdmin(
-                    `/menu/${item.id}`,
-                    { method: 'PUT', body: { is_featured: novoEstado, featured_order: novoEstado ? item.featured_order || null : null } },
-                    novoEstado
-                        ? `Prato #${item.id} adicionado aos Destaques da Home!`
-                        : `Prato #${item.id} removido dos Destaques da Home.`,
-                    carregarMenuItems
-                )
-            })
-        )
         acoes.appendChild(
             criarBotaoAcao('Ver Imagens', '', () => {
                 filtroImagemPorPrato = item.id
@@ -832,8 +693,6 @@ async function carregarMenuItems() {
     }
     menuItemsEmCache = extrairLista(res.dados)
     renderizarMenuItems(menuItemsEmCache)
-    popularSelectDestaques(menuItemsEmCache)
-    renderizarDestaquesAdmin(menuItemsEmCache)
 }
 
 function renderizarMenuImages(imagens) {
@@ -1313,89 +1172,11 @@ if (FORM_PEDIDO) {
     })
 }
 
-if (BTN_RECARREGAR_DESTAQUES) BTN_RECARREGAR_DESTAQUES.addEventListener('click', carregarMenuItems)
-if (BTN_LIMPAR_DESTAQUE) {
-    BTN_LIMPAR_DESTAQUE.addEventListener('click', () => {
-        if (FORM_DESTAQUE && typeof FORM_DESTAQUE.reset === 'function') FORM_DESTAQUE.reset()
-        if (INPUT_DESTAQUE_IMAGE_FILE) INPUT_DESTAQUE_IMAGE_FILE.value = ''
-    })
-}
-
-if (FORM_DESTAQUE) {
-    FORM_DESTAQUE.addEventListener('submit', async (evento) => {
-        evento.preventDefault()
-        mostrarMensagemAdmin('', null)
-
-        const pratoId = lerTexto(SELECT_DESTAQUE_MENU_ID)
-        if (!ehIdPositivo(pratoId)) {
-            mostrarMensagemAdmin('Selecione um combo do cardápio para destacar.', 'erro')
-            return
-        }
-
-        const corpoDestaque = { is_featured: true }
-        const ordem = lerValorInteiro(INPUT_DESTAQUE_ORDEM)
-        if (ordem !== undefined) {
-            corpoDestaque.featured_order = ordem
-        }
-
-        const resDestaque = await requisicaoApi(`/menu/${Number(pratoId)}`, {
-            method: 'PUT',
-            comAuth: true,
-            body: corpoDestaque,
-        })
-        if (!resDestaque.ok) {
-            mostrarMensagemAdmin(resDestaque.erro || 'Não foi possível destacar este combo.', 'erro')
-            return
-        }
-
-        const arquivoSelecionado =
-            INPUT_DESTAQUE_IMAGE_FILE && INPUT_DESTAQUE_IMAGE_FILE.files && INPUT_DESTAQUE_IMAGE_FILE.files[0]
-                ? INPUT_DESTAQUE_IMAGE_FILE.files[0]
-                : null
-        const urlInformada = lerTexto(INPUT_DESTAQUE_IMAGE_URL)
-
-        if (arquivoSelecionado) {
-            const resUpload = await enviarArquivoImagemApi(
-                `/menu/${Number(pratoId)}/images/upload?is_primary=true`,
-                arquivoSelecionado
-            )
-            if (!resUpload.ok) {
-                mostrarMensagemAdmin(
-                    resUpload.erro || 'Combo destacado, mas não foi possível enviar a foto.',
-                    'erro'
-                )
-                await carregarMenuItems()
-                return
-            }
-        } else if (urlInformada) {
-            const resUrl = await requisicaoApi(`/menu/${Number(pratoId)}/images`, {
-                method: 'POST',
-                comAuth: true,
-                body: { url: urlInformada, is_primary: true },
-            })
-            if (!resUrl.ok) {
-                mostrarMensagemAdmin(
-                    resUrl.erro || 'Combo destacado, mas a URL da foto é inválida.',
-                    'erro'
-                )
-                await carregarMenuItems()
-                return
-            }
-        }
-
-        if (typeof FORM_DESTAQUE.reset === 'function') FORM_DESTAQUE.reset()
-        if (INPUT_DESTAQUE_IMAGE_FILE) INPUT_DESTAQUE_IMAGE_FILE.value = ''
-        mostrarMensagemAdmin(`Combo #${Number(pratoId)} salvo nos Destaques da página inicial!`, 'sucesso')
-        await Promise.all([carregarMenuItems(), carregarMenuImages()])
-    })
-}
-
 if (BTN_RECARREGAR_CARDAPIO) BTN_RECARREGAR_CARDAPIO.addEventListener('click', carregarMenuItems)
 if (BTN_LIMPAR_MENU) {
     BTN_LIMPAR_MENU.addEventListener('click', () => {
         if (FORM_MENU_ITEM && typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
         if (INPUT_MENU_ID) INPUT_MENU_ID.value = ''
-        if (CHECK_MENU_IS_FEATURED) CHECK_MENU_IS_FEATURED.checked = false
     })
 }
 
@@ -1412,10 +1193,6 @@ if (FORM_MENU_ITEM) {
         adicionarSeDefinido(corpo, 'stock', lerValorInteiro(INPUT_MENU_STOCK))
         adicionarSeDefinido(corpo, 'ingredients', lerTexto(INPUT_MENU_INGREDIENTS))
         adicionarSeDefinido(corpo, 'description', lerTexto(INPUT_MENU_DESCRIPTION))
-        if (CHECK_MENU_IS_FEATURED) {
-            corpo.is_featured = Boolean(CHECK_MENU_IS_FEATURED.checked)
-        }
-        adicionarSeDefinido(corpo, 'featured_order', lerValorInteiro(INPUT_MENU_FEATURED_ORDER))
 
         if (idEdicao && ehIdPositivo(idEdicao)) {
             await executarAcaoAdmin(
@@ -1425,7 +1202,6 @@ if (FORM_MENU_ITEM) {
                 async () => {
                     if (typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
                     if (INPUT_MENU_ID) INPUT_MENU_ID.value = ''
-                    if (CHECK_MENU_IS_FEATURED) CHECK_MENU_IS_FEATURED.checked = false
                     await carregarMenuItems()
                 }
             )
@@ -1439,7 +1215,6 @@ if (FORM_MENU_ITEM) {
             'Prato cadastrado com sucesso!',
             async () => {
                 if (typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
-                if (CHECK_MENU_IS_FEATURED) CHECK_MENU_IS_FEATURED.checked = false
                 await carregarMenuItems()
             }
         )

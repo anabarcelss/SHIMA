@@ -135,6 +135,40 @@
                     </div>
                 </div>
 
+                <div class="admin__impressora__barra">
+                    <div class="admin__loja__status">
+                        <span id="statusImpressoraBadge" class="admin__badge admin__badge--cancelado">Impressora Offline</span>
+                        <span id="statusImpressoraTexto" class="admin__card__texto">Aguardando conexão do agente de impressão.</span>
+                    </div>
+                    <button type="button" id="btnAtualizarImpressora" class="container__botao container__botao--secundario">Verificar impressora</button>
+                </div>
+
+                <form id="formConfigImpressora" class="admin__form admin__impressora__config">
+                    <h4>Configuração da Impressora e Entrega</h4>
+                    <div class="admin__grid">
+                        <label>
+                            Tamanho do Papel
+                            <select id="selectPapelImpressora">
+                                <option value="80">80mm (48 colunas)</option>
+                                <option value="72">72mm (42 colunas)</option>
+                                <option value="58">58mm (32 colunas)</option>
+                                <option value="custom">Personalizado</option>
+                            </select>
+                        </label>
+                        <label>
+                            Largura (colunas)
+                            <input type="text" id="inputColunasImpressora" inputmode="numeric" placeholder="Ex: 48">
+                        </label>
+                        <label>
+                            Tempo estimado padrão (min)
+                            <input type="text" id="inputTempoEntregaPadrao" inputmode="numeric" placeholder="Ex: 50">
+                        </label>
+                    </div>
+                    <div class="admin__form__acoes">
+                        <button type="submit" id="btnSalvarConfigImpressora" class="container__botao container__botao--secundario">Salvar configuração da impressora</button>
+                    </div>
+                </form>
+
                 <form id="formPedido" class="admin__form">
                     <h4>Criar ou alterar pedido</h4>
                     <input type="hidden" id="pedidoId">
@@ -176,6 +210,14 @@
                         <label>
                             Valor Total (R$) — edição
                             <input type="text" id="pedidoTotalAmount" inputmode="decimal" placeholder="Ex: 64.90">
+                        </label>
+                        <label>
+                            Nome do Motoboy (opcional)
+                            <input type="text" id="pedidoCourierName" maxlength="100" placeholder="Ex: Carlos">
+                        </label>
+                        <label>
+                            Entregar até (data/hora opcional)
+                            <input type="datetime-local" id="pedidoEstimatedDeliveryAt">
                         </label>
                     </div>
                     <label class="admin__campo__largo">

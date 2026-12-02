@@ -284,6 +284,14 @@ async function createMockBackendServer(initialOptions = {}) {
         storeOpen: initialOptions.storeOpen !== undefined ? Boolean(initialOptions.storeOpen) : true,
         storeClosedMessage: initialOptions.storeClosedMessage || null,
         botReady: initialOptions.botReady !== undefined ? Boolean(initialOptions.botReady) : true,
+        printerOnline: initialOptions.printerOnline !== undefined ? Boolean(initialOptions.printerOnline) : true,
+        printerMode: initialOptions.printerMode || 'mock',
+        printerConfig: {
+            default_delivery_minutes: 50,
+            printer_paper_size_mm: '80',
+            printer_columns: 48,
+        },
+        sentPrints: [],
         nextOrderId: 1,
         nextMenuId: 100,
         nextUnitId: 100,
@@ -1224,6 +1232,29 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                 }
 
+                let resolvedChangeFor = null
+                if (body.change_for !== undefined && body.change_for !== null && body.change_for !== '') {
+                    const numChange = Number(body.change_for)
+                    if (!Number.isFinite(numChange) || numChange <= 0) {
+                        sendJson(res, 400, { msg: 'Valor para troco inválido', status: 400 })
+                        return
+                    }
+                    if (metodo !== 'Dinheiro') {
+                        sendJson(res, 400, { msg: 'Troco só pode ser informado para pagamento em Dinheiro', status: 400 })
+                        return
+                    }
+                    if (numChange < totalCalculado) {
+                        sendJson(res, 400, { msg: 'Valor para troco deve ser maior ou igual ao total do pedido', status: 400 })
+                        return
+                    }
+                    resolvedChangeFor = Number(numChange.toFixed(2))
+                }
+
+                const estimatedDeliveryAt =
+                    statusInicial === 'Confirmado' && !isPreorder
+                        ? new Date(Date.now() + state.printerConfig.default_delivery_minutes * 60 * 1000).toISOString()
+                        : null
+
                 const novoPedido = {
                     id: state.nextOrderId++,
                     customer_id: targetCustomerId,
@@ -1234,12 +1265,24 @@ async function createMockBackendServer(initialOptions = {}) {
                     notes: body.notes ?? null,
                     is_preorder: isPreorder,
                     preorder_note: preorderNote,
+                    change_for: resolvedChangeFor,
+                    courier_name: authUser.role === 'admin' && body.courier_name ? String(body.courier_name).trim() : null,
+                    estimated_delivery_at: estimatedDeliveryAt,
+                    kitchen_printed_at: statusInicial === 'Confirmado' && state.printerOnline ? new Date().toISOString() : null,
+                    delivery_printed_at: statusInicial === 'Confirmado' && state.printerOnline ? new Date().toISOString() : null,
+                    last_print_error: null,
                     order_date: new Date().toISOString(),
                     order_items: itensSalvos,
                     unit_items: unitItensSalvos,
                     addons: addonsSalvos,
                 }
                 state.orders.push(novoPedido)
+                if (statusInicial === 'Confirmado' && state.printerOnline) {
+                    state.sentPrints.push(
+                        { orderId: novoPedido.id, ticketType: 'kitchen', reprint: false },
+                        { orderId: novoPedido.id, ticketType: 'delivery', reprint: false }
+                    )
+                }
                 sendJson(res, 201, enriquecerPedido(novoPedido))
                 return
             }
@@ -1749,6 +1792,96 @@ async function createMockBackendServer(initialOptions = {}) {
                     return
                 }
                 sendJson(res, 200, { ...achado, delivery: { fee: 8, is_free: false } })
+                return
+            }
+
+            if (cleanPath === '/impressora/status' && req.method === 'GET') {
+                if (!requireAdmin()) return
+                sendJson(res, 200, {
+                    agent: {
+                        online: Boolean(state.printerOnline),
+                        mode: state.printerMode,
+                        paperSizeMm: state.printerConfig.printer_paper_size_mm,
+                        columns: state.printerConfig.printer_columns,
+                    },
+                    config: state.printerConfig,
+                })
+                return
+            }
+
+            if (cleanPath === '/impressora/config' && req.method === 'PUT') {
+                if (!requireAdmin()) return
+                const paperPresets = { '80': 48, '72': 42, '58': 32 }
+                if (body.printer_paper_size_mm !== undefined) {
+                    const size = String(body.printer_paper_size_mm).trim().toLowerCase()
+                    if (!['80', '72', '58', 'custom'].includes(size)) {
+                        sendJson(res, 400, { msg: 'Tamanho de papel inválido', status: 400 })
+                        return
+                    }
+                    state.printerConfig.printer_paper_size_mm = size
+                    if (body.printer_columns === undefined && paperPresets[size]) {
+                        state.printerConfig.printer_columns = paperPresets[size]
+                    }
+                }
+                if (body.printer_columns !== undefined) {
+                    const cols = Number(body.printer_columns)
+                    if (!Number.isInteger(cols) || cols < 24 || cols > 64) {
+                        sendJson(res, 400, { msg: 'Largura de colunas inválida: informe um inteiro entre 24 e 64', status: 400 })
+                        return
+                    }
+                    state.printerConfig.printer_columns = cols
+                }
+                if (body.default_delivery_minutes !== undefined) {
+                    const mins = Number(body.default_delivery_minutes)
+                    if (!Number.isInteger(mins) || mins < 5 || mins > 300) {
+                        sendJson(res, 400, { msg: 'Tempo estimado padrão inválido: informe entre 5 e 300 minutos', status: 400 })
+                        return
+                    }
+                    state.printerConfig.default_delivery_minutes = mins
+                }
+                sendJson(res, 200, {
+                    msg: 'Configuração da impressora atualizada com sucesso.',
+                    config: state.printerConfig,
+                    agentNotified: Boolean(state.printerOnline),
+                    agent: {
+                        online: Boolean(state.printerOnline),
+                        mode: state.printerMode,
+                        paperSizeMm: state.printerConfig.printer_paper_size_mm,
+                        columns: state.printerConfig.printer_columns,
+                    },
+                })
+                return
+            }
+
+            const printMatch = cleanPath.match(/^\/pedidos\/(\d+)\/imprimir$/)
+            if (req.method === 'POST' && printMatch) {
+                if (!requireAdmin()) return
+                const orderId = Number(printMatch[1])
+                const order = state.orders.find((o) => o.id === orderId)
+                if (!order) {
+                    sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                    return
+                }
+                if (order.status === 'Cancelado') {
+                    sendJson(res, 400, { msg: `O pedido #${orderId} está cancelado e não pode ser impresso.`, status: 400 })
+                    return
+                }
+                if (body.courier_name !== undefined) {
+                    order.courier_name = body.courier_name ? String(body.courier_name).trim() : null
+                }
+                if (!state.printerOnline) {
+                    sendJson(res, 503, { msg: 'Agente de impressão está offline no momento.', status: 503 })
+                    return
+                }
+                const ticketType = body.ticketType || 'both'
+                const types = ticketType === 'both' ? ['kitchen', 'delivery'] : [ticketType]
+                const nowIso = new Date().toISOString()
+                for (const t of types) {
+                    if (t === 'kitchen') order.kitchen_printed_at = nowIso
+                    if (t === 'delivery') order.delivery_printed_at = nowIso
+                    state.sentPrints.push({ orderId, ticketType: t, reprint: true, courier_name: order.courier_name || null })
+                }
+                sendJson(res, 200, { msg: `Impressão enviada para pedido #${orderId}.`, orderId, ticketTypes: types })
                 return
             }
 

@@ -653,4 +653,59 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         assert.equal(apiVal.validarDestinoRelativo('perfil.html#pedidos'), 'perfil.html#pedidos')
         assert.equal(apiVal.validarDestinoRelativo('perfil.html#<script>'), null)
     })
+
+    it('SEC-009: mensagens de erro de troco/impressora não vazam termos técnicos e courier_name/last_print_error usam textContent anti-XSS', async () => {
+        const mensagensImpressora = [
+            'Valor para troco inválido',
+            'Troco só pode ser informado para pagamento em Dinheiro',
+            'Valor para troco deve ser maior ou igual ao total do pedido',
+            'Nome do motoboy inválido: máximo de 100 caracteres',
+            'Agente de impressão está offline no momento.',
+            'Tempo limite aguardando confirmação da impressora.',
+            'Falha ao imprimir comanda na impressora térmica.',
+        ]
+
+        const loginPage = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        const api = loginPage.context.window.SHIMA_API
+        for (const bruta of mensagensImpressora) {
+            const statusTeste = bruta.includes('offline') ? 503 : (bruta.includes('impressora') ? 502 : 400)
+            const amigavel = api.obterMensagemErroSegura(statusTeste, { msg: bruta })
+            assertSemVazamentoTecnico(amigavel)
+            assert.notEqual(amigavel, 'Serviço temporariamente indisponível. Tente novamente em instantes.')
+        }
+
+        const adminUserId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminUserId,
+            name: 'Admin XSS Printer',
+            password: 'SenhaAdminXss123!',
+            cpf: gerarCpfValido(55),
+            phone: '27988112233',
+            address: 'Rua Segura, 1',
+            role: 'admin',
+        })
+        mockServer.state.orders.push({
+            id: 991,
+            customer_id: adminUserId,
+            order_items_id: 1,
+            total_amount: 49.9,
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+            courier_name: '<img src=x onerror=alert(1)>',
+            last_print_error: '<script>window.pwn=1</script>',
+            order_date: new Date().toISOString(),
+            order_items: [],
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminUserId, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminUserId, name: 'Admin XSS Printer' }) },
+        })
+        await adminPage.flushAsync(70)
+        const listaText = adminPage.document.querySelector('#listaPedidos').textContent
+        assert.ok(listaText.includes('<img src=x onerror=alert(1)>'))
+        assert.ok(listaText.includes('<script>window.pwn=1</script>'))
+        assert.equal(adminPage.context.window.pwn, undefined)
+    })
 })

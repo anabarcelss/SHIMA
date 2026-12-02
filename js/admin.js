@@ -54,9 +54,19 @@ const INPUT_PEDIDO_QUANTITY = document.querySelector('#pedidoQuantity')
 const SELECT_PEDIDO_PAYMENT = document.querySelector('#pedidoPaymentMethod')
 const SELECT_PEDIDO_STATUS = document.querySelector('#pedidoStatus')
 const INPUT_PEDIDO_TOTAL = document.querySelector('#pedidoTotalAmount')
+const INPUT_PEDIDO_COURIER = document.querySelector('#pedidoCourierName')
+const INPUT_PEDIDO_ESTIMATED = document.querySelector('#pedidoEstimatedDeliveryAt')
 const INPUT_PEDIDO_NOTES = document.querySelector('#pedidoNotes')
 const BTN_LIMPAR_PEDIDO = document.querySelector('#btnLimparPedido')
 const LISTA_PEDIDOS = document.querySelector('#listaPedidos')
+
+const STATUS_IMPRESSORA_BADGE = document.querySelector('#statusImpressoraBadge')
+const STATUS_IMPRESSORA_TEXTO = document.querySelector('#statusImpressoraTexto')
+const BTN_ATUALIZAR_IMPRESSORA = document.querySelector('#btnAtualizarImpressora')
+const FORM_CONFIG_IMPRESSORA = document.querySelector('#formConfigImpressora')
+const SELECT_PAPEL_IMPRESSORA = document.querySelector('#selectPapelImpressora')
+const INPUT_COLUNAS_IMPRESSORA = document.querySelector('#inputColunasImpressora')
+const INPUT_TEMPO_ENTREGA_PADRAO = document.querySelector('#inputTempoEntregaPadrao')
 
 const BTN_RECARREGAR_CARDAPIO = document.querySelector('#btnRecarregarCardapio')
 const FORM_MENU_ITEM = document.querySelector('#formMenuItem')
@@ -257,6 +267,53 @@ async function carregarStatusLoja() {
     atualizarUiStatusLoja(res.dados.is_open !== false)
 }
 
+const COLUNAS_POR_PAPEL = {
+    80: '48',
+    72: '42',
+    58: '32',
+}
+
+function atualizarUiImpressora(dados) {
+    if (!dados || typeof dados !== 'object') return
+    const agente = dados.agent || {}
+    const config = dados.config || {}
+    const online = Boolean(agente.online)
+
+    if (STATUS_IMPRESSORA_BADGE) {
+        STATUS_IMPRESSORA_BADGE.textContent = online ? 'Impressora Online' : 'Impressora Offline'
+        STATUS_IMPRESSORA_BADGE.className = online
+            ? 'admin__badge admin__badge--confirmado'
+            : 'admin__badge admin__badge--cancelado'
+    }
+
+    if (STATUS_IMPRESSORA_TEXTO) {
+        if (online) {
+            const modoLabel = agente.mode === 'tcp' ? 'Impressão real (rede)' : 'Modo simulação (mock)'
+            const papelAtual = agente.paperSizeMm || config.printer_paper_size_mm || '80'
+            const colAtual = agente.columns || config.printer_columns || 48
+            STATUS_IMPRESSORA_TEXTO.textContent = `${modoLabel} | Papel: ${papelAtual}mm (${colAtual} colunas)`
+        } else {
+            STATUS_IMPRESSORA_TEXTO.textContent = 'Agente local desconectado. Impressões automáticas aguardam reconexão.'
+        }
+    }
+
+    if (SELECT_PAPEL_IMPRESSORA && config.printer_paper_size_mm) {
+        SELECT_PAPEL_IMPRESSORA.value = String(config.printer_paper_size_mm)
+    }
+    if (INPUT_COLUNAS_IMPRESSORA && config.printer_columns !== undefined) {
+        INPUT_COLUNAS_IMPRESSORA.value = String(config.printer_columns)
+    }
+    if (INPUT_TEMPO_ENTREGA_PADRAO && config.default_delivery_minutes !== undefined) {
+        INPUT_TEMPO_ENTREGA_PADRAO.value = String(config.default_delivery_minutes)
+    }
+}
+
+async function carregarStatusImpressora() {
+    const res = await requisicaoApi('/impressora/status', { method: 'GET', comAuth: true })
+    if (!res.ok || !res.dados) return
+    atualizarUiImpressora(res.dados)
+}
+
 function criarCardMetricaDashboard(titulo, valor, detalhe) {
     const card = document.createElement('article')
     card.className = 'admin__card dashboard__card'
@@ -455,12 +512,47 @@ function preencherFormularioPedido(pedido) {
     if (SELECT_PEDIDO_PAYMENT && pedido.payment_method) SELECT_PEDIDO_PAYMENT.value = pedido.payment_method
     if (SELECT_PEDIDO_STATUS && pedido.status) SELECT_PEDIDO_STATUS.value = pedido.status
     if (INPUT_PEDIDO_TOTAL) INPUT_PEDIDO_TOTAL.value = pedido.total_amount != null ? String(pedido.total_amount) : ''
+    if (INPUT_PEDIDO_COURIER) INPUT_PEDIDO_COURIER.value = pedido.courier_name || ''
+    if (INPUT_PEDIDO_ESTIMATED) {
+        INPUT_PEDIDO_ESTIMATED.value = pedido.estimated_delivery_at
+            ? formatarParaInputDatetimeLocal(pedido.estimated_delivery_at)
+            : ''
+    }
     if (INPUT_PEDIDO_NOTES) INPUT_PEDIDO_NOTES.value = pedido.notes || ''
+}
+
+function formatarHoraBrtPedido(valor) {
+    if (!valor) return ''
+    const data = new Date(valor)
+    if (Number.isNaN(data.getTime())) return ''
+    return new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+    }).format(data)
+}
+
+function formatarParaInputDatetimeLocal(valor) {
+    const data = new Date(valor)
+    if (Number.isNaN(data.getTime())) return ''
+    const partes = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+    }).format(data)
+    return partes.replace(' ', 'T')
 }
 
 function limparFormularioPedido() {
     if (FORM_PEDIDO && typeof FORM_PEDIDO.reset === 'function') FORM_PEDIDO.reset()
     if (INPUT_PEDIDO_ID) INPUT_PEDIDO_ID.value = ''
+    if (INPUT_PEDIDO_COURIER) INPUT_PEDIDO_COURIER.value = ''
+    if (INPUT_PEDIDO_ESTIMATED) INPUT_PEDIDO_ESTIMATED.value = ''
 }
 
 function renderizarPedidos() {
@@ -487,35 +579,92 @@ function renderizarPedidos() {
         if (pedido.is_preorder) {
             topo.appendChild(criarTexto('span', 'Encomenda', 'admin__badge admin__badge--encomenda'))
         }
+        if (pedido.kitchen_printed_at) {
+            topo.appendChild(criarTexto('span', 'Cozinha OK', 'admin__badge admin__badge--confirmado'))
+        }
+        if (pedido.delivery_printed_at) {
+            topo.appendChild(criarTexto('span', 'Motoboy OK', 'admin__badge admin__badge--saiu'))
+        }
         topo.appendChild(criarTexto('span', String(pedido.status || 'Pendente'), classeBadgeStatus(pedido.status)))
         card.appendChild(topo)
 
         const cliente = pedido.Customer || {}
         const nomeCliente = cliente.name ? String(cliente.name) : `Cliente #${pedido.customer_id}`
         const foneCliente = cliente.phone ? mascaraTelefone(cliente.phone) : 'Não informado'
-        const endCliente = cliente.address ? String(cliente.address) : 'Não informado'
+        const endPedido = pedido.delivery_address || cliente.address || 'Retirada no balcão'
 
         card.appendChild(criarTexto('p', `Cliente: ${nomeCliente} — Tel: ${foneCliente}`, 'admin__card__texto'))
-        card.appendChild(criarTexto('p', `Endereço: ${endCliente}`, 'admin__card__texto'))
+        card.appendChild(criarTexto('p', `Endereço: ${endPedido}`, 'admin__card__texto'))
         card.appendChild(criarTexto('p', `Itens: ${montarTextoItensPedido(pedido)}`, 'admin__card__texto'))
-        card.appendChild(
-            criarTexto(
-                'p',
-                `Pagamento: ${pedido.payment_method || 'Pix'} | Total: ${formatarMoeda(pedido.total_amount)}`,
-                'admin__card__texto'
-            )
-        )
+        let textoPagamento = `Pagamento: ${pedido.payment_method || 'Pix'} | Total: ${formatarMoeda(pedido.total_amount)}`
+        if (pedido.change_for) {
+            textoPagamento += ` | Troco para: ${formatarMoeda(pedido.change_for)}`
+        }
+        card.appendChild(criarTexto('p', textoPagamento, 'admin__card__texto'))
+        if (pedido.estimated_delivery_at) {
+            const horaEta = formatarHoraBrtPedido(pedido.estimated_delivery_at)
+            if (horaEta) {
+                card.appendChild(criarTexto('p', `Entregar até: ${horaEta}`, 'admin__card__texto'))
+            }
+        }
+        if (pedido.courier_name) {
+            card.appendChild(criarTexto('p', `Motoboy: ${pedido.courier_name}`, 'admin__card__texto'))
+        }
         if (pedido.is_preorder && pedido.preorder_note) {
             card.appendChild(criarTexto('p', `Encomenda para: ${pedido.preorder_note}`, 'admin__card__texto'))
         }
         if (pedido.notes) {
             card.appendChild(criarTexto('p', `Observações: ${pedido.notes}`, 'admin__card__texto'))
         }
+        if (pedido.last_print_error) {
+            card.appendChild(criarTexto('p', `Último erro de impressão: ${pedido.last_print_error}`, 'admin__card__erro'))
+        }
+
+        let inputMotoboyRapido = null
+        if (pedido.status !== 'Cancelado') {
+            const blocoMotoboy = document.createElement('div')
+            blocoMotoboy.className = 'admin__pedido__motoboy'
+            inputMotoboyRapido = document.createElement('input')
+            inputMotoboyRapido.type = 'text'
+            inputMotoboyRapido.maxLength = 100
+            inputMotoboyRapido.placeholder = 'Nome do motoboy (opcional)'
+            inputMotoboyRapido.value = pedido.courier_name ? String(pedido.courier_name) : ''
+            inputMotoboyRapido.setAttribute('aria-label', `Motoboy do pedido #${pedido.id}`)
+            blocoMotoboy.appendChild(inputMotoboyRapido)
+            card.appendChild(blocoMotoboy)
+        }
 
         const acoes = document.createElement('div')
         acoes.className = 'admin__card__acoes'
 
-        const recarregarPedidosEDashboard = () => Promise.all([carregarPedidos(), carregarDashboard()])
+        const recarregarPedidosEDashboard = () => Promise.all([carregarPedidos(), carregarDashboard(), carregarStatusImpressora()])
+
+        if (pedido.status !== 'Cancelado') {
+            acoes.appendChild(
+                criarBotaoAcao('Imprimir Cozinha', '', () => {
+                    executarAcaoAdmin(
+                        `/pedidos/${pedido.id}/imprimir`,
+                        { method: 'POST', body: { ticketType: 'kitchen' } },
+                        `Comanda da cozinha do pedido #${pedido.id} enviada para impressão.`,
+                        recarregarPedidosEDashboard
+                    )
+                })
+            )
+            acoes.appendChild(
+                criarBotaoAcao('Imprimir Motoboy', '', () => {
+                    const corpoImpressao = { ticketType: 'delivery' }
+                    if (inputMotoboyRapido && inputMotoboyRapido.value.trim()) {
+                        corpoImpressao.courier_name = inputMotoboyRapido.value.trim()
+                    }
+                    executarAcaoAdmin(
+                        `/pedidos/${pedido.id}/imprimir`,
+                        { method: 'POST', body: corpoImpressao },
+                        `Comanda do motoboy do pedido #${pedido.id} enviada para impressão.`,
+                        recarregarPedidosEDashboard
+                    )
+                })
+            )
+        }
 
         if (pedido.status === 'Pendente') {
             let rotuloConfirmar = 'Confirmar pedido'
@@ -1130,8 +1279,47 @@ if (BTN_RECARREGAR_DASHBOARD) {
     BTN_RECARREGAR_DASHBOARD.addEventListener('click', carregarDashboard)
 }
 
-if (BTN_RECARREGAR_PEDIDOS) BTN_RECARREGAR_PEDIDOS.addEventListener('click', carregarPedidos)
+if (BTN_RECARREGAR_PEDIDOS) {
+    BTN_RECARREGAR_PEDIDOS.addEventListener('click', () => Promise.all([carregarPedidos(), carregarStatusImpressora()]))
+}
 if (BTN_LIMPAR_PEDIDO) BTN_LIMPAR_PEDIDO.addEventListener('click', limparFormularioPedido)
+if (BTN_ATUALIZAR_IMPRESSORA) BTN_ATUALIZAR_IMPRESSORA.addEventListener('click', carregarStatusImpressora)
+
+if (SELECT_PAPEL_IMPRESSORA) {
+    SELECT_PAPEL_IMPRESSORA.addEventListener('change', () => {
+        const colunasPadrao = COLUNAS_POR_PAPEL[SELECT_PAPEL_IMPRESSORA.value]
+        if (colunasPadrao && INPUT_COLUNAS_IMPRESSORA) {
+            INPUT_COLUNAS_IMPRESSORA.value = colunasPadrao
+        }
+    })
+}
+
+if (FORM_CONFIG_IMPRESSORA) {
+    FORM_CONFIG_IMPRESSORA.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        const corpo = {}
+        const papel = lerTexto(SELECT_PAPEL_IMPRESSORA)
+        const colunas = lerValorInteiro(INPUT_COLUNAS_IMPRESSORA)
+        const minutosPadrao = lerValorInteiro(INPUT_TEMPO_ENTREGA_PADRAO)
+
+        if (papel) corpo.printer_paper_size_mm = papel
+        if (colunas !== undefined) corpo.printer_columns = colunas
+        if (minutosPadrao !== undefined) corpo.default_delivery_minutes = minutosPadrao
+
+        await executarAcaoAdmin(
+            '/impressora/config',
+            { method: 'PUT', body: corpo },
+            'Configuração da impressora atualizada com sucesso!',
+            (dados) => {
+                if (dados && dados.config) {
+                    atualizarUiImpressora(dados)
+                } else {
+                    return carregarStatusImpressora()
+                }
+            }
+        )
+    })
+}
 
 if (FORM_PEDIDO) {
     FORM_PEDIDO.addEventListener('submit', async (evento) => {
@@ -1143,6 +1331,14 @@ if (FORM_PEDIDO) {
         adicionarSeDefinido(corpo, 'order_items_id', lerValorInteiro(INPUT_PEDIDO_MENU_ID))
         adicionarSeDefinido(corpo, 'payment_method', lerTexto(SELECT_PEDIDO_PAYMENT))
         adicionarSeDefinido(corpo, 'status', lerTexto(SELECT_PEDIDO_STATUS))
+        adicionarSeDefinido(corpo, 'courier_name', lerTexto(INPUT_PEDIDO_COURIER))
+        const estimadoTexto = lerTexto(INPUT_PEDIDO_ESTIMATED)
+        if (estimadoTexto) {
+            const dtEstimado = new Date(`${estimadoTexto}:00-03:00`)
+            if (!Number.isNaN(dtEstimado.getTime())) {
+                corpo.estimated_delivery_at = dtEstimado.toISOString()
+            }
+        }
         adicionarSeDefinido(corpo, 'notes', lerTexto(INPUT_PEDIDO_NOTES))
 
         if (idEdicao && ehIdPositivo(idEdicao)) {
@@ -1615,6 +1811,7 @@ async function verificarAcessoAdmin() {
 
     const tarefas = [
         carregarStatusLoja(),
+        carregarStatusImpressora(),
         carregarDashboard(),
         carregarPedidos(),
         carregarMenuItems(),

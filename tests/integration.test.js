@@ -1117,4 +1117,107 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(encomenda.payment_method, 'Dinheiro')
         assert.equal(pagPage.document.querySelector('#titulo_confirmacao').textContent, 'Encomenda Recebida!')
     })
+
+    it('Fluxo Impressão Térmica: checkout Dinheiro com troco, configuração de papel/ETA e impressão Cozinha/Motoboy no Admin', async () => {
+        mockServer.state.storeOpen = true
+        mockServer.state.printerOnline = true
+        const cpfAdmin = gerarCpfValido(44)
+        const cpfCli = gerarCpfValido(45)
+        const adminId = mockServer.state.nextId++
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push(
+            { id: adminId, name: 'Admin Impressora', password: 'SenhaAdmin123!', cpf: cpfAdmin, phone: '27988007711', address: 'Rua Admin, 10', role: 'admin' },
+            { id: cliId, name: 'Cliente Troco', password: 'SenhaCli123!', cpf: cpfCli, phone: '27988007722', address: 'Rua Troco, 20', role: 'user' }
+        )
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const tokenCli = mockServer.signJwt({ id: cliId, cpf: cpfCli, role: 'user' })
+
+        // 1) Cliente finaliza pedido em Dinheiro informando troco para R$ 100,00
+        const pagPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCli },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: cliId, name: 'Cliente Troco' }),
+                shima_carrinho: JSON.stringify([{ id: 1, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 }]),
+            },
+        })
+        await pagPage.flushAsync(40)
+        const radioDinheiro = pagPage.document.querySelector('input[value="Dinheiro"]')
+        radioDinheiro.checked = true
+        pagPage.document.querySelector('input[value="Pix"]').checked = false
+        await radioDinheiro.dispatchEvent({ type: 'change' })
+        assert.equal(pagPage.document.querySelector('#bloco_troco').hidden, false)
+        await pagPage.setInput('#valor_troco', 'R$ 100,00')
+        await pagPage.submitForm('#form_pagamento')
+        await pagPage.flushAsync(60)
+
+        const pedidoTroco = mockServer.state.orders[mockServer.state.orders.length - 1]
+        assert.equal(pedidoTroco.payment_method, 'Dinheiro')
+        assert.equal(pedidoTroco.change_for, 100)
+        assert.ok(pedidoTroco.estimated_delivery_at)
+        assert.ok(pedidoTroco.kitchen_printed_at)
+        assert.ok(pedidoTroco.delivery_printed_at)
+
+        // 2) Admin carrega painel, vê Impressora Online, configura papel 72mm (42 colunas) e imprime Cozinha/Motoboy manualmente
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Impressora' }) },
+        })
+        await adminPage.flushAsync(80)
+        assert.equal(adminPage.document.querySelector('#statusImpressoraBadge').textContent, 'Impressora Online')
+
+        await adminPage.setInput('#selectPapelImpressora', '72')
+        await adminPage.setInput('#inputColunasImpressora', '42')
+        await adminPage.setInput('#inputTempoEntregaPadrao', '40')
+        await adminPage.submitForm('#formConfigImpressora')
+        await adminPage.flushAsync(60)
+        assert.equal(mockServer.state.printerConfig.printer_paper_size_mm, '72')
+        assert.equal(mockServer.state.printerConfig.printer_columns, 42)
+        assert.equal(mockServer.state.printerConfig.default_delivery_minutes, 40)
+
+        const listaPedidos = adminPage.document.querySelector('#listaPedidos')
+        assert.ok(listaPedidos.textContent.includes('Cozinha OK'))
+        assert.ok(listaPedidos.textContent.includes('Motoboy OK'))
+        assert.ok(listaPedidos.textContent.includes('Troco para: R$'))
+        assert.ok(listaPedidos.textContent.includes('Entregar até:'))
+
+        const inputMotoboy = listaPedidos
+            .querySelectorAll('.admin__pedido__motoboy input')
+            .find((el) => el.getAttribute('aria-label') === `Motoboy do pedido #${pedidoTroco.id}`)
+        assert.ok(inputMotoboy)
+        inputMotoboy.value = 'Marcos Entregador'
+
+        const cardPedidoTroco = listaPedidos
+            .querySelectorAll('.admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedidoTroco.id}`))
+        assert.ok(cardPedidoTroco)
+        const botoesPedido = cardPedidoTroco.querySelectorAll('.admin__btn')
+        const btnCozinha = botoesPedido.find((b) => b.textContent === 'Imprimir Cozinha')
+        const btnMotoboy = botoesPedido.find((b) => b.textContent === 'Imprimir Motoboy')
+        assert.ok(btnCozinha)
+        assert.ok(btnMotoboy)
+
+        await btnCozinha.click()
+        await adminPage.flushAsync(60)
+        await btnMotoboy.click()
+        await adminPage.flushAsync(60)
+
+        assert.equal(pedidoTroco.courier_name, 'Marcos Entregador')
+        assert.ok(listaPedidos.textContent.includes('Motoboy: Marcos Entregador'))
+
+        // 3) Quando agente fica offline, erro amigável é exibido sem vazar termos técnicos
+        mockServer.state.printerOnline = false
+        const cardAtualizado = adminPage.document
+            .querySelector('#listaPedidos')
+            .querySelectorAll('.admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedidoTroco.id}`))
+        const btnCozinhaAtualizado = cardAtualizado
+            .querySelectorAll('.admin__btn')
+            .find((b) => b.textContent === 'Imprimir Cozinha')
+        await btnCozinhaAtualizado.click()
+        await adminPage.flushAsync(60)
+        const msgAdmin = adminPage.document.querySelector('#mensagemAdmin').textContent
+        assert.ok(msgAdmin.includes('impressora da loja está offline'))
+    })
 })

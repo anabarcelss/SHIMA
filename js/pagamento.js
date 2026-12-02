@@ -340,6 +340,14 @@ async function enviarPedido(comoEncomenda) {
         if (observacoesPedido) {
             payloadPedido.notes = observacoesPedido
         }
+        if (metodoPagamento === 'Dinheiro' && valorTroco && valorTroco.trim() !== '') {
+            const trocoLimpo = valorTroco
+                .replace(/R\$/gi, '')
+                .replace(/\s+/g, '')
+                .replace(',', '.')
+            const trocoNumero = Number(trocoLimpo)
+            payloadPedido.change_for = Number.isFinite(trocoNumero) ? trocoNumero : valorTroco.trim()
+        }
         if (comoEncomenda === true) {
             payloadPedido.is_preorder = true
             const horarioDesejado = INPUT_HORARIO_ENCOMENDA ? INPUT_HORARIO_ENCOMENDA.value.trim() : ''

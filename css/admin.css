@@ -567,7 +567,8 @@
     font-size: 0.8rem;
 }
 
-#adminConteudo .admin__loja__barra {
+#adminConteudo .admin__loja__barra,
+#adminConteudo .admin__impressora__barra {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
@@ -578,6 +579,29 @@
     border-radius: 10px;
     padding: 12px 14px;
     margin-bottom: 14px;
+}
+
+#adminConteudo .admin__pedido__motoboy {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+#adminConteudo .admin__pedido__motoboy input {
+    flex: 1 1 160px;
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    border: 1px solid rgba(244, 223, 131, 0.22);
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-family: Poppins, sans-serif;
+    font-size: 0.82rem;
+}
+
+#adminConteudo .admin__card__erro {
+    color: #ffb4b4;
+    font-size: 0.8rem;
 }
 
 #adminConteudo .admin__loja__status {

@@ -114,6 +114,36 @@
             'A mensagem de fechamento deve ter no máximo 255 caracteres.',
         'Parâmetro date inválido: use o formato YYYY-MM-DD':
             'Informe uma data válida para o filtro do painel.',
+        'Valor para troco inválido':
+            'Informe um valor válido para o troco.',
+        'Troco só pode ser informado para pagamento em Dinheiro':
+            'O troco só pode ser informado quando o pagamento for em Dinheiro.',
+        'Valor para troco deve ser maior ou igual ao total do pedido':
+            'O valor para troco deve ser igual ou maior que o total do pedido.',
+        'Formato inválido para o nome do motoboy':
+            'Informe um nome válido para o motoboy.',
+        'Nome do motoboy inválido: máximo de 100 caracteres':
+            'O nome do motoboy deve ter no máximo 100 caracteres.',
+        'Horário estimado de entrega inválido':
+            'Informe um horário estimado de entrega válido.',
+        'Tipo de comanda inválido':
+            'Selecione um tipo de comanda válido.',
+        'Dados de configuração da impressora não fornecidos':
+            'Informe os dados de configuração da impressora.',
+        'Tempo estimado padrão inválido: informe entre 5 e 300 minutos':
+            'Informe um tempo estimado padrão entre 5 e 300 minutos.',
+        'Tamanho de papel inválido':
+            'Selecione um tamanho de papel válido para a impressora.',
+        'Largura de colunas inválida: informe um inteiro entre 24 e 64':
+            'Informe uma largura de colunas entre 24 e 64.',
+        'Informe a largura em colunas (24 a 64) para o papel personalizado':
+            'Informe a largura em colunas (entre 24 e 64) para o papel personalizado.',
+        'Agente de impressão está offline no momento.':
+            'A impressora da loja está offline no momento. Verifique se o programa de impressão está aberto.',
+        'Tempo limite aguardando confirmação da impressora.':
+            'A impressora demorou para responder. Verifique o cabo ou a rede da impressora.',
+        'Falha ao imprimir comanda na impressora térmica.':
+            'Não foi possível concluir a impressão da comanda.',
     }
 
     // Espelha localhost vs 127.0.0.1 em dev e força HTTPS em domínios externos de produção
@@ -475,6 +505,12 @@
                 return `Muitas tentativas seguidas. Aguarde cerca de ${minutos} min e tente novamente.`
             }
             return `Muitas tentativas seguidas. Aguarde ${segundos}s e tente novamente.`
+        }
+        if ((status === 502 || status === 503) && dados && typeof dados.msg === 'string') {
+            const msgLimpa = dados.msg.trim()
+            if (Object.prototype.hasOwnProperty.call(MENSAGENS_VALIDACAO_SEGURAS, msgLimpa)) {
+                return MENSAGENS_VALIDACAO_SEGURAS[msgLimpa]
+            }
         }
         return 'Serviço temporariamente indisponível. Tente novamente em instantes.'
     }

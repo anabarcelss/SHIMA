@@ -11,7 +11,7 @@ tests/
 ├── runTests.js              # Orquestrador principal acionado por `npm run test`
 ├── api.test.js              # Bateria automatizada dos endpoints HTTP da API
 ├── whatsappBot.test.js      # Bateria automatizada do Bot WhatsApp
-├── regression.test.js       # Suíte de não-regressão (REG-001..REG-047)
+├── regression.test.js       # Suíte de não-regressão (REG-001..REG-051)
 ├── inputValidation.test.js  # Suíte de sanitização e validação de input
 ├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (22 testes: AUD-01..AUD-16, Q1-A..Q5, Promoções e storeStatus)
 ├── cicd.test.js             # Suíte isolada da esteira CI/CD sem MySQL (CICD-01..CICD-11)
@@ -42,7 +42,8 @@ tests/
 
 | Comando | O que executa | Envia WhatsApp real? | Código de saída esperado |
 |---|---|---|---|
-| `npm run test` | Bateria completa automatizada: `api.test.js` + `whatsappBot.test.js` + `regression.test.js` + `inputValidation.test.js` + `securityHardening.test.js` + `cicd.test.js` + validação CLI sem argumentos | Não | `0` (tudo passou) ou `1` (alguma falha) |
+| `npm run test` | Bateria completa automatizada: `api.test.js` + `whatsappBot.test.js` + `regression.test.js` + `inputValidation.test.js` + `securityHardening.test.js` + `cicd.test.js` + `printerIntegration.test.js` + `scripts/lint-imports.js` + validação CLI sem argumentos | Não | `0` (tudo passou) ou `1` (alguma falha) |
+| `npm run lint` | Apenas a regra de lint `scripts/lint-imports.js` (proibição de `path.resolve`/`path.join` estático dentro de `require()`) | Não | `0` ou `1` |
 | `npm run test -- --api` (ou `npm run test:api`) | Apenas a suíte HTTP `tests/api.test.js` | Não | `0` ou `1` |
 | `npm run test -- --bot` (ou `npm run test:bot`) | Apenas a suíte funcional `tests/whatsappBot.test.js` | Não | `0` ou `1` |
 | `npm run test -- --regression` (ou `npm run test:regression`) | Apenas a suíte de não-regressão `tests/regression.test.js` | Não | `0` ou `1` |
@@ -185,7 +186,7 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 - **Novo Bug ou Vulnerabilidade = Novo Teste de Não-Regressão:** para cada bug ou falha corrigida, é obrigatório criar automaticamente um teste correspondente em `tests/regression.test.js` (ou na suíte pertinente em `tests/`).
 - **Portão de Continuidade:** o desenvolvimento só continua quando `npm run test` inteiro retornar código `0` com **0 falhas**.
 
-### Catálogo dos casos `REG-001` a `REG-047`
+### Catálogo dos casos `REG-001` a `REG-051`
 
 | ID | Bug / Estado Protegido | Resultado `PASS` | Possíveis Causas de Regressão (`FAIL`) |
 |---|---|---|---|
@@ -229,6 +230,10 @@ A suíte de não-regressão garante a estabilidade do estado atual da aplicaçã
 | `REG-045` | Resumo do Perfil do Cliente (`GET /users/:id/profile-summary`) com anti-IDOR, pedidos, endereços e combos mais pedidos | Rejeita anônimo (`401`) e outro usuário (`403`); retorna `user` (sem senha), `addresses`, `orders` em ordem decrescente e `favorite_combos` ordenados pelos itens mais pedidos, excluindo pedidos com status `Cancelado`. | Expor `password`, vazar perfil de terceiro ou incluir itens cancelados no ranking de combos favoritos. |
 | `REG-046` | Dashboard Administrativo (`GET /pedidos/dashboard`) com métricas do dia/período (Brasília), pagamentos e combos populares | Exige `admin` (`401`/`403`) e rejeita `period`/`date` inválidos (`400`); calcula pedidos do dia, faturamento total, pendentes, encomendas, cancelados à parte, breakdown por forma de pagamento e ranking de combos populares excluindo cancelados do faturamento. | Expor indicadores financeiros para usuário comum, somar pedidos cancelados no faturamento ou colidir rota `/pedidos/dashboard` com `/pedidos/:id`. |
 | `REG-047` | Cache antigo preso no navegador impedindo carregamento imediato de HTML/CSS/JS novos após deploy na VPS | O `Caddyfile` define o matcher `@revalidate` para `/html/*`, `/css/*`, `/js/*` e `/app.js` enviando `Cache-Control "no-cache"`, mantendo `/favicon.ico` em `@allowed` e bloqueio `404` em `@blocked`. | Remover `Cache-Control: no-cache` para HTML/CSS/JS no proxy Caddy ou quebrar `@allowed`/`@blocked`. |
+| `REG-048` | Importações fora do padrão (`path.resolve`/`path.join` em `require()`, caminhos externos a `node_modules`) e cobertura OpenAPI incompleta | Todos os `.js` seguem `require()` padrão e `/api-docs.json` documenta todas as 69 rotas da API. | Introduzir importações com `path.resolve`/`node_modules` ou omitir operação no Swagger. |
+| `REG-049` | Persistência de modalidade (`delivery`/`pickup`/`dine_in`) e `table_number` em `orders`, obrigatoriedade de endereço em delivery e taxa em `/addresses` | Delivery exige `address_id`, `pickup` e `dine_in` zeram taxa/endereço, `dine_in` salva `table_number` e `/addresses?include_delivery_fee=true` traz o bloco `delivery`. | Aceitar delivery sem endereço, cobrar frete em retirada/consumo local ou omitir `delivery` na listagem de endereços. |
+| `REG-050` | Peças de `"Monte seu Combo"` (`unit_items`) não salvas estruturalmente na tabela `order_unit_items` nem exibidas nos `GET`s/cupom/WhatsApp | Enviar `POST /pedidos` com `order_items` + `unit_items` grava registros estruturados em `order_unit_items` mantendo `notes` explícito quando informado; `GET /pedidos`, `GET /pedidos/:id`, `GET /users/:id/profile-summary`, `PrintServices` e `whatsappWeb` retornam/exibem tanto `order_items` quanto `unit_items` sem duplicar observações no WhatsApp. | Deixar de gravar `Order_unit_item`, omitir `unit_items` nos `include` dos `GET`s ou deixar peças fora do cupom/WhatsApp. |
+| `REG-051` | Regra de lint de `require()` sem `path.resolve` desnecessário | `npm run lint` (`scripts/lint-imports.js`) passa com `exit code 0` no repositório e `lintSourceContent` bloqueia `require(path.resolve(...))`, `require(path.join(__dirname, literal))` e `node_modules` preservando exceções documentadas (`src/models/index.js`). | Remover script `lint` de `package.json`, introduzir `require(path.resolve(...))` ou quebrar o linter em `scripts/lint-imports.js`. |
 
 ---
 

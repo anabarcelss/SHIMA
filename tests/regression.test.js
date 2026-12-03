@@ -2,6 +2,7 @@ const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const EventEmitter = require('node:events');
 const Module = require('node:module');
 
@@ -5271,5 +5272,157 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 await dataSource.Address.destroy({ where: { id: createdAddrIds } });
             }
         }
+    });
+
+    it('REG-050: tabela order_unit_items persiste peças de Monte seu Combo sem poluir notes e retorna unit_items em GET /pedidos, /profile-summary, impressão e WhatsApp', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const { buildPrintJobPayload } = require('../src/services/PrintServices.js');
+        const { formatOrderMessage } = require('../src/cfg/whatsappWeb.js');
+        const userJwt = await generateToken({ id: tempCustomerId, cpf: tempCustomerCpf, role: 'user' });
+        const createdOrderIds = [];
+        const createdUnitIds = [];
+
+        try {
+            const unit1 = await dataSource.Unit.create({
+                category: 'Sushis',
+                name: 'Sushi Salmão REG050',
+                price: 4.5,
+            });
+            const unit2 = await dataSource.Unit.create({
+                category: 'Hots',
+                name: 'Hot Philadelphia REG050',
+                price: 3.5,
+            });
+            createdUnitIds.push(unit1.id, unit2.id);
+
+            await withEphemeralServer(async (url) => {
+                // 1) POST /pedidos com order_items + unit_items sem notes não polui notes
+                const createRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        order_items: [{ menu_item_id: tempMenuItemId, quantity: 1 }],
+                        unit_items: [
+                            { unit_id: unit1.id, quantity: 2 },
+                            { unit_id: unit2.id, quantity: 4 },
+                        ],
+                    }),
+                });
+                assert.equal(createRes.status, 201);
+                const created = await createRes.json();
+                createdOrderIds.push(created.id);
+
+                const savedUnitRows = await dataSource.Order_unit_item.findAll({ where: { order_id: created.id } });
+                assert.equal(savedUnitRows.length, 2, 'order_unit_items deve persistir as 2 peças no MySQL');
+                assert.ok(Array.isArray(created.unit_items) && created.unit_items.length === 2);
+                assert.equal(created.unit_items[0].name, 'Sushi Salmão REG050');
+                assert.equal(created.unit_items[0].quantity, 2);
+                assert.equal(created.unit_items[1].name, 'Hot Philadelphia REG050');
+                assert.equal(created.unit_items[1].quantity, 4);
+
+                // 2) POST /pedidos com notes explícito preserva apenas a observação real
+                const createObsRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        unit_items: [{ unit_id: unit1.id, quantity: 3 }],
+                        notes: 'Sem gengibre',
+                    }),
+                });
+                assert.equal(createObsRes.status, 201);
+                const createdObs = await createObsRes.json();
+                createdOrderIds.push(createdObs.id);
+                assert.equal(createdObs.notes, 'Sem gengibre');
+
+                // 3) GET /pedidos/, GET /pedidos/:id e GET /users/:id/profile-summary retornam unit_items
+                const listRes = await fetch(`${url}/pedidos/`, {
+                    headers: { authorization: `Bearer ${userJwt}` },
+                });
+                assert.equal(listRes.status, 200);
+                const listData = await listRes.json();
+                const listedOrder = listData.find((o) => o.id === created.id);
+                assert.ok(listedOrder && Array.isArray(listedOrder.unit_items) && listedOrder.unit_items.length === 2);
+
+                const detailRes = await fetch(`${url}/pedidos/${created.id}`, {
+                    headers: { authorization: `Bearer ${userJwt}` },
+                });
+                assert.equal(detailRes.status, 200);
+                const detailOrder = await detailRes.json();
+                assert.ok(Array.isArray(detailOrder.unit_items) && detailOrder.unit_items.length === 2);
+                assert.equal(detailOrder.unit_items[0].unit_id, unit1.id);
+                assert.equal(Number(detailOrder.unit_items[0].subtotal), 9);
+
+                const profileRes = await fetch(`${url}/users/${tempCustomerId}/profile-summary`, {
+                    headers: { authorization: `Bearer ${userJwt}` },
+                });
+                assert.equal(profileRes.status, 200);
+                const profileData = await profileRes.json();
+                const profileOrder = profileData.orders.find((o) => o.id === created.id);
+                assert.ok(profileOrder, 'Pedido criado deve constar no profile-summary');
+                assert.ok(Array.isArray(profileOrder.order_items) && profileOrder.order_items.length === 1);
+                assert.ok(Array.isArray(profileOrder.unit_items) && profileOrder.unit_items.length === 2);
+                assert.equal(profileOrder.unit_items[0].name, 'Sushi Salmão REG050');
+                assert.equal(profileOrder.unit_items[1].name, 'Hot Philadelphia REG050');
+
+                // 4) PrintServices e whatsappWeb incluem unit_items na lista de itens
+                const detailedOrder = await orderServices.getOrderWithDetailsById(created.id);
+                const printPayload = buildPrintJobPayload(detailedOrder, { ticketType: 'kitchen' });
+                const printNames = printPayload.items.map((it) => it.name);
+                assert.ok(printNames.includes('Sushi Salmão REG050'), 'Cupom de impressão deve listar peças unitárias');
+                assert.ok(printNames.includes('Hot Philadelphia REG050'), 'Cupom de impressão deve listar peças unitárias');
+                assert.equal(printPayload.items.length, 3);
+
+                const whatsappMsg = formatOrderMessage(detailedOrder.toJSON());
+                assert.ok(whatsappMsg.includes('2x Sushi Salmão REG050'));
+                assert.ok(whatsappMsg.includes('4x Hot Philadelphia REG050'));
+                assert.equal(whatsappMsg.includes('Observações / Detalhes'), false);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } });
+            }
+            if (createdUnitIds.length > 0) {
+                await dataSource.Unit.destroy({ where: { id: createdUnitIds } });
+            }
+        }
+    });
+
+    it('REG-051: script npm run lint bloqueia require com path.resolve, path.join estático e caminhos para node_modules', () => {
+        const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+        assert.equal(pkg.scripts.lint, 'node ./scripts/lint-imports.js');
+
+        const { lintSourceContent } = require('../scripts/lint-imports.js');
+        const execLint = spawnSync(process.execPath, [path.join(rootDir, 'scripts/lint-imports.js')], {
+            cwd: rootDir,
+            encoding: 'utf8',
+        });
+        assert.equal(execLint.status, 0, `npm run lint deve passar no repositório backend: ${execLint.stderr || execLint.stdout}`);
+
+        assert.ok(
+            lintSourceContent('const a = require(' + 'path.resolve(__dirname, "./x.js"));', 'src/exemplo.js').length > 0,
+            'Deve bloquear path.resolve dentro de require'
+        );
+        assert.ok(
+            lintSourceContent('const b = require(' + 'path.join(__dirname, "x.js"));', 'src/exemplo.js').length > 0,
+            'Deve bloquear path.join(__dirname, literal) dentro de require'
+        );
+        assert.ok(
+            lintSourceContent('const c = require(' + '"../..' + '/node_modules/pacote");', 'src/exemplo.js').length > 0,
+            'Deve bloquear require apontando para node_modules'
+        );
+        assert.equal(
+            lintSourceContent("const ok = require('./x.js');\nconst dir = path.resolve(__dirname, '../uploads');", 'src/exemplo.js').length,
+            0,
+            'Deve permitir require() padrão e path.resolve fora de require()'
+        );
+        assert.equal(
+            lintSourceContent('const m = require(' + 'path.join(__dirname, file));', 'src/models/index.js').length,
+            0,
+            'Deve preservar exceção documentada em src/models/index.js'
+        );
     });
 });

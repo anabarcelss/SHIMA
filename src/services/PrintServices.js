@@ -95,45 +95,59 @@ function buildDeliverySection(rawOrder) {
 }
 
 function buildItemsSection(rawOrder) {
+    const items = [];
     const orderItems = Array.isArray(rawOrder.order_items) ? rawOrder.order_items : [];
+    const unitItems = Array.isArray(rawOrder.unit_items) ? rawOrder.unit_items : [];
+
     if (orderItems.length > 0) {
-        return orderItems.map((oi) => {
+        for (const oi of orderItems) {
             const menu = oi.menuItem || oi.Menu_item || {};
             const quantity = Number(oi.quantity || 1);
             const unitPrice = Number(oi.unit_price !== undefined ? oi.unit_price : menu.price || 0);
             const subtotal =
                 oi.subtotal !== undefined ? Number(oi.subtotal) : Number((unitPrice * quantity).toFixed(2));
-            return {
+            items.push({
                 quantity,
                 name: menu.name || `Item #${oi.menu_item_id || ''}`.trim(),
                 category: menu.category || null,
                 ingredients: menu.ingredients || null,
                 unit_price: Number(unitPrice.toFixed(2)),
                 subtotal: Number(subtotal.toFixed(2)),
-            };
-        });
-    }
-
-    if (rawOrder.Menu_item) {
+            });
+        }
+    } else if (rawOrder.Menu_item) {
         const menu = rawOrder.Menu_item;
         const unitPrice = Number(menu.price || 0);
         const subtotal = Math.max(
             0,
             Number(rawOrder.total_amount || unitPrice) - Number(rawOrder.delivery_fee || 0)
         );
-        return [
-            {
-                quantity: 1,
-                name: menu.name || `Item #${menu.id || rawOrder.order_items_id || ''}`.trim(),
-                category: menu.category || null,
-                ingredients: menu.ingredients || null,
-                unit_price: Number(unitPrice.toFixed(2)),
-                subtotal: Number(subtotal.toFixed(2)),
-            },
-        ];
+        items.push({
+            quantity: 1,
+            name: menu.name || `Item #${menu.id || rawOrder.order_items_id || ''}`.trim(),
+            category: menu.category || null,
+            ingredients: menu.ingredients || null,
+            unit_price: Number(unitPrice.toFixed(2)),
+            subtotal: Number(subtotal.toFixed(2)),
+        });
     }
 
-    return [];
+    for (const ui of unitItems) {
+        const quantity = Number(ui.quantity || 1);
+        const unitPrice = Number(ui.unit_price || 0);
+        const subtotal =
+            ui.subtotal !== undefined ? Number(ui.subtotal) : Number((unitPrice * quantity).toFixed(2));
+        items.push({
+            quantity,
+            name: ui.name || `Peça #${ui.unit_id || ''}`.trim(),
+            category: ui.category || 'Monte seu Combo',
+            ingredients: null,
+            unit_price: Number(unitPrice.toFixed(2)),
+            subtotal: Number(subtotal.toFixed(2)),
+        });
+    }
+
+    return items;
 }
 
 function buildPrintJobPayload(order, { ticketType = 'kitchen', reprint = false, paperConfig, jobId } = {}) {
@@ -324,6 +338,16 @@ class PrintServices {
                             },
                         ],
                     },
+                    ...(this.db.Order_unit_item
+                        ? [
+                            {
+                                model: this.db.Order_unit_item,
+                                as: 'unit_items',
+                                separate: true,
+                                order: [['id', 'ASC']],
+                            },
+                        ]
+                        : []),
                 ],
                 order: [['id', 'ASC']],
             }),

@@ -37,6 +37,7 @@ API REST para um restaurante de sushi ("Shimã Sushi"), com CRUD de **clientes**
 | Ver QR Code / logs do Bot Docker | `docker compose logs -f bot` |
 | Rodar em dev (watch) | `npm run dev` → `http://0.0.0.0:3000` |
 | Rodar bateria completa de testes | `npm run test` (detalhes em `tests.md`) |
+| Rodar verificação de lint (`require()`) | `npm run lint` (`scripts/lint-imports.js`) |
 | Rodar apenas testes da API | `npm run test:api` |
 | Rodar apenas testes do Bot WhatsApp | `npm run test:bot` |
 | Rodar apenas testes de não-regressão | `npm run test:regression` |
@@ -82,7 +83,7 @@ tests/
   runTests.js             # Orquestrador da bateria executado por `npm run test`
   api.test.js             # Bateria dos endpoints HTTP da API
   whatsappBot.test.js     # Bateria funcional do bot de WhatsApp
-  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-048)
+  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-051)
   inputValidation.test.js # Suíte de sanitização e validação de input
   securityHardening.test.js # Suíte de hardening de segurança, taxas de entrega, ViaCEP, Promoções e storeStatus sem dependência de MySQL
   cicd.test.js            # Suíte da esteira CI/CD (scripts/deploy-backend-vps.sh, workflow e CICD.md) sem dependência de MySQL
@@ -113,6 +114,7 @@ scripts/
   shima-backup.cron       # Template cron diário com flock para backup na VPS
   bot-entrypoint.sh       # Ajusta permissões dos volumes .wwebjs_auth/.wwebjs_cache e executa como node
   deploy-backend-vps.sh   # Deploy inteligente na VPS (backup pré-migration, rebuild seletivo e rollback automático)
+  lint-imports.js         # Linter Node puro que bloqueia require(path.resolve/path.join) e caminhos para node_modules
   seedUsers.js            # Gera usuários fake via HTTP
 ```
 
@@ -158,8 +160,9 @@ scripts/
 - `Menu_image`: menu_item_id (`ON DELETE CASCADE`), url, is_primary — `belongsTo Menu_item` (`menu_item_id`, alias `menuItem`)
 - `Store_setting`: is_open (`BOOLEAN`, padrão `true`), closed_message (`STRING(255)`) — estado persistido de abertura/fechamento do restaurante (`id = 1`)
 - `Unit`: category, name, price — peças avulsas para seleção individual e seção "Monte seu Combo"
-- `Order`: customer_id, address_id (`ON DELETE SET NULL`), order_date, order_items_id, total_amount, delivery_fee (`DECIMAL(10,2)` convertido em `Number`), delivery_fee_to_be_arranged (`BOOLEAN`), delivery_address, status (`defaultValue: 'Em preparo'`), payment_method (`defaultValue: 'Pix'`), notes, is_preorder (`BOOLEAN`), preorder_note (`STRING(255)`) — `belongsTo Customer`, `Address` (`as: 'deliveryAddressRecord'`), `Menu_item` e `hasMany Order_item` (`order_id`, alias `order_items`)
+- `Order`: customer_id, address_id (`ON DELETE SET NULL`), order_date, order_items_id, total_amount, delivery_fee (`DECIMAL(10,2)` convertido em `Number`), delivery_fee_to_be_arranged (`BOOLEAN`), delivery_address, order_type, table_number, status (`defaultValue: 'Em preparo'`), payment_method (`defaultValue: 'Pix'`), notes, is_preorder (`BOOLEAN`), preorder_note (`STRING(255)`) — `belongsTo Customer`, `Address` (`as: 'deliveryAddressRecord'`), `Menu_item`, `hasMany Order_item` (`order_id`, alias `order_items`) e `hasMany Order_unit_item` (`order_id`, alias `unit_items`)
 - `Order_item`: order_id (`ON DELETE CASCADE`), menu_item_id (`ON DELETE RESTRICT`), quantity, unit_price, subtotal — `belongsTo Order` e `Menu_item`
+- `Order_unit_item` (`order_unit_items`): order_id (`ON DELETE CASCADE`), unit_id (`ON DELETE SET NULL`), name, category, quantity, unit_price, subtotal — `belongsTo Order` e `Unit`, persistindo as peças de "Monte seu Combo" sem poluir `orders.notes`
 
 ## Regras de Negócio Obrigatórias
 
@@ -200,10 +203,11 @@ scripts/
 - CommonJS, `async/await`, classes para controllers/services.
 - Sem linter/formatter configurado — siga o estilo do arquivo que estiver editando.
 - Comentários curtos em português explicando o "porquê" da mudança.
-- **Importação de dependências (padrão obrigatório):**
+- **Importação de dependências (padrão obrigatório — validado por `npm run lint`):**
   - Dependências externas/npm devem ser declaradas em `package.json` (`dependencies` ou `devDependencies`) e importadas diretamente pelo nome do pacote (`require('nome-do-pacote')`), nunca com `path.resolve`/`path.join` apontando para `node_modules` ou diretórios externos.
   - Módulos internos estáticos devem ser importados com caminho relativo literal (`require('../config/config.js')`), sem usar `path.resolve(...)` nem `path.join(__dirname, ...)`.
-  - Reserve `path.resolve`/`path.join` apenas para operações de sistema de arquivos (`fs`, uploads, sessão Chromium, `.sequelizerc`, validação anti-path-traversal) ou carregamento dinâmico de arquivos listados em tempo de execução (`src/models/index.js`).
+  - Reserve `path.resolve`/`path.join` apenas para operações de sistema de arquivos (`fs`, uploads, sessão Chromium, `.sequelizerc`, validação anti-path-traversal) ou carregamento dinâmico de arquivos listados em tempo de execução (`src/models/index.js`, permitido na allowlist de `scripts/lint-imports.js`).
+  - Essa regra é verificada automaticamente via `npm run lint` (e integrada a `npm run test`).
 
 ## Variáveis de ambiente (`.env`, não versionado)
 

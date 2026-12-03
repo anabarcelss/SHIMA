@@ -62,6 +62,13 @@ const ORDER_ITEMS_INCLUDE = {
     ],
 };
 
+const ORDER_UNIT_ITEMS_INCLUDE = {
+    model: dataSource.Order_unit_item,
+    as: 'unit_items',
+    separate: true,
+    order: [['id', 'ASC']],
+};
+
 class OrderServices extends Services {
     constructor() {
         super('Order', {
@@ -114,9 +121,14 @@ class OrderServices extends Services {
         });
     }
 
+    async createOrderUnitItems(rows, options = {}) {
+        if (!Array.isArray(rows) || rows.length === 0) return [];
+        return dataSource.Order_unit_item.bulkCreate(rows, options);
+    }
+
     async getAllRegistries({ pagination = null } = {}) {
         return this.findPaginatedOrBounded(pagination, {
-            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
+            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE],
             order: [['id', 'ASC']],
         });
     }
@@ -124,18 +136,18 @@ class OrderServices extends Services {
     async getOrdersByCustomerId(customerId, { pagination = null } = {}) {
         return this.findPaginatedOrBounded(pagination, {
             where: { customer_id: Number(customerId) },
-            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
+            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE],
             order: [['id', 'ASC']],
         });
     }
 
     async getRegistryById(id) {
         return dataSource[this.model].findByPk(id, {
-            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE],
+            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE],
         });
     }
 
-    // Busca o pedido pelo ID trazendo os dados do cliente (sem senha), endereço de entrega, item principal e order_items detalhados
+    // Busca o pedido pelo ID trazendo os dados do cliente (sem senha), endereço de entrega, item principal, order_items e unit_items detalhados
     async getOrderWithDetailsById(orderId) {
         return dataSource[this.model].findByPk(orderId, {
             include: [
@@ -148,6 +160,7 @@ class OrderServices extends Services {
                     model: dataSource.Menu_item,
                 },
                 ORDER_ITEMS_INCLUDE,
+                ORDER_UNIT_ITEMS_INCLUDE,
             ],
         });
     }
@@ -196,7 +209,7 @@ class OrderServices extends Services {
         return { order, alreadyDispatched: false };
     }
 
-    // Lista pedidos do cliente do mais recente ao mais antigo com itens detalhados e endereço para a tela de Perfil
+    // Lista pedidos do cliente do mais recente ao mais antigo com itens detalhados, peças unitárias e endereço para a tela de Perfil
     async getOrdersForProfile(customerId) {
         return dataSource[this.model].findAll({
             where: { customer_id: Number(customerId) },
@@ -207,6 +220,7 @@ class OrderServices extends Services {
                     attributes: ['id', 'name', 'category', 'price', 'stock', 'quantity'],
                 },
                 ORDER_ITEMS_INCLUDE,
+                ORDER_UNIT_ITEMS_INCLUDE,
             ],
             order: [['id', 'DESC']],
         });

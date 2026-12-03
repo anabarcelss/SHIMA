@@ -12,6 +12,7 @@
     "test:security": "node ./tests/runTests.js --security",
     "test:cicd": "node ./tests/runTests.js --cicd",
     "test:printer": "node ./tests/runTests.js --printer",
+    "lint": "node ./scripts/lint-imports.js",
     "test:random": "node ./tests/sendRandomOrder.js",
     "test:dispatch": "node ./tests/dispatchLastOrder.js",
     "dev": "node --watch ./server.js",

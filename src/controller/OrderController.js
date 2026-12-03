@@ -428,6 +428,25 @@ class OrderController extends Controller {
                         )
                         : [];
 
+                let persistedUnitItems = resolvedUnitItems;
+                if (resolvedUnitItems.length > 0 && typeof this.entityService.createOrderUnitItems === 'function') {
+                    const createdUnitItems = await this.entityService.createOrderUnitItems(
+                        resolvedUnitItems.map((u) => ({
+                            order_id: newOrder.id,
+                            unit_id: u.unit_id,
+                            name: u.name,
+                            category: u.category || null,
+                            quantity: u.quantity,
+                            unit_price: u.unit_price,
+                            subtotal: u.subtotal,
+                        })),
+                        { transaction }
+                    );
+                    persistedUnitItems = createdUnitItems.map((ui) =>
+                        typeof ui.toJSON === 'function' ? ui.toJSON() : ui
+                    );
+                }
+
                 return {
                     ...newOrder.toJSON(),
                     order_items: createdItems.map((oi) => {
@@ -445,7 +464,7 @@ class OrderController extends Controller {
                                 : null,
                         };
                     }),
-                    unit_items: resolvedUnitItems,
+                    unit_items: persistedUnitItems,
                     addons: resolvedAddons,
                 };
             });

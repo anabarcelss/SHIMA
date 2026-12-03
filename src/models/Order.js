@@ -37,6 +37,10 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'order_id',
         as: 'order_items'
       });
+      Order.hasMany(models.Order_unit_item, {
+        foreignKey: 'order_id',
+        as: 'unit_items'
+      });
       Order.belongsTo(models.Address, {
         foreignKey: 'address_id',
         as: 'deliveryAddressRecord'

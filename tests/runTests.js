@@ -20,6 +20,7 @@ Uso:
   npm run test -- --security               Executa apenas a suíte de hardening de segurança sem MySQL (tests/securityHardening.test.js)
   npm run test -- --cicd                   Executa apenas a suíte da esteira CI/CD sem MySQL (tests/cicd.test.js)
   npm run test -- --printer                Executa apenas a suíte de impressão térmica sem MySQL (tests/printerIntegration.test.js)
+  npm run test -- --lint                   Executa apenas a verificação de lint (scripts/lint-imports.js)
   npm run test -- --random <numero>        Executa tests/sendRandomOrder.js enviando pedido aleatório real no WhatsApp
   npm run test -- --dispatch <numero> [id] Executa tests/dispatchLastOrder.js liberando entrega pelo admin no WhatsApp
   npm run test -- <numero>                 Executa bateria automatizada + teste real no WhatsApp para <numero>
@@ -41,7 +42,7 @@ function verifyCliValidation() {
         { file: 'tests/dispatchLastOrder.js', expectedText: 'Uso: node tests/dispatchLastOrder.js' },
     ];
 
-    console.log('\n[8/8] Validando comportamento dos scripts CLI sem argumentos...');
+    console.log('\n[9/9] Validando comportamento dos scripts CLI sem argumentos...');
     for (const { file, expectedText } of scripts) {
         const res = runNodeScript([path.join(rootDir, file)], { captureOutput: true });
         assert.equal(res.status, 1, `${file} deveria encerrar com código 1 sem argumentos`);
@@ -89,11 +90,18 @@ function runAutomatedSuite() {
         ok: cicdRes.status === 0,
     });
 
-    console.log('\n[7/8] Executando suíte de impressão térmica (tests/printerIntegration.test.js)...');
+    console.log('\n[7/9] Executando suíte de impressão térmica (tests/printerIntegration.test.js)...');
     const printRes = runNodeScript(['--test', path.join(__dirname, 'printerIntegration.test.js')]);
     results.push({
         name: 'Impressão Térmica (tests/printerIntegration.test.js)',
         ok: printRes.status === 0,
+    });
+
+    console.log('\n[8/9] Executando verificação de lint de importações (scripts/lint-imports.js)...');
+    const lintRes = runNodeScript([path.join(rootDir, 'scripts/lint-imports.js')]);
+    results.push({
+        name: 'Lint de Importações (scripts/lint-imports.js)',
+        ok: lintRes.status === 0,
     });
 
     let cliOk = false;
@@ -204,6 +212,11 @@ async function main() {
 
     if (firstArg === '--printer') {
         const res = runNodeScript(['--test', path.join(__dirname, 'printerIntegration.test.js')]);
+        process.exit(res.status ?? 1);
+    }
+
+    if (firstArg === '--lint') {
+        const res = runNodeScript([path.join(rootDir, 'scripts/lint-imports.js')]);
         process.exit(res.status ?? 1);
     }
 

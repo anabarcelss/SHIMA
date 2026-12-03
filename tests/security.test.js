@@ -547,6 +547,18 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
             address: 'Rua Teste, 99',
             role: 'user',
         })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: userId,
+            name: 'Praia',
+            CEP: '29101010',
+            estado: 'ES',
+            rua: 'Rua Teste',
+            numero_casa: '99',
+            bairro: 'Praia da Costa',
+            cidade: 'Vila Velha',
+            referencia: null,
+        })
         const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
 
         const carrinhoAdulterado = JSON.stringify([

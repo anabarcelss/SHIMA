@@ -152,6 +152,26 @@ function roundMoneyMock(val) {
     return Number.isFinite(num) ? Number(num.toFixed(2)) : 0
 }
 
+function resolveMockDeliveryFee({ cidade, bairro } = {}) {
+    const cityNorm = String(cidade || '').trim().toLowerCase()
+    const neighNorm = String(bairro || '').trim().toLowerCase()
+    if (cityNorm === 'vitória' || cityNorm === 'vitoria') {
+        if (neighNorm === 'centro' || neighNorm === 'praia do canto') {
+            return { covered: true, to_be_arranged: false, fee: 10, region: 'Vitória', message: null }
+        }
+        if (neighNorm === 'maruípe' || neighNorm === 'maruipe') {
+            return { covered: true, to_be_arranged: false, fee: 6, region: 'Maruípe', message: null }
+        }
+    }
+    return {
+        covered: false,
+        to_be_arranged: true,
+        fee: null,
+        region: null,
+        message: 'Taxa de entrega a combinar para esta localidade.',
+    }
+}
+
 const UNITS_PADRAO = [
     { id: 1, name: 'Niguiri Salmão', category: 'Sushi', price: 7.5 },
     { id: 2, name: 'Hot Filadélfia', category: 'Hot', price: 5.0 },
@@ -771,11 +791,15 @@ async function createMockBackendServer(initialOptions = {}) {
             function enriquecerPedido(order) {
                 const owner = state.users.find((u) => u.id === order.customer_id)
                 const menu = state.menuItems.find((m) => m.id === order.order_items_id)
+                const addrRecord = order.address_id
+                    ? state.addresses.find((a) => a.id === Number(order.address_id)) || null
+                    : null
                 return {
                     ...order,
                     Customer: owner
                         ? { id: owner.id, name: owner.name, phone: owner.phone, address: owner.address || 'Endereço Teste' }
                         : null,
+                    deliveryAddressRecord: addrRecord,
                     order_items: Array.isArray(order.order_items)
                         ? order.order_items.map((oi) => {
                             const m = state.menuItems.find((x) => x.id === oi.menu_item_id) || menu
@@ -1226,6 +1250,56 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                 }
 
+                let resolvedOrderType = 'delivery'
+                const hasExplicitType = body.order_type !== undefined || body.orderType !== undefined
+                if (hasExplicitType) {
+                    const rawType = String(body.order_type ?? body.orderType ?? '').trim().toLowerCase()
+                    if (!['delivery', 'pickup', 'dine_in'].includes(rawType)) {
+                        sendJson(res, 400, { msg: 'Tipo de pedido inválido. Opções permitidas: delivery, pickup, dine_in', status: 400 })
+                        return
+                    }
+                    resolvedOrderType = rawType
+                }
+
+                const hasAddressIdInput = body.address_id !== undefined && body.address_id !== null
+                if (hasExplicitType && resolvedOrderType === 'delivery' && !hasAddressIdInput) {
+                    sendJson(res, 400, { msg: 'Selecione um endereço de entrega para pedidos de Delivery', status: 400 })
+                    return
+                }
+
+                let resolvedAddressId = null
+                let resolvedDeliveryFee = 0
+                let deliveryFeeToBeArranged = false
+                let resolvedDeliveryAddress = null
+                const resolvedTableNumber =
+                    resolvedOrderType === 'dine_in' && body.table_number
+                        ? String(body.table_number).trim().slice(0, 20)
+                        : null
+
+                if (resolvedOrderType === 'delivery' && hasAddressIdInput) {
+                    const selectedAddress = state.addresses.find((a) => a.id === Number(body.address_id))
+                    if (!selectedAddress || Number(selectedAddress.customer_id) !== Number(targetCustomerId)) {
+                        sendJson(res, 403, { msg: 'Acesso negado: endereço não pertence ao cliente.', status: 403 })
+                        return
+                    }
+                    resolvedAddressId = Number(selectedAddress.id)
+                    const refPart = selectedAddress.referencia ? ` (${selectedAddress.referencia})` : ''
+                    resolvedDeliveryAddress = `[${selectedAddress.name || 'Principal'}] ${selectedAddress.rua}, ${selectedAddress.numero_casa} - ${selectedAddress.bairro}, ${selectedAddress.cidade}/${selectedAddress.estado} - CEP ${selectedAddress.CEP}${refPart}`
+                    const feeRes = resolveMockDeliveryFee({
+                        cidade: selectedAddress.cidade,
+                        bairro: selectedAddress.bairro,
+                    })
+                    if (feeRes.covered) {
+                        resolvedDeliveryFee = Number(Number(feeRes.fee).toFixed(2))
+                        deliveryFeeToBeArranged = false
+                    } else {
+                        resolvedDeliveryFee = 0
+                        deliveryFeeToBeArranged = true
+                    }
+                }
+
+                const finalTotalAmount = Number((totalCalculado + resolvedDeliveryFee).toFixed(2))
+
                 for (const d of deducoesEstoque) {
                     if (d.menu.stock !== undefined && d.menu.stock !== null) {
                         d.menu.stock = Math.max(0, Number(d.menu.stock) - d.qtd)
@@ -1243,7 +1317,7 @@ async function createMockBackendServer(initialOptions = {}) {
                         sendJson(res, 400, { msg: 'Troco só pode ser informado para pagamento em Dinheiro', status: 400 })
                         return
                     }
-                    if (numChange < totalCalculado) {
+                    if (numChange < finalTotalAmount) {
                         sendJson(res, 400, { msg: 'Valor para troco deve ser maior ou igual ao total do pedido', status: 400 })
                         return
                     }
@@ -1258,8 +1332,14 @@ async function createMockBackendServer(initialOptions = {}) {
                 const novoPedido = {
                     id: state.nextOrderId++,
                     customer_id: targetCustomerId,
+                    address_id: resolvedAddressId,
                     order_items_id: itensSalvos.length > 0 ? itensSalvos[0].menu_item_id : null,
-                    total_amount: totalCalculado,
+                    total_amount: finalTotalAmount,
+                    delivery_fee: resolvedDeliveryFee,
+                    delivery_fee_to_be_arranged: deliveryFeeToBeArranged,
+                    delivery_address: resolvedDeliveryAddress,
+                    order_type: resolvedOrderType,
+                    table_number: resolvedTableNumber,
                     status: statusInicial,
                     payment_method: metodo,
                     notes: body.notes ?? null,
@@ -1715,11 +1795,19 @@ async function createMockBackendServer(initialOptions = {}) {
                 const authUser = requireAuth()
                 if (!authUser) return
                 if (req.method === 'GET') {
+                    const parsedAddrUrl = new URL(req.url || '/addresses', 'http://localhost')
+                    const includeFee = String(parsedAddrUrl.searchParams.get('include_delivery_fee') || '').toLowerCase() === 'true'
                     const list =
                         authUser.role === 'admin'
                             ? state.addresses
                             : state.addresses.filter((a) => a.customer_id === authUser.id)
-                    sendJson(res, 200, list)
+                    const result = includeFee
+                        ? list.map((a) => ({
+                            ...a,
+                            delivery: resolveMockDeliveryFee({ cidade: a.cidade, bairro: a.bairro }),
+                        }))
+                        : list
+                    sendJson(res, 200, result)
                     return
                 }
                 if (req.method === 'POST') {
@@ -1791,7 +1879,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     sendJson(res, 404, { msg: 'CEP não encontrado na base do ViaCEP', status: 404 })
                     return
                 }
-                sendJson(res, 200, { ...achado, delivery: { fee: 8, is_free: false } })
+                sendJson(res, 200, { ...achado, delivery: resolveMockDeliveryFee(achado) })
                 return
             }
 

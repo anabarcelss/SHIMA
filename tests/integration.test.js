@@ -558,6 +558,18 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             address: 'Rua Teste, 100',
             role: 'user',
         })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: clienteId,
+            name: 'Casa',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua Teste',
+            numero_casa: '100',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: null,
+        })
         const tokenCliente = mockServer.signJwt({ id: clienteId, cpf: cpfCliente, role: 'user' })
 
         // Usuário comum não vê Painel Admin em index.html
@@ -1071,6 +1083,18 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             { id: adminId, name: 'Admin Fluxo', password: 'SenhaAdmin123!', cpf: cpfAdmin, phone: '27988001122', address: 'Rua A, 1', role: 'admin' },
             { id: cliId, name: 'Cliente Encomenda', password: 'SenhaCli123!', cpf: cpfCli, phone: '27988003344', address: 'Rua B, 2', role: 'user' }
         )
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: cliId,
+            name: 'Casa',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua B',
+            numero_casa: '2',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: null,
+        })
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const tokenCli = mockServer.signJwt({ id: cliId, cpf: cpfCli, role: 'user' })
 
@@ -1129,6 +1153,18 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             { id: adminId, name: 'Admin Impressora', password: 'SenhaAdmin123!', cpf: cpfAdmin, phone: '27988007711', address: 'Rua Admin, 10', role: 'admin' },
             { id: cliId, name: 'Cliente Troco', password: 'SenhaCli123!', cpf: cpfCli, phone: '27988007722', address: 'Rua Troco, 20', role: 'user' }
         )
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: cliId,
+            name: 'Casa',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua Troco',
+            numero_casa: '20',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: null,
+        })
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const tokenCli = mockServer.signJwt({ id: cliId, cpf: cpfCli, role: 'user' })
 
@@ -1219,5 +1255,141 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await adminPage.flushAsync(60)
         const msgAdmin = adminPage.document.querySelector('#mensagemAdmin').textContent
         assert.ok(msgAdmin.includes('impressora da loja está offline'))
+    })
+
+    it('Fluxo Modalidades (Entrega com ViaCEP inline, Retirada e Consumo local com mesa) no checkout, Admin e Perfil', async () => {
+        mockServer.state.storeOpen = true
+        mockServer.state.printerOnline = true
+        const cpfCli = gerarCpfValido(77)
+        const cpfAdmin = gerarCpfValido(78)
+        const cliId = mockServer.state.nextId++
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push(
+            { id: cliId, name: 'Cliente Modalidades', password: 'SenhaCli123!', cpf: cpfCli, phone: '27988119988', address: 'Sem endereço ainda', role: 'user' },
+            { id: adminId, name: 'Admin Modalidades', password: 'SenhaAdmin123!', cpf: cpfAdmin, phone: '27988119977', address: 'Av. Admin, 1', role: 'admin' }
+        )
+        const tokenCli = mockServer.signJwt({ id: cliId, cpf: cpfCli, role: 'user' })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const item = [{ id: 1, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 }]
+
+        // 1) Cliente sem endereço tenta enviar delivery -> bloqueia e abre formulário inline
+        const pagDelivery = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCli },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: cliId, name: 'Cliente Modalidades' }),
+                shima_carrinho: JSON.stringify(item),
+            },
+        })
+        await pagDelivery.flushAsync(60)
+        assert.equal(pagDelivery.document.querySelector('#bloco_novo_endereco_pagamento').hidden, false)
+        await pagDelivery.submitForm('#form_pagamento')
+        await pagDelivery.flushAsync(40)
+        assert.ok(pagDelivery.document.querySelector('#mensagemPagamento').textContent.includes('Selecione ou cadastre um endereço'))
+
+        // Cadastra endereço inline via CEP (GET /cep/:cep + POST /addresses) -> taxa R$ 10,00 somada ao vivo
+        await pagDelivery.setInput('#novo_end_nome', 'Trabalho')
+        await pagDelivery.setInput('#novo_end_cep', '29055200')
+        await pagDelivery.flushAsync(60)
+        assert.equal(pagDelivery.document.querySelector('#novo_end_rua').value, 'Rua Aleixo Netto')
+        await pagDelivery.setInput('#novo_end_numero', '350')
+        await pagDelivery.setInput('#novo_end_referencia', 'Sala 2')
+        await pagDelivery.document.querySelector('#btn_salvar_novo_endereco').click()
+        await pagDelivery.flushAsync(80)
+
+        assert.ok(pagDelivery.document.querySelector('#pagamento_valor_taxa').textContent.includes('10,00'))
+        assert.ok(pagDelivery.document.querySelector('#pagamento_valor_total').textContent.includes('59,90'))
+
+        const radioDinheiro1 = pagDelivery.document.querySelector('input[value="Dinheiro"]')
+        radioDinheiro1.checked = true
+        pagDelivery.document.querySelector('input[value="Pix"]').checked = false
+        await pagDelivery.submitForm('#form_pagamento')
+        await pagDelivery.flushAsync(60)
+
+        const pedDelivery = mockServer.state.orders[mockServer.state.orders.length - 1]
+        assert.equal(pedDelivery.order_type, 'delivery')
+        assert.equal(pedDelivery.delivery_fee, 10)
+        assert.equal(pedDelivery.total_amount, 59.9)
+        assert.ok(String(pedDelivery.delivery_address).includes('Rua Aleixo Netto, 350'))
+
+        // 2) Retirada no balcão -> zera taxa e limpa endereço
+        const pagPickup = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCli },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: cliId, name: 'Cliente Modalidades' }),
+                shima_carrinho: JSON.stringify(item),
+            },
+        })
+        await pagPickup.flushAsync(60)
+        for (const r of pagPickup.document.querySelectorAll('input[name="tipo_pedido"]')) {
+            r.checked = r.value === 'pickup'
+        }
+        await pagPickup.document.querySelectorAll('input[name="tipo_pedido"]').find((r) => r.value === 'pickup').dispatchEvent({ type: 'change' })
+        assert.equal(pagPickup.document.querySelector('#linha_taxa_entrega').hidden, true)
+        assert.ok(pagPickup.document.querySelector('#pagamento_valor_total').textContent.includes('49,90'))
+        pagPickup.document.querySelector('input[value="Dinheiro"]').checked = true
+        pagPickup.document.querySelector('input[value="Pix"]').checked = false
+        await pagPickup.submitForm('#form_pagamento')
+        await pagPickup.flushAsync(60)
+
+        const pedPickup = mockServer.state.orders[mockServer.state.orders.length - 1]
+        assert.equal(pedPickup.order_type, 'pickup')
+        assert.equal(pedPickup.delivery_fee, 0)
+        assert.equal(pedPickup.address_id, null)
+
+        // 3) Consumo local com mesa -> envia table_number e zera taxa
+        const pagDineIn = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCli },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: cliId, name: 'Cliente Modalidades' }),
+                shima_carrinho: JSON.stringify(item),
+            },
+        })
+        await pagDineIn.flushAsync(60)
+        for (const r of pagDineIn.document.querySelectorAll('input[name="tipo_pedido"]')) {
+            r.checked = r.value === 'dine_in'
+        }
+        await pagDineIn.document.querySelectorAll('input[name="tipo_pedido"]').find((r) => r.value === 'dine_in').dispatchEvent({ type: 'change' })
+        assert.equal(pagDineIn.document.querySelector('#bloco_mesa_local').hidden, false)
+        await pagDineIn.setInput('#numero_mesa', '07')
+        pagDineIn.document.querySelector('input[value="Dinheiro"]').checked = true
+        pagDineIn.document.querySelector('input[value="Pix"]').checked = false
+        await pagDineIn.submitForm('#form_pagamento')
+        await pagDineIn.flushAsync(60)
+
+        const pedDineIn = mockServer.state.orders[mockServer.state.orders.length - 1]
+        assert.equal(pedDineIn.order_type, 'dine_in')
+        assert.equal(pedDineIn.table_number, '07')
+        assert.equal(pedDineIn.delivery_fee, 0)
+
+        // 4) Admin vê badges/botões corretos e filtra por modalidade; Perfil exibe todas as modalidades
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Modalidades' }) },
+        })
+        await adminPage.flushAsync(80)
+        const listaAdmin = adminPage.document.querySelector('#listaPedidos')
+        assert.ok(listaAdmin.textContent.includes('Imprimir Motoboy'))
+        assert.ok(listaAdmin.textContent.includes('Imprimir Balcão'))
+        assert.ok(listaAdmin.textContent.includes('Imprimir Mesa'))
+        assert.ok(listaAdmin.textContent.includes('Mesa 07'))
+
+        await adminPage.setInput('#filtroTipoPedido', 'dine_in')
+        assert.ok(listaAdmin.textContent.includes(`Pedido #${pedDineIn.id}`))
+        assert.equal(listaAdmin.textContent.includes(`Pedido #${pedPickup.id}`), false)
+
+        const perfilPage = loadHtmlPage('html/perfil.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCli },
+            initialStorage: { shima_usuario: JSON.stringify({ id: cliId, name: 'Cliente Modalidades' }) },
+        })
+        await perfilPage.flushAsync(80)
+        const listaPerfil = perfilPage.document.querySelector('#listaPedidosPerfil').textContent
+        assert.ok(listaPerfil.includes('Consumo local (Mesa 07)'))
+        assert.ok(listaPerfil.includes('Retirada no balcão'))
+        assert.ok(listaPerfil.includes('Rua Aleixo Netto, 350'))
     })
 })

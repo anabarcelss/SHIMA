@@ -698,6 +698,18 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             address: 'Rua Teste, 50',
             role: 'user',
         })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: userId,
+            name: 'Casa',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua Teste',
+            numero_casa: '50',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: null,
+        })
         const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
 
         const pagDinheiro = loadHtmlPage('html/pagamento.html', {
@@ -786,6 +798,18 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             phone: '27988770011',
             address: 'Rua Combo, 50',
             role: 'user',
+        })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: userId,
+            name: 'Casa',
+            CEP: '29101010',
+            estado: 'ES',
+            rua: 'Rua Combo',
+            numero_casa: '50',
+            bairro: 'Praia da Costa',
+            cidade: 'Vila Velha',
+            referencia: null,
         })
         const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
 
@@ -1211,6 +1235,18 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
                 phone: '27988441122',
                 address: 'Rua Bebidas, 10',
                 role: 'user',
+            })
+            cardapioServer.state.addresses.push({
+                id: cardapioServer.state.nextAddressId++,
+                customer_id: userId,
+                name: 'Casa',
+                CEP: '29010000',
+                estado: 'ES',
+                rua: 'Rua Bebidas',
+                numero_casa: '10',
+                bairro: 'Centro',
+                cidade: 'Vitória',
+                referencia: null,
             })
             const token = cardapioServer.signJwt({ id: userId, cpf, role: 'user' })
             const pagPage = loadHtmlPage('html/pagamento.html', {
@@ -1712,6 +1748,18 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             phone: '27988555566',
             address: 'Rua Teste, 55',
             role: 'user',
+        })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: userId,
+            name: 'Casa',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua Teste',
+            numero_casa: '55',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: null,
         })
         const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
 

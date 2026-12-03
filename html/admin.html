@@ -130,6 +130,12 @@
                             <option value="Entregue">Entregue</option>
                             <option value="Cancelado">Cancelado</option>
                         </select>
+                        <select id="filtroTipoPedido" aria-label="Filtrar pedidos por modalidade">
+                            <option value="">Todas as modalidades</option>
+                            <option value="delivery">Entrega (Delivery)</option>
+                            <option value="pickup">Retirada no balcão</option>
+                            <option value="dine_in">Consumo local</option>
+                        </select>
                         <button type="button" id="btnDespacharUltimo" class="container__botao_cardapio">Despachar último pendente</button>
                         <button type="button" id="btnRecarregarPedidos" class="container__botao container__botao--secundario">Atualizar</button>
                     </div>
@@ -206,6 +212,19 @@
                                 <option value="Entregue">Entregue</option>
                                 <option value="Cancelado">Cancelado</option>
                             </select>
+                        </label>
+                        <label>
+                            Modalidade
+                            <select id="pedidoOrderType">
+                                <option value="">Automático</option>
+                                <option value="pickup">Retirada no balcão</option>
+                                <option value="dine_in">Consumo local</option>
+                                <option value="delivery">Entrega (Delivery)</option>
+                            </select>
+                        </label>
+                        <label>
+                            Mesa (se consumo local)
+                            <input type="text" id="pedidoTableNumber" maxlength="20" placeholder="Ex: 04">
                         </label>
                         <label>
                             Valor Total (R$) — edição

@@ -77,6 +77,102 @@ main section.pagamento__bloco:nth-of-type(n) {
     font-size: 1.05rem;
 }
 
+.pagamento__sublinha {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: Montserrat, sans-serif;
+    font-size: 0.88rem;
+    color: var(--branco-destaque);
+    opacity: 0.9;
+}
+
+.pagamento__sublinha[hidden] {
+    display: none;
+}
+
+.pagamento__sublinha strong {
+    color: var(--dourado-texto);
+}
+
+.pagamento__modalidades {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.endereco__topo {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.btn__link__endereco {
+    background: transparent;
+    border: 1px solid rgba(244, 223, 131, 0.45);
+    color: var(--dourado-texto);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-family: Poppins, sans-serif;
+    font-size: 0.78rem;
+    cursor: pointer;
+}
+
+.enderecos__pagamento__lista {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.endereco__pagamento__aviso {
+    margin: 0;
+    font-family: Montserrat, sans-serif;
+    font-size: 0.82rem;
+    opacity: 0.85;
+}
+
+.novo__endereco__box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(244, 223, 131, 0.16);
+}
+
+.novo__endereco__box[hidden] {
+    display: none;
+}
+
+.novo__endereco__box h4 {
+    margin: 0;
+    color: var(--dourado-texto);
+    font-size: 0.92rem;
+}
+
+.novo__endereco__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 10px;
+}
+
+.novo__endereco__grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.novo__endereco__grid .campo__largo {
+    grid-column: 1 / -1;
+}
+
+.novo__endereco__acoes {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
 .pagamento__total strong {
     color: var(--dourado-texto);
     font-size: 1.15rem;

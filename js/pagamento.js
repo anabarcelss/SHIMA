@@ -1,14 +1,41 @@
  "use strict";
 
 (function () {
-const { requisicaoApi, montarUrlLoginComRedirecionamento } = window.SHIMA_API
+const {
+    requisicaoApi,
+    limparDigitos,
+    mascaraCep,
+    montarUrlLoginComRedirecionamento,
+} = window.SHIMA_API
 
 const CHAVE_CARRINHO = 'shima_carrinho'
 const WHATSAPP_RESTAURANTE = '5527996458193'
 
 const CONTAINER_ITENS = document.querySelector('#pagamento_itens')
+const SPAN_VALOR_SUBTOTAL = document.querySelector('#pagamento_valor_subtotal')
+const LINHA_TAXA_ENTREGA = document.querySelector('#linha_taxa_entrega')
+const SPAN_VALOR_TAXA = document.querySelector('#pagamento_valor_taxa')
 const SPAN_VALOR_TOTAL = document.querySelector('#pagamento_valor_total')
 const FORM_PAGAMENTO = document.querySelector('#form_pagamento')
+const RADIOS_TIPO_PEDIDO = document.querySelectorAll('input[name="tipo_pedido"]')
+const BLOCO_ENDERECO_ENTREGA = document.querySelector('#bloco_endereco_entrega')
+const LISTA_ENDERECOS_PAGAMENTO = document.querySelector('#lista_enderecos_pagamento')
+const BTN_TOGGLE_NOVO_ENDERECO = document.querySelector('#btn_toggle_novo_endereco')
+const BLOCO_NOVO_ENDERECO = document.querySelector('#bloco_novo_endereco_pagamento')
+const INPUT_NOVO_END_NOME = document.querySelector('#novo_end_nome')
+const INPUT_NOVO_END_CEP = document.querySelector('#novo_end_cep')
+const INPUT_NOVO_END_RUA = document.querySelector('#novo_end_rua')
+const INPUT_NOVO_END_NUMERO = document.querySelector('#novo_end_numero')
+const INPUT_NOVO_END_BAIRRO = document.querySelector('#novo_end_bairro')
+const INPUT_NOVO_END_CIDADE = document.querySelector('#novo_end_cidade')
+const INPUT_NOVO_END_ESTADO = document.querySelector('#novo_end_estado')
+const INPUT_NOVO_END_REFERENCIA = document.querySelector('#novo_end_referencia')
+const INFO_NOVO_END_CEP = document.querySelector('#novo_end_info_cep')
+const MSG_NOVO_ENDERECO = document.querySelector('#msg_novo_endereco')
+const BTN_SALVAR_NOVO_ENDERECO = document.querySelector('#btn_salvar_novo_endereco')
+const BTN_CANCELAR_NOVO_ENDERECO = document.querySelector('#btn_cancelar_novo_endereco')
+const BLOCO_MESA_LOCAL = document.querySelector('#bloco_mesa_local')
+const INPUT_NUMERO_MESA = document.querySelector('#numero_mesa')
 const RADIOS_PAGAMENTO = document.querySelectorAll('input[name="metodo_pagamento"]')
 const BLOCO_TROCO = document.querySelector('#bloco_troco')
 const INPUT_TROCO = document.querySelector('#valor_troco')
@@ -29,7 +56,12 @@ const BTN_IR_WHATSAPP = document.querySelector('#btn_ir_whatsapp')
 
 let enviando = false
 let enviandoBot = false
+let salvandoNovoEndereco = false
 let pedidoAtualId = null
+let enderecosCliente = []
+let enderecoSelecionadoId = null
+let usuarioNaoAutenticado = false
+let sequenciaCepCheckout = 0
 
 function carregarCarrinho() {
     try {
@@ -52,6 +84,24 @@ function mostrarMensagemPagamento(texto, tipo) {
     MENSAGEM_PAGAMENTO.classList.remove('erro', 'sucesso')
     if (tipo) {
         MENSAGEM_PAGAMENTO.classList.add(tipo)
+    }
+}
+
+function mostrarMensagemNovoEndereco(texto, tipo) {
+    if (!MSG_NOVO_ENDERECO) return
+    MSG_NOVO_ENDERECO.textContent = texto || ''
+    MSG_NOVO_ENDERECO.classList.remove('erro', 'sucesso')
+    if (tipo) {
+        MSG_NOVO_ENDERECO.classList.add(tipo)
+    }
+}
+
+function mostrarInfoCepNovoEndereco(texto, tipo) {
+    if (!INFO_NOVO_END_CEP) return
+    INFO_NOVO_END_CEP.textContent = texto || ''
+    INFO_NOVO_END_CEP.classList.remove('erro', 'sucesso')
+    if (tipo) {
+        INFO_NOVO_END_CEP.classList.add(tipo)
     }
 }
 
@@ -84,6 +134,231 @@ function calcularPrecoUnitario(item) {
         return Number.isFinite(num) ? num : 0
     }
     return 0
+}
+
+function obterTipoPedidoSelecionado() {
+    const radio = document.querySelector('input[name="tipo_pedido"]:checked')
+    const val = radio ? String(radio.value || '').trim() : 'delivery'
+    if (val === 'pickup' || val === 'dine_in' || val === 'delivery') {
+        return val
+    }
+    return 'delivery'
+}
+
+function obterEnderecoSelecionado() {
+    if (!enderecoSelecionadoId) return null
+    return enderecosCliente.find((e) => Number(e.id) === Number(enderecoSelecionadoId)) || null
+}
+
+function atualizarVisibilidadeModalidade() {
+    const tipo = obterTipoPedidoSelecionado()
+    if (BLOCO_ENDERECO_ENTREGA) {
+        BLOCO_ENDERECO_ENTREGA.hidden = tipo !== 'delivery'
+    }
+    if (BLOCO_MESA_LOCAL) {
+        BLOCO_MESA_LOCAL.hidden = tipo !== 'dine_in'
+    }
+    if (LINHA_TAXA_ENTREGA) {
+        LINHA_TAXA_ENTREGA.hidden = tipo !== 'delivery'
+    }
+    renderizarResumo()
+}
+
+function montarTextoTaxaEndereco(end) {
+    if (!end || !end.delivery) return ''
+    if (end.delivery.covered && end.delivery.fee !== null && end.delivery.fee !== undefined) {
+        return `Taxa de entrega: ${formatarMoeda(end.delivery.fee)}`
+    }
+    if (end.delivery.to_be_arranged) {
+        return 'Taxa de entrega: A combinar'
+    }
+    return ''
+}
+
+function renderizarListaEnderecos() {
+    if (!LISTA_ENDERECOS_PAGAMENTO) return
+    LISTA_ENDERECOS_PAGAMENTO.replaceChildren()
+
+    if (!Array.isArray(enderecosCliente) || enderecosCliente.length === 0) {
+        const aviso = document.createElement('p')
+        aviso.className = 'endereco__pagamento__aviso'
+        aviso.textContent = 'Nenhum endereço cadastrado. Cadastre abaixo para receber seu delivery.'
+        LISTA_ENDERECOS_PAGAMENTO.appendChild(aviso)
+        if (BLOCO_NOVO_ENDERECO && obterTipoPedidoSelecionado() === 'delivery') {
+            BLOCO_NOVO_ENDERECO.hidden = false
+        }
+        return
+    }
+
+    const existeSelecionado = enderecosCliente.some((e) => Number(e.id) === Number(enderecoSelecionadoId))
+    if (!existeSelecionado) {
+        enderecoSelecionadoId = Number(enderecosCliente[0].id)
+    }
+
+    for (const end of enderecosCliente) {
+        const label = document.createElement('label')
+        label.className = 'opcao__pagamento'
+
+        const radio = document.createElement('input')
+        radio.type = 'radio'
+        radio.name = 'endereco_entrega'
+        radio.value = String(end.id)
+        radio.checked = Number(end.id) === Number(enderecoSelecionadoId)
+        radio.addEventListener('change', () => {
+            if (radio.checked) {
+                enderecoSelecionadoId = Number(end.id)
+                mostrarMensagemPagamento('', null)
+                renderizarResumo()
+            }
+        })
+
+        const info = document.createElement('div')
+        const titulo = document.createElement('strong')
+        const taxaTexto = montarTextoTaxaEndereco(end)
+        titulo.textContent = taxaTexto
+            ? `${end.name || 'Endereço'} — ${taxaTexto}`
+            : String(end.name || 'Endereço')
+
+        const linhaEnd = document.createElement('span')
+        const refTexto = end.referencia ? ` (Ref: ${end.referencia})` : ''
+        linhaEnd.textContent = `${end.rua || ''}, ${end.numero_casa || ''} - ${end.bairro || ''}, ${end.cidade || ''}/${end.estado || ''}${refTexto}`
+
+        info.appendChild(titulo)
+        info.appendChild(linhaEnd)
+        label.appendChild(radio)
+        label.appendChild(info)
+        LISTA_ENDERECOS_PAGAMENTO.appendChild(label)
+    }
+}
+
+async function carregarEnderecosCliente() {
+    try {
+        const res = await requisicaoApi('/addresses?include_delivery_fee=true', {
+            method: 'GET',
+            comAuth: true,
+        })
+        if (!res.ok) {
+            usuarioNaoAutenticado = res.status === 401
+            enderecosCliente = []
+            renderizarListaEnderecos()
+            renderizarResumo()
+            return
+        }
+        usuarioNaoAutenticado = false
+        const lista = Array.isArray(res.dados)
+            ? res.dados
+            : (res.dados && Array.isArray(res.dados.data) ? res.dados.data : [])
+        enderecosCliente = lista
+        if (lista.length > 0 && !lista.some((e) => Number(e.id) === Number(enderecoSelecionadoId))) {
+            enderecoSelecionadoId = Number(lista[0].id)
+        }
+        renderizarListaEnderecos()
+        renderizarResumo()
+    } catch (_erro) {
+        enderecosCliente = []
+        renderizarListaEnderecos()
+        renderizarResumo()
+    }
+}
+
+function limparFormularioNovoEndereco() {
+    if (INPUT_NOVO_END_NOME) INPUT_NOVO_END_NOME.value = ''
+    if (INPUT_NOVO_END_CEP) INPUT_NOVO_END_CEP.value = ''
+    if (INPUT_NOVO_END_RUA) INPUT_NOVO_END_RUA.value = ''
+    if (INPUT_NOVO_END_NUMERO) INPUT_NOVO_END_NUMERO.value = ''
+    if (INPUT_NOVO_END_BAIRRO) INPUT_NOVO_END_BAIRRO.value = ''
+    if (INPUT_NOVO_END_CIDADE) INPUT_NOVO_END_CIDADE.value = ''
+    if (INPUT_NOVO_END_ESTADO) INPUT_NOVO_END_ESTADO.value = ''
+    if (INPUT_NOVO_END_REFERENCIA) INPUT_NOVO_END_REFERENCIA.value = ''
+    mostrarInfoCepNovoEndereco('', null)
+    mostrarMensagemNovoEndereco('', null)
+}
+
+async function consultarCepCheckout(cepDigitos) {
+    const seqAtual = ++sequenciaCepCheckout
+    mostrarInfoCepNovoEndereco('Buscando CEP...', null)
+    const res = await requisicaoApi(`/cep/${cepDigitos}`, { method: 'GET' })
+    if (seqAtual !== sequenciaCepCheckout) return
+    if (!res.ok || !res.dados) {
+        mostrarInfoCepNovoEndereco(res.erro || 'CEP não encontrado. Preencha os campos manualmente.', 'erro')
+        return
+    }
+    const dados = res.dados
+    if (INPUT_NOVO_END_RUA && dados.rua) INPUT_NOVO_END_RUA.value = dados.rua
+    if (INPUT_NOVO_END_BAIRRO && dados.bairro) INPUT_NOVO_END_BAIRRO.value = dados.bairro
+    if (INPUT_NOVO_END_CIDADE && dados.cidade) INPUT_NOVO_END_CIDADE.value = dados.cidade
+    if (INPUT_NOVO_END_ESTADO && dados.estado) INPUT_NOVO_END_ESTADO.value = dados.estado
+    if (INPUT_NOVO_END_REFERENCIA && !INPUT_NOVO_END_REFERENCIA.value && dados.complemento) {
+        INPUT_NOVO_END_REFERENCIA.value = dados.complemento
+    }
+
+    if (dados.delivery && dados.delivery.covered && dados.delivery.fee !== null && dados.delivery.fee !== undefined) {
+        mostrarInfoCepNovoEndereco(
+            `Entrega disponível: ${dados.bairro || ''}, ${dados.cidade || ''} — Taxa ${formatarMoeda(dados.delivery.fee)}`,
+            'sucesso'
+        )
+    } else {
+        mostrarInfoCepNovoEndereco('Taxa de entrega a combinar para esta localidade.', null)
+    }
+}
+
+async function salvarNovoEnderecoCheckout() {
+    if (salvandoNovoEndereco) return
+    const cep = limparDigitos(INPUT_NOVO_END_CEP ? INPUT_NOVO_END_CEP.value : '')
+    const rua = INPUT_NOVO_END_RUA ? INPUT_NOVO_END_RUA.value.trim() : ''
+    const numero = INPUT_NOVO_END_NUMERO ? INPUT_NOVO_END_NUMERO.value.trim() : ''
+    const bairro = INPUT_NOVO_END_BAIRRO ? INPUT_NOVO_END_BAIRRO.value.trim() : ''
+    const cidade = INPUT_NOVO_END_CIDADE ? INPUT_NOVO_END_CIDADE.value.trim() : ''
+    const estado = INPUT_NOVO_END_ESTADO ? INPUT_NOVO_END_ESTADO.value.trim().toUpperCase() : ''
+    const nome = INPUT_NOVO_END_NOME ? INPUT_NOVO_END_NOME.value.trim() : ''
+    const referencia = INPUT_NOVO_END_REFERENCIA ? INPUT_NOVO_END_REFERENCIA.value.trim() : ''
+
+    if (cep.length !== 8 || !numero) {
+        mostrarMensagemNovoEndereco('Informe um CEP válido (8 dígitos) e o número do endereço.', 'erro')
+        return
+    }
+
+    const corpo = {
+        name: nome || 'Principal',
+        CEP: cep,
+        numero_casa: numero,
+    }
+    if (rua) corpo.rua = rua
+    if (bairro) corpo.bairro = bairro
+    if (cidade) corpo.cidade = cidade
+    if (estado) corpo.estado = estado
+    if (referencia) corpo.referencia = referencia
+
+    salvandoNovoEndereco = true
+    if (BTN_SALVAR_NOVO_ENDERECO) BTN_SALVAR_NOVO_ENDERECO.disabled = true
+    mostrarMensagemNovoEndereco('', null)
+
+    try {
+        const res = await requisicaoApi('/addresses', {
+            method: 'POST',
+            comAuth: true,
+            body: corpo,
+        })
+        if (!res.ok) {
+            if (res.status === 401) {
+                window.location.assign(montarUrlLoginComRedirecionamento('pagamento.html'))
+                return
+            }
+            mostrarMensagemNovoEndereco(res.erro || 'Não foi possível salvar o endereço.', 'erro')
+            return
+        }
+        const criado = res.dados
+        if (criado && criado.id) {
+            enderecoSelecionadoId = Number(criado.id)
+        }
+        limparFormularioNovoEndereco()
+        if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = true
+        await carregarEnderecosCliente()
+        mostrarMensagemPagamento('Endereço cadastrado e selecionado para entrega.', 'sucesso')
+    } finally {
+        salvandoNovoEndereco = false
+        if (BTN_SALVAR_NOVO_ENDERECO) BTN_SALVAR_NOVO_ENDERECO.disabled = false
+    }
 }
 
 function montarObservacoesPedido(itens, metodoPagamento, valorTroco) {
@@ -156,13 +431,31 @@ function montarResumoPixWhatsapp(pedidoCriado) {
             ? pedidoCriado.notes.trim()
             : ''
 
+    const tipoPedido = (pedidoCriado && pedidoCriado.order_type) || obterTipoPedidoSelecionado()
+    let linhaModalidade = 'Modalidade: Retirada no balcão'
+    if (tipoPedido === 'delivery') {
+        const endTexto = pedidoCriado && pedidoCriado.delivery_address ? ` — ${pedidoCriado.delivery_address}` : ''
+        linhaModalidade = `Modalidade: Entrega${endTexto}`
+    } else if (tipoPedido === 'dine_in') {
+        const mesa = pedidoCriado && pedidoCriado.table_number ? ` (Mesa ${pedidoCriado.table_number})` : ''
+        linhaModalidade = `Modalidade: Consumo local${mesa}`
+    }
+
     const partes = [
         `Olá! Gostaria de confirmar meu pedido ${numeroPedido} no Shima (pagamento via Pix).`.trim(),
+        linhaModalidade,
         '',
         'Itens:',
         ...linhasItens,
-        `Total: ${totalFinal}`,
     ]
+    if (tipoPedido === 'delivery') {
+        if (pedidoCriado && pedidoCriado.delivery_fee_to_be_arranged) {
+            partes.push('Taxa de entrega: A combinar')
+        } else if (pedidoCriado && Number(pedidoCriado.delivery_fee || 0) > 0) {
+            partes.push(`Taxa de entrega: ${formatarMoeda(pedidoCriado.delivery_fee)}`)
+        }
+    }
+    partes.push(`Total: ${totalFinal}`)
     if (observacoesServidor) {
         partes.push(`Observações: ${observacoesServidor}`)
     }
@@ -178,12 +471,12 @@ function renderizarResumo() {
     if (!CONTAINER_ITENS) return 0
     CONTAINER_ITENS.replaceChildren()
 
-    let total = 0
+    let subtotal = 0
 
     for (const item of carrinho) {
         const qtd = Number(item.quantidade || 1)
-        const subtotal = calcularPrecoUnitario(item) * qtd
-        total += subtotal
+        const itemSub = calcularPrecoUnitario(item) * qtd
+        subtotal += itemSub
 
         const linha = document.createElement('div')
         linha.className = 'pagamento__item__linha'
@@ -192,17 +485,85 @@ function renderizarResumo() {
         nomeSpan.textContent = `${qtd}x ${String(item.nome || '')}`
 
         const valorStrong = document.createElement('strong')
-        valorStrong.textContent = formatarMoeda(subtotal)
+        valorStrong.textContent = formatarMoeda(itemSub)
 
         linha.appendChild(nomeSpan)
         linha.appendChild(valorStrong)
         CONTAINER_ITENS.appendChild(linha)
     }
 
+    const tipo = obterTipoPedidoSelecionado()
+    let taxaEntrega = 0
+    let textoTaxa = 'R$ 0,00'
+
+    if (tipo === 'delivery') {
+        const end = obterEnderecoSelecionado()
+        if (!end) {
+            textoTaxa = 'Selecione um endereço'
+        } else if (end.delivery && end.delivery.covered && end.delivery.fee !== null && end.delivery.fee !== undefined) {
+            taxaEntrega = Number(end.delivery.fee) || 0
+            textoTaxa = formatarMoeda(taxaEntrega)
+        } else if (end.delivery && end.delivery.to_be_arranged) {
+            textoTaxa = 'A combinar'
+        } else {
+            textoTaxa = 'Calculada no envio'
+        }
+    }
+
+    if (SPAN_VALOR_SUBTOTAL) {
+        SPAN_VALOR_SUBTOTAL.textContent = formatarMoeda(subtotal)
+    }
+    if (LINHA_TAXA_ENTREGA) {
+        LINHA_TAXA_ENTREGA.hidden = tipo !== 'delivery'
+    }
+    if (SPAN_VALOR_TAXA) {
+        SPAN_VALOR_TAXA.textContent = textoTaxa
+    }
+
+    const total = Number((subtotal + taxaEntrega).toFixed(2))
     if (SPAN_VALOR_TOTAL) {
         SPAN_VALOR_TOTAL.textContent = formatarMoeda(total)
     }
     return total
+}
+
+for (const radioTipo of RADIOS_TIPO_PEDIDO) {
+    radioTipo.addEventListener('change', () => {
+        mostrarMensagemPagamento('', null)
+        atualizarVisibilidadeModalidade()
+    })
+}
+
+if (BTN_TOGGLE_NOVO_ENDERECO) {
+    BTN_TOGGLE_NOVO_ENDERECO.addEventListener('click', () => {
+        if (!BLOCO_NOVO_ENDERECO) return
+        BLOCO_NOVO_ENDERECO.hidden = !BLOCO_NOVO_ENDERECO.hidden
+    })
+}
+
+if (BTN_CANCELAR_NOVO_ENDERECO) {
+    BTN_CANCELAR_NOVO_ENDERECO.addEventListener('click', () => {
+        limparFormularioNovoEndereco()
+        if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = true
+    })
+}
+
+if (INPUT_NOVO_END_CEP) {
+    INPUT_NOVO_END_CEP.addEventListener('input', () => {
+        const formatado = mascaraCep(INPUT_NOVO_END_CEP.value)
+        INPUT_NOVO_END_CEP.value = formatado
+        const digitos = limparDigitos(formatado)
+        if (digitos.length === 8) {
+            consultarCepCheckout(digitos)
+        } else {
+            sequenciaCepCheckout += 1
+            mostrarInfoCepNovoEndereco('', null)
+        }
+    })
+}
+
+if (BTN_SALVAR_NOVO_ENDERECO) {
+    BTN_SALVAR_NOVO_ENDERECO.addEventListener('click', salvarNovoEnderecoCheckout)
 }
 
 for (const radio of RADIOS_PAGAMENTO) {
@@ -246,32 +607,12 @@ if (BTN_ACOMPANHAR_WHATSAPP) {
     })
 }
 
-async function enviarPedido(comoEncomenda) {
-    if (enviando || carrinho.length === 0) return
-
-    const radioSelecionado = document.querySelector('input[name="metodo_pagamento"]:checked')
-    const metodoPagamento = radioSelecionado ? radioSelecionado.value : 'Pix'
-    renderizarResumo()
-    const valorTroco = INPUT_TROCO ? INPUT_TROCO.value : ''
-    const observacoesPedido = montarObservacoesPedido(carrinho, metodoPagamento, valorTroco)
-
-    enviando = true
-    if (BTN_FINALIZAR) BTN_FINALIZAR.disabled = true
-    if (BTN_CONFIRMAR_ENCOMENDA) BTN_CONFIRMAR_ENCOMENDA.disabled = true
-    mostrarMensagemPagamento('', null)
-    mostrarMensagemWhatsapp('', null)
-
-    if (ESTADO_CARREGANDO) ESTADO_CARREGANDO.hidden = false
-    if (ESTADO_CONCLUIDO) ESTADO_CONCLUIDO.hidden = true
-    if (MODAL_CARREGAMENTO && typeof MODAL_CARREGAMENTO.showModal === 'function') {
-        MODAL_CARREGAMENTO.showModal()
-    }
-
+function extrairItensApiDoCarrinho(itens) {
     const orderItemsApi = []
     const unitItemsApi = []
     const addonsApi = []
 
-    for (const item of carrinho) {
+    for (const item of itens) {
         const qtd = Number(item.quantidade || 1)
         const menuItemId = Number(item.menu_item_id)
         if (Number.isInteger(menuItemId) && menuItemId > 0) {
@@ -310,13 +651,23 @@ async function enviarPedido(comoEncomenda) {
         }
     }
 
+    return { orderItemsApi, unitItemsApi, addonsApi }
+}
+
+function carrinhoTemItensValidos(itens) {
+    const { orderItemsApi, unitItemsApi } = extrairItensApiDoCarrinho(itens)
+    return orderItemsApi.length > 0 || unitItemsApi.length > 0
+}
+
+const promessaEnderecos = carrinhoTemItensValidos(carrinho)
+    ? carregarEnderecosCliente()
+    : Promise.resolve()
+
+async function enviarPedido(comoEncomenda) {
+    if (enviando || carrinho.length === 0) return
+
+    const { orderItemsApi, unitItemsApi, addonsApi } = extrairItensApiDoCarrinho(carrinho)
     if (orderItemsApi.length === 0 && unitItemsApi.length === 0) {
-        if (MODAL_CARREGAMENTO && typeof MODAL_CARREGAMENTO.close === 'function') {
-            MODAL_CARREGAMENTO.close()
-        }
-        enviando = false
-        if (BTN_FINALIZAR) BTN_FINALIZAR.disabled = false
-        if (BTN_CONFIRMAR_ENCOMENDA) BTN_CONFIRMAR_ENCOMENDA.disabled = false
         mostrarMensagemPagamento(
             'Seu carrinho não possui itens válidos. Adicione novamente pelo cardápio.',
             'erro'
@@ -324,9 +675,42 @@ async function enviarPedido(comoEncomenda) {
         return
     }
 
+    await promessaEnderecos
+
+    const tipoPedido = obterTipoPedidoSelecionado()
+    if (!usuarioNaoAutenticado && tipoPedido === 'delivery' && !obterEnderecoSelecionado()) {
+        mostrarMensagemPagamento('Selecione ou cadastre um endereço de entrega para continuar.', 'erro')
+        if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = false
+        return
+    }
+
+    const radioSelecionado = document.querySelector('input[name="metodo_pagamento"]:checked')
+    const metodoPagamento = radioSelecionado ? radioSelecionado.value : 'Pix'
+    renderizarResumo()
+    const valorTroco = INPUT_TROCO ? INPUT_TROCO.value : ''
+    const observacoesPedido = montarObservacoesPedido(carrinho, metodoPagamento, valorTroco)
+
+    enviando = true
+    if (BTN_FINALIZAR) BTN_FINALIZAR.disabled = true
+    if (BTN_CONFIRMAR_ENCOMENDA) BTN_CONFIRMAR_ENCOMENDA.disabled = true
+    mostrarMensagemPagamento('', null)
+    mostrarMensagemWhatsapp('', null)
+
+    if (ESTADO_CARREGANDO) ESTADO_CARREGANDO.hidden = false
+    if (ESTADO_CONCLUIDO) ESTADO_CONCLUIDO.hidden = true
+    if (MODAL_CARREGAMENTO && typeof MODAL_CARREGAMENTO.showModal === 'function') {
+        MODAL_CARREGAMENTO.showModal()
+    }
+
     try {
         const payloadPedido = {
             payment_method: metodoPagamento,
+            order_type: tipoPedido,
+        }
+        if (tipoPedido === 'delivery') {
+            payloadPedido.address_id = Number(enderecoSelecionadoId)
+        } else if (tipoPedido === 'dine_in' && INPUT_NUMERO_MESA && INPUT_NUMERO_MESA.value.trim()) {
+            payloadPedido.table_number = INPUT_NUMERO_MESA.value.trim().slice(0, 20)
         }
         if (orderItemsApi.length > 0) {
             payloadPedido.order_items = orderItemsApi
@@ -482,5 +866,5 @@ if (BTN_CONFIRMAR_ENCOMENDA) {
     })
 }
 
-renderizarResumo()
+atualizarVisibilidadeModalidade()
 })();

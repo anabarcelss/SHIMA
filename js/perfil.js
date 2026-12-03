@@ -457,6 +457,17 @@ function montarTextoItensPedido(pedido) {
     return 'Itens do pedido'
 }
 
+function resolverTipoPedidoPerfil(pedido) {
+    const raw = pedido && typeof pedido.order_type === 'string' ? pedido.order_type.trim().toLowerCase() : ''
+    if (raw === 'delivery' || raw === 'pickup' || raw === 'dine_in') {
+        return raw
+    }
+    if (pedido && (pedido.address_id || pedido.deliveryAddressRecord || pedido.address || pedido.delivery_address)) {
+        return 'delivery'
+    }
+    return 'pickup'
+}
+
 function renderizarPedidos(pedidos) {
     if (!LISTA_PEDIDOS) return
     LISTA_PEDIDOS.replaceChildren()
@@ -467,12 +478,21 @@ function renderizarPedidos(pedidos) {
     }
 
     for (const pedido of pedidos) {
+        const tipoPedido = resolverTipoPedidoPerfil(pedido)
         const card = document.createElement('article')
         card.className = 'perfil__card'
 
         const topo = document.createElement('div')
         topo.className = 'perfil__card__topo'
         topo.appendChild(criarTexto('h4', `Pedido #${pedido.id}`, 'perfil__card__titulo'))
+        if (tipoPedido === 'delivery') {
+            topo.appendChild(criarTexto('span', 'Entrega', 'perfil__badge perfil__badge--entrega'))
+        } else if (tipoPedido === 'dine_in') {
+            const labelLocal = pedido.table_number ? `Consumo local (Mesa ${pedido.table_number})` : 'Consumo local'
+            topo.appendChild(criarTexto('span', labelLocal, 'perfil__badge perfil__badge--confirmado'))
+        } else {
+            topo.appendChild(criarTexto('span', 'Retirada no balcão', 'perfil__badge'))
+        }
         topo.appendChild(criarTexto('span', String(pedido.status || 'Pendente'), classeBadgeStatus(pedido.status)))
         card.appendChild(topo)
 
@@ -490,22 +510,38 @@ function renderizarPedidos(pedidos) {
 
         card.appendChild(criarTexto('p', `Itens: ${montarTextoItensPedido(pedido)}`, 'perfil__card__texto'))
 
-        if (pedido.address) {
-            const end = pedido.address
+        if (tipoPedido === 'delivery') {
+            const end = pedido.deliveryAddressRecord || pedido.address
+            if (end && typeof end === 'object') {
+                card.appendChild(
+                    criarTexto(
+                        'p',
+                        `Entrega: ${end.rua || ''}, ${end.numero_casa || ''} - ${end.bairro || ''}, ${end.cidade || ''}/${end.estado || ''}`,
+                        'perfil__card__texto'
+                    )
+                )
+            } else if (pedido.delivery_address) {
+                card.appendChild(
+                    criarTexto('p', `Entrega: ${pedido.delivery_address}`, 'perfil__card__texto')
+                )
+            }
+        } else if (tipoPedido === 'dine_in') {
             card.appendChild(
                 criarTexto(
                     'p',
-                    `Entrega: ${end.rua || ''}, ${end.numero_casa || ''} - ${end.bairro || ''}, ${end.cidade || ''}/${end.estado || ''}`,
+                    pedido.table_number ? `Modalidade: Consumo local — Mesa ${pedido.table_number}` : 'Modalidade: Consumo local',
                     'perfil__card__texto'
                 )
             )
+        } else {
+            card.appendChild(criarTexto('p', 'Modalidade: Retirada no balcão', 'perfil__card__texto'))
         }
 
         const taxa = Number(pedido.delivery_fee || 0)
-        const resumoFinanceiro =
-            taxa > 0
-                ? `Pagamento: ${pedido.payment_method || 'Pix'} | Taxa: ${formatarMoeda(taxa)} | Total: ${formatarMoeda(pedido.total_amount)}`
-                : `Pagamento: ${pedido.payment_method || 'Pix'} | Total: ${formatarMoeda(pedido.total_amount)}`
+        const taxaParte = pedido.delivery_fee_to_be_arranged
+            ? ' | Taxa: A combinar'
+            : (taxa > 0 ? ` | Taxa: ${formatarMoeda(taxa)}` : '')
+        const resumoFinanceiro = `Pagamento: ${pedido.payment_method || 'Pix'}${taxaParte} | Total: ${formatarMoeda(pedido.total_amount)}`
         card.appendChild(criarTexto('p', resumoFinanceiro, 'perfil__card__texto'))
 
         if (pedido.notes) {

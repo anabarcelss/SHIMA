@@ -34,6 +34,14 @@
         <section class="pagamento__bloco">
             <h3>Resumo do Pedido</h3>
             <div id="pagamento_itens" class="pagamento__itens"></div>
+            <div id="linha_subtotal_pagamento" class="pagamento__sublinha">
+                <span>Subtotal dos itens</span>
+                <strong id="pagamento_valor_subtotal">R$ 0,00</strong>
+            </div>
+            <div id="linha_taxa_entrega" class="pagamento__sublinha">
+                <span>Taxa de entrega</span>
+                <strong id="pagamento_valor_taxa">Selecione um endereço</strong>
+            </div>
             <div class="pagamento__total">
                 <span>Total a pagar</span>
                 <strong id="pagamento_valor_total">R$ 0,00</strong>
@@ -41,6 +49,91 @@
         </section>
 
         <form id="form_pagamento" class="pagamento__bloco">
+            <h3>Como deseja receber seu pedido?</h3>
+
+            <div class="pagamento__modalidades">
+                <label class="opcao__pagamento">
+                    <input type="radio" name="tipo_pedido" value="delivery" checked>
+                    <div>
+                        <strong>Entrega (Delivery)</strong>
+                        <span>Receba no seu endereço</span>
+                    </div>
+                </label>
+
+                <label class="opcao__pagamento">
+                    <input type="radio" name="tipo_pedido" value="pickup">
+                    <div>
+                        <strong>Retirada no balcão</strong>
+                        <span>Retire diretamente no restaurante (sem taxa)</span>
+                    </div>
+                </label>
+
+                <label class="opcao__pagamento">
+                    <input type="radio" name="tipo_pedido" value="dine_in">
+                    <div>
+                        <strong>Consumo no local</strong>
+                        <span>Consuma no restaurante (sem taxa)</span>
+                    </div>
+                </label>
+            </div>
+
+            <div id="bloco_endereco_entrega" class="bloco__extra">
+                <div class="endereco__topo">
+                    <label>Endereço de entrega</label>
+                    <button type="button" id="btn_toggle_novo_endereco" class="btn__link__endereco">+ Cadastrar novo endereço</button>
+                </div>
+                <div id="lista_enderecos_pagamento" class="enderecos__pagamento__lista"></div>
+
+                <div id="bloco_novo_endereco_pagamento" class="novo__endereco__box" hidden>
+                    <h4>Novo endereço (busca automática por CEP)</h4>
+                    <div class="novo__endereco__grid">
+                        <label>
+                            Apelido (ex: Casa, Trabalho)
+                            <input type="text" id="novo_end_nome" maxlength="80" placeholder="Ex: Casa">
+                        </label>
+                        <label>
+                            CEP
+                            <input type="text" id="novo_end_cep" maxlength="9" inputmode="numeric" placeholder="00000-000">
+                        </label>
+                        <label class="campo__largo">
+                            Rua / Logradouro
+                            <input type="text" id="novo_end_rua" maxlength="150" placeholder="Preenchido pelo CEP">
+                        </label>
+                        <label>
+                            Número
+                            <input type="text" id="novo_end_numero" maxlength="20" placeholder="Ex: 120">
+                        </label>
+                        <label>
+                            Bairro
+                            <input type="text" id="novo_end_bairro" maxlength="120" placeholder="Preenchido pelo CEP">
+                        </label>
+                        <label>
+                            Cidade
+                            <input type="text" id="novo_end_cidade" maxlength="120" placeholder="Ex: Vitória">
+                        </label>
+                        <label>
+                            Estado (UF)
+                            <input type="text" id="novo_end_estado" maxlength="60" placeholder="ES">
+                        </label>
+                        <label class="campo__largo">
+                            Referência (opcional)
+                            <input type="text" id="novo_end_referencia" maxlength="255" placeholder="Ex: Portão azul, apto 202">
+                        </label>
+                    </div>
+                    <p id="novo_end_info_cep" class="mensagem__form" role="status" aria-live="polite"></p>
+                    <p id="msg_novo_endereco" class="mensagem__form" role="alert" aria-live="polite"></p>
+                    <div class="novo__endereco__acoes">
+                        <button type="button" id="btn_salvar_novo_endereco" class="container__botao_cardapio">Salvar endereço</button>
+                        <button type="button" id="btn_cancelar_novo_endereco" class="container__botao container__botao--secundario">Cancelar</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="bloco_mesa_local" class="bloco__extra" hidden>
+                <label for="numero_mesa">Número da mesa (opcional)</label>
+                <input type="text" id="numero_mesa" maxlength="20" placeholder="Ex: Mesa 04 ou Balcão">
+            </div>
+
             <h3>Selecione o método de pagamento</h3>
 
             <label class="opcao__pagamento">

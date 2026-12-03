@@ -44,6 +44,7 @@ const DASHBOARD_PAGAMENTOS = document.querySelector('#dashboardPagamentos')
 const DASHBOARD_COMBOS_POPULARES = document.querySelector('#dashboardCombosPopulares')
 
 const FILTRO_STATUS_PEDIDO = document.querySelector('#filtroStatusPedido')
+const FILTRO_TIPO_PEDIDO = document.querySelector('#filtroTipoPedido')
 const BTN_DESPACHAR_ULTIMO = document.querySelector('#btnDespacharUltimo')
 const BTN_RECARREGAR_PEDIDOS = document.querySelector('#btnRecarregarPedidos')
 const FORM_PEDIDO = document.querySelector('#formPedido')
@@ -53,6 +54,8 @@ const INPUT_PEDIDO_MENU_ID = document.querySelector('#pedidoMenuItemId')
 const INPUT_PEDIDO_QUANTITY = document.querySelector('#pedidoQuantity')
 const SELECT_PEDIDO_PAYMENT = document.querySelector('#pedidoPaymentMethod')
 const SELECT_PEDIDO_STATUS = document.querySelector('#pedidoStatus')
+const SELECT_PEDIDO_ORDER_TYPE = document.querySelector('#pedidoOrderType')
+const INPUT_PEDIDO_TABLE_NUMBER = document.querySelector('#pedidoTableNumber')
 const INPUT_PEDIDO_TOTAL = document.querySelector('#pedidoTotalAmount')
 const INPUT_PEDIDO_COURIER = document.querySelector('#pedidoCourierName')
 const INPUT_PEDIDO_ESTIMATED = document.querySelector('#pedidoEstimatedDeliveryAt')
@@ -504,6 +507,17 @@ function montarTextoItensPedido(pedido) {
     return 'Itens não informados'
 }
 
+function resolverTipoPedidoAdmin(pedido) {
+    const raw = pedido && typeof pedido.order_type === 'string' ? pedido.order_type.trim().toLowerCase() : ''
+    if (raw === 'delivery' || raw === 'pickup' || raw === 'dine_in') {
+        return raw
+    }
+    if (pedido && (pedido.address_id || pedido.deliveryAddressRecord || pedido.delivery_address || pedido.courier_name)) {
+        return 'delivery'
+    }
+    return 'pickup'
+}
+
 function preencherFormularioPedido(pedido) {
     if (INPUT_PEDIDO_ID) INPUT_PEDIDO_ID.value = String(pedido.id || '')
     if (INPUT_PEDIDO_CUSTOMER_ID) INPUT_PEDIDO_CUSTOMER_ID.value = String(pedido.customer_id || '')
@@ -511,6 +525,8 @@ function preencherFormularioPedido(pedido) {
     if (INPUT_PEDIDO_QUANTITY) INPUT_PEDIDO_QUANTITY.value = ''
     if (SELECT_PEDIDO_PAYMENT && pedido.payment_method) SELECT_PEDIDO_PAYMENT.value = pedido.payment_method
     if (SELECT_PEDIDO_STATUS && pedido.status) SELECT_PEDIDO_STATUS.value = pedido.status
+    if (SELECT_PEDIDO_ORDER_TYPE) SELECT_PEDIDO_ORDER_TYPE.value = resolverTipoPedidoAdmin(pedido)
+    if (INPUT_PEDIDO_TABLE_NUMBER) INPUT_PEDIDO_TABLE_NUMBER.value = pedido.table_number || ''
     if (INPUT_PEDIDO_TOTAL) INPUT_PEDIDO_TOTAL.value = pedido.total_amount != null ? String(pedido.total_amount) : ''
     if (INPUT_PEDIDO_COURIER) INPUT_PEDIDO_COURIER.value = pedido.courier_name || ''
     if (INPUT_PEDIDO_ESTIMATED) {
@@ -551,6 +567,7 @@ function formatarParaInputDatetimeLocal(valor) {
 function limparFormularioPedido() {
     if (FORM_PEDIDO && typeof FORM_PEDIDO.reset === 'function') FORM_PEDIDO.reset()
     if (INPUT_PEDIDO_ID) INPUT_PEDIDO_ID.value = ''
+    if (INPUT_PEDIDO_TABLE_NUMBER) INPUT_PEDIDO_TABLE_NUMBER.value = ''
     if (INPUT_PEDIDO_COURIER) INPUT_PEDIDO_COURIER.value = ''
     if (INPUT_PEDIDO_ESTIMATED) INPUT_PEDIDO_ESTIMATED.value = ''
 }
@@ -560,9 +577,12 @@ function renderizarPedidos() {
     LISTA_PEDIDOS.replaceChildren()
 
     const statusFiltro = FILTRO_STATUS_PEDIDO ? FILTRO_STATUS_PEDIDO.value : ''
-    const filtrados = statusFiltro
-        ? pedidosEmCache.filter((p) => p.status === statusFiltro)
-        : pedidosEmCache
+    const tipoFiltro = FILTRO_TIPO_PEDIDO ? FILTRO_TIPO_PEDIDO.value : ''
+    const filtrados = pedidosEmCache.filter((p) => {
+        if (statusFiltro && p.status !== statusFiltro) return false
+        if (tipoFiltro && resolverTipoPedidoAdmin(p) !== tipoFiltro) return false
+        return true
+    })
 
     if (filtrados.length === 0) {
         LISTA_PEDIDOS.appendChild(criarTexto('p', 'Nenhum pedido encontrado.', 'admin__vazio'))
@@ -570,12 +590,24 @@ function renderizarPedidos() {
     }
 
     for (const pedido of filtrados) {
+        const tipoPedido = resolverTipoPedidoAdmin(pedido)
+        const ehEntrega = tipoPedido === 'delivery'
+        const ehConsumoLocal = tipoPedido === 'dine_in'
+
         const card = document.createElement('article')
         card.className = 'admin__card'
 
         const topo = document.createElement('div')
         topo.className = 'admin__card__topo'
         topo.appendChild(criarTexto('h4', `Pedido #${pedido.id}`, 'admin__card__titulo'))
+        if (ehEntrega) {
+            topo.appendChild(criarTexto('span', 'Entrega', 'admin__badge admin__badge--saiu'))
+        } else if (ehConsumoLocal) {
+            const rotuloLocal = pedido.table_number ? `Consumo local (Mesa ${pedido.table_number})` : 'Consumo local'
+            topo.appendChild(criarTexto('span', rotuloLocal, 'admin__badge admin__badge--confirmado'))
+        } else {
+            topo.appendChild(criarTexto('span', 'Retirada', 'admin__badge'))
+        }
         if (pedido.is_preorder) {
             topo.appendChild(criarTexto('span', 'Encomenda', 'admin__badge admin__badge--encomenda'))
         }
@@ -583,7 +615,8 @@ function renderizarPedidos() {
             topo.appendChild(criarTexto('span', 'Cozinha OK', 'admin__badge admin__badge--confirmado'))
         }
         if (pedido.delivery_printed_at) {
-            topo.appendChild(criarTexto('span', 'Motoboy OK', 'admin__badge admin__badge--saiu'))
+            const rotuloPrint2 = ehEntrega ? 'Motoboy OK' : (ehConsumoLocal ? 'Mesa OK' : 'Balcão OK')
+            topo.appendChild(criarTexto('span', rotuloPrint2, 'admin__badge admin__badge--saiu'))
         }
         topo.appendChild(criarTexto('span', String(pedido.status || 'Pendente'), classeBadgeStatus(pedido.status)))
         card.appendChild(topo)
@@ -591,23 +624,33 @@ function renderizarPedidos() {
         const cliente = pedido.Customer || {}
         const nomeCliente = cliente.name ? String(cliente.name) : `Cliente #${pedido.customer_id}`
         const foneCliente = cliente.phone ? mascaraTelefone(cliente.phone) : 'Não informado'
-        const endPedido = pedido.delivery_address || cliente.address || 'Retirada no balcão'
 
         card.appendChild(criarTexto('p', `Cliente: ${nomeCliente} — Tel: ${foneCliente}`, 'admin__card__texto'))
-        card.appendChild(criarTexto('p', `Endereço: ${endPedido}`, 'admin__card__texto'))
+        if (ehEntrega) {
+            const endPedido = pedido.delivery_address || cliente.address || 'Endereço não informado'
+            const taxaTexto = pedido.delivery_fee_to_be_arranged
+                ? ' | Taxa: A combinar'
+                : (Number(pedido.delivery_fee || 0) > 0 ? ` | Taxa: ${formatarMoeda(pedido.delivery_fee)}` : '')
+            card.appendChild(criarTexto('p', `Endereço: ${endPedido}${taxaTexto}`, 'admin__card__texto'))
+        } else if (ehConsumoLocal) {
+            const textoMesa = pedido.table_number ? `Consumo local — Mesa ${pedido.table_number}` : 'Consumo local'
+            card.appendChild(criarTexto('p', `Modalidade: ${textoMesa}`, 'admin__card__texto'))
+        } else {
+            card.appendChild(criarTexto('p', 'Modalidade: Retirada no balcão', 'admin__card__texto'))
+        }
         card.appendChild(criarTexto('p', `Itens: ${montarTextoItensPedido(pedido)}`, 'admin__card__texto'))
         let textoPagamento = `Pagamento: ${pedido.payment_method || 'Pix'} | Total: ${formatarMoeda(pedido.total_amount)}`
         if (pedido.change_for) {
             textoPagamento += ` | Troco para: ${formatarMoeda(pedido.change_for)}`
         }
         card.appendChild(criarTexto('p', textoPagamento, 'admin__card__texto'))
-        if (pedido.estimated_delivery_at) {
+        if (ehEntrega && pedido.estimated_delivery_at) {
             const horaEta = formatarHoraBrtPedido(pedido.estimated_delivery_at)
             if (horaEta) {
                 card.appendChild(criarTexto('p', `Entregar até: ${horaEta}`, 'admin__card__texto'))
             }
         }
-        if (pedido.courier_name) {
+        if (ehEntrega && pedido.courier_name) {
             card.appendChild(criarTexto('p', `Motoboy: ${pedido.courier_name}`, 'admin__card__texto'))
         }
         if (pedido.is_preorder && pedido.preorder_note) {
@@ -621,7 +664,7 @@ function renderizarPedidos() {
         }
 
         let inputMotoboyRapido = null
-        if (pedido.status !== 'Cancelado') {
+        if (ehEntrega && pedido.status !== 'Cancelado') {
             const blocoMotoboy = document.createElement('div')
             blocoMotoboy.className = 'admin__pedido__motoboy'
             inputMotoboyRapido = document.createElement('input')
@@ -650,8 +693,14 @@ function renderizarPedidos() {
                     )
                 })
             )
+            const rotuloBtn2aVia = ehEntrega
+                ? 'Imprimir Motoboy'
+                : (ehConsumoLocal ? 'Imprimir Mesa' : 'Imprimir Balcão')
+            const msgBtn2aVia = ehEntrega
+                ? `Comanda do motoboy do pedido #${pedido.id} enviada para impressão.`
+                : `Comanda do pedido #${pedido.id} enviada para impressão.`
             acoes.appendChild(
-                criarBotaoAcao('Imprimir Motoboy', '', () => {
+                criarBotaoAcao(rotuloBtn2aVia, '', () => {
                     const corpoImpressao = { ticketType: 'delivery' }
                     if (inputMotoboyRapido && inputMotoboyRapido.value.trim()) {
                         corpoImpressao.courier_name = inputMotoboyRapido.value.trim()
@@ -659,7 +708,7 @@ function renderizarPedidos() {
                     executarAcaoAdmin(
                         `/pedidos/${pedido.id}/imprimir`,
                         { method: 'POST', body: corpoImpressao },
-                        `Comanda do motoboy do pedido #${pedido.id} enviada para impressão.`,
+                        msgBtn2aVia,
                         recarregarPedidosEDashboard
                     )
                 })
@@ -686,8 +735,9 @@ function renderizarPedidos() {
         }
 
         if (pedido.status !== 'Saiu para entrega' && pedido.status !== 'Entregue' && pedido.status !== 'Cancelado') {
+            const rotuloDespacho = ehEntrega ? 'Despachar (WhatsApp)' : 'Avisar Pronto (WhatsApp)'
             acoes.appendChild(
-                criarBotaoAcao('Despachar (WhatsApp)', 'admin__btn--destaque', () => {
+                criarBotaoAcao(rotuloDespacho, 'admin__btn--destaque', () => {
                     executarAcaoAdmin(
                         `/pedidos/${pedido.id}/despachar`,
                         { method: 'PATCH', body: {} },
@@ -1215,6 +1265,9 @@ for (const btn of BOTOES_ABAS) {
 if (FILTRO_STATUS_PEDIDO) {
     FILTRO_STATUS_PEDIDO.addEventListener('change', renderizarPedidos)
 }
+if (FILTRO_TIPO_PEDIDO) {
+    FILTRO_TIPO_PEDIDO.addEventListener('change', renderizarPedidos)
+}
 
 if (FILTRO_TIPO_RELATO) {
     FILTRO_TIPO_RELATO.addEventListener('change', renderizarRelatos)
@@ -1331,6 +1384,8 @@ if (FORM_PEDIDO) {
         adicionarSeDefinido(corpo, 'order_items_id', lerValorInteiro(INPUT_PEDIDO_MENU_ID))
         adicionarSeDefinido(corpo, 'payment_method', lerTexto(SELECT_PEDIDO_PAYMENT))
         adicionarSeDefinido(corpo, 'status', lerTexto(SELECT_PEDIDO_STATUS))
+        adicionarSeDefinido(corpo, 'order_type', lerTexto(SELECT_PEDIDO_ORDER_TYPE))
+        adicionarSeDefinido(corpo, 'table_number', lerTexto(INPUT_PEDIDO_TABLE_NUMBER))
         adicionarSeDefinido(corpo, 'courier_name', lerTexto(INPUT_PEDIDO_COURIER))
         const estimadoTexto = lerTexto(INPUT_PEDIDO_ESTIMATED)
         if (estimadoTexto) {

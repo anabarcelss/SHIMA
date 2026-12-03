@@ -38,6 +38,10 @@
     </header>
     <section>
         <p class="subtitulo">SEU SUSHI FAVORITO ESTÁ AQUI <span>&mdash;</span> 和食</p>
+        <div class="status__loja__container" id="blocoStatusLojaHero" hidden>
+            <span class="status__loja" id="statusLojaHero" role="status" aria-live="polite"></span>
+            <span class="status__loja__detalhe" id="statusLojaMensagemHero" hidden></span>
+        </div>
         <h1>Bateu a fome?<br>Vai de SHIMA!</h1>
         <h2>O melhor da culinária oriental pertinho de você. Peça agora online e receba fresquinho em casa.</h2>
         <a href="cardapio.html" class="container__botao_cardapio" id="btnAcessarCardapio" data-destino-cardapio="cardapio.html">Acesse o cardápio<span>&rarr;</span></a>
@@ -96,7 +100,7 @@
         </div>
         <div class="footer__info">
             <p>📍 R. Canindé, 39 - São Pedro, Vitória - ES, 29030-120, Brasil</p>
-            <p>🕒 Quinta à terça, das 18:30h às 22:30h</p>
+            <p class="footer__horario">🕒 Quinta à terça, das 18:30h às 22:30h <span class="status__loja status__loja--compacto" id="statusLojaRodape" hidden></span></p>
         </div>
         <p class="footer__copyright">© 2026 Shima Culinária Oriental — Todos os direitos reservados.</p>
     </footer>

@@ -6,20 +6,14 @@ const { API_URL, requisicaoApi } = window.SHIMA_API
 
 const CHAVE_CARRINHO = 'shima_carrinho'
 const IMAGEM_PADRAO = '../img/image_combinado_tela_inicial.png'
+const IMAGEM_YAKISOBA = '../img/image_yakisoba.jpg'
+const IMAGEM_TEMAKI = '../img/image_temaki.png'
 
 const MAPA_IMAGENS_COMBOS = {
     'combo shima start': '../img/imagens_combos/combo_shima_start.jpg',
     'combo shima uno': '../img/imagens_combos/combo_shima_uno.jpg',
     'combo shima mix': '../img/imagens_combos/combo_shima_mix.jpg',
     'combo shima fresh': '../img/imagens_combos/combo_shima_fresh.jpg',
-    'combo shima fusion': '../img/imagens_combos/combo_shima_fusion.jpg',
-    'combo shima classic': '../img/imagens_combos/combo_shima_classic.jpg',
-    'combo shima crunch': '../img/imagens_combos/combo_shima_crunch.jpg',
-    'combo shima black': '../img/imagens_combos/combo_shima_black.jpg',
-    'combo shima hot': '../img/imagens_combos/combo_shima_hot.jpg',
-    'combo shima salmao': '../img/imagens_combos/combo_shima_salmao.jpg',
-    'combo shima familia': '../img/imagens_combos/combo_shima_familia.jpg',
-    'combo shima gold': '../img/imagens_combos/combo_shima_gold.jpg',
 }
 
 const SECOES_VALIDAS = [
@@ -195,7 +189,19 @@ function estaEmAmbienteLocal() {
     return hostPagina === 'localhost' || hostPagina === '127.0.0.1' || hostPagina === ''
 }
 
-function resolverUrlImagem(item) {
+function obterImagemPadraoItem(item, idSecao) {
+    const nomeNormalizado = normalizarTexto(item && item.name)
+    if (idSecao === 'yakisoba' || nomeNormalizado.startsWith('yakisoba')) {
+        return IMAGEM_YAKISOBA
+    }
+    if (idSecao === 'temaki' || nomeNormalizado.startsWith('temaki')) {
+        return IMAGEM_TEMAKI
+    }
+    return IMAGEM_PADRAO
+}
+
+function resolverUrlImagem(item, idSecao) {
+    const imagemFallback = obterImagemPadraoItem(item, idSecao)
     let urlBruta = ''
     if (item && Array.isArray(item.images) && item.images.length > 0 && item.images[0]) {
         if (typeof item.images[0].url === 'string') {
@@ -210,7 +216,7 @@ function resolverUrlImagem(item) {
                 return caminho
             }
         }
-        return IMAGEM_PADRAO
+        return imagemFallback
     }
 
     // Rejeita traversal, contrabarra e caracteres de controle antes de montar qualquer src
@@ -425,9 +431,10 @@ function criarCardItem(item, idSecao) {
     const ehBebida = idSecao === 'bebidas'
     const temEstoqueDefinido = item.stock !== null && item.stock !== undefined
     const indisponivel = temEstoqueDefinido && Number(item.stock) <= 0
-    const urlImagem = resolverUrlImagem(item)
+    const imagemFallback = obterImagemPadraoItem(item, idSecao)
+    const urlImagem = resolverUrlImagem(item, idSecao)
     // Bebidas sem foto própria não exibem foto de sushi como fallback
-    const mostrarImagem = !ehBebida || urlImagem !== IMAGEM_PADRAO
+    const mostrarImagem = !ehBebida || urlImagem !== imagemFallback
 
     const card = document.createElement('article')
     if (indisponivel) {
@@ -446,7 +453,7 @@ function criarCardItem(item, idSecao) {
             }
             if (!usouFallback) {
                 usouFallback = true
-                img.setAttribute('src', IMAGEM_PADRAO)
+                img.setAttribute('src', imagemFallback)
             }
         })
         card.appendChild(img)

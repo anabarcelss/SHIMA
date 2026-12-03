@@ -492,19 +492,76 @@ async function executarAcaoAdmin(caminho, opcoes, mensagemSucesso, aoConcluir) {
     return res.dados
 }
 
-function montarTextoItensPedido(pedido) {
+function extrairCombosLegadosDeObservacoes(notesBruto) {
+    if (typeof notesBruto !== 'string' || !notesBruto.trim()) {
+        return { combosLegados: [], observacoesLimpas: '' }
+    }
+
+    const texto = notesBruto.trim()
+    const separador = texto.includes('; ') ? '; ' : ' | '
+    const segmentos = texto.split(separador).map((s) => s.trim()).filter(Boolean)
+    const combosLegados = []
+    const observacoesRestantes = []
+
+    for (const seg of segmentos) {
+        const matchCombo = seg.match(/^(?:(\d+x)\s+)?Combo Personalizado\s*\((.+)\)$/i)
+        if (matchCombo && /Peças\s*:/i.test(matchCombo[2])) {
+            const prefixoQtd = matchCombo[1] ? `${matchCombo[1]} ` : ''
+            const partesInternas = matchCombo[2].split('|').map((p) => p.trim()).filter(Boolean)
+            const outrasPartes = []
+
+            for (const parte of partesInternas) {
+                if (/^Peças\s*:/i.test(parte)) {
+                    combosLegados.push(`${prefixoQtd}Combo Personalizado (${parte})`)
+                } else {
+                    outrasPartes.push(parte)
+                }
+            }
+
+            if (outrasPartes.length > 0) {
+                observacoesRestantes.push(`${prefixoQtd}Combo Personalizado (${outrasPartes.join(' | ')})`)
+            }
+            continue
+        }
+
+        observacoesRestantes.push(seg)
+    }
+
+    return {
+        combosLegados,
+        observacoesLimpas: observacoesRestantes.join(separador),
+    }
+}
+
+function montarResumoItensEObservacoesAdmin(pedido) {
+    const partesItens = []
+
     if (Array.isArray(pedido.order_items) && pedido.order_items.length > 0) {
-        return pedido.order_items
-            .map((item) => {
-                const nome = item.menuItem && item.menuItem.name ? item.menuItem.name : `Item #${item.menu_item_id}`
-                return `${item.quantity || 1}x ${nome}`
-            })
+        for (const item of pedido.order_items) {
+            const nome = item.menuItem && item.menuItem.name ? item.menuItem.name : `Item #${item.menu_item_id}`
+            partesItens.push(`${item.quantity || 1}x ${nome}`)
+        }
+    } else if (pedido.order_items_id) {
+        partesItens.push(`Item #${pedido.order_items_id}`)
+    }
+
+    const { combosLegados, observacoesLimpas } = extrairCombosLegadosDeObservacoes(pedido.notes)
+
+    if (Array.isArray(pedido.unit_items) && pedido.unit_items.length > 0) {
+        const listaPecas = pedido.unit_items
+            .map((ui) => `${ui.quantity || 1}x ${ui.name || `Peça #${ui.unit_id}`}`)
             .join(', ')
+        partesItens.push(`Combo Personalizado (${listaPecas})`)
+    } else if (combosLegados.length > 0) {
+        for (const comboTexto of combosLegados) {
+            partesItens.push(comboTexto)
+        }
     }
-    if (pedido.order_items_id) {
-        return `Item #${pedido.order_items_id}`
+
+    return {
+        textoItens: partesItens.length > 0 ? partesItens.join(', ') : 'Itens não informados',
+        observacoesLimpas,
     }
-    return 'Itens não informados'
 }
 
 function resolverTipoPedidoAdmin(pedido) {
@@ -638,7 +695,8 @@ function renderizarPedidos() {
         } else {
             card.appendChild(criarTexto('p', 'Modalidade: Retirada no balcão', 'admin__card__texto'))
         }
-        card.appendChild(criarTexto('p', `Itens: ${montarTextoItensPedido(pedido)}`, 'admin__card__texto'))
+        const resumoItensObs = montarResumoItensEObservacoesAdmin(pedido)
+        card.appendChild(criarTexto('p', `Itens: ${resumoItensObs.textoItens}`, 'admin__card__texto'))
         let textoPagamento = `Pagamento: ${pedido.payment_method || 'Pix'} | Total: ${formatarMoeda(pedido.total_amount)}`
         if (pedido.change_for) {
             textoPagamento += ` | Troco para: ${formatarMoeda(pedido.change_for)}`
@@ -656,8 +714,8 @@ function renderizarPedidos() {
         if (pedido.is_preorder && pedido.preorder_note) {
             card.appendChild(criarTexto('p', `Encomenda para: ${pedido.preorder_note}`, 'admin__card__texto'))
         }
-        if (pedido.notes) {
-            card.appendChild(criarTexto('p', `Observações: ${pedido.notes}`, 'admin__card__texto'))
+        if (resumoItensObs.observacoesLimpas) {
+            card.appendChild(criarTexto('p', `Observações: ${resumoItensObs.observacoesLimpas}`, 'admin__card__texto'))
         }
         if (pedido.last_print_error) {
             card.appendChild(criarTexto('p', `Último erro de impressão: ${pedido.last_print_error}`, 'admin__card__erro'))

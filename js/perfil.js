@@ -438,23 +438,79 @@ function renderizarEnderecos(enderecos) {
     }
 }
 
-function montarTextoItensPedido(pedido) {
+function extrairCombosLegadosDeObservacoes(notesBruto) {
+    if (typeof notesBruto !== 'string' || !notesBruto.trim()) {
+        return { combosLegados: [], observacoesLimpas: '' }
+    }
+
+    const texto = notesBruto.trim()
+    const separador = texto.includes('; ') ? '; ' : ' | '
+    const segmentos = texto.split(separador).map((s) => s.trim()).filter(Boolean)
+    const combosLegados = []
+    const observacoesRestantes = []
+
+    for (const seg of segmentos) {
+        const matchCombo = seg.match(/^(?:(\d+x)\s+)?Combo Personalizado\s*\((.+)\)$/i)
+        if (matchCombo && /Peças\s*:/i.test(matchCombo[2])) {
+            const prefixoQtd = matchCombo[1] ? `${matchCombo[1]} ` : ''
+            const partesInternas = matchCombo[2].split('|').map((p) => p.trim()).filter(Boolean)
+            const outrasPartes = []
+
+            for (const parte of partesInternas) {
+                if (/^Peças\s*:/i.test(parte)) {
+                    combosLegados.push(`${prefixoQtd}Combo Personalizado (${parte})`)
+                } else {
+                    outrasPartes.push(parte)
+                }
+            }
+
+            if (outrasPartes.length > 0) {
+                observacoesRestantes.push(`${prefixoQtd}Combo Personalizado (${outrasPartes.join(' | ')})`)
+            }
+            continue
+        }
+
+        observacoesRestantes.push(seg)
+    }
+
+    return {
+        combosLegados,
+        observacoesLimpas: observacoesRestantes.join(separador),
+    }
+}
+
+function montarResumoItensEObservacoes(pedido) {
+    const partesItens = []
+
     if (Array.isArray(pedido.order_items) && pedido.order_items.length > 0) {
-        return pedido.order_items
-            .map((oi) => {
-                const menu = oi.menuItem || {}
-                const nome = menu.name || `Item #${oi.menu_item_id}`
-                return `${oi.quantity || 1}x ${nome}`
-            })
+        for (const oi of pedido.order_items) {
+            const menu = oi.menuItem || {}
+            const nome = menu.name || `Item #${oi.menu_item_id}`
+            partesItens.push(`${oi.quantity || 1}x ${nome}`)
+        }
+    } else if (pedido.Menu_item && pedido.Menu_item.name) {
+        partesItens.push(pedido.Menu_item.name)
+    } else if (pedido.order_items_id) {
+        partesItens.push(`Item #${pedido.order_items_id}`)
+    }
+
+    const { combosLegados, observacoesLimpas } = extrairCombosLegadosDeObservacoes(pedido.notes)
+
+    if (Array.isArray(pedido.unit_items) && pedido.unit_items.length > 0) {
+        const listaPecas = pedido.unit_items
+            .map((ui) => `${ui.quantity || 1}x ${ui.name || `Peça #${ui.unit_id}`}`)
             .join(', ')
+        partesItens.push(`Combo Personalizado (${listaPecas})`)
+    } else if (combosLegados.length > 0) {
+        for (const comboTexto of combosLegados) {
+            partesItens.push(comboTexto)
+        }
     }
-    if (pedido.Menu_item && pedido.Menu_item.name) {
-        return pedido.Menu_item.name
+
+    return {
+        textoItens: partesItens.length > 0 ? partesItens.join(', ') : 'Itens do pedido',
+        observacoesLimpas,
     }
-    if (pedido.order_items_id) {
-        return `Item #${pedido.order_items_id}`
-    }
-    return 'Itens do pedido'
 }
 
 function resolverTipoPedidoPerfil(pedido) {
@@ -508,7 +564,8 @@ function renderizarPedidos(pedidos) {
             card.appendChild(criarTexto('p', `Data: ${dataTexto}`, 'perfil__card__texto'))
         }
 
-        card.appendChild(criarTexto('p', `Itens: ${montarTextoItensPedido(pedido)}`, 'perfil__card__texto'))
+        const resumoItensObs = montarResumoItensEObservacoes(pedido)
+        card.appendChild(criarTexto('p', `Itens: ${resumoItensObs.textoItens}`, 'perfil__card__texto'))
 
         if (tipoPedido === 'delivery') {
             const end = pedido.deliveryAddressRecord || pedido.address
@@ -544,8 +601,8 @@ function renderizarPedidos(pedidos) {
         const resumoFinanceiro = `Pagamento: ${pedido.payment_method || 'Pix'}${taxaParte} | Total: ${formatarMoeda(pedido.total_amount)}`
         card.appendChild(criarTexto('p', resumoFinanceiro, 'perfil__card__texto'))
 
-        if (pedido.notes) {
-            card.appendChild(criarTexto('p', `Observações: ${pedido.notes}`, 'perfil__card__texto'))
+        if (resumoItensObs.observacoesLimpas) {
+            card.appendChild(criarTexto('p', `Observações: ${resumoItensObs.observacoesLimpas}`, 'perfil__card__texto'))
         }
 
         if (pedido.status !== 'Cancelado') {

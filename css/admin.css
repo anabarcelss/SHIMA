@@ -212,7 +212,7 @@
 #adminConteudo .admin__form textarea {
     background-color: var(--cor-de-fundo);
     color: var(--branco-destaque);
-    border: 1px solid rgba(244, 223, 131, 0.2);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
     border-radius: 6px;
     padding: 10px;
     font-family: Poppins, sans-serif;
@@ -592,7 +592,7 @@
     flex: 1 1 160px;
     background-color: var(--cor-de-fundo);
     color: var(--branco-destaque);
-    border: 1px solid rgba(244, 223, 131, 0.22);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
     border-radius: 6px;
     padding: 7px 10px;
     font-family: Poppins, sans-serif;
@@ -625,7 +625,7 @@
 #adminConteudo .admin__barra input[type="date"] {
     background-color: var(--cor-de-fundo);
     color: var(--branco-destaque);
-    border: 1px solid rgba(244, 223, 131, 0.2);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
     border-radius: 6px;
     padding: 9px 10px;
     font-family: Poppins, sans-serif;

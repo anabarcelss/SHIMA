@@ -59,9 +59,9 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
    - Scripts que convivem em uma mesma página (`js/sessao.js` e `js/cardapio.js`) também usam IIFE `(function () { ... })()` após `"use strict";` para evitar colisão de identificadores no escopo global.
    - `app.js` (na raiz) cuida do cadastro (`html/cadastro.html`), consulta ViaCEP preenchendo `#es` oculto (fallback `'ES'`), auto-login e redirecionamento seguro.
    - `js/login.js` cuida do login (`html/login.html`), alternância WhatsApp/CPF, envio de `rememberMe` e redirecionamento pós-login para destino validado (`cardapio.html` por padrão).
-   - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`, `html/relatar-erro.html`), sincronização via cookie `HttpOnly` `shima_access_token` e renovação automática via `POST /refresh` se expirar havendo `shima_refresh_token`, alternância entre `#btnPedirAgora` (botão dourado `"Pedir agora"` consistente tanto na Home quanto no Cardápio) e `#menuUsuario` (com **Perfil** → `perfil.html`, **Pedidos** → `perfil.html#pedidos`, `#linkMenuAdmin` em memória e **Sair**).
-   - `js/perfil.js` (IIFE standalone sem `sessao.js`) opera `html/perfil.html` (cujo header contém **apenas o logo e o botão Voltar para `index.html`, sem `#menuUsuario`**), redireciona deslogados para `login.html?redirect=perfil.html`, ordena as seções como **Meus Dados** -> **Meus Pedidos** -> **Combos mais pedidos** -> **Meus Endereços**, exibe os dados cadastrais em texto simples por padrão (CPF parcialmente oculto) liberando inputs e campos de senha apenas ao clicar em **Editar dados**, gerencia endereços com a lista primeiro e modal `<dialog id="modalEnderecoPerfil">` via `GET /cep/:cep`, exibe combos mais pedidos com botão **Pedir novamente** (desabilitado como `"Indisponível"` em `stock <= 0`) e lista histórico de pedidos.
-   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL com `#promocoes`, `#entradas` e fallback legado `#bolinha_de_salmao`, marcação de itens com `stock <= 0` como `"Indisponível"` sem abertura de modal, `/menu`, `/units`, validação estrita de imagens raster `.jpg/.jpeg/.png/.webp/.avif` sem traversal/hosts privados, omissão de foto de fallback + adição direta agrupada em `Bebidas` e modal de adicionais para comidas/entradas), a revisão do carrinho (`shima_carrinho`, redirecionando clientes deslogados para `login.html?redirect=pagamento.html` ao clicar em **Ir para o pagamento**) e o envio do pedido (`POST /pedidos` com `notes`: redireciona para `login.html?redirect=pagamento.html` em `401` preservando o carrinho; trata `403 RESTAURANT_CLOSED` preservando o carrinho, exibindo aviso de que o pedido pode chegar em horário diferente devido à demanda e liberando o envio como **Encomenda** `is_preorder: true` + `preorder_note`; Dinheiro/Cartão/Voucher auto-confirmados com loja aberta ou `Pendente` quando encomenda).
+   - `js/sessao.js` cuida do menu do usuário logado no topo (`html/index.html`, `html/cardapio.html`, `html/admin.html`, `html/relatar-erro.html`), do badge dinâmico de loja aberta/fechada na `index.html` (`GET /store/status` no Hero e no rodapé, ocultado se a API falhar), sincronização via cookie `HttpOnly` `shima_access_token` e renovação automática via `POST /refresh` se expirar havendo `shima_refresh_token`, alternância entre `#btnPedirAgora` (botão dourado `"Pedir agora"` consistente tanto na Home quanto no Cardápio) e `#menuUsuario` (com **Perfil** → `perfil.html`, **Pedidos** → `perfil.html#pedidos`, `#linkMenuAdmin` em memória e **Sair**).
+   - `js/perfil.js` (IIFE standalone sem `sessao.js`) opera `html/perfil.html` (cujo header contém **apenas o logo e o botão Voltar para `index.html`, sem `#menuUsuario`**), redireciona deslogados para `login.html?redirect=perfil.html`, ordena as seções como **Meus Dados** -> **Meus Pedidos** -> **Combos mais pedidos** -> **Meus Endereços**, exibe os dados cadastrais em texto simples por padrão (CPF parcialmente oculto) liberando inputs e campos de senha apenas ao clicar em **Editar dados**, gerencia endereços com a lista primeiro e modal `<dialog id="modalEnderecoPerfil">` via `GET /cep/:cep`, exibe combos mais pedidos com botão **Pedir novamente** (desabilitado como `"Indisponível"` em `stock <= 0`) e lista histórico de pedidos exibindo `order_items` e peças de `unit_items` ("Monte seu Combo") em **Itens** (com fallback parser para pedidos legados que guardavam as peças em `notes`).
+   - `js/cardapio.js`, `js/carrinho.js` e `js/pagamento.js` gerenciam respectivamente o cardápio (ativando a seção do `#hash` da URL com `#promocoes`, `#entradas` e fallback legado `#bolinha_de_salmao`, marcação de itens com `stock <= 0` como `"Indisponível"` sem abertura de modal, `/menu`, `/units`, mapa local apenas com os 4 combos que possuem arquivo em `img/imagens_combos/` e fallbacks dedicados `image_yakisoba.jpg` para Yakisoba e `image_temaki.png` para Temaki, validação estrita de imagens raster `.jpg/.jpeg/.png/.webp/.avif` sem traversal/hosts privados, omissão de foto de fallback + adição direta agrupada em `Bebidas` e modal de adicionais para comidas/entradas), a revisão do carrinho (`shima_carrinho`, redirecionando clientes deslogados para `login.html?redirect=pagamento.html` ao clicar em **Ir para o pagamento**) e o envio do pedido (`POST /pedidos` com `unit_items` estruturados e `notes` limpo apenas com adicionais/observações/troco; descrições de Cartão/Dinheiro adaptadas dinamicamente para Entrega/Retirada/Consumo no local; modal de confirmação exibindo `#ID`, modalidade, pagamento, total final e link para `perfil.html#pedidos` em todos os fluxos; redireciona para `login.html?redirect=pagamento.html` em `401` preservando o carrinho; trata `403 RESTAURANT_CLOSED` preservando o carrinho, exibindo aviso de que o pedido pode chegar em horário diferente devido à demanda e liberando o envio como **Encomenda** `is_preorder: true` + `preorder_note`; Dinheiro/Cartão/Voucher auto-confirmados com loja aberta ou `Pendente` quando encomenda).
    - `js/admin.js` (IIFE após `js/sessao.js`) protege e opera `html/admin.html`, validando `role === 'admin'` em `GET /users/:id` e oferecendo controle de **abrir/fechar restaurante** (`GET/PUT /store/status`), aba inicial **Dashboard** (`GET /pedidos/dashboard` com Horário de Brasília, pagamentos e combos populares), CRUD completo para Pedidos (confirmar Pix/encomenda, alterar, cancelar, excluir e despachar via bot WhatsApp), Cardápio e Imagens (incluindo categoria `Promoções`, botões rápidos **Indisponibilizar** / **Repor estoque** e upload de foto), Peças Unitárias, Clientes (com CEP automático via `GET /cep/:cep`), Endereços (com CEP automático via `GET /cep/:cep`) e (quando `errorReportsEnabled === true` em `GET /app-config`) Relatos de Erro.
    - `js/relatar-erro.js` (IIFE após `js/sessao.js`) opera `html/relatar-erro.html` exclusivamente quando `GET /app-config` indica modo dev (`errorReportsEnabled: true`), permitindo relatos de erro (WhatsApp, Pedido, Cadastro, Login) logados (salvando/reaproveitando o perfil de dispositivo/conexão/operadora no `customer_id` com edição) ou anônimos (com contato opcional). O botão flutuante `#btnRelatarErroDev` é injetado no evento `load` por `js/api.js` nas telas do cliente apenas em modo dev.
 5. **Regras de DOM e eventos:**
@@ -103,6 +103,21 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
   - Respeite o limite de `16kb` no corpo JSON antes mesmo de enviar.
   - Leia `authorization` e `RateLimit-Reset` dos `exposedHeaders` retornados pelo backend.
 
+## Acessibilidade e Contraste Visual (WCAG 2.1 — Nível AA Obrigatório)
+
+Toda interface CSS/HTML deste projeto deve cumprir rigorosamente os critérios de contraste **Nível AA (Padrão de mercado)**:
+
+- **Texto normal (SC 1.4.3):** pelo menos **4,5:1** entre texto e fundo (ex.: nunca usar `#535353` em fundo escuro, nem dourado claro `#A88242` sobre `#F7F5EC`, nem regras genéricas `section:nth-of-type(...) h2` escurecendo texto sobre fundo escuro).
+- **Texto grande (SC 1.4.3):** pelo menos **3:1** (fontes a partir de `18pt` / `~24px` em peso normal ou `14pt` / `~18,67px` em negrito).
+- **Elementos não textuais (SC 1.4.11):** pelo menos **3:1** para ícones essenciais, bordas de inputs/botões (`--borda-controle: rgba(244, 223, 131, 0.45)`), indicadores de foco (`:focus-visible` com `--foco-visivel: #F3E2BE`) e gráficos/badges.
+
+## Importações com `require()` e Regra de Lint (`npm run lint`)
+
+- Em todo código Node.js deste repositório (`tests/`, `scripts/`), **todas as importações devem ser feitas diretamente com `require()`** (`require('pacote')` ou `require('./caminho-relativo.js')`).
+- **Proibido usar `path.resolve(...)` ou `path.join(__dirname, 'literal')` dentro de `require()`**, bem como caminhos relativos para `node_modules`.
+- Reserve `path.resolve`/`path.join` exclusivamente para operações de sistema de arquivos (`fs`, `spawnSync`, sandbox DOM) ou carga dinâmica estritamente necessária (ex.: `tests/liveBackend.test.js`, documentada na allowlist de `scripts/lint-imports.js`).
+- Essa regra é validada automaticamente pelo script `scripts/lint-imports.js` (`npm run lint`) e integra o portão obrigatório `npm test`.
+
 ## Atualização Obrigatória da Documentação
 
 - **A cada alteração de código, atualize a documentação ao final da tarefa:**
@@ -119,8 +134,9 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
    - Para cada bug que acontecer ou for corrigido, crie um teste dedicado em `tests/regression.test.js` reproduzindo exatamente o cenário do bug para garantir que ele nunca volte.
    - Atualize o catálogo em `tests.md` quando adicionar novos casos `REG-XXX`.
 3. **Portão obrigatório antes de concluir qualquer tarefa:**
-   - `node --check` sem erros nos 10 arquivos `.js`.
-   - `npm test` 100% verde (`exit code 0`, cobrindo integração + não-regressão + segurança/XSS).
+   - `node --check` sem erros nos 10 arquivos `.js` (e `scripts/lint-imports.js`).
+   - `npm run lint` sem violações (`exit code 0`).
+   - `npm test` 100% verde (`exit code 0`, cobrindo integração + não-regressão + segurança/XSS + CI/CD + lint).
    - Quando a mudança envolver contrato com a API, rode também `npm run test:live` contra o backend `shima` + MySQL e confirme `exit code 0`.
 
 ## Estrutura do Projeto
@@ -130,14 +146,16 @@ SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-043 / SEC-001..SEC-008
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-050 / SEC-001..SEC-008
 ├── .github/
 │   └── workflows/
 │       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)
 ├── favicon.ico               # Ícone multi-resolução (16/32/48/64px) servido na raiz para compatibilidade com VPS
 ├── .env.example              # Template de variáveis públicas de deploy (nunca versionar .env com segredos)
-├── package.json              # Scripts de teste usando Node.js nativo
+├── package.json              # Scripts de teste e lint usando Node.js nativo
 ├── app.js                    # Lógica da página de cadastro + consulta ViaCEP + auto-login
+├── scripts/
+│   └── lint-imports.js       # Regra de lint garantindo require() direto sem path.resolve/path.join estático
 ├── deploy/
 │   ├── deploy-frontend-vps.sh # Deploy zero-downtime na VPS (/opt/Front/SHIMA) com smoke test e rollback automático
 │   ├── nginx-frontend.conf   # Proxy/webroot Nginx endurecido para VPS (/opt/Front/SHIMA, /favicon.ico, redirect www e CSP HTTP)
@@ -183,7 +201,7 @@ SHIMA/
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
     ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (14 testes)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-043
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-050
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-008)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (3 testes)
@@ -221,6 +239,7 @@ SHIMA/
 |---|---|
 | Checar sintaxe JS | `node --check app.js js/api.js js/login.js js/sessao.js js/cardapio.js js/carrinho.js js/pagamento.js js/admin.js js/relatar-erro.js js/perfil.js` |
 | Rodar todos os testes automatizados | `npm test` |
+| Rodar verificação de lint (`require()`) | `npm run lint` |
 | Rodar apenas integração | `npm run test:integration` |
 | Rodar apenas não-regressão | `npm run test:regression` |
 | Rodar apenas segurança e anti-XSS | `npm run test:security` |

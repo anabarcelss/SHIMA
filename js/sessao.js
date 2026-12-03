@@ -29,6 +29,10 @@ const LINK_ADMIN = document.querySelector('#linkMenuAdmin')
 const BTN_SAIR = document.querySelector('#btnMenuSair')
 const AVISO_MENU = document.querySelector('#avisoMenuUsuario')
 const LINKS_CARDAPIO = document.querySelectorAll('[data-destino-cardapio]')
+const BLOCO_STATUS_LOJA_HERO = document.querySelector('#blocoStatusLojaHero')
+const STATUS_LOJA_HERO = document.querySelector('#statusLojaHero')
+const STATUS_LOJA_MENSAGEM_HERO = document.querySelector('#statusLojaMensagemHero')
+const STATUS_LOJA_RODAPE = document.querySelector('#statusLojaRodape')
 
 function extrairIdUsuario(payload) {
     if (!payload || typeof payload !== 'object') {
@@ -232,6 +236,62 @@ document.addEventListener('keydown', (evento) => {
         fecharDropdown()
     }
 })
+
+async function carregarStatusLojaHome() {
+    if (!STATUS_LOJA_HERO && !STATUS_LOJA_RODAPE) {
+        return
+    }
+
+    try {
+        const res = await requisicaoApi('/store/status', { method: 'GET' })
+        if (!res.ok || !res.dados || typeof res.dados.is_open !== 'boolean') {
+            if (BLOCO_STATUS_LOJA_HERO) BLOCO_STATUS_LOJA_HERO.hidden = true
+            if (STATUS_LOJA_RODAPE) STATUS_LOJA_RODAPE.hidden = true
+            return
+        }
+
+        const aberta = res.dados.is_open
+        const texto = aberta ? '● Aberto agora' : '● Fechado no momento'
+        const classeEstado = aberta ? 'status__loja--aberto' : 'status__loja--fechado'
+
+        if (STATUS_LOJA_HERO) {
+            STATUS_LOJA_HERO.textContent = texto
+            STATUS_LOJA_HERO.classList.remove('status__loja--aberto', 'status__loja--fechado')
+            STATUS_LOJA_HERO.classList.add(classeEstado)
+        }
+        if (STATUS_LOJA_MENSAGEM_HERO) {
+            const msg = !aberta && typeof res.dados.closed_message === 'string'
+                ? res.dados.closed_message.trim()
+                : ''
+            STATUS_LOJA_MENSAGEM_HERO.textContent = msg
+            STATUS_LOJA_MENSAGEM_HERO.hidden = !msg
+        }
+        if (BLOCO_STATUS_LOJA_HERO) {
+            BLOCO_STATUS_LOJA_HERO.hidden = false
+        }
+
+        if (STATUS_LOJA_RODAPE) {
+            STATUS_LOJA_RODAPE.textContent = texto
+            STATUS_LOJA_RODAPE.classList.remove('status__loja--aberto', 'status__loja--fechado')
+            STATUS_LOJA_RODAPE.classList.add(classeEstado)
+            STATUS_LOJA_RODAPE.hidden = false
+        }
+    } catch (_erro) {
+        if (BLOCO_STATUS_LOJA_HERO) BLOCO_STATUS_LOJA_HERO.hidden = true
+        if (STATUS_LOJA_RODAPE) STATUS_LOJA_RODAPE.hidden = true
+    }
+}
+
+// Dispara somente no evento load para não interferir no ciclo inicial de autenticação
+if ((STATUS_LOJA_HERO || STATUS_LOJA_RODAPE) && typeof window.addEventListener === 'function') {
+    if (document.readyState === 'complete') {
+        carregarStatusLojaHome()
+    } else {
+        window.addEventListener('load', () => {
+            carregarStatusLojaHome()
+        })
+    }
+}
 
 carregarSessao()
 })();

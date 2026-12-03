@@ -241,7 +241,7 @@ main section.pagamento__bloco:nth-of-type(n) {
 .bloco__extra input {
     background-color: var(--cor-de-fundo-baloes);
     color: var(--branco-destaque);
-    border: 1px solid rgba(244, 223, 131, 0.16);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
     border-radius: 6px;
     padding: 10px;
     font-family: Poppins, sans-serif;
@@ -365,4 +365,36 @@ main section.pagamento__bloco:nth-of-type(n) {
     padding: 8px 10px;
     color: #f3e2be;
     font-weight: 500;
+}
+
+.confirmacao__resumo {
+    width: 100%;
+    box-sizing: border-box;
+    background-color: var(--cor-de-fundo);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    text-align: left;
+}
+
+.confirmacao__resumo[hidden] {
+    display: none;
+}
+
+.confirmacao__resumo__linha {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-family: Montserrat, sans-serif;
+    font-size: 0.84rem;
+    color: var(--branco-destaque);
+}
+
+.confirmacao__resumo__linha strong {
+    color: var(--dourado-texto);
+    font-weight: 600;
 }

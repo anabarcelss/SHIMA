@@ -148,7 +148,7 @@
                 <input type="radio" name="metodo_pagamento" value="Cartão Crédito">
                 <div>
                     <strong>Cartão de Crédito</strong>
-                    <span>Pagamento na entrega (maquininha)</span>
+                    <span id="desc_cartao_credito">Pagamento na entrega (maquininha)</span>
                 </div>
             </label>
 
@@ -156,7 +156,7 @@
                 <input type="radio" name="metodo_pagamento" value="Cartão Débito">
                 <div>
                     <strong>Cartão de Débito</strong>
-                    <span>Pagamento na entrega (maquininha)</span>
+                    <span id="desc_cartao_debito">Pagamento na entrega (maquininha)</span>
                 </div>
             </label>
 
@@ -164,7 +164,7 @@
                 <input type="radio" name="metodo_pagamento" value="Dinheiro">
                 <div>
                     <strong>Dinheiro</strong>
-                    <span>Pagamento em espécie na entrega</span>
+                    <span id="desc_dinheiro">Pagamento em espécie na entrega</span>
                 </div>
             </label>
 
@@ -204,12 +204,16 @@
             <div class="icone__sucesso">&check;</div>
             <h3 id="titulo_confirmacao">Pedido Confirmado!</h3>
             <p id="mensagem_confirmacao"></p>
+            <div id="resumo_confirmacao_pedido" class="confirmacao__resumo" hidden></div>
             <p id="mensagem_whatsapp_bot" class="mensagem__form" role="status" aria-live="polite" hidden></p>
             <button type="button" id="btn_acompanhar_whatsapp" class="container__botao_cardapio" hidden>
                 Acompanhar pedido pelo WhatsApp<span>&rarr;</span>
             </button>
             <a href="https://wa.me/5527996458193" id="btn_ir_whatsapp" target="_blank" rel="noopener noreferrer" class="container__botao_cardapio" hidden>
                 Confirmar pedido via WhatsApp<span>&rarr;</span>
+            </a>
+            <a href="perfil.html#pedidos" id="btn_ver_pedidos_confirmacao" class="container__botao container__botao--secundario">
+                Ver meus pedidos
             </a>
             <a href="cardapio.html" id="btn_voltar_cardapio" class="container__botao container__botao--secundario">
                 Voltar ao cardápio

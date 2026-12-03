@@ -37,6 +37,9 @@ const BTN_CANCELAR_NOVO_ENDERECO = document.querySelector('#btn_cancelar_novo_en
 const BLOCO_MESA_LOCAL = document.querySelector('#bloco_mesa_local')
 const INPUT_NUMERO_MESA = document.querySelector('#numero_mesa')
 const RADIOS_PAGAMENTO = document.querySelectorAll('input[name="metodo_pagamento"]')
+const DESC_CARTAO_CREDITO = document.querySelector('#desc_cartao_credito')
+const DESC_CARTAO_DEBITO = document.querySelector('#desc_cartao_debito')
+const DESC_DINHEIRO = document.querySelector('#desc_dinheiro')
 const BLOCO_TROCO = document.querySelector('#bloco_troco')
 const INPUT_TROCO = document.querySelector('#valor_troco')
 const MENSAGEM_PAGAMENTO = document.querySelector('#mensagemPagamento')
@@ -50,6 +53,7 @@ const ESTADO_CARREGANDO = document.querySelector('#estado_carregando')
 const ESTADO_CONCLUIDO = document.querySelector('#estado_concluido')
 const TITULO_CONFIRMACAO = document.querySelector('#titulo_confirmacao')
 const MENSAGEM_CONFIRMACAO = document.querySelector('#mensagem_confirmacao')
+const RESUMO_CONFIRMACAO_PEDIDO = document.querySelector('#resumo_confirmacao_pedido')
 const MENSAGEM_WHATSAPP_BOT = document.querySelector('#mensagem_whatsapp_bot')
 const BTN_ACOMPANHAR_WHATSAPP = document.querySelector('#btn_acompanhar_whatsapp')
 const BTN_IR_WHATSAPP = document.querySelector('#btn_ir_whatsapp')
@@ -150,6 +154,23 @@ function obterEnderecoSelecionado() {
     return enderecosCliente.find((e) => Number(e.id) === Number(enderecoSelecionadoId)) || null
 }
 
+function atualizarDescricoesPagamento(tipo) {
+    let textoCartao = 'Pagamento na entrega (maquininha)'
+    let textoDinheiro = 'Pagamento em espécie na entrega'
+
+    if (tipo === 'pickup') {
+        textoCartao = 'Pagamento na retirada (maquininha no balcão)'
+        textoDinheiro = 'Pagamento em espécie na retirada'
+    } else if (tipo === 'dine_in') {
+        textoCartao = 'Pagamento no local (maquininha)'
+        textoDinheiro = 'Pagamento em espécie no local'
+    }
+
+    if (DESC_CARTAO_CREDITO) DESC_CARTAO_CREDITO.textContent = textoCartao
+    if (DESC_CARTAO_DEBITO) DESC_CARTAO_DEBITO.textContent = textoCartao
+    if (DESC_DINHEIRO) DESC_DINHEIRO.textContent = textoDinheiro
+}
+
 function atualizarVisibilidadeModalidade() {
     const tipo = obterTipoPedidoSelecionado()
     if (BLOCO_ENDERECO_ENTREGA) {
@@ -161,6 +182,7 @@ function atualizarVisibilidadeModalidade() {
     if (LINHA_TAXA_ENTREGA) {
         LINHA_TAXA_ENTREGA.hidden = tipo !== 'delivery'
     }
+    atualizarDescricoesPagamento(tipo)
     renderizarResumo()
 }
 
@@ -203,6 +225,9 @@ function renderizarListaEnderecos() {
         radio.type = 'radio'
         radio.name = 'endereco_entrega'
         radio.value = String(end.id)
+        radio.setAttribute('type', 'radio')
+        radio.setAttribute('name', 'endereco_entrega')
+        radio.setAttribute('value', String(end.id))
         radio.checked = Number(end.id) === Number(enderecoSelecionadoId)
         radio.addEventListener('change', () => {
             if (radio.checked) {
@@ -366,9 +391,7 @@ function montarObservacoesPedido(itens, metodoPagamento, valorTroco) {
 
     for (const item of itens) {
         const partes = []
-        if (Array.isArray(item.pecasCombo) && item.pecasCombo.length > 0) {
-            partes.push(`Peças: ${item.pecasCombo.join(', ')}`)
-        }
+        // Peças de "Monte seu Combo" são enviadas em unit_items para não duplicar em Observações
         if (Array.isArray(item.adicionais) && item.adicionais.length > 0) {
             partes.push(`Adicionais: ${item.adicionais.join(', ')}`)
         }
@@ -390,6 +413,48 @@ function montarObservacoesPedido(itens, metodoPagamento, valorTroco) {
         return null
     }
     return linhas.join('; ').slice(0, 1000)
+}
+
+function preencherResumoModalConfirmacao(pedidoCriado, tipoPedidoSelecionado, metodoSelecionado) {
+    if (!RESUMO_CONFIRMACAO_PEDIDO) return
+    RESUMO_CONFIRMACAO_PEDIDO.replaceChildren()
+
+    const tipoResolvido = (pedidoCriado && pedidoCriado.order_type) || tipoPedidoSelecionado
+    let textoModalidade = 'Entrega'
+    if (tipoResolvido === 'pickup') {
+        textoModalidade = 'Retirada no balcão'
+    } else if (tipoResolvido === 'dine_in') {
+        const mesa = pedidoCriado && pedidoCriado.table_number ? ` (Mesa ${pedidoCriado.table_number})` : ''
+        textoModalidade = `Consumo no local${mesa}`
+    }
+
+    const metodoResolvido = (pedidoCriado && pedidoCriado.payment_method) || metodoSelecionado || 'Pix'
+    let textoTotal = formatarMoeda(pedidoCriado ? pedidoCriado.total_amount : 0)
+    if (tipoResolvido === 'delivery' && pedidoCriado && pedidoCriado.delivery_fee_to_be_arranged) {
+        textoTotal += ' (+ taxa a combinar)'
+    }
+
+    const linhas = []
+    if (pedidoCriado && pedidoCriado.id) {
+        linhas.push(['Pedido', `#${pedidoCriado.id}`])
+    }
+    linhas.push(['Modalidade', textoModalidade])
+    linhas.push(['Pagamento', String(metodoResolvido)])
+    linhas.push(['Total final', textoTotal])
+
+    for (const [rotulo, valor] of linhas) {
+        const linhaEl = document.createElement('div')
+        linhaEl.className = 'confirmacao__resumo__linha'
+        const spanRotulo = document.createElement('span')
+        spanRotulo.textContent = rotulo
+        const strongValor = document.createElement('strong')
+        strongValor.textContent = valor
+        linhaEl.appendChild(spanRotulo)
+        linhaEl.appendChild(strongValor)
+        RESUMO_CONFIRMACAO_PEDIDO.appendChild(linhaEl)
+    }
+
+    RESUMO_CONFIRMACAO_PEDIDO.hidden = false
 }
 
 function montarResumoPixWhatsapp(pedidoCriado) {
@@ -780,6 +845,7 @@ async function enviarPedido(comoEncomenda) {
         const pedidoCriado = res.dados || {}
         pedidoAtualId = pedidoCriado.id || null
         localStorage.removeItem(CHAVE_CARRINHO)
+        preencherResumoModalConfirmacao(pedidoCriado, tipoPedido, metodoPagamento)
 
         const ehEncomenda = Boolean(pedidoCriado.is_preorder || comoEncomenda === true)
 

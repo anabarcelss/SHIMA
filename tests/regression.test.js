@@ -5,6 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
+const { spawnSync } = require('node:child_process')
 const { loadHtmlPage, ROOT_DIR } = require('./helpers/domSandbox.js')
 const { createMockBackendServer } = require('./helpers/mockBackendServer.js')
 
@@ -2082,5 +2083,605 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         )
         assert.equal(pageSucessoAtrasado.document.querySelector('#rua').value, 'Rua Manual')
         assert.equal(pageSucessoAtrasado.document.querySelector('#bairro').value, 'Centro Manual')
+    })
+
+    it('REG-044: cardapio.js não aponta para imagens 404 inexistentes e aplica placeholders corretos para Yakisoba e Temaki', async () => {
+        const cardapioJs = fs.readFileSync(path.join(ROOT_DIR, 'js/cardapio.js'), 'utf8')
+        const combosAusentes = [
+            'combo_shima_gold.jpg',
+            'combo_shima_hot.jpg',
+            'combo_shima_fusion.jpg',
+            'combo_shima_crunch.jpg',
+            'combo_shima_familia.jpg',
+            'combo_shima_salmao.jpg',
+            'combo_shima_classic.jpg',
+            'combo_shima_black.jpg',
+        ]
+        for (const arquivoAusente of combosAusentes) {
+            assert.equal(
+                cardapioJs.includes(arquivoAusente),
+                false,
+                `js/cardapio.js não pode referenciar arquivo inexistente ${arquivoAusente}`
+            )
+        }
+
+        const refsImg = cardapioJs.match(/\.\.\/img\/[a-zA-Z0-9_./-]+/g) || []
+        assert.ok(refsImg.length >= 3, 'js/cardapio.js deve referenciar imagens locais padrão')
+        for (const ref of refsImg) {
+            const caminhoAbs = path.resolve(ROOT_DIR, 'html', ref)
+            assert.equal(fs.existsSync(caminhoAbs), true, `Imagem referenciada não existe em disco: ${ref}`)
+            assert.ok(fs.statSync(caminhoAbs).size > 1000, `Imagem deve ter conteúdo válido: ${ref}`)
+        }
+
+        const menuAnterior = mockServer.state.menuItems.slice()
+        mockServer.state.menuItems = [
+            { id: 501, name: 'Combo Shima Start (20 peças)', category: 'Combos Simples', price: 45, stock: 10, quantity: 20, images: [] },
+            { id: 502, name: 'Combo Shima Gold (70 peças)', category: 'Combos Premium', price: 150, stock: 10, quantity: 70, images: [] },
+            { id: 503, name: 'Combo Shima Black (40 peças)', category: 'Combos Classic', price: 92, stock: 10, quantity: 40, images: [] },
+            { id: 504, name: 'Yakisoba de Carne (Médio)', category: 'Yakisoba', price: 33, stock: 10, quantity: 1, images: [] },
+            { id: 505, name: 'Yakisoba Médio + 10 Hot Philadelphia', category: 'Promoções', price: 49, stock: 10, quantity: 1, images: [] },
+            { id: 506, name: 'Temaki Salmão Cru', category: 'Temaki', price: 42, stock: 10, quantity: 1, images: [] },
+            { id: 507, name: 'Água sem Gás', category: 'Bebidas', price: 3, stock: 10, quantity: 1, images: [] },
+        ]
+        try {
+            const page = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+            await page.flushAsync(80)
+
+            const imgStart = page.document.querySelector('#combos_individuais article img')
+            assert.equal(imgStart.getAttribute('src'), '../img/imagens_combos/combo_shima_start.jpg')
+
+            const imgGold = page.document.querySelector('#combos_premium article img')
+            assert.equal(imgGold.getAttribute('src'), '../img/image_combinado_tela_inicial.png')
+
+            const imgBlack = page.document.querySelector('#combos_classic article img')
+            assert.equal(imgBlack.getAttribute('src'), '../img/image_combinado_tela_inicial.png')
+
+            const imgYakisoba = page.document.querySelector('#yakisoba article img')
+            assert.equal(imgYakisoba.getAttribute('src'), '../img/image_yakisoba.jpg')
+
+            const imgPromoYakisoba = page.document.querySelector('#promocoes article img')
+            assert.equal(imgPromoYakisoba.getAttribute('src'), '../img/image_yakisoba.jpg')
+
+            const imgTemaki = page.document.querySelector('#temaki article img')
+            assert.equal(imgTemaki.getAttribute('src'), '../img/image_temaki.png')
+
+            const imgBebida = page.document.querySelector('#bebidas article img')
+            assert.equal(imgBebida, null)
+        } finally {
+            mockServer.state.menuItems = menuAnterior
+        }
+    })
+
+    it('REG-045: modal de confirmação em pagamento.html exibe #ID, total final, modalidade, pagamento e link Ver meus pedidos em todos os fluxos', async () => {
+        const cpf = gerarCpfValido(71)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Modal REG045',
+            password: 'SenhaModal123!',
+            cpf,
+            phone: '27988450011',
+            address: 'Av. Vitória, 100',
+            role: 'user',
+        })
+        const addrVitoria = {
+            id: mockServer.state.nextAddressId++,
+            customer_id: userId,
+            name: 'Vitória Centro',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Av. Vitória',
+            numero_casa: '100',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: null,
+        }
+        const addrVilaVelha = {
+            id: mockServer.state.nextAddressId++,
+            customer_id: userId,
+            name: 'Vila Velha',
+            CEP: '29101000',
+            estado: 'ES',
+            rua: 'Av. Champagnat',
+            numero_casa: '200',
+            bairro: 'Praia da Costa',
+            cidade: 'Vila Velha',
+            referencia: null,
+        }
+        mockServer.state.addresses.push(addrVitoria, addrVilaVelha)
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        // 1) Cartão de Crédito (auto-confirmado) em delivery Vitória (taxa R$ 10,00)
+        const pagCartao = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Modal REG045' }),
+                shima_carrinho: JSON.stringify([
+                    { id: 1, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 },
+                ]),
+            },
+        })
+        await pagCartao.flushAsync(60)
+        const radiosCartao = pagCartao.document.querySelectorAll('input[name="metodo_pagamento"]')
+        for (const r of radiosCartao) r.checked = r.value === 'Cartão Crédito'
+        await radiosCartao.find((r) => r.value === 'Cartão Crédito').dispatchEvent({ type: 'change' })
+        await pagCartao.submitForm('#form_pagamento')
+        await pagCartao.flushAsync(60)
+
+        const concluido1 = pagCartao.document.querySelector('#estado_concluido')
+        const resumo1 = pagCartao.document.querySelector('#resumo_confirmacao_pedido')
+        const linkPedidos1 = pagCartao.document.querySelector('#btn_ver_pedidos_confirmacao')
+        assert.equal(concluido1.hidden, false)
+        assert.ok(resumo1, 'Deve existir #resumo_confirmacao_pedido no modal')
+        assert.equal(resumo1.hidden, false)
+        assert.match(resumo1.textContent, /#\d+/)
+        assert.ok(resumo1.textContent.includes('59,90'), `Total com entrega deve constar no modal: ${resumo1.textContent}`)
+        assert.ok(resumo1.textContent.includes('Entrega'))
+        assert.ok(resumo1.textContent.includes('Cartão Crédito'))
+        assert.ok(linkPedidos1 && linkPedidos1.getAttribute('href') === 'perfil.html#pedidos')
+
+        // 2) Pix em Retirada no balcão (pickup)
+        const pagPix = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Modal REG045' }),
+                shima_carrinho: JSON.stringify([
+                    { id: 2, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 },
+                ]),
+            },
+        })
+        await pagPix.flushAsync(60)
+        const radiosTipo2 = pagPix.document.querySelectorAll('input[name="tipo_pedido"]')
+        for (const r of radiosTipo2) r.checked = r.value === 'pickup'
+        await radiosTipo2.find((r) => r.value === 'pickup').dispatchEvent({ type: 'change' })
+        await pagPix.submitForm('#form_pagamento')
+        await pagPix.flushAsync(60)
+
+        const resumo2 = pagPix.document.querySelector('#resumo_confirmacao_pedido')
+        assert.equal(resumo2.hidden, false)
+        assert.match(resumo2.textContent, /#\d+/)
+        assert.ok(resumo2.textContent.includes('49,90'))
+        assert.ok(resumo2.textContent.includes('Retirada no balcão'))
+        assert.ok(resumo2.textContent.includes('Pix'))
+        assert.equal(pagPix.document.querySelector('#btn_ir_whatsapp').hidden, false)
+        assert.equal(pagPix.document.querySelector('#btn_ver_pedidos_confirmacao').getAttribute('href'), 'perfil.html#pedidos')
+
+        // 3) Encomenda (loja fechada) com taxa a combinar (Vila Velha)
+        mockServer.state.storeOpen = false
+        try {
+            const pagEncomenda = loadHtmlPage('html/pagamento.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: token },
+                initialStorage: {
+                    shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Modal REG045' }),
+                    shima_carrinho: JSON.stringify([
+                        { id: 3, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 },
+                    ]),
+                },
+            })
+            await pagEncomenda.flushAsync(60)
+            const radiosEnd = pagEncomenda.document.querySelectorAll('input[name="endereco_entrega"]')
+            for (const r of radiosEnd) r.checked = Number(r.value) === addrVilaVelha.id
+            await radiosEnd.find((r) => Number(r.value) === addrVilaVelha.id).dispatchEvent({ type: 'change' })
+            await pagEncomenda.submitForm('#form_pagamento')
+            await pagEncomenda.flushAsync(60)
+            await pagEncomenda.document.querySelector('#btnConfirmarEncomenda').click()
+            await pagEncomenda.flushAsync(60)
+
+            const resumo3 = pagEncomenda.document.querySelector('#resumo_confirmacao_pedido')
+            assert.equal(resumo3.hidden, false)
+            assert.match(resumo3.textContent, /#\d+/)
+            assert.ok(resumo3.textContent.includes('49,90'))
+            assert.ok(/a combinar/i.test(resumo3.textContent))
+            assert.equal(pagEncomenda.document.querySelector('#btn_ver_pedidos_confirmacao').getAttribute('href'), 'perfil.html#pedidos')
+        } finally {
+            mockServer.state.storeOpen = true
+        }
+    })
+
+    it('REG-046: Monte seu Combo envia notes limpo em pagamento.js e exibe peças em Itens (não em Observações) em perfil.html e admin.html', async () => {
+        const cpf = gerarCpfValido(72)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Monte Combo REG046',
+            password: 'SenhaCombo123!',
+            cpf,
+            phone: '27988460022',
+            address: 'Rua Teste, 26',
+            role: 'user',
+        })
+        const adminCpf = gerarCpfValido(73)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG046',
+            password: 'SenhaAdmin123!',
+            cpf: adminCpf,
+            phone: '27988460099',
+            address: 'Restaurante',
+            role: 'admin',
+        })
+        const userToken = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+        const adminToken = mockServer.signJwt({ id: adminId, cpf: adminCpf, role: 'admin' })
+
+        // Parte A: pagamento.js envia unit_items sem duplicar Peças dentro de notes
+        const reqsAntes = mockServer.state.requests.length
+        const pagPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: userToken },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Monte Combo REG046' }),
+                shima_carrinho: JSON.stringify([
+                    { id: 1, menu_item_id: 2, nome: 'Água sem Gás', quantidade: 1, precoUnitario: 3 },
+                    {
+                        id: 2,
+                        menu_item_id: null,
+                        nome: 'Combo Personalizado',
+                        quantidade: 1,
+                        precoUnitario: 20,
+                        pecasCombo: ['2x Sushi Salmão', '4x Hot Philadelphia'],
+                        pecasComboDetalhadas: [
+                            { unit_id: 1, name: 'Sushi Salmão', quantity: 2 },
+                            { unit_id: 2, name: 'Hot Philadelphia', quantity: 4 },
+                        ],
+                        observacao: 'Sem cebolinha',
+                    },
+                ]),
+            },
+        })
+        await pagPage.flushAsync(60)
+        const radiosTipo = pagPage.document.querySelectorAll('input[name="tipo_pedido"]')
+        for (const r of radiosTipo) r.checked = r.value === 'pickup'
+        await radiosTipo.find((r) => r.value === 'pickup').dispatchEvent({ type: 'change' })
+        await pagPage.submitForm('#form_pagamento')
+        await pagPage.flushAsync(60)
+
+        const postPedidoReq = mockServer.state.requests
+            .slice(reqsAntes)
+            .find((r) => r.method === 'POST' && r.path === '/pedidos')
+        assert.ok(postPedidoReq)
+        const payloadEnviado = typeof postPedidoReq.body === 'string'
+            ? JSON.parse(postPedidoReq.body)
+            : postPedidoReq.body
+        assert.ok(Array.isArray(payloadEnviado.unit_items) && payloadEnviado.unit_items.length === 2)
+        assert.equal(String(payloadEnviado.notes || '').includes('Peças:'), false)
+        assert.ok(String(payloadEnviado.notes || '').includes('Sem cebolinha'))
+
+        // Segundo checkout sem observação/adicionais/troco -> notes ausente
+        const reqsAntes2 = mockServer.state.requests.length
+        const pagSemObs = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: userToken },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Monte Combo REG046' }),
+                shima_carrinho: JSON.stringify([
+                    {
+                        id: 3,
+                        menu_item_id: null,
+                        nome: 'Combo Personalizado',
+                        quantidade: 1,
+                        precoUnitario: 10,
+                        pecasCombo: ['2x Sushi Salmão'],
+                        pecasComboDetalhadas: [{ unit_id: 1, name: 'Sushi Salmão', quantity: 2 }],
+                        observacao: '',
+                    },
+                ]),
+            },
+        })
+        await pagSemObs.flushAsync(60)
+        const radiosTipo2 = pagSemObs.document.querySelectorAll('input[name="tipo_pedido"]')
+        for (const r of radiosTipo2) r.checked = r.value === 'pickup'
+        await radiosTipo2.find((r) => r.value === 'pickup').dispatchEvent({ type: 'change' })
+        await pagSemObs.submitForm('#form_pagamento')
+        await pagSemObs.flushAsync(60)
+
+        const postPedidoReq2 = mockServer.state.requests
+            .slice(reqsAntes2)
+            .find((r) => r.method === 'POST' && r.path === '/pedidos')
+        const payloadSemObs = typeof postPedidoReq2.body === 'string'
+            ? JSON.parse(postPedidoReq2.body)
+            : postPedidoReq2.body
+        assert.equal(payloadSemObs.notes, undefined)
+
+        // Parte B: pedido legado #26 (peças apenas em notes) e pedido novo (unit_items estruturados) em perfil.html e admin.html
+        const idNovo = mockServer.state.nextOrderId++
+        const idLegadoTroco = mockServer.state.nextOrderId++
+        const idLegadoSoPecas = mockServer.state.nextOrderId++
+        mockServer.state.orders.push(
+            {
+                id: idNovo,
+                customer_id: userId,
+                order_type: 'pickup',
+                status: 'Confirmado',
+                payment_method: 'Pix',
+                total_amount: 23,
+                delivery_fee: 0,
+                notes: null,
+                order_items: [{ menu_item_id: 2, quantity: 1, unit_price: 3, subtotal: 3 }],
+                unit_items: [
+                    { unit_id: 1, name: 'Sushi Salmão', quantity: 2, unit_price: 5, subtotal: 10 },
+                    { unit_id: 2, name: 'Hot Philadelphia', quantity: 4, unit_price: 2.5, subtotal: 10 },
+                ],
+                order_date: new Date().toISOString(),
+            },
+            {
+                id: idLegadoTroco,
+                customer_id: userId,
+                order_type: 'delivery',
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+                total_amount: 35,
+                delivery_fee: 6,
+                notes: '1x Combo Personalizado (Peças: 2x Sushi Salmão, 4x Hot Philadelphia); Troco para: R$ 50,00',
+                order_items: [{ menu_item_id: 2, quantity: 1, unit_price: 3, subtotal: 3 }],
+                unit_items: [],
+                order_date: new Date().toISOString(),
+            },
+            {
+                id: idLegadoSoPecas,
+                customer_id: userId,
+                order_type: 'pickup',
+                status: 'Confirmado',
+                payment_method: 'Pix',
+                total_amount: 15,
+                delivery_fee: 0,
+                notes: '1x Combo Personalizado (Peças: 3x Joy Salmão)',
+                order_items: [{ menu_item_id: 2, quantity: 1, unit_price: 3, subtotal: 3 }],
+                unit_items: [],
+                order_date: new Date().toISOString(),
+            }
+        )
+
+        const perfilPage = loadHtmlPage('html/perfil.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: userToken },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Monte Combo REG046' }) },
+        })
+        await perfilPage.flushAsync(80)
+
+        const cardsPerfil = perfilPage.document.querySelectorAll('#listaPedidosPerfil .perfil__card')
+        const cardNovo = cardsPerfil.find((c) => c.textContent.includes(`Pedido #${idNovo}`))
+        const cardLegadoTroco = cardsPerfil.find((c) => c.textContent.includes(`Pedido #${idLegadoTroco}`))
+        const cardLegadoSoPecas = cardsPerfil.find((c) => c.textContent.includes(`Pedido #${idLegadoSoPecas}`))
+
+        assert.ok(cardNovo)
+        const itensNovo = cardNovo.querySelectorAll('p').find((p) => p.textContent.startsWith('Itens:'))
+        assert.ok(itensNovo.textContent.includes('2x Sushi Salmão'))
+        assert.ok(itensNovo.textContent.includes('4x Hot Philadelphia'))
+        assert.equal(cardNovo.querySelectorAll('p').some((p) => p.textContent.startsWith('Observações:')), false)
+
+        assert.ok(cardLegadoTroco)
+        const itensLegTroco = cardLegadoTroco.querySelectorAll('p').find((p) => p.textContent.startsWith('Itens:'))
+        const obsLegTroco = cardLegadoTroco.querySelectorAll('p').find((p) => p.textContent.startsWith('Observações:'))
+        assert.ok(itensLegTroco.textContent.includes('Combo Personalizado'))
+        assert.ok(itensLegTroco.textContent.includes('2x Sushi Salmão'))
+        assert.ok(obsLegTroco && obsLegTroco.textContent === 'Observações: Troco para: R$ 50,00')
+
+        assert.ok(cardLegadoSoPecas)
+        const itensLegSo = cardLegadoSoPecas.querySelectorAll('p').find((p) => p.textContent.startsWith('Itens:'))
+        assert.ok(itensLegSo.textContent.includes('3x Joy Salmão'))
+        assert.equal(cardLegadoSoPecas.querySelectorAll('p').some((p) => p.textContent.startsWith('Observações:')), false)
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: adminToken },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG046' }) },
+        })
+        await adminPage.flushAsync(80)
+        await adminPage.document.querySelector('[data-aba="pedidos"]').click()
+        await adminPage.flushAsync(40)
+        const cardsAdmin = adminPage.document.querySelectorAll('#listaPedidos .admin__card')
+        const adminCardLegado = cardsAdmin.find((c) => c.textContent.includes(`Pedido #${idLegadoTroco}`))
+        assert.ok(adminCardLegado)
+        const adminItensLeg = adminCardLegado.querySelectorAll('p').find((p) => p.textContent.startsWith('Itens:'))
+        const adminObsLeg = adminCardLegado.querySelectorAll('p').find((p) => p.textContent.startsWith('Observações:'))
+        assert.ok(adminItensLeg.textContent.includes('2x Sushi Salmão'))
+        assert.equal(adminObsLeg.textContent, 'Observações: Troco para: R$ 50,00')
+    })
+
+    it('REG-047: pagamento.html adapta subtítulos de Cartão de Crédito, Cartão de Débito e Dinheiro conforme a modalidade selecionada', async () => {
+        const page = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: {
+                shima_carrinho: JSON.stringify([
+                    { id: 1, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 },
+                ]),
+            },
+        })
+        await page.flushAsync(40)
+
+        const descCredito = page.document.querySelector('#desc_cartao_credito')
+        const descDebito = page.document.querySelector('#desc_cartao_debito')
+        const descDinheiro = page.document.querySelector('#desc_dinheiro')
+        assert.ok(descCredito && descDebito && descDinheiro, 'Descrições devem possuir IDs dedicados')
+
+        assert.equal(descCredito.textContent, 'Pagamento na entrega (maquininha)')
+        assert.equal(descDebito.textContent, 'Pagamento na entrega (maquininha)')
+        assert.equal(descDinheiro.textContent, 'Pagamento em espécie na entrega')
+
+        const radios = page.document.querySelectorAll('input[name="tipo_pedido"]')
+        for (const r of radios) r.checked = r.value === 'pickup'
+        await radios.find((r) => r.value === 'pickup').dispatchEvent({ type: 'change' })
+        assert.equal(descCredito.textContent, 'Pagamento na retirada (maquininha no balcão)')
+        assert.equal(descDebito.textContent, 'Pagamento na retirada (maquininha no balcão)')
+        assert.equal(descDinheiro.textContent, 'Pagamento em espécie na retirada')
+
+        for (const r of radios) r.checked = r.value === 'dine_in'
+        await radios.find((r) => r.value === 'dine_in').dispatchEvent({ type: 'change' })
+        assert.equal(descCredito.textContent, 'Pagamento no local (maquininha)')
+        assert.equal(descDebito.textContent, 'Pagamento no local (maquininha)')
+        assert.equal(descDinheiro.textContent, 'Pagamento em espécie no local')
+    })
+
+    it('REG-048: index.html exibe badge dinâmico Aberto agora / Fechado no momento no Hero e no rodapé consultando GET /store/status', async () => {
+        // 1) Loja aberta
+        mockServer.state.storeOpen = true
+        const pageAberta = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
+        await pageAberta.context.window.dispatchEvent({ type: 'load' })
+        await pageAberta.flushAsync(60)
+
+        const heroAberta = pageAberta.document.querySelector('#statusLojaHero')
+        const rodapeAberta = pageAberta.document.querySelector('#statusLojaRodape')
+        assert.ok(heroAberta && rodapeAberta)
+        assert.equal(pageAberta.document.querySelector('#blocoStatusLojaHero').hidden, false)
+        assert.equal(rodapeAberta.hidden, false)
+        assert.ok(heroAberta.textContent.includes('Aberto agora'))
+        assert.ok(rodapeAberta.textContent.includes('Aberto agora'))
+        assert.ok(heroAberta.classList.contains('status__loja--aberto'))
+        assert.ok(rodapeAberta.classList.contains('status__loja--aberto'))
+
+        // 2) Loja fechada com mensagem
+        mockServer.state.storeOpen = false
+        mockServer.state.storeClosedMessage = 'Voltamos às 18h30.'
+        try {
+            const pageFechada = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
+            await pageFechada.context.window.dispatchEvent({ type: 'load' })
+            await pageFechada.flushAsync(60)
+
+            const heroFechada = pageFechada.document.querySelector('#statusLojaHero')
+            const msgFechada = pageFechada.document.querySelector('#statusLojaMensagemHero')
+            const rodapeFechada = pageFechada.document.querySelector('#statusLojaRodape')
+            assert.equal(pageFechada.document.querySelector('#blocoStatusLojaHero').hidden, false)
+            assert.equal(rodapeFechada.hidden, false)
+            assert.ok(heroFechada.textContent.includes('Fechado no momento'))
+            assert.ok(rodapeFechada.textContent.includes('Fechado no momento'))
+            assert.ok(heroFechada.classList.contains('status__loja--fechado'))
+            assert.equal(msgFechada.hidden, false)
+            assert.ok(msgFechada.textContent.includes('Voltamos às 18h30.'))
+        } finally {
+            mockServer.state.storeOpen = true
+            mockServer.state.storeClosedMessage = ''
+        }
+
+        // 3) Falha da API (/store/status retorna 500) -> oculta discretamente
+        const errServer = http.createServer((req, res) => {
+            res.writeHead(500, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' })
+            res.end(JSON.stringify({ msg: 'Erro interno' }))
+        })
+        await new Promise((resolve) => errServer.listen(0, '127.0.0.1', resolve))
+        try {
+            const errUrl = `http://127.0.0.1:${errServer.address().port}`
+            const pageErro = loadHtmlPage('html/index.html', { apiUrl: errUrl })
+            await pageErro.context.window.dispatchEvent({ type: 'load' })
+            await pageErro.flushAsync(60)
+            assert.equal(pageErro.document.querySelector('#blocoStatusLojaHero').hidden, true)
+            assert.equal(pageErro.document.querySelector('#statusLojaRodape').hidden, true)
+        } finally {
+            await new Promise((resolve) => errServer.close(resolve))
+        }
+    })
+
+    it('REG-049: subtítulo #perfilSaudacao vence especificidade de style.css e paleta CSS cumpre contraste WCAG Nível AA (SC 1.4.3 e SC 1.4.11)', () => {
+        function luminanciaRelativa(hex) {
+            const clean = hex.replace('#', '')
+            const rgb = [0, 2, 4].map((i) => parseInt(clean.slice(i, i + 2), 16) / 255)
+            const [r, g, b] = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)))
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        function contrasteHex(fg, bg) {
+            const l1 = luminanciaRelativa(fg)
+            const l2 = luminanciaRelativa(bg)
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+        }
+        function misturarRgba(r, g, b, alpha, bgHex) {
+            const clean = bgHex.replace('#', '')
+            const [br, bgG, bb] = [0, 2, 4].map((i) => parseInt(clean.slice(i, i + 2), 16))
+            const mr = Math.round(r * alpha + br * (1 - alpha))
+            const mg = Math.round(g * alpha + bgG * (1 - alpha))
+            const mb = Math.round(b * alpha + bb * (1 - alpha))
+            return `#${[mr, mg, mb].map((v) => v.toString(16).padStart(2, '0')).join('')}`
+        }
+
+        const styleCss = fs.readFileSync(path.join(ROOT_DIR, 'css/style.css'), 'utf8')
+        const perfilCss = fs.readFileSync(path.join(ROOT_DIR, 'css/perfil.css'), 'utf8')
+        const loginCss = fs.readFileSync(path.join(ROOT_DIR, 'css/login.css'), 'utf8')
+        const cardapioCss = fs.readFileSync(path.join(ROOT_DIR, 'css/cardapio.css'), 'utf8')
+
+        // 1) Bug 4: #perfilSaudacao deve vencer especificidade (0,0,2,2) de section:nth-of-type(2) h2
+        assert.match(perfilCss, /#perfilSaudacao|#perfilConteudo\s+\.perfil__topo\s+h2/)
+        assert.ok(contrasteHex('#F7F5EC', '#141418') >= 4.5)
+
+        // 2) Rodapé AMBIENTE SEGURO não pode manter #535353
+        assert.equal(loginCss.includes('#535353'), false, 'login.css não pode usar #535353 de baixo contraste')
+        assert.equal(cardapioCss.includes('#535353'), false, 'cardapio.css não pode usar #535353 de baixo contraste')
+
+        // 3) Títulos sobre fundo claro (#F7F5EC) na Home devem usar variável dourada AA (>= 4.5:1)
+        const matchDouradoClaro = styleCss.match(/--dourado-texto-claro\s*:\s*(#[0-9a-fA-F]{6})/)
+        assert.ok(matchDouradoClaro, 'css/style.css deve definir --dourado-texto-claro')
+        assert.ok(contrasteHex(matchDouradoClaro[1], '#F7F5EC') >= 4.5)
+        assert.match(styleCss, /\.cards\s*\{[^}]*var\(--dourado-texto-claro\)/)
+        assert.match(styleCss, /section:nth-of-type\(3\)\s+p\s*\{[^}]*var\(--dourado-texto-claro\)/)
+
+        // 4) Badges aberto/fechado e foco visível global (SC 1.4.11 >= 3:1)
+        assert.match(styleCss, /\.status__loja--aberto/)
+        assert.match(styleCss, /\.status__loja--fechado/)
+        assert.match(styleCss, /:focus-visible/)
+        const matchFoco = styleCss.match(/--foco-visivel\s*:\s*(#[0-9a-fA-F]{6})/)
+        assert.ok(matchFoco && contrasteHex(matchFoco[1], '#1B1B20') >= 3.0)
+
+        const matchBordaCtrl = styleCss.match(/--borda-controle\s*:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/)
+        assert.ok(matchBordaCtrl, 'css/style.css deve definir --borda-controle em rgba para controles')
+        const corBordaMista = misturarRgba(
+            Number(matchBordaCtrl[1]),
+            Number(matchBordaCtrl[2]),
+            Number(matchBordaCtrl[3]),
+            Number(matchBordaCtrl[4]),
+            '#1B1B20'
+        )
+        assert.ok(contrasteHex(corBordaMista, '#1B1B20') >= 3.0, 'Borda de controle deve ter contraste >= 3:1')
+
+        // Nenhum CSS deve manter bordas de input abaixo de 0.42 em rgba(244,223,131) ou < 0.35 em rgba(255,255,255)
+        for (const cssFile of fs.readdirSync(path.join(ROOT_DIR, 'css')).filter((f) => f.endsWith('.css'))) {
+            const cssTexto = fs.readFileSync(path.join(ROOT_DIR, 'css', cssFile), 'utf8')
+            const blocosInput = cssTexto.match(/[^}]*(?:input|select|textarea)[^{]*\{[^}]*\}/g) || []
+            for (const bloco of blocosInput) {
+                const mGold = bloco.match(/border[^;]*rgba\(\s*244\s*,\s*223\s*,\s*131\s*,\s*([\d.]+)\s*\)/)
+                if (mGold) {
+                    assert.ok(Number(mGold[1]) >= 0.42, `Borda de input com baixo contraste em ${cssFile}: ${bloco}`)
+                }
+                const mWhite = bloco.match(/border[^;]*rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*([\d.]+)\s*\)/)
+                if (mWhite) {
+                    assert.ok(Number(mWhite[1]) >= 0.35, `Borda de input branca com baixo contraste em ${cssFile}: ${bloco}`)
+                }
+            }
+        }
+    })
+
+    it('REG-050: script npm run lint no frontend bloqueia require com path.resolve/path.join estático e AGENTS.md documenta WCAG AA e lint', () => {
+        const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'))
+        assert.equal(pkg.scripts.lint, 'node ./scripts/lint-imports.js')
+
+        const { lintSourceContent } = require('../scripts/lint-imports.js')
+        const execLint = spawnSync(process.execPath, [path.join(ROOT_DIR, 'scripts/lint-imports.js')], {
+            cwd: ROOT_DIR,
+            encoding: 'utf8',
+        })
+        assert.equal(execLint.status, 0, `npm run lint deve passar no frontend: ${execLint.stderr || execLint.stdout}`)
+
+        assert.ok(lintSourceContent('const a = require(' + 'path.resolve(__dirname, "./x.js"));', 'tests/x.js').length > 0)
+        assert.ok(lintSourceContent('const b = require(' + 'path.join(__dirname, "x.js"));', 'tests/x.js').length > 0)
+        assert.ok(lintSourceContent('const c = require(' + '"../..' + '/node_modules/pkg");', 'tests/x.js').length > 0)
+        assert.equal(
+            lintSourceContent("const ok = require('./helpers/domSandbox.js');", 'tests/x.js').length,
+            0
+        )
+        assert.equal(
+            lintSourceContent('const dataSource = require(' + 'path.join(BACKEND_DIR, "src/models"));', 'tests/liveBackend.test.js').length,
+            0
+        )
+
+        const agentsFrontend = fs.readFileSync(path.join(ROOT_DIR, 'AGENTS.md'), 'utf8')
+        assert.ok(agentsFrontend.includes('Nível AA') && agentsFrontend.includes('4,5:1') && agentsFrontend.includes('3:1'))
+        assert.ok(agentsFrontend.includes('SC 1.4.3') && agentsFrontend.includes('SC 1.4.11'))
+        assert.ok(agentsFrontend.includes('npm run lint') && agentsFrontend.includes('path.resolve'))
+
+        const backendAgentsPath = path.resolve(ROOT_DIR, '../../shima/AGENTS.md')
+        if (fs.existsSync(backendAgentsPath)) {
+            const agentsBackend = fs.readFileSync(backendAgentsPath, 'utf8')
+            assert.ok(agentsBackend.includes('npm run lint'))
+        }
     })
 })

@@ -78,10 +78,12 @@
     margin: 8px 0;
 }
 
-.perfil__topo h2 {
+.perfil__topo h2,
+#perfilConteudo .perfil__topo h2,
+#perfilSaudacao {
     font-size: 14px;
     color: var(--branco-destaque);
-    opacity: 0.8;
+    opacity: 0.9;
     max-width: 100%;
     margin-bottom: 18px;
 }
@@ -170,7 +172,7 @@
 .perfil__form input {
     background-color: var(--cor-de-fundo);
     color: var(--branco-destaque);
-    border: 1px solid rgba(244, 223, 131, 0.2);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
     border-radius: 6px;
     padding: 10px;
     font-family: Poppins, sans-serif;
@@ -323,7 +325,7 @@
 }
 
 .perfil__btn {
-    border: 1px solid rgba(244, 223, 131, 0.32);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
     background-color: transparent;
     color: var(--branco-destaque);
     border-radius: 6px;
@@ -403,7 +405,7 @@
 .modal__endereco__fechar {
     background: transparent;
     color: var(--branco-destaque);
-    border: 1px solid rgba(255, 255, 255, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.38);
     border-radius: 6px;
     width: 32px;
     height: 32px;

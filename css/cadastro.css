@@ -78,12 +78,13 @@ h3 {
     padding: 1em;
     margin: 6px 0 12px;
     border-radius: 6px;
-    border: 1px solid rgba(244, 223, 131, 0.16);
+    border: 1px solid rgba(244, 223, 131, 0.45);
 }
 
 .bloco__um input:focus,
 .bloco__dois input:focus {
-    outline: none;
+    outline: 2px solid #F3E2BE;
+    outline-offset: 1px;
     border-color: var(--dourado-texto);
 }
 
@@ -130,7 +131,7 @@ h3 {
 .btnSN {
     background-color: var(--cor-de-fundo);
     color: var(--dourado-texto);
-    border: 1px solid rgba(244, 223, 131, 0.25);
+    border: 1px solid rgba(244, 223, 131, 0.45);
     border-radius: 6px;
     padding: 12px 10px;
     font-family: Poppins;

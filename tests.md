@@ -12,7 +12,7 @@ Os testes rodam com módulos nativos do **Node.js** (`node:test`, `node:assert/s
 tests/
 ├── runTests.js                  # Orquestrador CLI acionado por `npm test`
 ├── integration.test.js          # Fluxos ponta a ponta (14 testes: cadastro, login, refresh 15m, perfil, cardápio/carrinho/pagamento, admin, loja fechada/encomenda)
-├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-043)
+├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-050)
 ├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-008)
 ├── cicd.test.js                 # Suíte da esteira CI/CD (CICD-01, CICD-07, CICD-08, CICD-09, CICD-10, CICD-11)
 ├── liveBackend.test.js          # Integração ao vivo contra Backend/SHIMA (ou ../shima) com Express + MySQL
@@ -27,7 +27,8 @@ tests/
 
 | Comando | O que executa | Requer backend/MySQL ativos? |
 |---|---|---|
-| `npm test` | `integration.test.js` + `regression.test.js` + `security.test.js` + `cicd.test.js` | Não |
+| `npm test` | `integration.test.js` + `regression.test.js` + `security.test.js` + `cicd.test.js` + `scripts/lint-imports.js` | Não |
+| `npm run lint` | Apenas `scripts/lint-imports.js` (regra de `require()` sem `path.resolve` desnecessário) | Não |
 | `npm run test:integration` | Apenas `tests/integration.test.js` | Não |
 | `npm run test:regression` | Apenas `tests/regression.test.js` | Não |
 | `npm run test:security` | Apenas `tests/security.test.js` | Não |
@@ -79,7 +80,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-043`
+### Catálogo `REG-001` a `REG-050`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -126,6 +127,13 @@ tests/
 | `REG-041` | Menu **Perfil** / **Pedidos** preso em cache antigo exibindo `"Perfil em breve."` ao clicar | Confirma `#btnMenuPerfil` (`href="perfil.html"`) e `#btnMenuPedidos` (`href="perfil.html#pedidos"`) convertidos para links `<a>` nativos em `index.html`, `cardapio.html`, `admin.html` e `relatar-erro.html`, ausência de `"em breve"` em `js/sessao.js` e cabeçalhos `Cache-Control: no-cache` (`@revalidate` no Caddy e `expires -1;` no Nginx) para HTML/CSS/JS na VPS. |
 | `REG-042` | Dados cadastrais em `perfil.html` expostos como formulário aberto por padrão, CPF exibido inteiro na leitura, seção **Meus Endereços** antes de pedidos/favoritos e formulário de endereço inline em vez de modal | Garante a ordem **Meus Dados -> Meus Pedidos -> Combos mais pedidos -> Meus Endereços**, dados em texto simples com CPF parcialmente oculto (`***.xxx.xxx-**`) até clicar em **Editar dados**, restauração no **Cancelar** sem `PUT`, retorno à leitura ao salvar, lista de endereços antes do modal `<dialog id="modalEnderecoPerfil">` com CEP automático e erros mantidos dentro do modal. |
 | `REG-043` | Race condition do ViaCEP em `app.js` sobrescrevendo mensagem de erro de validação ou endereço digitado manualmente quando a resposta atrasada chega após o submit | Simula resposta atrasada (`60ms`) de `{ erro: true }` e de sucesso do ViaCEP durante o submit imediato de `cadastro.html` (`POST /register` falhando com senha divergente/curta) e confirma que `#mensagemCadastro` mantém o erro retornado pelo backend e `#rua`/`#bairro` preservam os valores preenchidos pelo cliente. |
+| `REG-044` | 8 arquivos inexistentes em `/img/imagens_combos/` gerando HTTP `404` e placeholders errados (sushi em Yakisoba) no `cardapio.html` | Garante remoção dos 8 caminhos ausentes de `MAPA_IMAGENS_COMBOS` em `js/cardapio.js`, existência física em disco de todas as imagens locais referenciadas e uso automático de `../img/image_yakisoba.jpg` para Yakisoba/promoções de Yakisoba, `../img/image_temaki.png` para Temaki e combinado padrão para os 8 combos sem foto dedicada (mantendo Bebidas sem foto genérica). |
+| `REG-045` | Modal de confirmação de pedido em `pagamento.html` omitindo o número do pedido (`#ID`) e o total final visíveis na tela | Testa os 3 fluxos de conclusão (`Cartão Crédito` auto-confirmado, `Pix` em retirada no balcão e `Encomenda` com loja fechada e taxa a combinar) e garante exibição do bloco `#resumo_confirmacao_pedido` com `#ID`, modalidade, forma de pagamento, total final formatado (incluindo `a combinar`) e link `#btn_ver_pedidos_confirmacao` para `perfil.html#pedidos`. |
+| `REG-046` | Peças de `"Monte seu Combo"` sendo enviadas para `Observações` em vez de `Itens` em `perfil.html` e `admin.html` | Garante que `pagamento.js` envia `unit_items` estruturados sem misturar `Peças:` em `notes` (omitindo `notes` quando não há observação/adicional/troco), que `perfil.html` e `admin.html` exibem `unit_items` em `Itens:` e que um parser de compatibilidade move peças de pedidos legados (como `#26`) de `notes` para `Itens:` preservando apenas observações/troco reais. |
+| `REG-047` | Subtítulos de Cartão de Crédito, Cartão de Débito e Dinheiro em `pagamento.html` exibindo `"na entrega"` mesmo em Retirada no balcão ou Consumo no local | Ao alternar `input[name="tipo_pedido"]` entre `delivery`, `pickup` e `dine_in`, confirma adaptação imediata dos textos de Crédito/Débito (`na entrega` / `na retirada` / `no local (maquininha)`) e Dinheiro (`em espécie na entrega` / `na retirada` / `no local`). |
+| `REG-048` | Ausência de indicador visual explícito de loja aberta ou fechada na página inicial (`index.html`) | Simula `GET /store/status` aberto, fechado (com `closed_message`) e com erro `500`, garantindo exibição dos badges `"Aberto agora"` e `"Fechado no momento"` com classes distintas no Hero (`#statusLojaHero`) e no rodapé (`#statusLojaRodape`), ou ocultação discreta em falha da API. |
+| `REG-049` | Subtítulo `#perfilSaudacao` ilegível por baixo contraste (`1,07:1` devido à especificidade de `style.css`) e demais falhas de contraste WCAG AA | Valida especificidade maior em `css/perfil.css` garantindo texto claro sobre `#141418`, remoção de `#535353` em `.footer__login p`, dourado escuro (`>= 4,5:1`) sobre `#F7F5EC` na Home, contraste AA nos badges de loja, bordas de `input`/`select`/`textarea` `>= 3:1` (SC 1.4.11) e indicador `:focus-visible` global. |
+| `REG-050` | Reintrodução de `require(path.resolve(...))`, ausência do comando `npm run lint` ou omissão das regras WCAG AA / lint nos `AGENTS.md` | Executa `node ./scripts/lint-imports.js` (`exit code 0`), valida bloqueio de `require(path.resolve(...))`, `require(path.join(__dirname, literal))` e `node_modules` preservando exceções documentadas, e verifica presença das regras de WCAG Nível AA (`4,5:1`/`3:1`, `SC 1.4.3`, `SC 1.4.11`) e `npm run lint` no `AGENTS.md`. |
 
 ---
 

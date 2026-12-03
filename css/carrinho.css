@@ -87,7 +87,7 @@
 
 .btn__remover {
     background: transparent;
-    border: 1px solid rgba(244, 223, 131, 0.2);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
     color: var(--branco-destaque);
     padding: 6px 12px;
     border-radius: 4px;
@@ -174,7 +174,7 @@
 .btn__secundario {
     background: transparent;
     color: var(--branco-destaque);
-    border: 1px solid rgba(244, 223, 131, 0.25);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
     border-radius: 4px;
     padding: 12px;
     font-family: Poppins, sans-serif;

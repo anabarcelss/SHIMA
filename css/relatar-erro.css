@@ -95,7 +95,7 @@
     box-sizing: border-box;
     padding: 11px 12px;
     border-radius: 6px;
-    border: 1px solid rgba(168, 130, 66, 0.35);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
     background-color: rgba(14, 15, 19, 0.9);
     color: var(--branco-destaque);
     font-family: Poppins, sans-serif;

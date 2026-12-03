@@ -9,6 +9,7 @@ const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const { loadAuthenticatedUser } = require("../middlewares/authorize.js");
 const {
     normalizePaymentMethod,
+    normalizeOrderType,
     ALLOWED_PAYMENT_METHODS,
     formatOrderDeliveryAddress,
 } = require("../middlewares/inputValidator.js");
@@ -187,12 +188,35 @@ class OrderController extends Controller {
                 const menuItemById = new Map(lockedMenuItems.map((item) => [Number(item.id), item]));
                 const unitById = new Map(loadedUnits.map((unit) => [Number(unit.id), unit]));
 
+                const hasExplicitOrderType = req.body.order_type !== undefined;
+                const hasAddressIdInput = req.body.address_id !== undefined && req.body.address_id !== null;
+                let resolvedOrderType = 'delivery';
+                if (hasExplicitOrderType) {
+                    const normalizedType = normalizeOrderType(req.body.order_type);
+                    if (!normalizedType) {
+                        throw new RequisicaoIncorreta(
+                            'Tipo de pedido inválido. Opções permitidas: delivery, pickup, dine_in'
+                        );
+                    }
+                    resolvedOrderType = normalizedType;
+                }
+
+                if (hasExplicitOrderType && resolvedOrderType === 'delivery' && !hasAddressIdInput) {
+                    throw new RequisicaoIncorreta(
+                        'Selecione um endereço de entrega para pedidos de Delivery'
+                    );
+                }
+
                 let resolvedAddressId = null;
                 let resolvedDeliveryFee = 0;
                 let deliveryFeeToBeArranged = false;
                 let resolvedDeliveryAddress = null;
+                const resolvedTableNumber =
+                    resolvedOrderType === 'dine_in' && req.body.table_number
+                        ? String(req.body.table_number).trim().slice(0, 20)
+                        : null;
 
-                if (req.body.address_id !== undefined && req.body.address_id !== null) {
+                if (resolvedOrderType === 'delivery' && hasAddressIdInput) {
                     const selectedAddress = await dataSource.Address.findByPk(req.body.address_id, {
                         transaction,
                     });
@@ -382,6 +406,8 @@ class OrderController extends Controller {
                         delivery_fee: resolvedDeliveryFee,
                         delivery_fee_to_be_arranged: deliveryFeeToBeArranged,
                         delivery_address: resolvedDeliveryAddress,
+                        order_type: resolvedOrderType,
+                        table_number: resolvedTableNumber,
                         status: initialStatus,
                         payment_method: resolvedPaymentMethod,
                         notes: resolvedNotes,
@@ -556,6 +582,27 @@ class OrderController extends Controller {
                                 );
                             }
                         }
+                    }
+                }
+
+                if (updatePayload.order_type !== undefined) {
+                    const effectiveType = normalizeOrderType(updatePayload.order_type);
+                    if (!effectiveType) {
+                        throw new RequisicaoIncorreta(
+                            'Tipo de pedido inválido. Opções permitidas: delivery, pickup, dine_in'
+                        );
+                    }
+                    updatePayload.order_type = effectiveType;
+                    if (effectiveType === 'pickup' || effectiveType === 'dine_in') {
+                        updatePayload.address_id = null;
+                        updatePayload.delivery_address = null;
+                        updatePayload.delivery_fee = 0;
+                        updatePayload.delivery_fee_to_be_arranged = false;
+                        if (effectiveType === 'pickup') {
+                            updatePayload.table_number = null;
+                        }
+                    } else if (effectiveType === 'delivery') {
+                        updatePayload.table_number = null;
                     }
                 }
 

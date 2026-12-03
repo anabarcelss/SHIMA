@@ -341,6 +341,60 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
             assert.ok(toArrangeDispatchMsg.includes('🛵 *Taxa de entrega:* A combinar'));
             assert.ok(toArrangeDispatchMsg.includes('🧾 *Total:* R$ 64,90'));
         });
+
+        it('formatOrderMessage e formatDispatchMessage devem adaptar textos para retirada no balcão (pickup) e consumo local (dine_in)', () => {
+            const pickupOrder = {
+                id: 103,
+                order_type: 'pickup',
+                status: 'Confirmado',
+                order_date: new Date('2026-12-02T19:00:00Z'),
+                total_amount: 52.0,
+                delivery_fee: 0,
+                payment_method: 'Dinheiro',
+                Customer: {
+                    name: 'Cliente Retirada',
+                    phone: '27988460599',
+                    address: 'Endereço antigo que não deve aparecer',
+                },
+                Menu_item: { name: 'Combo Fresh', price: 52.0 },
+            };
+
+            const pickupMsg = formatOrderMessage(pickupOrder);
+            assert.ok(pickupMsg.includes('🛍️ *Modalidade:* Retirada no balcão'));
+            assert.equal(pickupMsg.includes('Endereço antigo'), false);
+            assert.equal(pickupMsg.includes('Taxa de entrega'), false);
+
+            const pickupDispatch = formatDispatchMessage(pickupOrder);
+            assert.ok(pickupDispatch.includes('Pedido Pronto para Retirada!'));
+            assert.ok(pickupDispatch.includes('pronto para retirada no balcão'));
+            assert.equal(pickupDispatch.includes('Endereço antigo'), false);
+
+            const dineInOrder = {
+                id: 104,
+                order_type: 'dine_in',
+                table_number: '12',
+                status: 'Confirmado',
+                order_date: new Date('2026-12-02T19:10:00Z'),
+                total_amount: 65.0,
+                delivery_fee: 0,
+                payment_method: 'Cartão Débito',
+                Customer: {
+                    name: 'Cliente Mesa',
+                    phone: '27988460599',
+                    address: 'Endereço antigo que não deve aparecer',
+                },
+                Menu_item: { name: 'Combo Salmão', price: 65.0 },
+            };
+
+            const dineInMsg = formatOrderMessage(dineInOrder);
+            assert.ok(dineInMsg.includes('🍽️ *Modalidade:* Consumo local (Mesa 12)'));
+            assert.equal(dineInMsg.includes('Taxa de entrega'), false);
+
+            const dineInDispatch = formatDispatchMessage(dineInOrder);
+            assert.ok(dineInDispatch.includes('Pedido Pronto!'));
+            assert.ok(dineInDispatch.includes('pronto para ser servido'));
+            assert.ok(dineInDispatch.includes('Consumo local (Mesa 12)'));
+        });
     });
 
     describe('2. Envio de texto e pedidos (sendTextMessage, sendCustomerOrder, sendRandomCustomerOrder)', () => {

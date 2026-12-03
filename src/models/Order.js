@@ -12,6 +12,12 @@ const ALLOWED_PAYMENT_METHODS = [
   'Dinheiro'
 ];
 
+const ALLOWED_ORDER_TYPES = [
+  'delivery',
+  'pickup',
+  'dine_in'
+];
+
 module.exports = (sequelize, DataTypes) => {
   class Order extends Model {
     /**
@@ -72,6 +78,22 @@ module.exports = (sequelize, DataTypes) => {
     },
     delivery_address: {
       type: DataTypes.STRING(300),
+      allowNull: true,
+      defaultValue: null
+    },
+    order_type: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: 'delivery',
+      validate: {
+        isIn: {
+          args: [ALLOWED_ORDER_TYPES],
+          msg: 'Tipo de pedido inválido'
+        }
+      }
+    },
+    table_number: {
+      type: DataTypes.STRING(20),
       allowNull: true,
       defaultValue: null
     },

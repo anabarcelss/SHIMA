@@ -32,16 +32,35 @@ function toPlainOrder(order) {
     return typeof order.toJSON === 'function' ? order.toJSON() : order;
 }
 
+function resolveOrderTypeForPrint(rawOrder) {
+    const explicitType = rawOrder && typeof rawOrder.order_type === 'string'
+        ? rawOrder.order_type.trim().toLowerCase()
+        : '';
+    if (explicitType === 'delivery' || explicitType === 'pickup' || explicitType === 'dine_in') {
+        return explicitType;
+    }
+
+    const addr = rawOrder && rawOrder.deliveryAddressRecord ? rawOrder.deliveryAddressRecord : null;
+    const hasAddressId = rawOrder && rawOrder.address_id !== null && rawOrder.address_id !== undefined;
+    const hasDeliveryAddressText =
+        rawOrder && typeof rawOrder.delivery_address === 'string' && rawOrder.delivery_address.trim() !== '';
+
+    return hasAddressId || addr || hasDeliveryAddressText ? 'delivery' : 'pickup';
+}
+
 function buildDeliverySection(rawOrder) {
+    const orderType = resolveOrderTypeForPrint(rawOrder);
     const addr = rawOrder.deliveryAddressRecord || null;
-    const hasAddressId = rawOrder.address_id !== null && rawOrder.address_id !== undefined;
     const hasDeliveryAddressText =
         typeof rawOrder.delivery_address === 'string' && rawOrder.delivery_address.trim() !== '';
 
-    const isPickup = !hasAddressId && !addr && !hasDeliveryAddressText;
-    if (isPickup) {
+    if (orderType !== 'delivery') {
         return {
-            is_pickup: true,
+            order_type: orderType,
+            is_delivery: false,
+            is_pickup: orderType === 'pickup',
+            is_dine_in: orderType === 'dine_in',
+            table_number: orderType === 'dine_in' ? (rawOrder.table_number || null) : null,
             formatted_address: null,
             rua: null,
             numero_casa: null,
@@ -59,7 +78,11 @@ function buildDeliverySection(rawOrder) {
         (rawOrder.Customer && rawOrder.Customer.address ? String(rawOrder.Customer.address).trim() : null);
 
     return {
+        order_type: 'delivery',
+        is_delivery: true,
         is_pickup: false,
+        is_dine_in: false,
+        table_number: null,
         formatted_address: formatted,
         rua: addr ? addr.rua || null : null,
         numero_casa: addr ? addr.numero_casa || null : null,
@@ -139,6 +162,8 @@ function buildPrintJobPayload(order, { ticketType = 'kitchen', reprint = false, 
             ? Number((changeFor - totalAmount).toFixed(2))
             : null;
 
+    const delivery = buildDeliverySection(rawOrder);
+
     return {
         jobId: jobId || `order-${rawOrder.id}-${ticketType}-${Date.now()}`,
         ticketType,
@@ -149,6 +174,8 @@ function buildPrintJobPayload(order, { ticketType = 'kitchen', reprint = false, 
             order_date: rawOrder.order_date || rawOrder.createdAt || new Date().toISOString(),
             estimated_delivery_at: rawOrder.estimated_delivery_at || null,
             status: rawOrder.status,
+            order_type: delivery.order_type,
+            table_number: delivery.table_number,
             is_preorder: Boolean(rawOrder.is_preorder),
             preorder_note: rawOrder.preorder_note || null,
             payment_method: rawOrder.payment_method || 'Pix',
@@ -165,7 +192,7 @@ function buildPrintJobPayload(order, { ticketType = 'kitchen', reprint = false, 
             name: customer.name || `Cliente #${rawOrder.customer_id || ''}`.trim(),
             phone: customer.phone || null,
         },
-        delivery: buildDeliverySection(rawOrder),
+        delivery,
         items,
     };
 }

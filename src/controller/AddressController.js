@@ -1,5 +1,6 @@
 const Controller = require('./Controller.js');
 const AddressServices = require('../services/AddressServices.js');
+const DeliveryFeeServices = require('../services/DeliveryFeeServices.js');
 const { loadAuthenticatedUser } = require('../middlewares/authorize.js');
 const { formatAddressSummary } = require('../middlewares/inputValidator.js');
 const { lookupCep } = require('../cfg/viaCep.js');
@@ -9,6 +10,7 @@ const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
 const dataSource = require('../models');
 
 const addressServices = new AddressServices();
+const deliveryFeeServices = new DeliveryFeeServices();
 
 class AddressController extends Controller {
     constructor() {
@@ -26,17 +28,57 @@ class AddressController extends Controller {
         );
     }
 
+    async _attachDeliveryFees(result) {
+        const attachList = async (items) => {
+            return Promise.all(
+                items.map(async (item) => {
+                    const plain = typeof item.toJSON === 'function' ? item.toJSON() : { ...item };
+                    const feeResolution = await deliveryFeeServices.resolveDeliveryFeeForLocation({
+                        cidade: plain.cidade,
+                        bairro: plain.bairro,
+                        estado: plain.estado,
+                    });
+                    return {
+                        ...plain,
+                        delivery: {
+                            covered: Boolean(feeResolution.covered),
+                            to_be_arranged: Boolean(feeResolution.to_be_arranged),
+                            fee: feeResolution.fee !== undefined ? feeResolution.fee : null,
+                            region: feeResolution.region || null,
+                            message: feeResolution.message || null,
+                        },
+                    };
+                })
+            );
+        };
+
+        if (Array.isArray(result)) {
+            return attachList(result);
+        }
+        if (result && Array.isArray(result.data)) {
+            return {
+                ...result,
+                data: await attachList(result.data),
+            };
+        }
+        return result;
+    }
+
     // Admin visualiza todos os endereços; cliente comum visualiza apenas os próprios endereços
     async getAll(req, res, next) {
         try {
             const authUser = await loadAuthenticatedUser(req);
-            if (authUser.role === 'admin') {
-                return super.getAll(req, res, next);
-            }
-            const addresses = await this.entityService.getAddressesByCustomerId(authUser.id, {
-                pagination: req.pagination || null,
-            });
-            return this.sendListResponse(res, addresses);
+            const includeFee = String(req.query?.include_delivery_fee || '').toLowerCase() === 'true';
+            const list = authUser.role === 'admin'
+                ? await this.entityService.getAllRegistries({
+                    pagination: req.pagination || null,
+                })
+                : await this.entityService.getAddressesByCustomerId(authUser.id, {
+                    pagination: req.pagination || null,
+                });
+
+            const payload = includeFee ? await this._attachDeliveryFees(list) : list;
+            return this.sendListResponse(res, payload);
         } catch (erro) {
             return next(erro);
         }

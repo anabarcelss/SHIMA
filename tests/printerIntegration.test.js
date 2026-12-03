@@ -300,7 +300,30 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
 
         const pickupJob = buildPrintJobPayload(state.orders[1], { ticketType: 'delivery', reprint: true });
         assert.equal(pickupJob.delivery.is_pickup, true);
+        assert.equal(pickupJob.delivery.order_type, 'pickup');
+        assert.equal(pickupJob.order.order_type, 'pickup');
         assert.equal(pickupJob.reprint, true);
+
+        const explicitPickupJob = buildPrintJobPayload(
+            { ...state.orders[0], order_type: 'pickup', table_number: '99' },
+            { ticketType: 'delivery' }
+        );
+        assert.equal(explicitPickupJob.order.order_type, 'pickup');
+        assert.equal(explicitPickupJob.delivery.order_type, 'pickup');
+        assert.equal(explicitPickupJob.delivery.is_pickup, true);
+        assert.equal(explicitPickupJob.delivery.formatted_address, null);
+        assert.equal(explicitPickupJob.order.table_number, null);
+
+        const dineInJob = buildPrintJobPayload(
+            { ...state.orders[0], order_type: 'dine_in', table_number: '07' },
+            { ticketType: 'kitchen' }
+        );
+        assert.equal(dineInJob.order.order_type, 'dine_in');
+        assert.equal(dineInJob.order.table_number, '07');
+        assert.equal(dineInJob.delivery.is_dine_in, true);
+        assert.equal(dineInJob.delivery.is_pickup, false);
+        assert.equal(dineInJob.delivery.table_number, '07');
+        assert.equal(dineInJob.delivery.formatted_address, null);
     });
 
     it('PRINT-02: validadores sanitizam change_for, courier_name, estimated_delivery_at e config da impressora', () => {

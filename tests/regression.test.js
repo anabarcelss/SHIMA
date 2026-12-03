@@ -5138,4 +5138,138 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         );
         assert.equal(totalOps, 69, `OpenAPI deve documentar exatamente 69 operações, encontrou ${totalOps}`);
     });
+
+    it('REG-049: tabela orders persiste order_type (delivery/pickup/dine_in) e table_number, exige endereço em delivery, zera taxa em pickup/dine_in e retorna delivery em /addresses?include_delivery_fee=true', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const userJwt = await generateToken({ id: tempCustomerId, cpf: tempCustomerCpf, role: 'user' });
+        const createdAddrIds = [];
+        const createdOrderIds = [];
+
+        try {
+            await withEphemeralServer(async (url) => {
+                // 1) Cria endereço em Vitória (Centro -> taxa R$ 10,00)
+                const addrRes = await fetch(`${url}/addresses/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        name: 'Casa REG049',
+                        CEP: '29010000',
+                        estado: 'ES',
+                        rua: 'Av. Vitória',
+                        numero_casa: '150',
+                        bairro: 'Centro',
+                        cidade: 'Vitória',
+                    }),
+                });
+                assert.equal(addrRes.status, 201);
+                const addr = await addrRes.json();
+                createdAddrIds.push(addr.id);
+
+                // 2) GET /addresses?include_delivery_fee=true retorna objeto delivery com a taxa do bairro
+                const addrListRes = await fetch(`${url}/addresses/?include_delivery_fee=true`, {
+                    headers: { authorization: `Bearer ${userJwt}` },
+                });
+                assert.equal(addrListRes.status, 200);
+                const addrList = await addrListRes.json();
+                const foundAddr = addrList.find((a) => a.id === addr.id);
+                assert.ok(foundAddr && foundAddr.delivery);
+                assert.equal(foundAddr.delivery.covered, true);
+                assert.equal(foundAddr.delivery.fee, 10);
+
+                // 3) order_type: 'delivery' sem address_id -> 400
+                const missingAddrRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items_id: tempMenuItemId,
+                        payment_method: 'Dinheiro',
+                        order_type: 'delivery',
+                    }),
+                });
+                assert.equal(missingAddrRes.status, 400);
+
+                // 4) order_type inválido -> 400
+                const invalidTypeRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items_id: tempMenuItemId,
+                        payment_method: 'Dinheiro',
+                        order_type: 'drone',
+                    }),
+                });
+                assert.equal(invalidTypeRes.status, 400);
+
+                // 5) order_type: 'delivery' com address_id -> salva endereço e taxa de entrega
+                const deliveryRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items_id: tempMenuItemId,
+                        payment_method: 'Dinheiro',
+                        order_type: 'delivery',
+                        address_id: addr.id,
+                        table_number: '99',
+                    }),
+                });
+                assert.equal(deliveryRes.status, 201);
+                const deliveryOrder = await deliveryRes.json();
+                createdOrderIds.push(deliveryOrder.id);
+                assert.equal(deliveryOrder.order_type, 'delivery');
+                assert.equal(deliveryOrder.address_id, addr.id);
+                assert.equal(deliveryOrder.delivery_fee, 10);
+                assert.equal(deliveryOrder.table_number, null);
+                assert.ok(String(deliveryOrder.delivery_address).includes('Av. Vitória, 150'));
+
+                // 6) order_type: 'pickup' zera taxa, address_id e table_number mesmo se enviados
+                const pickupRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items_id: tempMenuItemId,
+                        payment_method: 'Dinheiro',
+                        order_type: 'pickup',
+                        address_id: addr.id,
+                        table_number: '08',
+                    }),
+                });
+                assert.equal(pickupRes.status, 201);
+                const pickupOrder = await pickupRes.json();
+                createdOrderIds.push(pickupOrder.id);
+                assert.equal(pickupOrder.order_type, 'pickup');
+                assert.equal(pickupOrder.address_id, null);
+                assert.equal(pickupOrder.delivery_address, null);
+                assert.equal(pickupOrder.delivery_fee, 0);
+                assert.equal(pickupOrder.table_number, null);
+
+                // 7) order_type: 'dine_in' persiste table_number e zera endereço/taxa
+                const dineInRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_items_id: tempMenuItemId,
+                        payment_method: 'Cartão Débito',
+                        order_type: 'dine_in',
+                        table_number: '07',
+                        address_id: addr.id,
+                    }),
+                });
+                assert.equal(dineInRes.status, 201);
+                const dineInOrder = await dineInRes.json();
+                createdOrderIds.push(dineInOrder.id);
+                assert.equal(dineInOrder.order_type, 'dine_in');
+                assert.equal(dineInOrder.table_number, '07');
+                assert.equal(dineInOrder.address_id, null);
+                assert.equal(dineInOrder.delivery_address, null);
+                assert.equal(dineInOrder.delivery_fee, 0);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } });
+            }
+            if (createdAddrIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: createdAddrIds } });
+            }
+        }
+    });
 });

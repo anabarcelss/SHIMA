@@ -23,6 +23,28 @@ const ALLOWED_PAYMENT_METHODS = [
     'Dinheiro',
 ];
 
+const ALLOWED_ORDER_TYPES = ['delivery', 'pickup', 'dine_in'];
+
+const ORDER_TYPE_MAP = {
+    delivery: 'delivery',
+    entrega: 'delivery',
+    teleentrega: 'delivery',
+    'tele entrega': 'delivery',
+    pickup: 'pickup',
+    retirada: 'pickup',
+    'retirada balcao': 'pickup',
+    'retirada no balcao': 'pickup',
+    balcao: 'pickup',
+    dine_in: 'dine_in',
+    'dine-in': 'dine_in',
+    'dine in': 'dine_in',
+    local: 'dine_in',
+    'consumo local': 'dine_in',
+    'consumo no local': 'dine_in',
+    mesa: 'dine_in',
+    restaurante: 'dine_in',
+};
+
 const PAYMENT_METHOD_MAP = {
     'cartao credito': 'Cartão Crédito',
     'cartao de credito': 'Cartão Crédito',
@@ -95,6 +117,18 @@ function normalizePaymentMethod(rawValue) {
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase();
     return PAYMENT_METHOD_MAP[key] || null;
+}
+
+// Sanitiza e normaliza o tipo/modalidade do pedido para delivery, pickup ou dine_in
+function normalizeOrderType(rawValue) {
+    if (typeof rawValue !== 'string') return null;
+    const sanitized = sanitizeText(rawValue);
+    if (!sanitized) return null;
+    const key = sanitized
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    return ORDER_TYPE_MAP[key] || null;
 }
 
 function sanitizeEmail(value) {
@@ -826,6 +860,47 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         } else {
             cleaned.address_id = Number(String(raw.address_id).trim());
         }
+    }
+
+    const orderTypeKeys = ['order_type', 'orderType'].filter((key) => raw[key] !== undefined);
+    if (orderTypeKeys.length > 0) {
+        const normalizedTypes = [];
+        for (const key of orderTypeKeys) {
+            const normalized = normalizeOrderType(raw[key]);
+            if (!normalized) {
+                return {
+                    error: `Tipo de pedido inválido. Opções permitidas: ${ALLOWED_ORDER_TYPES.join(', ')}`,
+                };
+            }
+            normalizedTypes.push(normalized);
+        }
+        if (normalizedTypes.length > 1 && normalizedTypes[0] !== normalizedTypes[1]) {
+            return { error: 'Conflito entre campos order_type e orderType informados' };
+        }
+        cleaned.order_type = normalizedTypes[0];
+    }
+
+    const tableKeys = ['table_number', 'tableNumber'].filter((key) => raw[key] !== undefined);
+    if (tableKeys.length > 0) {
+        const normalizedTables = [];
+        for (const key of tableKeys) {
+            const val = raw[key];
+            if (val === null || val === '') {
+                normalizedTables.push(null);
+            } else if (typeof val !== 'string' && typeof val !== 'number') {
+                return { error: 'Formato inválido para o número da mesa' };
+            } else {
+                const tableSanitized = sanitizeText(String(val));
+                if (tableSanitized.length > 20) {
+                    return { error: 'Número da mesa inválido: máximo de 20 caracteres' };
+                }
+                normalizedTables.push(tableSanitized || null);
+            }
+        }
+        if (normalizedTables.length > 1 && normalizedTables[0] !== normalizedTables[1]) {
+            return { error: 'Conflito entre campos table_number e tableNumber informados' };
+        }
+        cleaned.table_number = normalizedTables[0];
     }
 
     if (requireAllCoreFields) {
@@ -2575,6 +2650,7 @@ function validatePrinterConfigInput(req, res, next) {
 
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
+    ALLOWED_ORDER_TYPES,
     ALLOWED_ERROR_REPORT_TYPES,
     ALLOWED_CONNECTION_TYPES,
     ALLOWED_ERROR_REPORT_STATUSES,
@@ -2594,6 +2670,7 @@ module.exports = {
     formatAddressSummary,
     formatOrderDeliveryAddress,
     normalizePaymentMethod,
+    normalizeOrderType,
     normalizeErrorReportType,
     normalizeConnectionType,
     normalizeErrorReportStatus,

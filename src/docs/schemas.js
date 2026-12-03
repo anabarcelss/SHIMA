@@ -836,6 +836,19 @@ const schemas = {
                 description: 'Snapshot textual do endereço escolhido (com `[Nome]`) gravado no momento do pedido.',
                 example: '[Trabalho] Av. Dante Michelini, 1500 - Jardim Camburi, Vitória/ES - CEP 29090010',
             },
+            order_type: {
+                type: 'string',
+                enum: ['delivery', 'pickup', 'dine_in'],
+                description: 'Modalidade do pedido: entrega (`delivery`), retirada no balcão (`pickup`) ou consumo local (`dine_in`).',
+                example: 'delivery',
+            },
+            table_number: {
+                type: 'string',
+                nullable: true,
+                maxLength: 20,
+                description: 'Número ou identificação opcional da mesa para pedidos `dine_in`.',
+                example: '04',
+            },
             status: { $ref: '#/components/schemas/OrderStatus' },
             payment_method: { $ref: '#/components/schemas/PaymentMethod' },
             notes: {
@@ -1009,8 +1022,21 @@ const schemas = {
                 minimum: 1,
                 maximum: 2147483647,
                 description:
-                    'ID de um dos endereços do cliente em `/addresses/`. Quando informado, o servidor calcula a `delivery_fee` pelo bairro/cidade e soma automaticamente ao `total_amount` (bairros não cadastrados ficam com taxa a combinar).',
+                    'ID de um dos endereços do cliente em `/addresses/`. Obrigatório quando `order_type` é `"delivery"`. O servidor calcula a `delivery_fee` pelo bairro/cidade e soma automaticamente ao `total_amount`.',
                 example: 1,
+            },
+            order_type: {
+                type: 'string',
+                enum: ['delivery', 'pickup', 'dine_in'],
+                description: 'Modalidade do pedido (`delivery`, `pickup` ou `dine_in`). Se omitido, infere `delivery` quando `address_id` é informado e `pickup` caso contrário.',
+                example: 'delivery',
+            },
+            table_number: {
+                type: 'string',
+                nullable: true,
+                maxLength: 20,
+                description: 'Número opcional da mesa quando `order_type` é `"dine_in"`.',
+                example: '04',
             },
             order_date: {
                 type: 'string',
@@ -1079,6 +1105,19 @@ const schemas = {
             order_date: { type: 'string', format: 'date-time' },
             total_amount: { type: 'number', minimum: 0, exclusiveMinimum: true, maximum: 100000, example: 150 },
             status: { $ref: '#/components/schemas/OrderStatus' },
+            order_type: {
+                type: 'string',
+                enum: ['delivery', 'pickup', 'dine_in'],
+                description: 'Modalidade do pedido (`delivery`, `pickup`, `dine_in`).',
+                example: 'delivery',
+            },
+            table_number: {
+                type: 'string',
+                nullable: true,
+                maxLength: 20,
+                description: 'Número da mesa (para consumo local).',
+                example: '04',
+            },
             payment_method: { $ref: '#/components/schemas/PaymentMethod' },
             paymentMethod: {
                 allOf: [{ $ref: '#/components/schemas/PaymentMethod' }],

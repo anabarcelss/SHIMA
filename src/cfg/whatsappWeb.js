@@ -442,6 +442,8 @@ bot.on('disconnected', (reason) => {
 const TEST_REPLY = '🍣 Olá! Bot do Shimã Sushi online e funcionando!';
 const ORDER_HEADER = '🍣 *Shimã Sushi — Confirmação de Pedido*';
 const DISPATCH_HEADER = '🛵 *Shimã Sushi — Pedido Saiu para Entrega!*';
+const DISPATCH_PICKUP_HEADER = '🛍️ *Shimã Sushi — Pedido Pronto para Retirada!*';
+const DISPATCH_DINE_IN_HEADER = '🍽️ *Shimã Sushi — Pedido Pronto!*';
 
 // Formata valor numérico para moeda brasileira (R$ 0,00)
 function formatCurrency(value) {
@@ -841,6 +843,17 @@ function buildOrderAddressFallback(addr) {
     return addr.name ? `[${addr.name}] ${withRef}` : withRef;
 }
 
+function resolveWhatsAppOrderType(order, extraData = {}) {
+    const raw = extraData.order_type ?? extraData.orderType ?? (order && order.order_type);
+    if (typeof raw === 'string') {
+        const norm = raw.trim().toLowerCase();
+        if (norm === 'pickup') return 'pickup';
+        if (norm === 'dine_in') return 'dine_in';
+        if (norm === 'delivery') return 'delivery';
+    }
+    return 'delivery';
+}
+
 // Extrai e normaliza os campos compartilhados entre confirmação e saída para entrega
 function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a 60 minutos') {
     const customer = order.Customer || {};
@@ -925,6 +938,10 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
     const preorderNote = sanitizeWhatsAppField(
         extraData.preorder_note ?? order.preorder_note ?? ''
     );
+    const orderType = resolveWhatsAppOrderType(order, extraData);
+    const tableNumber = sanitizeWhatsAppField(
+        extraData.table_number ?? extraData.tableNumber ?? order.table_number ?? ''
+    );
 
     return {
         customerName,
@@ -941,6 +958,8 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         notes,
         isPreorder,
         preorderNote,
+        orderType,
+        tableNumber,
     };
 }
 
@@ -973,6 +992,8 @@ function formatOrderMessage(order, appOrderData = {}) {
         notes,
         isPreorder,
         preorderNote,
+        orderType,
+        tableNumber,
     } = extractOrderSummary(order, appOrderData, '40 a 50 minutos');
     const orderTime = formatOrderDate(
         appOrderData.orderDate || appOrderData.order_date || order.order_date || order.createdAt
@@ -983,6 +1004,20 @@ function formatOrderMessage(order, appOrderData = {}) {
         : '';
     const notesSection = notes ? `\n\n📝 *Observações / Detalhes:*\n${notes}` : '';
 
+    let locationLine = `📍 *Endereço:* ${fullAddress}`;
+    let deliveryFeeLine = `🛵 *Taxa de entrega:* ${formatDeliveryFeeLine(deliveryFee, deliveryFeeToBeArranged)}\n`;
+    let closingLine = 'Obrigado pela preferência! Em breve seu pedido sairá para entrega. 🥢';
+
+    if (orderType === 'pickup') {
+        locationLine = '🛍️ *Modalidade:* Retirada no balcão';
+        deliveryFeeLine = '';
+        closingLine = 'Obrigado pela preferência! Avisaremos assim que seu pedido estiver pronto para retirada no balcão. 🥢';
+    } else if (orderType === 'dine_in') {
+        locationLine = `🍽️ *Modalidade:* Consumo local${tableNumber ? ` (Mesa ${tableNumber})` : ''}`;
+        deliveryFeeLine = '';
+        closingLine = 'Obrigado pela preferência! Em breve seu pedido será servido. 🥢';
+    }
+
     return [
         ORDER_HEADER,
         '',
@@ -990,7 +1025,7 @@ function formatOrderMessage(order, appOrderData = {}) {
         `📌 *Status:* ${orderStatus}${preorderLine}`,
         `👤 *Cliente:* ${customerName}`,
         `📞 *Número do cliente:* ${formattedPhone}`,
-        `📍 *Endereço:* ${fullAddress}`,
+        locationLine,
         '',
         '🍱 *Itens do pedido:*',
         itemsText + notesSection,
@@ -999,10 +1034,9 @@ function formatOrderMessage(order, appOrderData = {}) {
         `⏱️ *Tempo estimado:* ${estimatedTime}`,
         '',
         `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
-        `🛵 *Taxa de entrega:* ${formatDeliveryFeeLine(deliveryFee, deliveryFeeToBeArranged)}`,
-        `🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
+        `${deliveryFeeLine}🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
         '',
-        'Obrigado pela preferência! Em breve seu pedido sairá para entrega. 🥢',
+        closingLine,
     ].join('\n');
 }
 
@@ -1025,14 +1059,62 @@ function formatDispatchMessage(order, dispatchData = {}) {
         totalAmount,
         paymentMethod,
         notes,
+        orderType,
+        tableNumber,
     } = extractOrderSummary(order, dispatchData, '20 a 30 minutos');
     const dispatchTime = formatOrderDate(dispatchData.dispatchedAt || new Date());
     const courierName = sanitizeWhatsAppField(
         dispatchData.courierName || dispatchData.delivererName || ''
     );
-    const courierLine = courierName ? `\n🏍️ *Entregador:* ${courierName}` : '';
+    const courierLine = orderType === 'delivery' && courierName ? `\n🏍️ *Entregador:* ${courierName}` : '';
     const paymentLine = paymentMethod ? `\n💳 *Forma de pagamento:* ${paymentMethod}` : '';
     const notesSection = notes ? `\n\n📝 *Observações / Detalhes:*\n${notes}` : '';
+
+    if (orderType === 'pickup') {
+        return [
+            DISPATCH_PICKUP_HEADER,
+            '',
+            `Olá, *${customerName}*! Seu pedido está pronto para retirada no balcão! 🍣`,
+            '',
+            `📋 *Número do pedido:* #${order.id}`,
+            `📌 *Status:* ${order.status || 'Pronto para retirada'}`,
+            '🛍️ *Modalidade:* Retirada no balcão',
+            `📞 *Número do cliente:* ${formattedPhone}`,
+            '',
+            '🍱 *Itens prontos:*',
+            itemsText + notesSection,
+            '',
+            `🕒 *Liberado às:* ${dispatchTime}`,
+            '',
+            `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
+            `🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
+            '',
+            'Pode vir retirar no balcão. Bom apetite! 🥢',
+        ].join('\n');
+    }
+
+    if (orderType === 'dine_in') {
+        return [
+            DISPATCH_DINE_IN_HEADER,
+            '',
+            `Olá, *${customerName}*! Seu pedido está pronto para ser servido! 🍣`,
+            '',
+            `📋 *Número do pedido:* #${order.id}`,
+            `📌 *Status:* ${order.status || 'Pronto'}`,
+            `🍽️ *Modalidade:* Consumo local${tableNumber ? ` (Mesa ${tableNumber})` : ''}`,
+            `📞 *Número do cliente:* ${formattedPhone}`,
+            '',
+            '🍱 *Itens prontos:*',
+            itemsText + notesSection,
+            '',
+            `🕒 *Liberado às:* ${dispatchTime}`,
+            '',
+            `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
+            `🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
+            '',
+            'Bom apetite! 🥢',
+        ].join('\n');
+    }
 
     return [
         DISPATCH_HEADER,
@@ -1329,7 +1411,9 @@ const handleTestMessage = async (message) => {
         !body ||
         body === TEST_REPLY ||
         body.startsWith(BOT_SIGNATURE_PREFIX) ||
-        body.startsWith(DISPATCH_HEADER)
+        body.startsWith(DISPATCH_HEADER) ||
+        body.startsWith(DISPATCH_PICKUP_HEADER) ||
+        body.startsWith(DISPATCH_DINE_IN_HEADER)
     ) {
         return;
     }

@@ -5425,4 +5425,505 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             'Deve preservar exceção documentada em src/models/index.js'
         );
     });
+
+    it('REG-052: busca por cliente/ID da comanda em /pedidos e /users, visão padrão do dia, histórico, janela de horas e virada da meia-noite', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const hashedPw = await EncryptPassword('BuscaReg052!');
+        const phoneSuffix = String(Date.now()).slice(-6);
+        const createdOrderIds = [];
+        const createdCustomerIds = [];
+
+        const toBrtDateStr = (dt) =>
+            new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'America/Sao_Paulo',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+            }).format(dt);
+
+        try {
+            const [custFtRows] = await dataSource.sequelize.query(
+                "SHOW INDEX FROM customers WHERE Key_name = 'ft_customers_name' AND Index_type = 'FULLTEXT'"
+            );
+            assert.equal(custFtRows.length, 1, 'Tabela customers deve possuir índice FULLTEXT ft_customers_name');
+            const [ftMigRows] = await dataSource.sequelize.query(
+                "SELECT name FROM SequelizeMeta WHERE name = '20261206120000-add-fulltext-search-indexes.js'"
+            );
+            assert.equal(ftMigRows.length, 1, 'Migration de FULLTEXT deve estar aplicada em SequelizeMeta');
+
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin Busca REG052 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(520),
+                address: 'Rua Admin Busca, 1',
+                phone: `27971${phoneSuffix}`,
+                role: 'admin',
+            });
+            const customerAlfa = await dataSource.Customer.create({
+                name: `Cliente Busca Alfa REG052 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(521),
+                address: 'Rua Alfa, 10',
+                phone: `27972${phoneSuffix}`,
+                role: 'user',
+            });
+            const customerBeta = await dataSource.Customer.create({
+                name: `Cliente Busca Beta REG052 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(522),
+                address: 'Rua Beta, 20',
+                phone: `27973${phoneSuffix}`,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, customerAlfa.id, customerBeta.id);
+
+            const nowMs = Date.now();
+            const order30mAgo = await dataSource.Order.create({
+                customer_id: customerAlfa.id,
+                order_date: new Date(nowMs),
+                order_items_id: tempMenuItemId,
+                total_amount: 49.9,
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+            });
+            const order2hAgo = await dataSource.Order.create({
+                customer_id: customerAlfa.id,
+                order_date: new Date(nowMs - 2 * 60 * 60 * 1000),
+                order_items_id: tempMenuItemId,
+                total_amount: 49.9,
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+            });
+            const order6hAgo = await dataSource.Order.create({
+                customer_id: customerBeta.id,
+                order_date: new Date(nowMs - 6 * 60 * 60 * 1000),
+                order_items_id: tempMenuItemId,
+                total_amount: 49.9,
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+            });
+            const order3DaysAgoDate = new Date(nowMs - 3 * 24 * 60 * 60 * 1000);
+            const order3DaysAgo = await dataSource.Order.create({
+                customer_id: customerBeta.id,
+                order_date: order3DaysAgoDate,
+                order_items_id: tempMenuItemId,
+                total_amount: 49.9,
+                status: 'Entregue',
+                payment_method: 'Pix',
+            });
+
+            // Pedidos em datas fixas para testar no MySQL real a virada da meia-noite (22h00 do dia anterior vs 00h30 do dia seguinte)
+            const midnightOld = await dataSource.Order.create({
+                customer_id: customerAlfa.id,
+                order_date: new Date('2026-06-15T20:00:00.000-03:00'),
+                order_items_id: tempMenuItemId,
+                total_amount: 49.9,
+                status: 'Entregue',
+                payment_method: 'Pix',
+            });
+            const midnight22h = await dataSource.Order.create({
+                customer_id: customerAlfa.id,
+                order_date: new Date('2026-06-15T22:00:00.000-03:00'),
+                order_items_id: tempMenuItemId,
+                total_amount: 49.9,
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+            });
+            const midnight00h15 = await dataSource.Order.create({
+                customer_id: customerBeta.id,
+                order_date: new Date('2026-06-16T00:15:00.000-03:00'),
+                order_items_id: tempMenuItemId,
+                total_amount: 49.9,
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+            });
+
+            createdOrderIds.push(
+                order30mAgo.id,
+                order2hAgo.id,
+                order6hAgo.id,
+                order3DaysAgo.id,
+                midnightOld.id,
+                midnight22h.id,
+                midnight00h15.id
+            );
+
+            // 1) Verifica virada da meia-noite diretamente contra o MySQL real
+            const afterMidnightRef = new Date('2026-06-16T00:30:00.000-03:00');
+            const defaultMidnightList = await orderServices.getAllRegistries({
+                filters: {},
+                now: afterMidnightRef,
+            });
+            const defaultMidnightIds = defaultMidnightList.map((o) => o.id);
+            assert.equal(defaultMidnightIds.includes(midnight00h15.id), true);
+            assert.equal(defaultMidnightIds.includes(midnight22h.id), false);
+            assert.equal(defaultMidnightIds.includes(midnightOld.id), false);
+
+            const threeHoursMidnightList = await orderServices.getAllRegistries({
+                filters: { hours: 3 },
+                now: afterMidnightRef,
+            });
+            const threeHoursMidnightIds = threeHoursMidnightList.map((o) => o.id);
+            assert.equal(
+                threeHoursMidnightIds.includes(midnight22h.id),
+                true,
+                'Filtro de 3 horas após a meia-noite deve incluir pedido de 22:00 do dia anterior'
+            );
+            assert.equal(threeHoursMidnightIds.includes(midnight00h15.id), true);
+            assert.equal(threeHoursMidnightIds.includes(midnightOld.id), false);
+
+            const twoHoursMidnightList = await orderServices.getAllRegistries({
+                filters: { hours: 2 },
+                now: afterMidnightRef,
+            });
+            const twoHoursMidnightIds = twoHoursMidnightList.map((o) => o.id);
+            assert.equal(twoHoursMidnightIds.includes(midnight00h15.id), true);
+            assert.equal(twoHoursMidnightIds.includes(midnight22h.id), false);
+
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+            const alfaJwt = await generateToken({ id: customerAlfa.id, cpf: customerAlfa.cpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // 2) GET /pedidos/ padrão (apenas hoje em BRT) vs histórico
+                const defaultRes = await fetch(`${url}/pedidos/`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(defaultRes.status, 200);
+                const defaultIds = (await defaultRes.json()).map((o) => o.id);
+                assert.equal(defaultIds.includes(order30mAgo.id), true);
+                assert.equal(defaultIds.includes(order3DaysAgo.id), false);
+
+                const historyRes = await fetch(`${url}/pedidos/?include_history=true`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(historyRes.status, 200);
+                const historyIds = (await historyRes.json()).map((o) => o.id);
+                assert.equal(historyIds.includes(order30mAgo.id), true);
+                assert.equal(historyIds.includes(order3DaysAgo.id), true);
+
+                const scopeAllRes = await fetch(`${url}/pedidos/?scope=all`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(scopeAllRes.status, 200);
+                const scopeAllIds = (await scopeAllRes.json()).map((o) => o.id);
+                assert.equal(scopeAllIds.includes(order3DaysAgo.id), true);
+
+                // 3) Filtro por data específica (?date=YYYY-MM-DD)
+                const oldDateStr = toBrtDateStr(order3DaysAgoDate);
+                const byDateRes = await fetch(`${url}/pedidos/?date=${oldDateStr}`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(byDateRes.status, 200);
+                const byDateIds = (await byDateRes.json()).map((o) => o.id);
+                assert.equal(byDateIds.includes(order3DaysAgo.id), true);
+                assert.equal(byDateIds.includes(order30mAgo.id), false);
+
+                // 4) Filtro por horas decorridas (?hours=1, ?hours=3, ?hours=12)
+                const h1Ids = (
+                    await (await fetch(`${url}/pedidos/?hours=1`, { headers: { authorization: `Bearer ${adminJwt}` } })).json()
+                ).map((o) => o.id);
+                assert.equal(h1Ids.includes(order30mAgo.id), true);
+                assert.equal(h1Ids.includes(order2hAgo.id), false);
+                assert.equal(h1Ids.includes(order6hAgo.id), false);
+
+                const h3Ids = (
+                    await (await fetch(`${url}/pedidos/?hours=3`, { headers: { authorization: `Bearer ${adminJwt}` } })).json()
+                ).map((o) => o.id);
+                assert.equal(h3Ids.includes(order30mAgo.id), true);
+                assert.equal(h3Ids.includes(order2hAgo.id), true);
+                assert.equal(h3Ids.includes(order6hAgo.id), false);
+
+                const h12Ids = (
+                    await (await fetch(`${url}/pedidos/?hours=12`, { headers: { authorization: `Bearer ${adminJwt}` } })).json()
+                ).map((o) => o.id);
+                assert.equal(h12Ids.includes(order30mAgo.id), true);
+                assert.equal(h12Ids.includes(order2hAgo.id), true);
+                assert.equal(h12Ids.includes(order6hAgo.id), true);
+                assert.equal(h12Ids.includes(order3DaysAgo.id), false);
+
+                // 5) Busca por ID do pedido da comanda (inclusive pedido histórico) e nome do cliente + paginação
+                const byOrderIdRes = await fetch(`${url}/pedidos/?order_id=${order3DaysAgo.id}`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(byOrderIdRes.status, 200);
+                const byOrderIdRows = await byOrderIdRes.json();
+                assert.equal(byOrderIdRows.length, 1);
+                assert.equal(byOrderIdRows[0].id, order3DaysAgo.id);
+
+                const byHashSearchRes = await fetch(
+                    `${url}/pedidos/?search=${encodeURIComponent(`#${order3DaysAgo.id}`)}`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(byHashSearchRes.status, 200);
+                const byHashSearchRows = await byHashSearchRes.json();
+                assert.equal(byHashSearchRows.length, 1);
+                assert.equal(byHashSearchRows[0].id, order3DaysAgo.id);
+
+                const byNamePaginatedRes = await fetch(
+                    `${url}/pedidos/?search=${encodeURIComponent('alfa reg052')}&include_history=true&page=1&limit=2`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(byNamePaginatedRes.status, 200);
+                const byNamePaginated = await byNamePaginatedRes.json();
+                assert.equal(byNamePaginated.meta.total, 4);
+                assert.equal(byNamePaginated.data.length, 2);
+                assert.ok(byNamePaginated.data.every((o) => o.customer_id === customerAlfa.id));
+
+                // Busca FULLTEXT padrão: operadores booleanos e termos < 3 chars retornam [], prefixo >= 3 chars e nomes com a/i funcionam
+                const wildcardOrderRes = await fetch(
+                    `${url}/pedidos/?search=${encodeURIComponent('+-*()@%')}&include_history=true`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(wildcardOrderRes.status, 200);
+                assert.deepEqual(await wildcardOrderRes.json(), []);
+
+                const shortOrderRes = await fetch(
+                    `${url}/pedidos/?search=al&include_history=true`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(shortOrderRes.status, 200);
+                assert.deepEqual(await shortOrderRes.json(), []);
+
+                const threeCharOrderRes = await fetch(
+                    `${url}/pedidos/?search=alf&include_history=true`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(threeCharOrderRes.status, 200);
+                const threeCharOrderIds = (await threeCharOrderRes.json()).map((o) => o.id);
+                assert.equal(threeCharOrderIds.includes(order30mAgo.id), true);
+
+                // Anti-IDOR: cliente Alfa nunca enxerga pedidos do cliente Beta mesmo buscando ID/nome/histórico
+                const idorById = await fetch(`${url}/pedidos/?order_id=${order3DaysAgo.id}`, {
+                    headers: { authorization: `Bearer ${alfaJwt}` },
+                });
+                assert.equal(idorById.status, 200);
+                assert.deepEqual(await idorById.json(), []);
+
+                const idorByName = await fetch(
+                    `${url}/pedidos/?search=${encodeURIComponent('Beta')}&include_history=true`,
+                    { headers: { authorization: `Bearer ${alfaJwt}` } }
+                );
+                assert.equal(idorByName.status, 200);
+                assert.deepEqual(await idorByName.json(), []);
+
+                // 6) Busca em GET /users/ (RBAC, nome do cliente, ID do pedido da comanda, paginação e LIKE escape)
+                assert.equal((await fetch(`${url}/users/?search=Alfa`)).status, 401);
+                assert.equal(
+                    (await fetch(`${url}/users/?search=Alfa`, { headers: { authorization: `Bearer ${alfaJwt}` } })).status,
+                    403
+                );
+
+                const userByNameRes = await fetch(
+                    `${url}/users/?name=${encodeURIComponent(`alfa reg052 ${uniqueSuffix}`)}`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(userByNameRes.status, 200);
+                const userByNameRows = await userByNameRes.json();
+                assert.equal(userByNameRows.length, 1);
+                assert.equal(userByNameRows[0].id, customerAlfa.id);
+
+                const userByOrderIdRes = await fetch(
+                    `${url}/users/?order_id=${encodeURIComponent(`#${order3DaysAgo.id}`)}`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(userByOrderIdRes.status, 200);
+                const userByOrderIdRows = await userByOrderIdRes.json();
+                assert.equal(userByOrderIdRows.length, 1);
+                assert.equal(userByOrderIdRows[0].id, customerBeta.id);
+
+                const userByUnifiedSearchRes = await fetch(
+                    `${url}/users/?search=${order3DaysAgo.id}`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(userByUnifiedSearchRes.status, 200);
+                const userByUnifiedSearchRows = await userByUnifiedSearchRes.json();
+                assert.equal(userByUnifiedSearchRows.length, 1);
+                assert.equal(userByUnifiedSearchRows[0].id, customerBeta.id);
+
+                const userAndMismatchRes = await fetch(
+                    `${url}/users/?order_id=${order3DaysAgo.id}&name=Alfa`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(userAndMismatchRes.status, 200);
+                assert.deepEqual(await userAndMismatchRes.json(), []);
+
+                const userMissingOrderPaginatedRes = await fetch(
+                    `${url}/users/?order_id=99999999&page=1&limit=10`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(userMissingOrderPaginatedRes.status, 200);
+                const userMissingPaginated = await userMissingOrderPaginatedRes.json();
+                assert.equal(userMissingPaginated.meta.total, 0);
+                assert.deepEqual(userMissingPaginated.data, []);
+
+                const userPaginatedRes = await fetch(
+                    `${url}/users/?search=${encodeURIComponent(`REG052 ${uniqueSuffix}`)}&page=1&limit=1`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(userPaginatedRes.status, 200);
+                const userPaginated = await userPaginatedRes.json();
+                assert.equal(userPaginated.meta.total, 3);
+                assert.equal(userPaginated.data.length, 1);
+
+                const wildcardUserRes = await fetch(
+                    `${url}/users/?search=${encodeURIComponent('+-*()@%')}`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(wildcardUserRes.status, 200);
+                assert.deepEqual(await wildcardUserRes.json(), []);
+
+                const oneCharUserRes = await fetch(
+                    `${url}/users/?search=a`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(oneCharUserRes.status, 200);
+                assert.deepEqual(await oneCharUserRes.json(), []);
+
+                const twoCharUserRes = await fetch(
+                    `${url}/users/?search=al`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(twoCharUserRes.status, 200);
+                assert.deepEqual(await twoCharUserRes.json(), []);
+
+                const threeCharUserRes = await fetch(
+                    `${url}/users/?search=alf`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(threeCharUserRes.status, 200);
+                const threeCharUserRows = await threeCharUserRes.json();
+                assert.ok(threeCharUserRows.some((u) => u.id === customerAlfa.id));
+
+                // Verifica nome com letras 'a' e 'i' no FULLTEXT padrão (Mariana Oliveira do seeder)
+                const marianaUserRes = await fetch(
+                    `${url}/users/?search=Mariana`,
+                    { headers: { authorization: `Bearer ${adminJwt}` } }
+                );
+                assert.equal(marianaUserRes.status, 200);
+                const marianaRows = await marianaUserRes.json();
+                assert.ok(marianaRows.some((u) => u.name.includes('Mariana')));
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-053: busca FULLTEXT padrão em GET /menu/ (nome, categoria, ingredientes, prefixo >= 3, #ID, relevância, paginação e idempotência da migration)', async () => {
+        const ftMigration = require('../src/migrations/20261206120000-add-fulltext-search-indexes.js');
+        const createdMenuIds = [];
+
+        try {
+            const [menuFtRows] = await dataSource.sequelize.query(
+                "SHOW INDEX FROM menu_items WHERE Key_name = 'ft_menu_items_search' AND Index_type = 'FULLTEXT'"
+            );
+            assert.equal(menuFtRows.length, 3, 'menu_items deve possuir índice FULLTEXT em name, category e ingredients');
+
+            // Re-execução idempotente da migration não deve falhar
+            await ftMigration.up(dataSource.sequelize.getQueryInterface(), dataSource.Sequelize);
+
+            const item1 = await dataSource.Menu_item.create({
+                name: 'Combinado Especial Salmão REG053',
+                category: 'Combos Premium',
+                ingredients: 'Salmão fresco e cream cheese',
+                price: 89.9,
+                description: 'Combinado especial de salmão',
+                quantity: 20,
+                stock: 10,
+            });
+            const item2 = await dataSource.Menu_item.create({
+                name: 'Bolinhas de Salmão REG053',
+                category: 'Entradas',
+                ingredients: 'Salmão empanado',
+                price: 34.0,
+                description: 'Bolinhas crocantes',
+                quantity: 10,
+                stock: 8,
+            });
+            const item3 = await dataSource.Menu_item.create({
+                name: 'Temaki Atum REG053',
+                category: 'Temaki',
+                ingredients: 'Atum fresco e cebolinha',
+                price: 32.0,
+                description: 'Temaki de atum',
+                quantity: 1,
+                stock: 5,
+            });
+            createdMenuIds.push(item1.id, item2.id, item3.id);
+
+            await dataSource.Menu_image.create({
+                menu_item_id: item1.id,
+                url: '/img/reg053.jpg',
+                is_primary: true,
+            });
+
+            await withEphemeralServer(async (url) => {
+                const fullNameRes = await fetch(`${url}/menu/?search=${encodeURIComponent('combinado especial')}`);
+                assert.equal(fullNameRes.status, 200);
+                const fullNameRows = await fullNameRes.json();
+                assert.ok(fullNameRows.some((m) => m.id === item1.id));
+
+                const partialRes = await fetch(`${url}/menu/?search=${encodeURIComponent('comb esp')}`);
+                assert.equal(partialRes.status, 200);
+                const partialRows = await partialRes.json();
+                assert.ok(partialRows.some((m) => m.id === item1.id));
+
+                const salPrefixRes = await fetch(`${url}/menu/?search=sal`);
+                assert.equal(salPrefixRes.status, 200);
+                const salPrefixRows = await salPrefixRes.json();
+                assert.ok(salPrefixRows.some((m) => m.id === item1.id));
+                assert.ok(salPrefixRows.some((m) => m.id === item2.id));
+
+                const stopwordRes = await fetch(`${url}/menu/?search=${encodeURIComponent('Bolinhas de Salmão')}`);
+                assert.equal(stopwordRes.status, 200);
+                const stopwordRows = await stopwordRes.json();
+                assert.ok(stopwordRows.some((m) => m.id === item2.id));
+
+                const byCategoryRes = await fetch(`${url}/menu/?search=${encodeURIComponent('Temaki')}`);
+                assert.equal(byCategoryRes.status, 200);
+                assert.ok((await byCategoryRes.json()).some((m) => m.id === item3.id));
+
+                const byIngredientRes = await fetch(`${url}/menu/?search=${encodeURIComponent('Atum')}`);
+                assert.equal(byIngredientRes.status, 200);
+                assert.ok((await byIngredientRes.json()).some((m) => m.id === item3.id));
+
+                const byHashIdRes = await fetch(`${url}/menu/?search=${encodeURIComponent(`#${item1.id}`)}`);
+                assert.equal(byHashIdRes.status, 200);
+                const byHashIdRows = await byHashIdRes.json();
+                assert.equal(byHashIdRows.length, 1);
+                assert.equal(byHashIdRows[0].id, item1.id);
+                assert.ok(Array.isArray(byHashIdRows[0].images) && byHashIdRows[0].images.length === 1);
+
+                const byNumIdRes = await fetch(`${url}/menu/?search=${item1.id}`);
+                assert.equal(byNumIdRes.status, 200);
+                assert.ok((await byNumIdRes.json()).some((m) => m.id === item1.id));
+
+                const oneCharRes = await fetch(`${url}/menu/?search=a`);
+                assert.equal(oneCharRes.status, 200);
+                assert.deepEqual(await oneCharRes.json(), []);
+
+                const twoCharRes = await fetch(`${url}/menu/?search=sa`);
+                assert.equal(twoCharRes.status, 200);
+                assert.deepEqual(await twoCharRes.json(), []);
+
+                const symbolsRes = await fetch(`${url}/menu/?search=${encodeURIComponent('+-*()@%')}`);
+                assert.equal(symbolsRes.status, 200);
+                assert.deepEqual(await symbolsRes.json(), []);
+
+                const paginatedRes = await fetch(`${url}/menu/?search=REG053&page=1&limit=1`);
+                assert.equal(paginatedRes.status, 200);
+                const paginated = await paginatedRes.json();
+                assert.equal(paginated.meta.total, 3);
+                assert.equal(paginated.data.length, 1);
+            });
+        } finally {
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+        }
+    });
 });

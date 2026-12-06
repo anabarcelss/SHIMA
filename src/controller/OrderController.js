@@ -37,15 +37,19 @@ class OrderController extends Controller {
         this.storeSettingServices = options.storeSettingServices || storeSettingServices;
     }
 
-    // Admin visualiza todos os pedidos; cliente comum visualiza apenas os próprios pedidos
+    // Admin visualiza todos os pedidos (do dia atual por padrão ou conforme filtros); cliente comum visualiza apenas os próprios pedidos
     async getAll(req, res, next) {
         try {
             const authUser = await loadAuthenticatedUser(req);
+            const pagination = req.pagination || null;
+            const filters = req.orderFilters || {};
             if (authUser.role === 'admin') {
-                return super.getAll(req, res, next);
+                const orders = await this.entityService.getAllRegistries({ pagination, filters });
+                return this.sendListResponse(res, orders);
             }
             const orders = await this.entityService.getOrdersByCustomerId(authUser.id, {
-                pagination: req.pagination || null,
+                pagination,
+                filters,
             });
             return this.sendListResponse(res, orders);
         } catch (erro) {

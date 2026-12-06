@@ -1830,4 +1830,192 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             assert.equal(allowedAdmin.err, null);
         })();
     });
+
+    it('Validadores e filtro temporal de busca (validateOrderQuery, validateCustomerQuery e virada da meia-noite sem MySQL)', async () => {
+        const {
+            validateOrderQuery,
+            validateCustomerQuery,
+            escapeSqlLike,
+            extractOrderIdFromSearchTerm,
+        } = require('../src/middlewares/inputValidator.js');
+        const OrderServices = require('../src/services/OrderServices.js');
+
+        const runMiddleware = (mw, req) =>
+            new Promise((resolve) => {
+                mw(req, {}, (err) => resolve({ req, err: err || null }));
+            });
+
+        assert.equal(escapeSqlLike('100%_a\\b'), '100\\%\\_a\\\\b');
+        assert.equal(extractOrderIdFromSearchTerm('#42'), 42);
+        assert.equal(extractOrderIdFromSearchTerm('42'), 42);
+        assert.equal(extractOrderIdFromSearchTerm('João 42'), null);
+
+        const okOrderSearch = await runMiddleware(validateOrderQuery, {
+            query: {
+                search: '  <b>João</b>  ',
+                order_id: '#42',
+                customer_name: 'Maria',
+                date: '2026-12-06',
+                include_history: 'false',
+                scope: 'today',
+            },
+        });
+        assert.equal(okOrderSearch.err, null);
+        assert.equal(okOrderSearch.req.orderFilters.search, 'João');
+        assert.equal(okOrderSearch.req.orderFilters.searchOrderId, null);
+        assert.equal(okOrderSearch.req.orderFilters.orderId, 42);
+        assert.equal(okOrderSearch.req.orderFilters.customerName, 'Maria');
+        assert.equal(okOrderSearch.req.orderFilters.date, '2026-12-06');
+        assert.equal(okOrderSearch.req.orderFilters.includeHistory, false);
+        assert.equal(okOrderSearch.req.orderFilters.scope, 'today');
+
+        const okOrderNumericSearch = await runMiddleware(validateOrderQuery, {
+            query: { search: '#128', hours: '3.5' },
+        });
+        assert.equal(okOrderNumericSearch.err, null);
+        assert.equal(okOrderNumericSearch.req.orderFilters.search, '#128');
+        assert.equal(okOrderNumericSearch.req.orderFilters.searchOrderId, 128);
+        assert.equal(okOrderNumericSearch.req.orderFilters.hours, 3.5);
+
+        const okScopeHistory = await runMiddleware(validateOrderQuery, {
+            query: { scope: 'history' },
+        });
+        assert.equal(okScopeHistory.err, null);
+        assert.equal(okScopeHistory.req.orderFilters.scope, 'all');
+
+        const invalidOrderQueries = [
+            { hours: '0' },
+            { hours: '-3' },
+            { hours: 'abc' },
+            { hours: '8761' },
+            { date: '2026-02-30' },
+            { date: 'invalido' },
+            { date: '2026-12-06', hours: '3' },
+            { include_history: 'true', scope: 'today' },
+            { include_history: 'false', scope: 'all' },
+            { order_id: '0' },
+            { order_id: 'abc' },
+            { scope: 'semana' },
+            { search: ['a', 'b'] },
+            { hours: ['1', '2'] },
+        ];
+        for (const badQuery of invalidOrderQueries) {
+            const res = await runMiddleware(validateOrderQuery, { query: badQuery });
+            assert.equal(res.err?.status, 400, `Esperava 400 para query ${JSON.stringify(badQuery)}`);
+        }
+
+        const okCustomerQuery = await runMiddleware(validateCustomerQuery, {
+            query: { search: '#15', name: 'Maria', order_id: '15' },
+        });
+        assert.equal(okCustomerQuery.err, null);
+        assert.equal(okCustomerQuery.req.customerFilters.search, '#15');
+        assert.equal(okCustomerQuery.req.customerFilters.searchOrderId, 15);
+        assert.equal(okCustomerQuery.req.customerFilters.name, 'Maria');
+        assert.equal(okCustomerQuery.req.customerFilters.orderId, 15);
+
+        for (const badCustQuery of [
+            { order_id: 'abc' },
+            { order_id: '0' },
+            { search: ['a', 'b'] },
+            { name: 'Ana', nome: 'Bia' },
+        ]) {
+            const res = await runMiddleware(validateCustomerQuery, { query: badCustQuery });
+            assert.equal(res.err?.status, 400, `Esperava 400 para customerQuery ${JSON.stringify(badCustQuery)}`);
+        }
+
+        // Bug da virada da meia-noite: pedido das 22h00 do dia anterior consultado às 00h30 com janela de 3 horas
+        const afterMidnightNow = new Date('2026-12-06T00:30:00.000-03:00');
+        const order22hYesterday = new Date('2026-12-05T22:00:00.000-03:00');
+
+        const threeHoursFilter = OrderServices.resolveOrderTimeFilter({ hours: 3 }, afterMidnightNow);
+        assert.equal(threeHoursFilter.mode, 'hours');
+        assert.equal(
+            order22hYesterday >= threeHoursFilter.start && order22hYesterday <= threeHoursFilter.endInclusive,
+            true,
+            'Pedido de 22:00 do dia anterior deve aparecer às 00:30 com filtro hours=3'
+        );
+
+        const twoHoursFilter = OrderServices.resolveOrderTimeFilter({ hours: 2 }, afterMidnightNow);
+        assert.equal(
+            order22hYesterday >= twoHoursFilter.start,
+            false,
+            'Pedido de 22:00 (2h30 atrás) NÃO deve aparecer com filtro hours=2'
+        );
+
+        const defaultTodayFilter = OrderServices.resolveOrderTimeFilter({}, afterMidnightNow);
+        assert.equal(defaultTodayFilter.mode, 'today');
+        assert.equal(defaultTodayFilter.date, '2026-12-06');
+        assert.equal(
+            order22hYesterday >= defaultTodayFilter.start && order22hYesterday < defaultTodayFilter.endExclusive,
+            false,
+            'Listagem padrão do dia NÃO deve vazar pedido de ontem'
+        );
+
+        assert.equal(OrderServices.resolveOrderTimeFilter({ includeHistory: true }, afterMidnightNow).mode, 'all');
+        assert.equal(OrderServices.resolveOrderTimeFilter({ scope: 'all' }, afterMidnightNow).mode, 'all');
+        assert.equal(OrderServices.resolveOrderTimeFilter({ orderId: 42 }, afterMidnightNow).mode, 'all');
+        assert.equal(
+            OrderServices.resolveOrderTimeFilter({ search: '#42', searchOrderId: 42 }, afterMidnightNow).mode,
+            'all'
+        );
+        assert.equal(
+            OrderServices.resolveOrderTimeFilter({ orderId: 42, scope: 'today' }, afterMidnightNow).mode,
+            'today'
+        );
+    });
+
+    it('Full-Text Search (buildFullTextBooleanQuery e validateMenuQuery sem MySQL)', async () => {
+        const {
+            buildFullTextBooleanQuery,
+            validateMenuQuery,
+        } = require('../src/middlewares/inputValidator.js');
+
+        const runMiddleware = (mw, req) =>
+            new Promise((resolve) => {
+                mw(req, {}, (err) => resolve({ req, err: err || null }));
+            });
+
+        assert.equal(typeof buildFullTextBooleanQuery, 'function');
+        assert.equal(buildFullTextBooleanQuery('combinado especial'), '+combinado* +especial*');
+        assert.equal(buildFullTextBooleanQuery('comb esp'), '+comb* +esp*');
+        assert.equal(buildFullTextBooleanQuery('Bolinhas de Salmão'), '+bolinhas* +salmão*');
+        assert.equal(buildFullTextBooleanQuery('Bolinhas com Salmão'), '+bolinhas* +salmão*');
+        assert.equal(buildFullTextBooleanQuery('com'), '+com*');
+        assert.equal(buildFullTextBooleanQuery('Mariana'), '+mariana*');
+        assert.equal(buildFullTextBooleanQuery('a'), null);
+        assert.equal(buildFullTextBooleanQuery('al'), null);
+        assert.equal(buildFullTextBooleanQuery('de'), null);
+        assert.equal(buildFullTextBooleanQuery('+ - > < ( ) ~ * " @ % _'), null);
+
+        const okMenuText = await runMiddleware(validateMenuQuery, {
+            query: { search: '  <b>combinado</b>  ', featured: 'true' },
+        });
+        assert.equal(okMenuText.err, null);
+        assert.equal(okMenuText.req.menuFilters.featuredOnly, true);
+        assert.equal(okMenuText.req.menuFilters.search, 'combinado');
+        assert.equal(okMenuText.req.menuFilters.searchItemId, null);
+
+        const okMenuAlias = await runMiddleware(validateMenuQuery, {
+            query: { q: 'salmao' },
+        });
+        assert.equal(okMenuAlias.err, null);
+        assert.equal(okMenuAlias.req.menuFilters.search, 'salmao');
+
+        const okMenuHashId = await runMiddleware(validateMenuQuery, {
+            query: { search: '#4' },
+        });
+        assert.equal(okMenuHashId.err, null);
+        assert.equal(okMenuHashId.req.menuFilters.search, '#4');
+        assert.equal(okMenuHashId.req.menuFilters.searchItemId, 4);
+
+        for (const badMenuQuery of [
+            { search: ['a', 'b'] },
+            { search: 'salmao', q: 'atum' },
+            { search: '<script></script>' },
+            { search: 'a'.repeat(121) },
+        ]) {
+            const res = await runMiddleware(validateMenuQuery, { query: badMenuQuery });
+            assert.equal(res.err?.status, 400, `Esperava 400 para menuQuery ${JSON.stringify(badMenuQuery)}`);
+        }
+    });
 });

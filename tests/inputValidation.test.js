@@ -1085,6 +1085,50 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
                 (await apiRequest('/pedidos/dashboard?date=2026-13-45', { token: adminToken })).status,
                 400
             );
+
+            for (const badOrderQuery of [
+                '/pedidos/?hours=0',
+                '/pedidos/?hours=-1',
+                '/pedidos/?hours=abc',
+                '/pedidos/?date=2026-02-30',
+                '/pedidos/?date=2026-12-06&hours=2',
+                '/pedidos/?order_id=abc',
+                '/pedidos/?order_id=0',
+                '/pedidos/?scope=invalido',
+                '/pedidos/?include_history=talvez',
+                '/pedidos/?hours=1&hours=2',
+            ]) {
+                assert.equal(
+                    (await apiRequest(badOrderQuery, { token: adminToken })).status,
+                    400,
+                    `Esperava 400 para ${badOrderQuery}`
+                );
+            }
+
+            for (const badCustomerQuery of [
+                '/users/?order_id=abc',
+                '/users/?order_id=0',
+                '/users/?search=a&search=b',
+            ]) {
+                assert.equal(
+                    (await apiRequest(badCustomerQuery, { token: adminToken })).status,
+                    400,
+                    `Esperava 400 para ${badCustomerQuery}`
+                );
+            }
+
+            for (const badMenuQuery of [
+                '/menu/?search=a&search=b',
+                '/menu/?search=salmao&q=atum',
+                '/menu/?search=%3Cscript%3E%3C%2Fscript%3E',
+                `/menu/?search=${'a'.repeat(121)}`,
+            ]) {
+                assert.equal(
+                    (await apiRequest(badMenuQuery)).status,
+                    400,
+                    `Esperava 400 para ${badMenuQuery}`
+                );
+            }
         });
     });
 });

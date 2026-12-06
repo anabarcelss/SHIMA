@@ -200,11 +200,39 @@ module.exports = {
             tags: ['Clientes'],
             summary: 'Listar todos os clientes (Admin)',
             description:
-                'Retorna os clientes cadastrados (sem `password`) acompanhados de seus endereços (`addresses`). Aceita `?page=` e `?limit=` para paginação `{ data, meta }` (sem query retorna array limitado a 100 itens). Acesso restrito a `admin`.',
+                'Retorna os clientes cadastrados (sem `password`) acompanhados de seus endereços (`addresses`). Suporta busca por nome do cliente (`search`/`q`, `name`/`nome`) e pelo ID do pedido da comanda (`order_id`/`pedido_id` ou `search=#42`). Aceita `?page=` e `?limit=` para paginação `{ data, meta }` (sem query retorna array limitado a 100 itens). Acesso restrito a `admin`.',
             security: [{ bearerAuth: [] }],
             parameters: [
                 { $ref: '#/components/parameters/PageQuery' },
                 { $ref: '#/components/parameters/LimitQuery' },
+                {
+                    name: 'search',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', maxLength: 120 },
+                    description: 'Busca unificada por nome do cliente (case-insensitive) ou ID do pedido na comanda (`42` ou `#42`).',
+                },
+                {
+                    name: 'q',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', maxLength: 120 },
+                    description: 'Alias para `search`.',
+                },
+                {
+                    name: 'name',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', maxLength: 120 },
+                    description: 'Filtra pelo nome do cliente (parcial, case-insensitive; aliases `nome`, `customer_name`, `cliente`).',
+                },
+                {
+                    name: 'order_id',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', example: '42' },
+                    description: 'Retorna o cliente dono do pedido de ID informado (`42` ou `#42`; alias `pedido_id`).',
+                },
             ],
             responses: {
                 200: {

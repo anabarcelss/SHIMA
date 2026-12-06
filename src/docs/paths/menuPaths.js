@@ -6,10 +6,32 @@ module.exports = {
         get: {
             tags: ['Cardápio'],
             summary: 'Listar itens do cardápio',
-            description: 'Lista publicamente os itens do cardápio ordenados por ID, incluindo `images`. Aceita `?page=` e `?limit=`.',
+            description:
+                'Lista publicamente os itens do cardápio ordenados por ID (ou por relevância quando `?search=` for informado), incluindo `images`. Suporta busca Full-Text por nome, categoria, ingredientes ou ID (`?search=` / `?q=`), filtro de destaques (`?featured=true|false`) e paginação (`?page=` e `?limit=`).',
             parameters: [
                 { $ref: '#/components/parameters/PageQuery' },
                 { $ref: '#/components/parameters/LimitQuery' },
+                {
+                    name: 'featured',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'boolean' },
+                    description: 'Quando `true`, retorna apenas os destaques da Home ordenados por `featured_order`.',
+                },
+                {
+                    name: 'search',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', maxLength: 120 },
+                    description: 'Busca Full-Text por nome, categoria ou ingredientes, ou por ID exato (`4` ou `#4`).',
+                },
+                {
+                    name: 'q',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', maxLength: 120 },
+                    description: 'Alias para `search`.',
+                },
             ],
             responses: {
                 200: {

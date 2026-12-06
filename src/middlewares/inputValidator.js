@@ -2211,10 +2211,10 @@ function validateErrorReportQuery(req, res, next) {
     return next();
 }
 
-// Valida filtros opcionais em GET /menu/?featured=true|false
+// Valida filtros opcionais em GET /menu/?featured=true|false&search=...
 function validateMenuQuery(req, res, next) {
     const query = req.query || {};
-    const filters = { featuredOnly: null };
+    const filters = { featuredOnly: null, search: null, searchItemId: null };
 
     if (query.featured !== undefined && String(query.featured).trim() !== '') {
         const val = String(query.featured).trim().toLowerCase();
@@ -2225,6 +2225,18 @@ function validateMenuQuery(req, res, next) {
         } else {
             return next(new RequisicaoIncorreta('Parâmetro featured inválido: informe true ou false'));
         }
+    }
+
+    const searchResult = resolveAliasedOptionalQueryText(query, ['search', 'q'], {
+        maxLength: 120,
+        fieldLabel: 'search',
+    });
+    if (searchResult.error) {
+        return next(new RequisicaoIncorreta(searchResult.error));
+    }
+    if (searchResult.present) {
+        filters.search = searchResult.value;
+        filters.searchItemId = extractOrderIdFromSearchTerm(searchResult.value);
     }
 
     req.menuFilters = filters;
@@ -2648,6 +2660,401 @@ function validatePrinterConfigInput(req, res, next) {
     return next();
 }
 
+const ALLOWED_ORDER_SCOPES = ['today', 'all'];
+const MAX_ORDER_HOURS_FILTER = 8760;
+const INNODB_DEFAULT_STOPWORDS = new Set([
+    'a',
+    'about',
+    'an',
+    'are',
+    'as',
+    'at',
+    'be',
+    'by',
+    'com',
+    'de',
+    'en',
+    'for',
+    'from',
+    'how',
+    'i',
+    'in',
+    'is',
+    'it',
+    'la',
+    'of',
+    'on',
+    'or',
+    'that',
+    'the',
+    'this',
+    'to',
+    'und',
+    'was',
+    'what',
+    'when',
+    'where',
+    'who',
+    'will',
+    'with',
+    'www',
+]);
+
+// Escapa curingas SQL LIKE (\, %, _) para evitar correspondência indevida em buscas literais
+function escapeSqlLike(value) {
+    return String(value).replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+// Monta expressão booleana segura para InnoDB FULLTEXT padrão (+token* com mínimo 3 caracteres)
+function buildFullTextBooleanQuery(rawTerm) {
+    if (typeof rawTerm !== 'string') return null;
+    const cleaned = rawTerm
+        .normalize('NFC')
+        .replace(/[^0-9A-Za-zÀ-ÿ_]+/g, ' ')
+        .trim();
+    if (!cleaned) return null;
+
+    const rawTokens = cleaned.split(/\s+/);
+    const seen = new Set();
+    const minLenTokens = [];
+
+    for (const rawToken of rawTokens) {
+        const lower = rawToken.toLowerCase();
+        if (lower.length < 3 || !/[0-9a-zà-ÿ]/.test(lower)) continue;
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+        minLenTokens.push(lower);
+        if (minLenTokens.length >= 10) break;
+    }
+
+    if (minLenTokens.length === 0) return null;
+
+    const nonStopwords = minLenTokens.filter((token) => {
+        const asciiKey = token.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        return !INNODB_DEFAULT_STOPWORDS.has(asciiKey);
+    });
+    const effectiveTokens = nonStopwords.length > 0 ? nonStopwords : minLenTokens;
+
+    return effectiveTokens.map((token) => `+${token}*`).join(' ');
+}
+
+// Extrai ID numérico positivo de um termo de busca no formato "42" ou "#42"
+function extractOrderIdFromSearchTerm(term) {
+    if (typeof term !== 'string') return null;
+    const match = /^#?\s*(\d+)$/.exec(term.trim());
+    if (!match) return null;
+    return isValidPositiveInt(match[1]) ? Number(match[1]) : null;
+}
+
+function resolveAliasedOptionalQueryText(query, keys, { maxLength = 120, fieldLabel }) {
+    const presentKeys = keys.filter((key) => query[key] !== undefined);
+    if (presentKeys.length === 0) {
+        return { present: false };
+    }
+
+    const sanitizedValues = [];
+    for (const key of presentKeys) {
+        if (typeof query[key] !== 'string') {
+            return { present: true, error: `Formato inválido para o filtro ${fieldLabel}` };
+        }
+        if (query[key].trim() === '') {
+            continue;
+        }
+        const sanitized = sanitizeText(query[key]);
+        if (!sanitized || sanitized.length > maxLength) {
+            return {
+                present: true,
+                error: `Filtro ${fieldLabel} inválido: informe entre 1 e ${maxLength} caracteres válidos`,
+            };
+        }
+        sanitizedValues.push(sanitized);
+    }
+
+    if (sanitizedValues.length === 0) {
+        return { present: false };
+    }
+
+    if (new Set(sanitizedValues).size > 1) {
+        return {
+            present: true,
+            error: `Conflito entre os parâmetros informados para ${fieldLabel}`,
+        };
+    }
+
+    return { present: true, value: sanitizedValues[0] };
+}
+
+function resolveAliasedOptionalOrderId(query, keys, fieldLabel) {
+    const presentKeys = keys.filter((key) => query[key] !== undefined);
+    if (presentKeys.length === 0) {
+        return { present: false };
+    }
+
+    const parsedValues = [];
+    for (const key of presentKeys) {
+        if (typeof query[key] !== 'string') {
+            return {
+                present: true,
+                error: `Parâmetro ${fieldLabel} inválido: informe um número inteiro positivo`,
+            };
+        }
+        const trimmed = query[key].trim();
+        if (trimmed === '') {
+            continue;
+        }
+        const match = /^#?\s*(\d+)$/.exec(trimmed);
+        if (!match || !isValidPositiveInt(match[1])) {
+            return {
+                present: true,
+                error: `Parâmetro ${fieldLabel} inválido: informe um número inteiro positivo`,
+            };
+        }
+        parsedValues.push(Number(match[1]));
+    }
+
+    if (parsedValues.length === 0) {
+        return { present: false };
+    }
+
+    if (new Set(parsedValues).size > 1) {
+        return {
+            present: true,
+            error: `Conflito entre os parâmetros informados para ${fieldLabel}`,
+        };
+    }
+
+    return { present: true, value: parsedValues[0] };
+}
+
+function resolveAliasedOptionalBoolean(query, keys, fieldLabel) {
+    const presentKeys = keys.filter((key) => query[key] !== undefined);
+    if (presentKeys.length === 0) {
+        return { present: false };
+    }
+
+    const parsedValues = [];
+    for (const key of presentKeys) {
+        if (typeof query[key] !== 'string') {
+            return {
+                present: true,
+                error: `Parâmetro ${fieldLabel} inválido: informe true ou false`,
+            };
+        }
+        const trimmed = query[key].trim().toLowerCase();
+        if (trimmed === '') {
+            continue;
+        }
+        if (trimmed === 'true' || trimmed === '1') {
+            parsedValues.push(true);
+        } else if (trimmed === 'false' || trimmed === '0') {
+            parsedValues.push(false);
+        } else {
+            return {
+                present: true,
+                error: `Parâmetro ${fieldLabel} inválido: informe true ou false`,
+            };
+        }
+    }
+
+    if (parsedValues.length === 0) {
+        return { present: false };
+    }
+
+    if (new Set(parsedValues).size > 1) {
+        return {
+            present: true,
+            error: `Conflito entre os parâmetros informados para ${fieldLabel}`,
+        };
+    }
+
+    return { present: true, value: parsedValues[0] };
+}
+
+// Sanitiza e valida parâmetros de busca e janela temporal em GET /pedidos/
+function validateOrderQuery(req, res, next) {
+    const query = req.query || {};
+    const filters = {};
+
+    const searchResult = resolveAliasedOptionalQueryText(query, ['search', 'q'], {
+        maxLength: 120,
+        fieldLabel: 'search',
+    });
+    if (searchResult.error) return next(new RequisicaoIncorreta(searchResult.error));
+    if (searchResult.present) {
+        filters.search = searchResult.value;
+        filters.searchOrderId = extractOrderIdFromSearchTerm(searchResult.value);
+    }
+
+    const orderIdResult = resolveAliasedOptionalOrderId(query, ['order_id', 'id'], 'order_id');
+    if (orderIdResult.error) return next(new RequisicaoIncorreta(orderIdResult.error));
+    if (orderIdResult.present) {
+        filters.orderId = orderIdResult.value;
+    }
+
+    const customerNameResult = resolveAliasedOptionalQueryText(
+        query,
+        ['customer_name', 'cliente', 'customer'],
+        { maxLength: 120, fieldLabel: 'customer_name' }
+    );
+    if (customerNameResult.error) return next(new RequisicaoIncorreta(customerNameResult.error));
+    if (customerNameResult.present) {
+        filters.customerName = customerNameResult.value;
+    }
+
+    const dateKeys = ['date', 'dia'].filter((key) => query[key] !== undefined);
+    if (dateKeys.length > 0) {
+        const parsedDates = [];
+        for (const key of dateKeys) {
+            if (typeof query[key] !== 'string') {
+                return next(new RequisicaoIncorreta('Parâmetro date inválido: use o formato YYYY-MM-DD'));
+            }
+            if (query[key].trim() === '') {
+                continue;
+            }
+            const dateClean = sanitizeText(query[key]);
+            if (!isValidCalendarDateString(dateClean)) {
+                return next(new RequisicaoIncorreta('Parâmetro date inválido: use o formato YYYY-MM-DD'));
+            }
+            parsedDates.push(dateClean);
+        }
+        if (new Set(parsedDates).size > 1) {
+            return next(new RequisicaoIncorreta('Conflito entre os parâmetros informados para date'));
+        }
+        if (parsedDates.length > 0) {
+            filters.date = parsedDates[0];
+        }
+    }
+
+    const hoursKeys = ['hours', 'last_hours', 'horas'].filter((key) => query[key] !== undefined);
+    if (hoursKeys.length > 0) {
+        const parsedHours = [];
+        for (const key of hoursKeys) {
+            if (typeof query[key] !== 'string') {
+                return next(
+                    new RequisicaoIncorreta(
+                        `Parâmetro hours inválido: informe um número positivo até ${MAX_ORDER_HOURS_FILTER}`
+                    )
+                );
+            }
+            const trimmed = query[key].trim();
+            if (trimmed === '') {
+                continue;
+            }
+            if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+                return next(
+                    new RequisicaoIncorreta(
+                        `Parâmetro hours inválido: informe um número positivo até ${MAX_ORDER_HOURS_FILTER}`
+                    )
+                );
+            }
+            const num = Number(trimmed);
+            if (!Number.isFinite(num) || num <= 0 || num > MAX_ORDER_HOURS_FILTER) {
+                return next(
+                    new RequisicaoIncorreta(
+                        `Parâmetro hours inválido: informe um número positivo até ${MAX_ORDER_HOURS_FILTER}`
+                    )
+                );
+            }
+            parsedHours.push(num);
+        }
+        if (new Set(parsedHours).size > 1) {
+            return next(new RequisicaoIncorreta('Conflito entre os parâmetros informados para hours'));
+        }
+        if (parsedHours.length > 0) {
+            filters.hours = parsedHours[0];
+        }
+    }
+
+    const historyResult = resolveAliasedOptionalBoolean(
+        query,
+        ['include_history', 'history'],
+        'include_history'
+    );
+    if (historyResult.error) return next(new RequisicaoIncorreta(historyResult.error));
+    if (historyResult.present) {
+        filters.includeHistory = historyResult.value;
+    }
+
+    if (query.scope !== undefined) {
+        if (typeof query.scope !== 'string') {
+            return next(
+                new RequisicaoIncorreta(
+                    `Parâmetro scope inválido. Opções permitidas: ${ALLOWED_ORDER_SCOPES.join(', ')}`
+                )
+            );
+        }
+        if (query.scope.trim() !== '') {
+            const rawScope = sanitizeText(query.scope).toLowerCase();
+            const scopeMap = {
+                today: 'today',
+                hoje: 'today',
+                all: 'all',
+                history: 'all',
+                historico: 'all',
+                'histórico': 'all',
+            };
+            const normalizedScope = scopeMap[rawScope] || null;
+            if (!normalizedScope) {
+                return next(
+                    new RequisicaoIncorreta(
+                        `Parâmetro scope inválido. Opções permitidas: ${ALLOWED_ORDER_SCOPES.join(', ')}`
+                    )
+                );
+            }
+            filters.scope = normalizedScope;
+        }
+    }
+
+    if (filters.date && filters.hours !== undefined) {
+        return next(new RequisicaoIncorreta('Informe apenas date ou hours, não ambos'));
+    }
+
+    if (
+        (filters.includeHistory === true && filters.scope === 'today') ||
+        (filters.includeHistory === false && filters.scope === 'all')
+    ) {
+        return next(new RequisicaoIncorreta('Conflito entre os parâmetros include_history e scope'));
+    }
+
+    req.orderFilters = filters;
+    return next();
+}
+
+// Sanitiza e valida parâmetros de busca de clientes em GET /users/ (nome ou ID do pedido da comanda)
+function validateCustomerQuery(req, res, next) {
+    const query = req.query || {};
+    const filters = {};
+
+    const searchResult = resolveAliasedOptionalQueryText(query, ['search', 'q'], {
+        maxLength: 120,
+        fieldLabel: 'search',
+    });
+    if (searchResult.error) return next(new RequisicaoIncorreta(searchResult.error));
+    if (searchResult.present) {
+        filters.search = searchResult.value;
+        filters.searchOrderId = extractOrderIdFromSearchTerm(searchResult.value);
+    }
+
+    const nameResult = resolveAliasedOptionalQueryText(
+        query,
+        ['name', 'nome', 'customer_name', 'cliente'],
+        { maxLength: 120, fieldLabel: 'name' }
+    );
+    if (nameResult.error) return next(new RequisicaoIncorreta(nameResult.error));
+    if (nameResult.present) {
+        filters.name = nameResult.value;
+    }
+
+    const orderIdResult = resolveAliasedOptionalOrderId(query, ['order_id', 'pedido_id'], 'order_id');
+    if (orderIdResult.error) return next(new RequisicaoIncorreta(orderIdResult.error));
+    if (orderIdResult.present) {
+        filters.orderId = orderIdResult.value;
+    }
+
+    req.customerFilters = filters;
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     ALLOWED_ORDER_TYPES,
@@ -2655,9 +3062,14 @@ module.exports = {
     ALLOWED_CONNECTION_TYPES,
     ALLOWED_ERROR_REPORT_STATUSES,
     ALLOWED_DASHBOARD_PERIODS,
+    ALLOWED_ORDER_SCOPES,
+    MAX_ORDER_HOURS_FILTER,
     DEFAULT_PAGE_LIMIT,
     MAX_PAGE_LIMIT,
     stripDangerousKeys,
+    escapeSqlLike,
+    buildFullTextBooleanQuery,
+    extractOrderIdFromSearchTerm,
     sanitizeText,
     sanitizeEmail,
     sanitizeCpf,
@@ -2677,6 +3089,8 @@ module.exports = {
     validateIdParam,
     validateCepParam,
     validatePaginationQuery,
+    validateOrderQuery,
+    validateCustomerQuery,
     validateRegisterInput,
     validateLoginInput,
     validateCustomerUpdateInput,

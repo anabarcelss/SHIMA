@@ -70,11 +70,67 @@ module.exports = {
             tags: ['Pedidos'],
             summary: 'Listar pedidos',
             description:
-                'Usuários comuns (`user`) listam apenas os próprios pedidos; administradores (`admin`) visualizam todos os pedidos cadastrados, incluindo `order_items`. Aceita `?page=` e `?limit=`.',
+                'Por padrão, retorna apenas os pedidos do dia atual (Horário de Brasília). Para consultar todo o histórico, informe `include_history=true` ou `scope=all` (buscas diretas por `order_id` ou `search` numérico/#id também pesquisam em todo o histórico). Suporta busca por nome do cliente e/ou ID da comanda (`search`/`q`, `order_id`, `customer_name`), filtro por data específica (`date=YYYY-MM-DD`) e janela móvel de horas decorridas (`hours`, atravessando meia-noite sem cortar pelo dia). Usuários comuns (`user`) listam apenas os próprios pedidos; administradores (`admin`) visualizam todos os pedidos. Aceita `?page=` e `?limit=`.',
             security: [{ bearerAuth: [] }],
             parameters: [
                 { $ref: '#/components/parameters/PageQuery' },
                 { $ref: '#/components/parameters/LimitQuery' },
+                {
+                    name: 'search',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', maxLength: 120 },
+                    description: 'Busca unificada por nome do cliente (case-insensitive) ou ID da comanda (`42` ou `#42`).',
+                },
+                {
+                    name: 'q',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', maxLength: 120 },
+                    description: 'Alias para `search`.',
+                },
+                {
+                    name: 'order_id',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', example: '42' },
+                    description: 'Filtra pelo ID exato do pedido na comanda (aceita `42` ou `#42`; alias `id`).',
+                },
+                {
+                    name: 'customer_name',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', maxLength: 120 },
+                    description: 'Filtra pelo nome do cliente (parcial, case-insensitive; aliases `cliente`, `customer`).',
+                },
+                {
+                    name: 'date',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', format: 'date', example: '2026-12-06' },
+                    description: 'Filtra pedidos feitos na data específica `YYYY-MM-DD` (Horário de Brasília; alias `dia`).',
+                },
+                {
+                    name: 'hours',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'number', minimum: 0.01, maximum: 8760, example: 3 },
+                    description: 'Filtra pedidos feitos nas últimas N horas (janela móvel que atravessa meia-noite; aliases `last_hours`, `horas`).',
+                },
+                {
+                    name: 'include_history',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'boolean', default: false },
+                    description: 'Quando `true`, retorna todos os pedidos históricos em vez de apenas o dia atual (alias `history`).',
+                },
+                {
+                    name: 'scope',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', enum: ['today', 'all'], default: 'today' },
+                    description: 'Define o escopo padrão (`today` para dia atual em BRT, `all` para todo o histórico).',
+                },
             ],
             responses: {
                 200: {

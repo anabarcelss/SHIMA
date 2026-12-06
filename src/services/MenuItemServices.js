@@ -1,4 +1,6 @@
+const { Op } = require("sequelize");
 const Services = require("./Services.js");
+const { buildFullTextBooleanQuery } = require("../middlewares/inputValidator.js");
 const dataSource = require("../models");
 
 const MENU_IMAGES_INCLUDE = {
@@ -16,24 +18,53 @@ class MenuItemServices extends Services {
         });
     }
 
-    // Inclui as imagens vinculadas ao cardápio ordenadas por imagem principal e id (com filtro opcional ?featured=true)
-    async getAllRegistries({ pagination = null, featuredOnly = null } = {}) {
-        const queryOptions = {
-            include: [MENU_IMAGES_INCLUDE],
-            order: [['id', 'ASC']],
-        };
+    // Inclui imagens ordenadas e suporta filtro por destaque (?featured=) e busca FULLTEXT (?search=)
+    async getAllRegistries({ pagination = null, featuredOnly = null, search = null, searchItemId = null } = {}) {
+        const andConditions = [];
+        let order = [['id', 'ASC']];
 
         if (featuredOnly === true) {
-            queryOptions.where = { is_featured: true };
+            andConditions.push({ is_featured: true });
             // Itens com ordem explícita aparecem primeiro; sem ordem vão depois por id
-            queryOptions.order = [
+            order = [
                 [dataSource.sequelize.literal('CASE WHEN featured_order IS NULL THEN 1 ELSE 0 END'), 'ASC'],
                 ['featured_order', 'ASC'],
                 ['id', 'ASC'],
             ];
         } else if (featuredOnly === false) {
-            queryOptions.where = { is_featured: false };
+            andConditions.push({ is_featured: false });
         }
+
+        if (search) {
+            const booleanQuery = buildFullTextBooleanQuery(search);
+            const matchExpr = booleanQuery
+                ? dataSource.sequelize.literal(
+                    `MATCH(\`Menu_item\`.\`name\`, \`Menu_item\`.\`category\`, \`Menu_item\`.\`ingredients\`) AGAINST (${dataSource.sequelize.escape(booleanQuery)} IN BOOLEAN MODE)`
+                )
+                : null;
+
+            if (searchItemId && matchExpr) {
+                andConditions.push({
+                    [Op.or]: [{ id: Number(searchItemId) }, matchExpr],
+                });
+            } else if (searchItemId) {
+                andConditions.push({ id: Number(searchItemId) });
+            } else if (matchExpr) {
+                andConditions.push(matchExpr);
+            } else {
+                andConditions.push({ id: -1 });
+            }
+
+            if (matchExpr && featuredOnly !== true) {
+                order = [[matchExpr, 'DESC'], ['id', 'ASC']];
+            }
+        }
+
+        const queryOptions = {
+            ...(andConditions.length > 0 ? { where: { [Op.and]: andConditions } } : {}),
+            include: [MENU_IMAGES_INCLUDE],
+            order,
+        };
 
         return this.findPaginatedOrBounded(pagination, queryOptions);
     }

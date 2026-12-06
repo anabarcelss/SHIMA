@@ -39,6 +39,19 @@ class CustomerController extends Controller {
         super(customerServices);
     }
 
+    // Lista clientes para o painel admin com busca opcional por nome ou ID do pedido da comanda
+    async getAll(req, res, next) {
+        try {
+            const customers = await this.entityService.getAllRegistries({
+                pagination: req.pagination || null,
+                filters: req.customerFilters || {},
+            });
+            return this.sendListResponse(res, customers);
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
     // Registra um novo cliente criptografando a senha com bcrypt, validando duplicidade de CPF e salvando endereço na tabela addresses
     async registerCustomer(req, res, next) {
         const { name, password, repeatPassword, /* email, */ cpf, address, phone } = req.body;

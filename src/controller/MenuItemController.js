@@ -17,6 +17,8 @@ class MenuItemController extends Controller {
             const list = await this.entityService.getAllRegistries({
                 pagination: req.pagination || null,
                 featuredOnly: req.menuFilters ? req.menuFilters.featuredOnly : null,
+                search: req.menuFilters ? req.menuFilters.search : null,
+                searchItemId: req.menuFilters ? req.menuFilters.searchItemId : null,
             });
             return this.sendListResponse(res, list);
         } catch (erro) {

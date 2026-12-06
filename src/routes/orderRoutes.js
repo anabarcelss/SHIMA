@@ -6,6 +6,7 @@ const { checkStoreOpenForOrder } = require("../middlewares/storeStatus.js");
 const {
     validateIdParam,
     validatePaginationQuery,
+    validateOrderQuery,
     validateCreateOrderInput,
     validateUpdateOrderInput,
     validateDispatchOrderInput,
@@ -16,7 +17,7 @@ const routes = express.Router();
 const orderController = new OrderController();
 
 routes.post("/pedidos/", tokenValidate, validateCreateOrderInput, checkStoreOpenForOrder, (req, res, next) => orderController.createData(req, res, next));
-routes.get("/pedidos/", tokenValidate, validatePaginationQuery, (req, res, next) => orderController.getAll(req, res, next));
+routes.get("/pedidos/", tokenValidate, validatePaginationQuery, validateOrderQuery, (req, res, next) => orderController.getAll(req, res, next));
 routes.get('/pedidos/dashboard', tokenValidate, requireRole('admin'), validateDashboardQuery, (req, res, next) => orderController.getDashboard(req, res, next));
 routes.patch('/pedidos/despachar-ultimo', tokenValidate, requireRole('admin'), validateDispatchOrderInput, (req, res, next) => orderController.dispatchLastOrder(req, res, next));
 routes.patch('/pedidos/:id/despachar', tokenValidate, validateIdParam, requireRole('admin'), validateDispatchOrderInput, (req, res, next) => orderController.dispatchOrderById(req, res, next));

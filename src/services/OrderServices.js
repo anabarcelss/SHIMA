@@ -2,9 +2,11 @@ const { Op } = require("sequelize");
 const Services = require("./Services.js");
 const StoreSettingServices = require("./StoreSettingServices.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
+const { buildFullTextBooleanQuery } = require("../middlewares/inputValidator.js");
 const dataSource = require("../models");
 
 const storeSettingServices = new StoreSettingServices();
+const CLOCK_SKEW_BUFFER_MS = 5000;
 
 const BRT_FORMATTER = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Sao_Paulo',
@@ -69,6 +71,129 @@ const ORDER_UNIT_ITEMS_INCLUDE = {
     order: [['id', 'ASC']],
 };
 
+// Resolve a janela temporal efetiva de listagem de pedidos (padrão: dia atual em BRT; janela móvel por horas atravessa meia-noite)
+function resolveOrderTimeFilter(filters = {}, now = new Date()) {
+    const effectiveNow =
+        now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    const todayStr = toBrtDateString(effectiveNow);
+
+    if (filters.date) {
+        return {
+            mode: 'date',
+            date: filters.date,
+            start: new Date(`${filters.date}T00:00:00.000-03:00`),
+            endExclusive: new Date(`${addDaysToDateString(filters.date, 1)}T00:00:00.000-03:00`),
+        };
+    }
+
+    if (filters.hours !== undefined && filters.hours !== null) {
+        const hours = Number(filters.hours);
+        return {
+            mode: 'hours',
+            hours,
+            start: new Date(effectiveNow.getTime() - hours * 60 * 60 * 1000),
+            endInclusive: new Date(effectiveNow.getTime() + CLOCK_SKEW_BUFFER_MS),
+        };
+    }
+
+    if (filters.includeHistory === true || filters.scope === 'all') {
+        return { mode: 'all' };
+    }
+
+    if (filters.includeHistory === false || filters.scope === 'today') {
+        return {
+            mode: 'today',
+            date: todayStr,
+            start: new Date(`${todayStr}T00:00:00.000-03:00`),
+            endExclusive: new Date(`${addDaysToDateString(todayStr, 1)}T00:00:00.000-03:00`),
+        };
+    }
+
+    // Busca direta pelo ID da comanda encontra o pedido em todo o histórico quando nenhum filtro temporal explícito é informado
+    if (filters.orderId || filters.searchOrderId) {
+        return { mode: 'all' };
+    }
+
+    return {
+        mode: 'today',
+        date: todayStr,
+        start: new Date(`${todayStr}T00:00:00.000-03:00`),
+        endExclusive: new Date(`${addDaysToDateString(todayStr, 1)}T00:00:00.000-03:00`),
+    };
+}
+
+function buildCustomerFullTextCondition(term) {
+    const booleanQuery = buildFullTextBooleanQuery(term);
+    if (!booleanQuery) return null;
+    const escapedQuery = dataSource.sequelize.escape(booleanQuery);
+    return dataSource.sequelize.literal(
+        `MATCH(\`Customer\`.\`name\`) AGAINST (${escapedQuery} IN BOOLEAN MODE)`
+    );
+}
+
+// Monta as opções de consulta Sequelize para GET /pedidos/ respeitando anti-IDOR, busca FULLTEXT e filtro temporal
+function buildOrderListQueryOptions({ customerId = null, filters = {}, now = new Date() } = {}) {
+    const andConditions = [];
+
+    if (customerId !== null && customerId !== undefined) {
+        andConditions.push({ customer_id: Number(customerId) });
+    }
+
+    if (filters.orderId) {
+        andConditions.push({ id: Number(filters.orderId) });
+    }
+
+    if (filters.customerName) {
+        const nameCond = buildCustomerFullTextCondition(filters.customerName);
+        andConditions.push(nameCond || { id: -1 });
+    }
+
+    if (filters.search) {
+        const nameCond = buildCustomerFullTextCondition(filters.search);
+        if (filters.searchOrderId && nameCond) {
+            andConditions.push({
+                [Op.or]: [{ id: Number(filters.searchOrderId) }, nameCond],
+            });
+        } else if (filters.searchOrderId) {
+            andConditions.push({ id: Number(filters.searchOrderId) });
+        } else if (nameCond) {
+            andConditions.push(nameCond);
+        } else {
+            andConditions.push({ id: -1 });
+        }
+    }
+
+    const timeFilter = resolveOrderTimeFilter(filters, now);
+    const effectiveDateExpr = dataSource.Sequelize.fn(
+        'COALESCE',
+        dataSource.Sequelize.col('Order.order_date'),
+        dataSource.Sequelize.col('Order.createdAt')
+    );
+
+    if (timeFilter.mode === 'date' || timeFilter.mode === 'today') {
+        andConditions.push(
+            dataSource.Sequelize.where(effectiveDateExpr, {
+                [Op.gte]: timeFilter.start,
+                [Op.lt]: timeFilter.endExclusive,
+            })
+        );
+    } else if (timeFilter.mode === 'hours') {
+        andConditions.push(
+            dataSource.Sequelize.where(effectiveDateExpr, {
+                [Op.gte]: timeFilter.start,
+                [Op.lte]: timeFilter.endInclusive,
+            })
+        );
+    }
+
+    return {
+        ...(andConditions.length > 0 ? { where: { [Op.and]: andConditions } } : {}),
+        include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE],
+        order: [['id', 'ASC']],
+        subQuery: false,
+    };
+}
+
 class OrderServices extends Services {
     constructor() {
         super('Order', {
@@ -126,19 +251,18 @@ class OrderServices extends Services {
         return dataSource.Order_unit_item.bulkCreate(rows, options);
     }
 
-    async getAllRegistries({ pagination = null } = {}) {
-        return this.findPaginatedOrBounded(pagination, {
-            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE],
-            order: [['id', 'ASC']],
-        });
+    async getAllRegistries({ pagination = null, filters = {}, now = new Date() } = {}) {
+        return this.findPaginatedOrBounded(
+            pagination,
+            buildOrderListQueryOptions({ filters, now })
+        );
     }
 
-    async getOrdersByCustomerId(customerId, { pagination = null } = {}) {
-        return this.findPaginatedOrBounded(pagination, {
-            where: { customer_id: Number(customerId) },
-            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE],
-            order: [['id', 'ASC']],
-        });
+    async getOrdersByCustomerId(customerId, { pagination = null, filters = {}, now = new Date() } = {}) {
+        return this.findPaginatedOrBounded(
+            pagination,
+            buildOrderListQueryOptions({ customerId, filters, now })
+        );
     }
 
     async getRegistryById(id) {
@@ -415,5 +539,8 @@ class OrderServices extends Services {
         };
     }
 }
+
+OrderServices.resolveOrderTimeFilter = resolveOrderTimeFilter;
+OrderServices.buildOrderListQueryOptions = buildOrderListQueryOptions;
 
 module.exports = OrderServices;

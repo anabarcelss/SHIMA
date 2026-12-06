@@ -1392,4 +1392,304 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.ok(listaPerfil.includes('Retirada no balcão'))
         assert.ok(listaPerfil.includes('Rua Aleixo Netto, 350'))
     })
+
+    it('deve filtrar pedidos por busca unificada (debounce 400ms), horas, data e histórico e buscar clientes no painel admin', async () => {
+        const criarUsuarioTeste = (name, role, phone, semente) => {
+            const id = mockServer.state.nextId++
+            const cpf = gerarCpfValido(semente)
+            mockServer.state.users.push({
+                id,
+                name,
+                password: 'SenhaTeste123!',
+                cpf,
+                phone,
+                address: 'Rua Teste, 10',
+                role,
+            })
+            return { id, cpf }
+        }
+        const { id: adminId, cpf: cpfAdmin } = criarUsuarioTeste('Admin Busca Painel', 'admin', '27996661111', 51)
+        const { id: cliAlfaId } = criarUsuarioTeste('Mariana Oliveira', 'user', '27996662222', 52)
+        const { id: cliBetaId } = criarUsuarioTeste('Camila Ferreira', 'user', '27996663333', 53)
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const agora = Date.now()
+        const tresDiasAtras = new Date(agora - 3 * 24 * 60 * 60 * 1000)
+        const dataAntigaBrt = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Sao_Paulo',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(tresDiasAtras)
+
+        const pedAgora = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: cliAlfaId,
+            order_date: new Date(agora).toISOString(),
+            order_items_id: 1,
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+            total_amount: 49.9,
+            order_type: 'pickup',
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+        }
+        const ped2h = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: cliAlfaId,
+            order_date: new Date(agora - 2 * 60 * 60 * 1000).toISOString(),
+            order_items_id: 1,
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+            total_amount: 49.9,
+            order_type: 'pickup',
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+        }
+        const ped6h = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: cliBetaId,
+            order_date: new Date(agora - 6 * 60 * 60 * 1000).toISOString(),
+            order_items_id: 1,
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+            total_amount: 49.9,
+            order_type: 'pickup',
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+        }
+        const pedAntigo = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: cliBetaId,
+            order_date: tresDiasAtras.toISOString(),
+            order_items_id: 1,
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+            total_amount: 49.9,
+            order_type: 'pickup',
+            status: 'Pendente',
+            payment_method: 'Pix',
+        }
+        mockServer.state.orders.push(pedAgora, ped2h, ped6h, pedAntigo)
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Busca Painel' }) },
+        })
+        await adminPage.flushAsync(80)
+
+        const listaPedidos = adminPage.document.querySelector('#listaPedidos')
+        const resumoPedidos = adminPage.document.querySelector('#resumoPedidos')
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedAgora.id}`))
+        assert.equal(listaPedidos.textContent.includes(`Pedido #${pedAntigo.id}`), false)
+        assert.ok(listaPedidos.textContent.includes('Feito em:'))
+        assert.ok(resumoPedidos.textContent.includes('Hoje'))
+
+        // Busca com debounce 400ms (não dispara antes de 400ms; dispara após 400ms)
+        const reqAntesDebounce = mockServer.state.requests.filter((r) => r.method === 'GET' && r.path === '/pedidos').length
+        await adminPage.setInput('#buscaPedidos', 'Mariana')
+        await adminPage.flushAsync(150)
+        const reqDuranteDebounce = mockServer.state.requests.filter((r) => r.method === 'GET' && r.path === '/pedidos').length
+        assert.equal(reqDuranteDebounce, reqAntesDebounce, 'Não deve disparar GET /pedidos antes de 400ms')
+        await adminPage.flushAsync(350)
+        const reqAposDebounce = mockServer.state.requests.filter((r) => r.method === 'GET' && r.path === '/pedidos')
+        assert.equal(reqAposDebounce.length, reqAntesDebounce + 1)
+        assert.ok(reqAposDebounce[reqAposDebounce.length - 1].url.includes('search=Mariana'))
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedAgora.id}`))
+
+        // Busca por nome sem resultados em Hoje exibe dica orientando marcar histórico
+        await adminPage.setInput('#buscaPedidos', 'NomeInexistenteXYZ')
+        await adminPage.submitForm('#formBuscaPedidos')
+        await adminPage.flushAsync(60)
+        assert.ok(listaPedidos.textContent.includes('Mostrar pedidos históricos'))
+
+        // Busca direta por #ID da comanda encontra pedido histórico mesmo com histórico desmarcado
+        await adminPage.setInput('#buscaPedidos', `#${pedAntigo.id}`)
+        await adminPage.submitForm('#formBuscaPedidos')
+        await adminPage.flushAsync(60)
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedAntigo.id}`))
+
+        // Limpar filtros volta para visão de Hoje
+        await adminPage.document.querySelector('#btnLimparFiltrosPedidos').click()
+        await adminPage.flushAsync(60)
+        assert.equal(adminPage.document.querySelector('#buscaPedidos').value, '')
+        assert.equal(listaPedidos.textContent.includes(`Pedido #${pedAntigo.id}`), false)
+
+        // Filtro por horas: 1h -> só pedAgora; horas personalizadas 3 -> pedAgora e ped2h; exclusividade mútua com data/histórico
+        await adminPage.setInput('#filtroHorasPedidos', '1')
+        await adminPage.flushAsync(60)
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedAgora.id}`))
+        assert.equal(listaPedidos.textContent.includes(`Pedido #${ped2h.id}`), false)
+
+        await adminPage.setInput('#filtroHorasPedidos', 'custom')
+        assert.equal(adminPage.document.querySelector('#inputHorasPersonalizadas').hidden, false)
+        await adminPage.setInput('#inputHorasPersonalizadas', '3')
+        await adminPage.submitForm('#formBuscaPedidos')
+        await adminPage.flushAsync(60)
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedAgora.id}`))
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${ped2h.id}`))
+        assert.equal(listaPedidos.textContent.includes(`Pedido #${ped6h.id}`), false)
+
+        // Selecionar data específica limpa horas e consulta ?date=
+        await adminPage.setInput('#filtroDataPedidos', dataAntigaBrt)
+        await adminPage.document.querySelector('#filtroDataPedidos').dispatchEvent({ type: 'change' })
+        await adminPage.flushAsync(60)
+        assert.equal(adminPage.document.querySelector('#filtroHorasPedidos').value, '')
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedAntigo.id}`))
+        assert.equal(listaPedidos.textContent.includes(`Pedido #${pedAgora.id}`), false)
+
+        // Marcar histórico limpa data/horas e preserva filtro após ação no card (Confirmar Pix)
+        const checkHist = adminPage.document.querySelector('#checkHistoricoPedidos')
+        checkHist.checked = true
+        await checkHist.dispatchEvent({ type: 'change' })
+        await adminPage.flushAsync(60)
+        assert.equal(adminPage.document.querySelector('#filtroDataPedidos').value, '')
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedAntigo.id}`))
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedAgora.id}`))
+
+        const cardAntigo = listaPedidos.querySelectorAll('.admin__card').find((c) => c.textContent.includes(`Pedido #${pedAntigo.id}`))
+        const btnConfirmar = cardAntigo.querySelectorAll('.admin__btn').find((b) => b.textContent.includes('Confirmar'))
+        await btnConfirmar.click()
+        await adminPage.flushAsync(80)
+        assert.equal(adminPage.document.querySelector('#checkHistoricoPedidos').checked, true)
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedAntigo.id}`))
+
+        // Aba Clientes: busca com debounce 400ms por nome e busca imediata por #ID da comanda
+        const listaClientes = adminPage.document.querySelector('#listaClientes')
+        const resumoClientes = adminPage.document.querySelector('#resumoClientes')
+        const reqCliAntes = mockServer.state.requests.filter((r) => r.method === 'GET' && r.path === '/users').length
+        await adminPage.setInput('#buscaClientes', 'Camila')
+        await adminPage.flushAsync(150)
+        assert.equal(mockServer.state.requests.filter((r) => r.method === 'GET' && r.path === '/users').length, reqCliAntes)
+        await adminPage.flushAsync(350)
+        assert.ok(listaClientes.textContent.includes('Camila Ferreira'))
+        assert.equal(listaClientes.textContent.includes('Mariana Oliveira'), false)
+        assert.ok(resumoClientes.textContent.includes('1 cliente'))
+
+        await adminPage.setInput('#buscaClientes', `#${pedAgora.id}`)
+        await adminPage.submitForm('#formBuscaClientes')
+        await adminPage.flushAsync(60)
+        assert.ok(listaClientes.textContent.includes('Mariana Oliveira'))
+        assert.equal(listaClientes.textContent.includes('Camila Ferreira'), false)
+
+        await adminPage.document.querySelector('#btnLimparBuscaClientes').click()
+        await adminPage.flushAsync(60)
+        assert.ok(listaClientes.textContent.includes('Mariana Oliveira'))
+        assert.ok(listaClientes.textContent.includes('Camila Ferreira'))
+    })
+
+    it('deve operar modais <dialog> de impressora e criar/editar pedido com busca de cardápio (debounce 550ms)', async () => {
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(54)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Modais Painel',
+            password: 'SenhaTeste123!',
+            cpf: cpfAdmin,
+            phone: '27996664444',
+            address: 'Rua Modais, 10',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        mockServer.state.menuItems.push({
+            id: 501,
+            name: 'Combinado Especial do Chef',
+            category: 'Combos Premium',
+            price: 129.9,
+            quantity: 30,
+            stock: 0,
+            ingredients: 'Salmão, atum e camarão',
+            images: [],
+        })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Modais Painel' }) },
+        })
+        await adminPage.flushAsync(80)
+
+        const modalImpressora = adminPage.document.querySelector('#modalConfigImpressora')
+        const modalPedido = adminPage.document.querySelector('#modalPedido')
+        assert.equal(modalImpressora.open, false)
+        assert.equal(modalPedido.open, false)
+
+        // Modal Impressora: erro 400 mantém modal aberto e exibe erro interno; sucesso fecha modal
+        await adminPage.document.querySelector('#btnAbrirConfigImpressora').click()
+        assert.equal(modalImpressora.open, true)
+        await adminPage.setInput('#inputColunasImpressora', '10')
+        await adminPage.submitForm('#formConfigImpressora')
+        await adminPage.flushAsync(60)
+        assert.equal(modalImpressora.open, true)
+        assert.ok(adminPage.document.querySelector('#mensagemModalImpressora').textContent.trim().length > 0)
+
+        await adminPage.setInput('#selectPapelImpressora', '58')
+        await adminPage.setInput('#inputColunasImpressora', '32')
+        await adminPage.setInput('#inputTempoEntregaPadrao', '45')
+        await adminPage.submitForm('#formConfigImpressora')
+        await adminPage.flushAsync(60)
+        assert.equal(modalImpressora.open, false)
+        assert.ok(adminPage.document.querySelector('#mensagemAdmin').textContent.includes('sucesso'))
+
+        // Modal Pedido: Novo pedido + busca de cardápio (>= 3 letras ou dígito, debounce 550ms)
+        await adminPage.document.querySelector('#btnNovoPedido').click()
+        assert.equal(modalPedido.open, true)
+        assert.ok(adminPage.document.querySelector('#tituloModalPedido').textContent.includes('Criar'))
+
+        const reqMenuAntes = mockServer.state.requests.filter((r) => r.method === 'GET' && r.path === '/menu').length
+        await adminPage.setInput('#buscaItemPedido', 'co')
+        await adminPage.flushAsync(620)
+        assert.equal(
+            mockServer.state.requests.filter((r) => r.method === 'GET' && r.path === '/menu').length,
+            reqMenuAntes,
+            'Não deve chamar GET /menu para termo textual com menos de 3 caracteres'
+        )
+
+        await adminPage.setInput('#buscaItemPedido', 'comb')
+        await adminPage.flushAsync(250)
+        assert.equal(
+            mockServer.state.requests.filter((r) => r.method === 'GET' && r.path === '/menu').length,
+            reqMenuAntes,
+            'Não deve disparar busca de cardápio antes de 550ms'
+        )
+        await adminPage.flushAsync(400)
+        const reqMenuDepois = mockServer.state.requests.filter((r) => r.method === 'GET' && r.path === '/menu')
+        assert.equal(reqMenuDepois.length, reqMenuAntes + 1)
+        assert.ok(reqMenuDepois[reqMenuDepois.length - 1].url.includes('search=comb'))
+
+        const sugestoes = adminPage.document.querySelectorAll('#listaSugestoesCardapio .admin__sugestao__item')
+        assert.ok(sugestoes.length >= 2)
+        const sugEspecial = sugestoes.find((b) => b.textContent.includes('Combinado Especial do Chef'))
+        assert.ok(sugEspecial && sugEspecial.textContent.includes('Indisponível'))
+
+        const sugDisponivel = sugestoes.find((b) => b.textContent.includes('Combo Salmão Individual'))
+        assert.ok(sugDisponivel)
+        await sugDisponivel.click()
+        assert.equal(adminPage.document.querySelector('#pedidoMenuItemId').value, '1')
+        assert.ok(adminPage.document.querySelector('#itemPedidoSelecionado').textContent.includes('Combo Salmão Individual'))
+
+        // Erro 400 no pedido mantém modal aberto exibindo erro interno; sucesso fecha o modal
+        await adminPage.setInput('#pedidoMenuItemId', '99999')
+        await adminPage.submitForm('#formPedido')
+        await adminPage.flushAsync(60)
+        assert.equal(modalPedido.open, true)
+        assert.ok(adminPage.document.querySelector('#mensagemModalPedido').textContent.trim().length > 0)
+
+        await adminPage.setInput('#pedidoMenuItemId', '1')
+        await adminPage.setInput('#pedidoCustomerId', String(adminId))
+        await adminPage.setInput('#pedidoQuantity', '1')
+        await adminPage.submitForm('#formPedido')
+        await adminPage.flushAsync(60)
+        assert.equal(modalPedido.open, false)
+        const pedidoCriado = mockServer.state.orders[mockServer.state.orders.length - 1]
+        assert.ok(adminPage.document.querySelector('#listaPedidos').textContent.includes(`Pedido #${pedidoCriado.id}`))
+
+        // Clicar em Editar no card abre #modalPedido preenchido com título Alterar pedido #ID
+        const cardCriado = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedidoCriado.id}`))
+        const btnEditar = cardCriado.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Editar')
+        await btnEditar.click()
+        assert.equal(modalPedido.open, true)
+        assert.ok(adminPage.document.querySelector('#tituloModalPedido').textContent.includes(`#${pedidoCriado.id}`))
+        assert.equal(adminPage.document.querySelector('#pedidoId').value, String(pedidoCriado.id))
+    })
 })

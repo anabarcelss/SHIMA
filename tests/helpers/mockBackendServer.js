@@ -152,6 +152,56 @@ function roundMoneyMock(val) {
     return Number.isFinite(num) ? Number(num.toFixed(2)) : 0
 }
 
+const INNODB_STOPWORDS_MOCK = new Set([
+    'a', 'about', 'an', 'are', 'as', 'at', 'be', 'by', 'com', 'de', 'en',
+    'for', 'from', 'how', 'i', 'in', 'is', 'it', 'la', 'of', 'on', 'or',
+    'that', 'the', 'this', 'to', 'und', 'was', 'what', 'when', 'where',
+    'who', 'will', 'with', 'www',
+])
+
+function normalizarSemAcentoMock(texto) {
+    return String(texto || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+}
+
+function extrairIdBuscaMock(termo) {
+    if (typeof termo !== 'string') return null
+    const m = /^#?\s*(\d+)$/.exec(termo.trim())
+    if (!m) return null
+    const num = Number(m[1])
+    return Number.isInteger(num) && num >= 1 && num <= 2147483647 ? num : null
+}
+
+function extrairTokensFullTextMock(termo) {
+    if (typeof termo !== 'string') return []
+    const limpo = normalizarSemAcentoMock(termo).replace(/[^0-9a-z_]+/g, ' ').trim()
+    if (!limpo) return []
+    const tokens = []
+    const vistos = new Set()
+    for (const parte of limpo.split(/\s+/)) {
+        if (parte.length < 3 || !/[0-9a-z]/.test(parte)) continue
+        if (vistos.has(parte)) continue
+        vistos.add(parte)
+        tokens.push(parte)
+        if (tokens.length >= 10) break
+    }
+    if (tokens.length === 0) return []
+    const semStopwords = tokens.filter((t) => !INNODB_STOPWORDS_MOCK.has(t))
+    return semStopwords.length > 0 ? semStopwords : tokens
+}
+
+function textoCasaFullTextMock(textoAlvo, tokens) {
+    if (!tokens || tokens.length === 0) return false
+    const palavras = normalizarSemAcentoMock(textoAlvo)
+        .replace(/[^0-9a-z_]+/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+    return tokens.every((tk) => palavras.some((palavra) => palavra.startsWith(tk)))
+}
+
 function resolveMockDeliveryFee({ cidade, bairro } = {}) {
     const cityNorm = String(cidade || '').trim().toLowerCase()
     const neighNorm = String(bairro || '').trim().toLowerCase()
@@ -323,6 +373,9 @@ async function createMockBackendServer(initialOptions = {}) {
         rateLimitResetSeconds: initialOptions.rateLimitResetSeconds ?? 120,
         failNextLoginAfterRegister: Boolean(initialOptions.failNextLoginAfterRegister),
         responseDelayMs: initialOptions.responseDelayMs ?? 0,
+        nowOverride: null,
+        nowProvider: typeof initialOptions.nowProvider === 'function' ? initialOptions.nowProvider : null,
+        menuDelayFn: typeof initialOptions.menuDelayFn === 'function' ? initialOptions.menuDelayFn : null,
         loginJwtExpiresInSeconds: initialOptions.loginJwtExpiresInSeconds ?? 900,
     }
 
@@ -460,6 +513,7 @@ async function createMockBackendServer(initialOptions = {}) {
             state.requests.push({
                 method: req.method,
                 path: cleanPath,
+                url: req.url || '/',
                 headers: { ...req.headers },
                 body,
             })
@@ -815,6 +869,13 @@ async function createMockBackendServer(initialOptions = {}) {
             if (req.method === 'GET' && cleanPath === '/menu') {
                 const parsedUrl = new URL(req.url || '/menu', 'http://localhost')
                 const featuredParam = parsedUrl.searchParams.get('featured')
+                const searchParam = parsedUrl.searchParams.get('search') ?? parsedUrl.searchParams.get('q')
+                if (state.menuDelayFn && searchParam !== null) {
+                    const extraMs = Number(state.menuDelayFn(searchParam) || 0)
+                    if (extraMs > 0) {
+                        await new Promise((resolve) => setTimeout(resolve, extraMs))
+                    }
+                }
                 let comImagens = state.menuItems.map((item) => {
                     const extras = state.menuImages
                         .filter((img) => img.menu_item_id === item.id)
@@ -835,6 +896,25 @@ async function createMockBackendServer(initialOptions = {}) {
                             if (ordA !== ordB) return ordA - ordB
                             return a.id - b.id
                         })
+                }
+                if (searchParam !== null && String(searchParam).trim() !== '') {
+                    const termo = String(searchParam).trim()
+                    if (termo.length > 120) {
+                        sendJson(res, 400, { msg: 'Filtro search inválido: informe entre 1 e 120 caracteres válidos', status: 400 })
+                        return
+                    }
+                    const itemId = extrairIdBuscaMock(termo)
+                    const tokens = extrairTokensFullTextMock(termo)
+                    if (!itemId && tokens.length === 0) {
+                        comImagens = []
+                    } else {
+                        comImagens = comImagens.filter((item) => {
+                            if (itemId && Number(item.id) === itemId) return true
+                            if (tokens.length === 0) return false
+                            const alvo = `${item.name || ''} ${item.category || ''} ${item.ingredients || ''}`
+                            return textoCasaFullTextMock(alvo, tokens)
+                        })
+                    }
                 }
                 sendJson(res, 200, comImagens)
                 return
@@ -1120,10 +1200,113 @@ async function createMockBackendServer(initialOptions = {}) {
             if (req.method === 'GET' && cleanPath === '/pedidos') {
                 const authUser = requireAuth()
                 if (!authUser) return
-                const list =
+                const parsedUrl = new URL(req.url || '/pedidos', 'http://localhost')
+                const searchParam = (parsedUrl.searchParams.get('search') ?? parsedUrl.searchParams.get('q') ?? '').trim()
+                const orderIdParam = (parsedUrl.searchParams.get('order_id') ?? parsedUrl.searchParams.get('id') ?? '').trim()
+                const customerNameParam = (parsedUrl.searchParams.get('customer_name') ?? parsedUrl.searchParams.get('cliente') ?? '').trim()
+                const dateParam = (parsedUrl.searchParams.get('date') ?? parsedUrl.searchParams.get('dia') ?? '').trim()
+                const hoursParam = (parsedUrl.searchParams.get('hours') ?? parsedUrl.searchParams.get('horas') ?? '').trim()
+                const historyParam = (parsedUrl.searchParams.get('include_history') ?? parsedUrl.searchParams.get('history') ?? '').trim().toLowerCase()
+                const scopeParam = (parsedUrl.searchParams.get('scope') ?? '').trim().toLowerCase()
+
+                if (dateParam && !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+                    sendJson(res, 400, { msg: 'Parâmetro date inválido: use o formato YYYY-MM-DD', status: 400 })
+                    return
+                }
+                let parsedHours = null
+                if (hoursParam) {
+                    const numH = Number(hoursParam)
+                    if (!/^\d+(?:\.\d+)?$/.test(hoursParam) || !Number.isFinite(numH) || numH <= 0 || numH > 8760) {
+                        sendJson(res, 400, { msg: 'Parâmetro hours inválido: informe um número positivo até 8760', status: 400 })
+                        return
+                    }
+                    parsedHours = numH
+                }
+                if (dateParam && parsedHours !== null) {
+                    sendJson(res, 400, { msg: 'Informe apenas date ou hours, não ambos', status: 400 })
+                    return
+                }
+                let parsedOrderId = null
+                if (orderIdParam) {
+                    parsedOrderId = extrairIdBuscaMock(orderIdParam)
+                    if (!parsedOrderId) {
+                        sendJson(res, 400, { msg: 'Parâmetro order_id inválido: informe um número inteiro positivo', status: 400 })
+                        return
+                    }
+                }
+                let includeHistory = null
+                if (historyParam === 'true' || historyParam === '1') includeHistory = true
+                else if (historyParam === 'false' || historyParam === '0') includeHistory = false
+                else if (historyParam) {
+                    sendJson(res, 400, { msg: 'Parâmetro include_history inválido: informe true ou false', status: 400 })
+                    return
+                }
+                if (scopeParam && scopeParam !== 'today' && scopeParam !== 'all' && scopeParam !== 'history') {
+                    sendJson(res, 400, { msg: 'Parâmetro scope inválido. Opções permitidas: today, all', status: 400 })
+                    return
+                }
+                const normScope = scopeParam === 'history' ? 'all' : scopeParam
+                if ((includeHistory === true && normScope === 'today') || (includeHistory === false && normScope === 'all')) {
+                    sendJson(res, 400, { msg: 'Conflito entre os parâmetros include_history e scope', status: 400 })
+                    return
+                }
+
+                const searchOrderId = searchParam ? extrairIdBuscaMock(searchParam) : null
+                const nowRef = state.nowOverride instanceof Date
+                    ? state.nowOverride
+                    : (state.nowProvider ? state.nowProvider() : new Date())
+                const todayBrt = toBrtDateStr(nowRef)
+
+                let timeMode = 'today'
+                if (dateParam) timeMode = 'date'
+                else if (parsedHours !== null) timeMode = 'hours'
+                else if (includeHistory === true || normScope === 'all') timeMode = 'all'
+                else if (includeHistory === false || normScope === 'today') timeMode = 'today'
+                else if (parsedOrderId || searchOrderId) timeMode = 'all'
+
+                let list =
                     authUser.role === 'admin'
-                        ? state.orders
+                        ? [...state.orders]
                         : state.orders.filter((o) => o.customer_id === authUser.id)
+
+                if (timeMode === 'today' || timeMode === 'date') {
+                    const targetBrt = timeMode === 'date' ? dateParam : todayBrt
+                    list = list.filter((o) => toBrtDateStr(o.order_date || o.createdAt || nowRef) === targetBrt)
+                } else if (timeMode === 'hours') {
+                    const startMs = nowRef.getTime() - parsedHours * 60 * 60 * 1000
+                    const endMs = nowRef.getTime() + 5000
+                    list = list.filter((o) => {
+                        const t = new Date(o.order_date || o.createdAt || nowRef).getTime()
+                        return t >= startMs && t <= endMs
+                    })
+                }
+
+                if (parsedOrderId) {
+                    list = list.filter((o) => Number(o.id) === parsedOrderId)
+                }
+                if (customerNameParam) {
+                    const tokens = extrairTokensFullTextMock(customerNameParam)
+                    list = tokens.length === 0
+                        ? []
+                        : list.filter((o) => {
+                            const owner = state.users.find((u) => u.id === o.customer_id)
+                            return owner && textoCasaFullTextMock(owner.name, tokens)
+                        })
+                }
+                if (searchParam) {
+                    const tokens = extrairTokensFullTextMock(searchParam)
+                    if (!searchOrderId && tokens.length === 0) {
+                        list = []
+                    } else {
+                        list = list.filter((o) => {
+                            if (searchOrderId && Number(o.id) === searchOrderId) return true
+                            if (tokens.length === 0) return false
+                            const owner = state.users.find((u) => u.id === o.customer_id)
+                            return Boolean(owner && textoCasaFullTextMock(owner.name, tokens))
+                        })
+                    }
+                }
+
                 sendJson(res, 200, list.map(enriquecerPedido))
                 return
             }
@@ -1735,8 +1918,45 @@ async function createMockBackendServer(initialOptions = {}) {
             // /users e /users/:id
             if (req.method === 'GET' && cleanPath === '/users') {
                 if (!requireAdmin()) return
-                const semSenha = state.users.map(({ password: _pw, ...u }) => u)
-                sendJson(res, 200, semSenha)
+                const parsedUrl = new URL(req.url || '/users', 'http://localhost')
+                const searchParam = (parsedUrl.searchParams.get('search') ?? parsedUrl.searchParams.get('q') ?? '').trim()
+                const nameParam = (parsedUrl.searchParams.get('name') ?? parsedUrl.searchParams.get('nome') ?? '').trim()
+                const orderIdParam = (parsedUrl.searchParams.get('order_id') ?? parsedUrl.searchParams.get('pedido_id') ?? '').trim()
+
+                let parsedOrderId = null
+                if (orderIdParam) {
+                    parsedOrderId = extrairIdBuscaMock(orderIdParam)
+                    if (!parsedOrderId) {
+                        sendJson(res, 400, { msg: 'Parâmetro order_id inválido: informe um número inteiro positivo', status: 400 })
+                        return
+                    }
+                }
+
+                let list = state.users.map(({ password: _pw, ...u }) => u)
+                if (nameParam) {
+                    const tokens = extrairTokensFullTextMock(nameParam)
+                    list = tokens.length === 0 ? [] : list.filter((u) => textoCasaFullTextMock(u.name, tokens))
+                }
+                if (parsedOrderId) {
+                    const ord = state.orders.find((o) => Number(o.id) === parsedOrderId)
+                    list = ord ? list.filter((u) => u.id === ord.customer_id) : []
+                }
+                if (searchParam) {
+                    const searchOrderId = extrairIdBuscaMock(searchParam)
+                    const tokens = extrairTokensFullTextMock(searchParam)
+                    const ord = searchOrderId ? state.orders.find((o) => Number(o.id) === searchOrderId) : null
+                    if (!searchOrderId && tokens.length === 0) {
+                        list = []
+                    } else {
+                        list = list.filter((u) => {
+                            if (ord && u.id === ord.customer_id) return true
+                            if (tokens.length === 0) return false
+                            return textoCasaFullTextMock(u.name, tokens)
+                        })
+                    }
+                }
+
+                sendJson(res, 200, list)
                 return
             }
 

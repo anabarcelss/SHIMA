@@ -51,7 +51,7 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
   - Acessível via link **Painel Admin** (`#linkMenuAdmin`) no menu do usuário quando `GET /users/:id` retorna `role === 'admin'` (mantido apenas em memória).
   - Barra fixa no topo para **abrir/fechar o restaurante** (`GET/PUT /store/status`), bloqueando pedidos imediatos de clientes sem impedir o administrador de criar pedidos manualmente.
   - Aba inicial **Dashboard** (`GET /pedidos/dashboard` com filtro por período ou data específica): mostra quantidade de pedidos do dia e do período, soma total/faturamento, ticket médio, pedidos pendentes e encomendas, breakdown por formas de pagamento e ranking dos combos mais populares (em HTML/CSS puro).
-  - CRUD completo integrado à API: **Pedidos** (filtrar por status, confirmar Pix/encomenda/pedido, editar `notes`/valor/status, cancelar, excluir, despachar por ID ou despachar o último pendente notificando o cliente no WhatsApp), **Cardápio e Imagens** (com categoria `Promoções`, botões rápidos **Indisponibilizar (zerar estoque)** / **Repor estoque (+10)** e upload direto de arquivo via celular/computador + URL), **Peças Unitárias**, **Clientes** (preenchimento automático de endereço via `GET /cep/:cep`, sem exibir senhas), **Endereços** (também com preenchimento automático via `GET /cep/:cep`) e, no ambiente de desenvolvimento, **Relatos de Erro** (filtros por tipo/status, atualização para `Em análise`/`Resolvido` e exclusão).
+  - CRUD completo integrado à API: **Pedidos** (inicia exibindo os pedidos do dia no Horário de Brasília com timestamp `Feito em: DD/MM/AAAA às HH:mm` e opção **"Mostrar pedidos históricos"**; busca unificada por nome do cliente ou `#ID` da comanda com debounce de `400ms` + submit imediato; filtros temporais por janela em horas — últimas `1h`, `2h`, `3h`, `6h`, `12h`, `24h` ou horas personalizadas cruzando a meia-noite — ou data específica; criação e edição de pedidos em modal `<dialog>` com busca de cardápio com debounce de `550ms`, além de confirmar Pix/encomenda, cancelar, excluir, despachar por ID ou último pendente e configuração da impressora também em modal `<dialog>`), **Cardápio e Imagens** (com categoria `Promoções`, botões rápidos **Indisponibilizar (zerar estoque)** / **Repor estoque (+10)** e upload direto de arquivo via celular/computador + URL), **Peças Unitárias**, **Clientes** (busca por nome ou `#ID` do pedido com debounce de `400ms` e preenchimento automático de endereço via `GET /cep/:cep`, sem exibir senhas), **Endereços** (também com preenchimento automático via `GET /cep/:cep`) e, no ambiente de desenvolvimento, **Relatos de Erro** (filtros por tipo/status, atualização para `Em análise`/`Resolvido` e exclusão).
   - Layout responsivo calibrado para telefones (`<= 600px` / iPhone 12 `390px`): cabeçalho compacto em 1 linha, formulários em 1 coluna e abas/listas de registros com **scroll lateral interno** (`scroll-snap`) contido dentro da largura da primeira tela, sem rolagem horizontal da página.
 
 - **Relatar Feedback de Erro — Modo Dev ([html/relatar-erro.html](html/relatar-erro.html) + [js/relatar-erro.js](js/relatar-erro.js) + [css/relatar-erro.css](css/relatar-erro.css)):**
@@ -115,11 +115,11 @@ Requer apenas **Node.js** nativo:
 ```bash
 npm test                  # Roda integração + não-regressão + segurança/XSS + CI/CD + lint
 npm run lint              # Valida regra de require() sem path.resolve desnecessário
-npm run test:integration  # Roda apenas testes de integração (14 testes)
-npm run test:regression   # Roda apenas casos REG-001..REG-050 (50 testes)
-npm run test:security     # Roda auditoria e testes SEC-001..SEC-008 (8 testes)
+npm run test:integration  # Roda apenas testes de integração (18 testes)
+npm run test:regression   # Roda apenas casos REG-001..REG-051 (51 testes)
+npm run test:security     # Roda auditoria e testes SEC-001..SEC-009 (9 testes)
 npm run test:cicd         # Roda testes da esteira CI/CD e tutorial de troca dev -> prod (6 testes)
-npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (3 testes)
+npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (4 testes)
 ```
 
 Detalhes completos em [tests.md](tests.md).

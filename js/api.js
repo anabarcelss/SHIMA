@@ -114,6 +114,24 @@
             'A mensagem de fechamento deve ter no máximo 255 caracteres.',
         'Parâmetro date inválido: use o formato YYYY-MM-DD':
             'Informe uma data válida para o filtro do painel.',
+        'Parâmetro hours inválido: informe um número positivo até 8760':
+            'Informe uma quantidade de horas válida (entre 1 e 8760).',
+        'Parâmetro order_id inválido: informe um número inteiro positivo':
+            'Informe um número de comanda/pedido válido (inteiro positivo).',
+        'Filtro search inválido: informe entre 1 e 120 caracteres válidos':
+            'Digite entre 1 e 120 caracteres válidos para pesquisar.',
+        'Filtro customer_name inválido: informe entre 1 e 120 caracteres válidos':
+            'Digite um nome de cliente válido (entre 1 e 120 caracteres).',
+        'Filtro name inválido: informe entre 1 e 120 caracteres válidos':
+            'Digite um nome válido (entre 1 e 120 caracteres).',
+        'Parâmetro scope inválido. Opções permitidas: today, all':
+            'Selecione um recorte de pedidos válido.',
+        'Parâmetro include_history inválido: informe true ou false':
+            'Não foi possível aplicar a opção de histórico.',
+        'Informe apenas date ou hours, não ambos':
+            'Escolha apenas uma data específica ou o filtro por horas.',
+        'Conflito entre os parâmetros include_history e scope':
+            'Conflito nos filtros de histórico selecionados.',
         'Valor para troco inválido':
             'Informe um valor válido para o troco.',
         'Troco só pode ser informado para pagamento em Dinheiro':

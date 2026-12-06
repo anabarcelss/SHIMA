@@ -2684,4 +2684,81 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             assert.ok(agentsBackend.includes('npm run lint'))
         }
     })
+
+    it('REG-051: aba Pedidos atravessa meia-noite em Últimas 3h, modal descarta resposta atrasada (race) e bloqueia XSS', async () => {
+        const cpfAdm = gerarCpfValido(511)
+        const cpfCli = gerarCpfValido(512)
+        mockServer.state.users.push(
+            { id: 911, name: 'Admin REG051', cpf: cpfAdm, phone: '27995110001', password: 'SenhaReg051!', role: 'admin', address: 'Rua 1' },
+            { id: 912, name: 'Cliente <img src=x onerror=alert(1)> REG051', cpf: cpfCli, phone: '27995110002', password: 'SenhaReg051!', role: 'user', address: 'Rua 2' }
+        )
+
+        const ped22hOntem = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: 912,
+            order_date: '2026-12-05T22:00:00.000-03:00',
+            order_items_id: 1,
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+            total_amount: 49.9,
+            order_type: 'pickup',
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+        }
+        const ped00h15Hoje = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: 912,
+            order_date: '2026-12-06T00:15:00.000-03:00',
+            order_items_id: 1,
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+            total_amount: 49.9,
+            order_type: 'pickup',
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+        }
+        mockServer.state.orders.push(ped22hOntem, ped00h15Hoje)
+        mockServer.state.nowOverride = new Date('2026-12-06T00:30:00.000-03:00')
+        mockServer.state.menuDelayFn = (search) => (String(search).toLowerCase().includes('salmao') ? 700 : 5)
+
+        const tokenAdm = mockServer.signJwt({ id: 911, cpf: cpfAdm, role: 'admin' })
+        try {
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdm },
+                initialStorage: { shima_usuario: JSON.stringify({ id: 911, name: 'Admin REG051' }) },
+            })
+            await adminPage.flushAsync(90)
+
+            const listaPedidos = adminPage.document.querySelector('#listaPedidos')
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped00h15Hoje.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped22hOntem.id}`), false)
+
+            await adminPage.setInput('#filtroHorasPedidos', '3')
+            await adminPage.flushAsync(80)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped22hOntem.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped00h15Hoje.id}`), true)
+
+            await adminPage.setInput('#buscaPedidos', '<img src=x onerror=alert(1)>')
+            await adminPage.submitForm('#formBuscaPedidos')
+            await adminPage.flushAsync(80)
+            assert.equal(adminPage.document.querySelectorAll('img[src="x"]').length, 0)
+
+            await adminPage.document.querySelector('#btnNovoPedido').click()
+            await adminPage.setInput('#buscaItemPedido', 'salmao')
+            await adminPage.flushAsync(580)
+            await adminPage.setInput('#buscaItemPedido', 'temaki')
+            await adminPage.flushAsync(760)
+
+            const sugestoesTexto = adminPage.document.querySelector('#listaSugestoesCardapio').textContent
+            assert.ok(sugestoesTexto.includes('Temaki Salmão Completo'))
+            assert.equal(sugestoesTexto.includes('Combo Salmão Individual'), false)
+
+            const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
+            const adminJs = fs.readFileSync(path.join(ROOT_DIR, 'js/admin.js'), 'utf8')
+            assert.equal(adminJs.includes('innerHTML'), false)
+            assert.equal(/\son[a-z]+\s*=/i.test(adminHtml), false)
+        } finally {
+            mockServer.state.nowOverride = null
+            mockServer.state.menuDelayFn = null
+        }
+    })
 })

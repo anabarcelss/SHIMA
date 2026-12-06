@@ -136,6 +136,7 @@
                             <option value="pickup">Retirada no balcão</option>
                             <option value="dine_in">Consumo local</option>
                         </select>
+                        <button type="button" id="btnNovoPedido" class="container__botao_cardapio">Novo pedido</button>
                         <button type="button" id="btnDespacharUltimo" class="container__botao_cardapio">Despachar último pendente</button>
                         <button type="button" id="btnRecarregarPedidos" class="container__botao container__botao--secundario">Atualizar</button>
                     </div>
@@ -146,109 +147,171 @@
                         <span id="statusImpressoraBadge" class="admin__badge admin__badge--cancelado">Impressora Offline</span>
                         <span id="statusImpressoraTexto" class="admin__card__texto">Aguardando conexão do agente de impressão.</span>
                     </div>
-                    <button type="button" id="btnAtualizarImpressora" class="container__botao container__botao--secundario">Verificar impressora</button>
+                    <div class="admin__barra__acoes">
+                        <button type="button" id="btnAbrirConfigImpressora" class="container__botao container__botao--secundario">Configurar impressora</button>
+                        <button type="button" id="btnAtualizarImpressora" class="container__botao container__botao--secundario">Verificar impressora</button>
+                    </div>
                 </div>
 
-                <form id="formConfigImpressora" class="admin__form admin__impressora__config">
-                    <h4>Configuração da Impressora e Entrega</h4>
-                    <div class="admin__grid">
+                <dialog id="modalConfigImpressora" class="admin__modal" aria-labelledby="tituloModalImpressora">
+                    <form id="formConfigImpressora" class="admin__form admin__impressora__config">
+                        <div class="admin__modal__topo">
+                            <h4 id="tituloModalImpressora">Configuração da Impressora e Entrega</h4>
+                        </div>
+                        <p id="mensagemModalImpressora" class="mensagem__form" role="alert" aria-live="polite"></p>
+                        <div class="admin__grid">
+                            <label>
+                                Tamanho do Papel
+                                <select id="selectPapelImpressora">
+                                    <option value="80">80mm (48 colunas)</option>
+                                    <option value="72">72mm (42 colunas)</option>
+                                    <option value="58">58mm (32 colunas)</option>
+                                    <option value="custom">Personalizado</option>
+                                </select>
+                            </label>
+                            <label>
+                                Largura (colunas)
+                                <input type="text" id="inputColunasImpressora" inputmode="numeric" placeholder="Ex: 48">
+                            </label>
+                            <label>
+                                Tempo estimado padrão (min)
+                                <input type="text" id="inputTempoEntregaPadrao" inputmode="numeric" placeholder="Ex: 50">
+                            </label>
+                        </div>
+                        <div class="admin__form__acoes">
+                            <button type="submit" id="btnSalvarConfigImpressora" class="container__botao_cardapio">Salvar configuração da impressora</button>
+                            <button type="button" id="btnFecharModalImpressora" class="container__botao container__botao--secundario">Cancelar</button>
+                        </div>
+                    </form>
+                </dialog>
+
+                <dialog id="modalPedido" class="admin__modal" aria-labelledby="tituloModalPedido">
+                    <form id="formPedido" class="admin__form">
+                        <div class="admin__modal__topo">
+                            <h4 id="tituloModalPedido">Criar ou alterar pedido</h4>
+                        </div>
+                        <p id="mensagemModalPedido" class="mensagem__form" role="alert" aria-live="polite"></p>
+                        <input type="hidden" id="pedidoId">
+                        <div class="admin__campo__largo admin__busca__item">
+                            <label>
+                                Buscar item do cardápio (nome ou ID)
+                                <input type="text" id="buscaItemPedido" maxlength="120" placeholder="Ex: combinado especial ou #1">
+                            </label>
+                            <p id="itemPedidoSelecionado" class="admin__resumo"></p>
+                            <div id="listaSugestoesCardapio" class="admin__sugestoes" hidden></div>
+                        </div>
+                        <div class="admin__grid">
+                            <label>
+                                ID do Cliente
+                                <input type="text" id="pedidoCustomerId" inputmode="numeric" placeholder="Ex: 1">
+                            </label>
+                            <label>
+                                ID do Item do Cardápio
+                                <input type="text" id="pedidoMenuItemId" inputmode="numeric" placeholder="Ex: 1">
+                            </label>
+                            <label>
+                                Quantidade
+                                <input type="text" id="pedidoQuantity" inputmode="numeric" placeholder="Ex: 1">
+                            </label>
+                            <label>
+                                Forma de Pagamento
+                                <select id="pedidoPaymentMethod">
+                                    <option value="Dinheiro">Dinheiro</option>
+                                    <option value="Cartão Crédito">Cartão Crédito</option>
+                                    <option value="Cartão Débito">Cartão Débito</option>
+                                    <option value="Cartão Crédito e Débito">Cartão Crédito e Débito</option>
+                                    <option value="Pix">Pix</option>
+                                    <option value="Voucher">Voucher</option>
+                                </select>
+                            </label>
+                            <label>
+                                Status
+                                <select id="pedidoStatus">
+                                    <option value="Pendente">Pendente</option>
+                                    <option value="Confirmado">Confirmado</option>
+                                    <option value="Em preparo">Em preparo</option>
+                                    <option value="Saiu para entrega">Saiu para entrega</option>
+                                    <option value="Entregue">Entregue</option>
+                                    <option value="Cancelado">Cancelado</option>
+                                </select>
+                            </label>
+                            <label>
+                                Modalidade
+                                <select id="pedidoOrderType">
+                                    <option value="">Automático</option>
+                                    <option value="pickup">Retirada no balcão</option>
+                                    <option value="dine_in">Consumo local</option>
+                                    <option value="delivery">Entrega (Delivery)</option>
+                                </select>
+                            </label>
+                            <label>
+                                Mesa (se consumo local)
+                                <input type="text" id="pedidoTableNumber" maxlength="20" placeholder="Ex: 04">
+                            </label>
+                            <label>
+                                Valor Total (R$) — edição
+                                <input type="text" id="pedidoTotalAmount" inputmode="decimal" placeholder="Ex: 64.90">
+                            </label>
+                            <label>
+                                Nome do Motoboy (opcional)
+                                <input type="text" id="pedidoCourierName" maxlength="100" placeholder="Ex: Carlos">
+                            </label>
+                            <label>
+                                Entregar até (data/hora opcional)
+                                <input type="datetime-local" id="pedidoEstimatedDeliveryAt">
+                            </label>
+                        </div>
+                        <label class="admin__campo__largo">
+                            Observações / Detalhes do Pedido
+                            <textarea id="pedidoNotes" rows="2" placeholder="Ex: Troco para R$ 100,00; sem cebolinha"></textarea>
+                        </label>
+                        <div class="admin__form__acoes">
+                            <button type="submit" class="container__botao_cardapio" id="btnSalvarPedido">Salvar pedido</button>
+                            <button type="button" class="container__botao container__botao--secundario" id="btnLimparPedido">Limpar formulário</button>
+                            <button type="button" class="container__botao container__botao--secundario" id="btnFecharModalPedido">Fechar</button>
+                        </div>
+                    </form>
+                </dialog>
+
+                <form id="formBuscaPedidos" class="admin__form admin__filtros">
+                    <div class="admin__filtros__linha">
+                        <label class="admin__filtros__busca">
+                            Buscar pedido (cliente ou comanda)
+                            <input type="text" id="buscaPedidos" maxlength="120" placeholder="Buscar por cliente ou nº da comanda (ex.: Maria ou #42)">
+                        </label>
                         <label>
-                            Tamanho do Papel
-                            <select id="selectPapelImpressora">
-                                <option value="80">80mm (48 colunas)</option>
-                                <option value="72">72mm (42 colunas)</option>
-                                <option value="58">58mm (32 colunas)</option>
-                                <option value="custom">Personalizado</option>
+                            Período / Horas
+                            <select id="filtroHorasPedidos" aria-label="Filtrar pedidos por horas decorridas">
+                                <option value="">Hoje (padrão)</option>
+                                <option value="1">Última 1 hora</option>
+                                <option value="2">Últimas 2 horas</option>
+                                <option value="3">Últimas 3 horas</option>
+                                <option value="6">Últimas 6 horas</option>
+                                <option value="12">Últimas 12 horas</option>
+                                <option value="24">Últimas 24 horas</option>
+                                <option value="custom">Horas personalizadas...</option>
                             </select>
                         </label>
-                        <label>
-                            Largura (colunas)
-                            <input type="text" id="inputColunasImpressora" inputmode="numeric" placeholder="Ex: 48">
+                        <label id="labelHorasPersonalizadas" hidden>
+                            Quantas horas?
+                            <input type="text" id="inputHorasPersonalizadas" inputmode="decimal" placeholder="Ex: 4" hidden>
                         </label>
                         <label>
-                            Tempo estimado padrão (min)
-                            <input type="text" id="inputTempoEntregaPadrao" inputmode="numeric" placeholder="Ex: 50">
+                            Data específica
+                            <input type="date" id="filtroDataPedidos" aria-label="Filtrar pedidos por data específica">
+                        </label>
+                        <label class="admin__check">
+                            <input type="checkbox" id="checkHistoricoPedidos">
+                            Mostrar pedidos históricos
                         </label>
                     </div>
                     <div class="admin__form__acoes">
-                        <button type="submit" id="btnSalvarConfigImpressora" class="container__botao container__botao--secundario">Salvar configuração da impressora</button>
+                        <button type="submit" id="btnBuscarPedidos" class="container__botao_cardapio">Buscar</button>
+                        <button type="button" id="btnLimparFiltrosPedidos" class="container__botao container__botao--secundario">Limpar filtros</button>
                     </div>
                 </form>
 
-                <form id="formPedido" class="admin__form">
-                    <h4>Criar ou alterar pedido</h4>
-                    <input type="hidden" id="pedidoId">
-                    <div class="admin__grid">
-                        <label>
-                            ID do Cliente
-                            <input type="text" id="pedidoCustomerId" inputmode="numeric" placeholder="Ex: 1">
-                        </label>
-                        <label>
-                            ID do Item do Cardápio
-                            <input type="text" id="pedidoMenuItemId" inputmode="numeric" placeholder="Ex: 1">
-                        </label>
-                        <label>
-                            Quantidade
-                            <input type="text" id="pedidoQuantity" inputmode="numeric" placeholder="Ex: 1">
-                        </label>
-                        <label>
-                            Forma de Pagamento
-                            <select id="pedidoPaymentMethod">
-                                <option value="Dinheiro">Dinheiro</option>
-                                <option value="Cartão Crédito">Cartão Crédito</option>
-                                <option value="Cartão Débito">Cartão Débito</option>
-                                <option value="Cartão Crédito e Débito">Cartão Crédito e Débito</option>
-                                <option value="Pix">Pix</option>
-                                <option value="Voucher">Voucher</option>
-                            </select>
-                        </label>
-                        <label>
-                            Status
-                            <select id="pedidoStatus">
-                                <option value="Pendente">Pendente</option>
-                                <option value="Confirmado">Confirmado</option>
-                                <option value="Em preparo">Em preparo</option>
-                                <option value="Saiu para entrega">Saiu para entrega</option>
-                                <option value="Entregue">Entregue</option>
-                                <option value="Cancelado">Cancelado</option>
-                            </select>
-                        </label>
-                        <label>
-                            Modalidade
-                            <select id="pedidoOrderType">
-                                <option value="">Automático</option>
-                                <option value="pickup">Retirada no balcão</option>
-                                <option value="dine_in">Consumo local</option>
-                                <option value="delivery">Entrega (Delivery)</option>
-                            </select>
-                        </label>
-                        <label>
-                            Mesa (se consumo local)
-                            <input type="text" id="pedidoTableNumber" maxlength="20" placeholder="Ex: 04">
-                        </label>
-                        <label>
-                            Valor Total (R$) — edição
-                            <input type="text" id="pedidoTotalAmount" inputmode="decimal" placeholder="Ex: 64.90">
-                        </label>
-                        <label>
-                            Nome do Motoboy (opcional)
-                            <input type="text" id="pedidoCourierName" maxlength="100" placeholder="Ex: Carlos">
-                        </label>
-                        <label>
-                            Entregar até (data/hora opcional)
-                            <input type="datetime-local" id="pedidoEstimatedDeliveryAt">
-                        </label>
-                    </div>
-                    <label class="admin__campo__largo">
-                        Observações / Detalhes do Pedido
-                        <textarea id="pedidoNotes" rows="2" placeholder="Ex: Troco para R$ 100,00; sem cebolinha"></textarea>
-                    </label>
-                    <div class="admin__form__acoes">
-                        <button type="submit" class="container__botao_cardapio" id="btnSalvarPedido">Salvar pedido</button>
-                        <button type="button" class="container__botao container__botao--secundario" id="btnLimparPedido">Limpar formulário</button>
-                    </div>
-                </form>
-
+                <p id="resumoPedidos" class="admin__resumo"></p>
                 <div id="listaPedidos" class="admin__lista"></div>
             </section>
 
@@ -450,6 +513,20 @@
                     </div>
                 </form>
 
+                <form id="formBuscaClientes" class="admin__form admin__filtros">
+                    <div class="admin__filtros__linha">
+                        <label class="admin__filtros__busca">
+                            Buscar cliente (nome ou comanda)
+                            <input type="text" id="buscaClientes" maxlength="120" placeholder="Buscar por nome do cliente ou nº da comanda (ex.: João ou #42)">
+                        </label>
+                    </div>
+                    <div class="admin__form__acoes">
+                        <button type="submit" id="btnBuscarClientes" class="container__botao_cardapio">Buscar</button>
+                        <button type="button" id="btnLimparBuscaClientes" class="container__botao container__botao--secundario">Limpar</button>
+                    </div>
+                </form>
+
+                <p id="resumoClientes" class="admin__resumo"></p>
                 <div id="listaClientes" class="admin__lista"></div>
             </section>
 

@@ -11,8 +11,8 @@ Os testes rodam com módulos nativos do **Node.js** (`node:test`, `node:assert/s
 ```text
 tests/
 ├── runTests.js                  # Orquestrador CLI acionado por `npm test`
-├── integration.test.js          # Fluxos ponta a ponta (14 testes: cadastro, login, refresh 15m, perfil, cardápio/carrinho/pagamento, admin, loja fechada/encomenda)
-├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-050)
+├── integration.test.js          # Fluxos ponta a ponta (18 testes: cadastro, login, refresh 15m, perfil, cardápio/carrinho/pagamento, admin, busca, modais <dialog>)
+├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-051)
 ├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-008)
 ├── cicd.test.js                 # Suíte da esteira CI/CD (CICD-01, CICD-07, CICD-08, CICD-09, CICD-10, CICD-11)
 ├── liveBackend.test.js          # Integração ao vivo contra Backend/SHIMA (ou ../shima) com Express + MySQL
@@ -56,6 +56,10 @@ tests/
 12. **Upload de Imagem no Admin + Seção Fixa da Home (`html/admin.html` + `html/index.html`):** envia PNG válido na aba Cardápio e Imagens (`/menu/:id/images/upload`) e valida que a Home mantém os 3 cards fixos da seção `"SABORES DA CASA"` mesmo quando há itens marcados com `is_featured` na API.
 13. **Perfil do Cliente (`html/perfil.html`):** garante ausência de `#menuUsuario`, botão **Voltar** para `index.html`, exibição inicial dos dados em texto simples com CPF parcial, clique em **Editar dados** para alterar e salvar o nome (`PUT /users/:id`), abertura do modal `<dialog>` de endereços com preenchimento automático de CEP (`GET /cep/:cep`), criação de endereço e clique em **"Pedir novamente"** adicionando ao `shima_carrinho` e indo para `carrinho.html`.
 14. **Dashboard Admin + Loja Fechada + Encomenda:** abre a aba inicial `#aba_dashboard`, fecha o restaurante pelo Admin (`PUT /store/status`), simula pedido em Dinheiro bloqueado (`403 RESTAURANT_CLOSED`), mantém o carrinho, exibe aviso de horário variável e envia **encomenda** (`is_preorder: true`, `preorder_note`) criada como `Pendente`.
+15. **Impressão Térmica no Checkout e Admin:** valida pagamento em Dinheiro com troco, configuração de papel/ETA (`PUT /impressora/config`) e disparo de cupom Cozinha/Motoboy no Painel Admin.
+16. **Modalidades (`delivery` / `pickup` / `dine_in`):** valida ViaCEP inline no checkout, Retirada e Consumo no local com número da mesa entre checkout, Perfil e Painel Admin.
+17. **Busca Unificada e Filtros Temporais na Aba Pedidos e Clientes (`html/admin.html`):** garante que a listagem de pedidos inicia filtrada pelo dia atual ("Hoje", BRT) ocultando pedidos antigos até marcar `"Mostrar pedidos históricos"` ou buscar por `#ID`; valida o debounce de `400ms` na digitação de `#buscaPedidos` e `#buscaClientes` (evitando requisições intermediárias antes de `400ms`), submit imediato, seleção mútua de horas (`Últimas 1h/2h/3h/6h/12h/24h` e campo personalizado em horas) vs data específica (`#filtroDataPedidos`), exibição de `Feito em: DD/MM/AAAA às HH:mm` (BRT), sugestão contextual para ativar o histórico quando a busca em "Hoje" vem vazia e limpeza completa via `#btnLimparFiltrosPedidos`.
+18. **Modais `<dialog>` de Impressora e Criar/Editar Pedido com Busca Full-Text de Cardápio:** valida abertura de `#modalConfigImpressora` e `#modalPedido` via `<dialog>`, manutenção de erros `400` dentro do próprio modal (`#mensagemModalImpressora` / `#mensagemModalPedido`), fechamento automático após sucesso com atualização da lista, debounce de `550ms` em `#buscaItemPedido` exigindo `>= 3` caracteres alfabéticos ou termo numérico (`#ID`/`ID`) para consultar `GET /menu?search=...`, seleção de item da lista de sugestões com preenchimento de `#pedidoMenuItemId` e abertura de edição preenchida no clique em `Editar`.
 
 ---
 
@@ -80,7 +84,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-050`
+### Catálogo `REG-001` a `REG-051`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -134,6 +138,7 @@ tests/
 | `REG-048` | Ausência de indicador visual explícito de loja aberta ou fechada na página inicial (`index.html`) | Simula `GET /store/status` aberto, fechado (com `closed_message`) e com erro `500`, garantindo exibição dos badges `"Aberto agora"` e `"Fechado no momento"` com classes distintas no Hero (`#statusLojaHero`) e no rodapé (`#statusLojaRodape`), ou ocultação discreta em falha da API. |
 | `REG-049` | Subtítulo `#perfilSaudacao` ilegível por baixo contraste (`1,07:1` devido à especificidade de `style.css`) e demais falhas de contraste WCAG AA | Valida especificidade maior em `css/perfil.css` garantindo texto claro sobre `#141418`, remoção de `#535353` em `.footer__login p`, dourado escuro (`>= 4,5:1`) sobre `#F7F5EC` na Home, contraste AA nos badges de loja, bordas de `input`/`select`/`textarea` `>= 3:1` (SC 1.4.11) e indicador `:focus-visible` global. |
 | `REG-050` | Reintrodução de `require(path.resolve(...))`, ausência do comando `npm run lint` ou omissão das regras WCAG AA / lint nos `AGENTS.md` | Executa `node ./scripts/lint-imports.js` (`exit code 0`), valida bloqueio de `require(path.resolve(...))`, `require(path.join(__dirname, literal))` e `node_modules` preservando exceções documentadas, e verifica presença das regras de WCAG Nível AA (`4,5:1`/`3:1`, `SC 1.4.3`, `SC 1.4.11`) e `npm run lint` no `AGENTS.md`. |
+| `REG-051` | Filtro de horas na aba Pedidos falhando na virada da meia-noite, resposta atrasada do modal sobrescrevendo sugestão atual ou XSS nas buscas e timestamps | Simula relógio às `01:00` BRT filtrando `"Últimas 3h"` (`?hours=3`) mantendo pedidos de `23:30` do dia anterior, garante descarte por sequência de resposta atrasada (`160ms`) em `#buscaItemPedido`, verifica bloqueio anti-XSS em `<dialog>`/sugestões (`_innerHTMLWrites === 0`) e exibe `Feito em: DD/MM/AAAA às HH:mm`. |
 
 ---
 
@@ -161,3 +166,4 @@ Executa ponta a ponta contra o servidor Express + MySQL real do repositório `..
 6. Checkout real em `pagamento.html`: pedido em Dinheiro criado no MySQL como `Confirmado` com `notes` e pedido Pix criado como `Pendente`.
 7. Acesso real de administrador em `index.html` (`#linkMenuAdmin` visível em memória sem salvar `role` no `localStorage`) e `admin.html` confirmando pedido Pix no MySQL (`Confirmado`), criando/limpando peça unitária em `/units` e validando o fluxo real de `GET /app-config` + envio de relato de erro em `relatar-erro.html` com persistência e limpeza no MySQL.
 8. Integração completa dos novos fluxos no MySQL real: conferência dos combos de `Promoções` em `cardapio.html#promocoes`, abertura do Dashboard Admin, fechamento real da loja (`Store_setting`), bloqueio seguido de envio de **encomenda** em Dinheiro salva como `Pendente`, e conferência do pedido + combo favorito em `perfil.html` (`GET /users/:id/profile-summary`).
+9. Busca Full-Text real no MySQL via `admin.html`: listagem padrão "Hoje" ocultando pedido de 3 dias atrás até pesquisar por `#ID` ou marcar `"Mostrar pedidos históricos"`, filtro por janela em horas (`?hours=3`), busca de cliente por `#ID` da comanda em `GET /users/`, abertura do modal `<dialog id="modalPedido">` com busca real de cardápio (`GET /menu?search=...` após debounce de `550ms`) e criação real de pedido + salvamento do modal `<dialog id="modalConfigImpressora">` no MySQL.

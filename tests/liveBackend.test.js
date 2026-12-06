@@ -488,4 +488,131 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
             await dataSource.Store_setting.update({ is_open: true, closed_message: null }, { where: { id: 1 } }).catch(() => {})
         }
     })
+
+    it('deve operar busca Full-Text real no MySQL em Pedidos, Clientes e modal de Pedido/Impressora no admin.html', async () => {
+        const sufixo = String(Date.now()).slice(-6)
+        const cpfAdm = gerarCpfValido(91)
+        const cpfCli = gerarCpfValido(92)
+        const senhaAdmin = 'SenhaAdminLiveBusca123!'
+        const senhaCli = 'SenhaCliLiveBusca123!'
+
+        const adminUser = await dataSource.Customer.create({
+            name: `Admin Busca Live ${sufixo}`,
+            password: await EncryptPassword(senhaAdmin),
+            cpf: cpfAdm,
+            address: 'Rua Admin Live, 1 - Vitória/ES',
+            phone: `27951${sufixo}`,
+            role: 'admin',
+        })
+        const clienteUser = await dataSource.Customer.create({
+            name: `Mariana BuscaLive ${sufixo}`,
+            password: await EncryptPassword(senhaCli),
+            cpf: cpfCli,
+            address: 'Rua Cliente Live, 2 - Vitória/ES',
+            phone: `27952${sufixo}`,
+            role: 'user',
+        })
+        createdCustomerIds.push(adminUser.id, clienteUser.id)
+
+        const prato = await dataSource.Menu_item.findOne({ order: [['id', 'ASC']] })
+        assert.ok(prato && prato.id)
+
+        const pedidoHoje = await dataSource.Order.create({
+            customer_id: clienteUser.id,
+            order_date: new Date(),
+            order_items_id: prato.id,
+            total_amount: Number(prato.price),
+            order_type: 'pickup',
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+        })
+        const pedidoAntigo = await dataSource.Order.create({
+            customer_id: clienteUser.id,
+            order_date: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
+            order_items_id: prato.id,
+            total_amount: Number(prato.price),
+            order_type: 'pickup',
+            status: 'Entregue',
+            payment_method: 'Pix',
+        })
+        createdOrderIds.push(pedidoHoje.id, pedidoAntigo.id)
+
+        const jarAdmin = new Map()
+        const loginAdm = loadHtmlPage('html/login.html', { apiUrl: liveUrl, cookieJar: jarAdmin })
+        await loginAdm.setInput('#identificador', adminUser.phone)
+        await loginAdm.setInput('#senha', senhaAdmin)
+        await loginAdm.submitForm('#formLogin')
+        await loginAdm.flushAsync(400)
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: liveUrl,
+            cookieJar: jarAdmin,
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminUser.id, name: adminUser.name }) },
+        })
+        await adminPage.flushAsync(350)
+
+        // 1) Aba Pedidos: padrão Hoje oculta pedido de 3 dias atrás; #ID e checkbox histórico o encontram; hours=3 traz pedidoHoje
+        const listaPedidos = adminPage.document.querySelector('#listaPedidos')
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedidoHoje.id}`))
+        assert.equal(listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`), false)
+
+        await adminPage.setInput('#buscaPedidos', `#${pedidoAntigo.id}`)
+        await adminPage.submitForm('#formBuscaPedidos')
+        await adminPage.flushAsync(200)
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`))
+
+        await adminPage.document.querySelector('#btnLimparFiltrosPedidos').click()
+        await adminPage.flushAsync(200)
+        const checkHist = adminPage.document.querySelector('#checkHistoricoPedidos')
+        checkHist.checked = true
+        await checkHist.dispatchEvent({ type: 'change' })
+        await adminPage.flushAsync(200)
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`))
+
+        await adminPage.setInput('#filtroHorasPedidos', '3')
+        await adminPage.flushAsync(200)
+        assert.ok(listaPedidos.textContent.includes(`Pedido #${pedidoHoje.id}`))
+        assert.equal(listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`), false)
+
+        // 2) Aba Clientes: busca por #ID do pedido da comanda encontra clienteUser
+        await adminPage.setInput('#buscaClientes', `#${pedidoAntigo.id}`)
+        await adminPage.submitForm('#formBuscaClientes')
+        await adminPage.flushAsync(200)
+        assert.ok(adminPage.document.querySelector('#listaClientes').textContent.includes(`Mariana BuscaLive ${sufixo}`))
+
+        // 3) Modal Novo pedido com busca Full-Text real do cardápio (GET /menu?search=...) e criação real
+        await adminPage.document.querySelector('#btnNovoPedido').click()
+        assert.equal(adminPage.document.querySelector('#modalPedido').open, true)
+        const termoBuscaPrato = prato.name.split(/\s+/).find((w) => w.length >= 4) || String(prato.id)
+        await adminPage.setInput('#buscaItemPedido', termoBuscaPrato)
+        await adminPage.flushAsync(750)
+        const sug = adminPage.document
+            .querySelectorAll('#listaSugestoesCardapio .admin__sugestao__item')
+            .find((el) => el.textContent.includes(`#${prato.id}`))
+        assert.ok(sug, 'Busca Full-Text real no modal deve listar o prato encontrado')
+        await sug.click()
+        assert.equal(adminPage.document.querySelector('#pedidoMenuItemId').value, String(prato.id))
+
+        await adminPage.setInput('#pedidoCustomerId', String(clienteUser.id))
+        await adminPage.setInput('#pedidoQuantity', '1')
+        await adminPage.submitForm('#formPedido')
+        await adminPage.flushAsync(350)
+        assert.equal(adminPage.document.querySelector('#modalPedido').open, false)
+        const novoPedidoDb = await dataSource.Order.findOne({
+            where: { customer_id: clienteUser.id },
+            order: [['id', 'DESC']],
+        })
+        assert.ok(novoPedidoDb && novoPedidoDb.id > pedidoHoje.id)
+        createdOrderIds.push(novoPedidoDb.id)
+
+        // 4) Modal Configurar impressora salva configuração real no MySQL
+        await adminPage.document.querySelector('#btnAbrirConfigImpressora').click()
+        assert.equal(adminPage.document.querySelector('#modalConfigImpressora').open, true)
+        await adminPage.setInput('#selectPapelImpressora', '80')
+        await adminPage.setInput('#inputColunasImpressora', '48')
+        await adminPage.setInput('#inputTempoEntregaPadrao', '50')
+        await adminPage.submitForm('#formConfigImpressora')
+        await adminPage.flushAsync(250)
+        assert.equal(adminPage.document.querySelector('#modalConfigImpressora').open, false)
+    })
 })

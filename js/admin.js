@@ -45,8 +45,25 @@ const DASHBOARD_COMBOS_POPULARES = document.querySelector('#dashboardCombosPopul
 
 const FILTRO_STATUS_PEDIDO = document.querySelector('#filtroStatusPedido')
 const FILTRO_TIPO_PEDIDO = document.querySelector('#filtroTipoPedido')
+const BTN_NOVO_PEDIDO = document.querySelector('#btnNovoPedido')
 const BTN_DESPACHAR_ULTIMO = document.querySelector('#btnDespacharUltimo')
 const BTN_RECARREGAR_PEDIDOS = document.querySelector('#btnRecarregarPedidos')
+const FORM_BUSCA_PEDIDOS = document.querySelector('#formBuscaPedidos')
+const INPUT_BUSCA_PEDIDOS = document.querySelector('#buscaPedidos')
+const FILTRO_HORAS_PEDIDOS = document.querySelector('#filtroHorasPedidos')
+const LABEL_HORAS_PERSONALIZADAS = document.querySelector('#labelHorasPersonalizadas')
+const INPUT_HORAS_PERSONALIZADAS = document.querySelector('#inputHorasPersonalizadas')
+const FILTRO_DATA_PEDIDOS = document.querySelector('#filtroDataPedidos')
+const CHECK_HISTORICO_PEDIDOS = document.querySelector('#checkHistoricoPedidos')
+const BTN_LIMPAR_FILTROS_PEDIDOS = document.querySelector('#btnLimparFiltrosPedidos')
+const RESUMO_PEDIDOS = document.querySelector('#resumoPedidos')
+const MODAL_PEDIDO = document.querySelector('#modalPedido')
+const TITULO_MODAL_PEDIDO = document.querySelector('#tituloModalPedido')
+const MENSAGEM_MODAL_PEDIDO = document.querySelector('#mensagemModalPedido')
+const BTN_FECHAR_MODAL_PEDIDO = document.querySelector('#btnFecharModalPedido')
+const INPUT_BUSCA_ITEM_PEDIDO = document.querySelector('#buscaItemPedido')
+const ITEM_PEDIDO_SELECIONADO = document.querySelector('#itemPedidoSelecionado')
+const LISTA_SUGESTOES_CARDAPIO = document.querySelector('#listaSugestoesCardapio')
 const FORM_PEDIDO = document.querySelector('#formPedido')
 const INPUT_PEDIDO_ID = document.querySelector('#pedidoId')
 const INPUT_PEDIDO_CUSTOMER_ID = document.querySelector('#pedidoCustomerId')
@@ -65,7 +82,11 @@ const LISTA_PEDIDOS = document.querySelector('#listaPedidos')
 
 const STATUS_IMPRESSORA_BADGE = document.querySelector('#statusImpressoraBadge')
 const STATUS_IMPRESSORA_TEXTO = document.querySelector('#statusImpressoraTexto')
+const BTN_ABRIR_CONFIG_IMPRESSORA = document.querySelector('#btnAbrirConfigImpressora')
 const BTN_ATUALIZAR_IMPRESSORA = document.querySelector('#btnAtualizarImpressora')
+const MODAL_CONFIG_IMPRESSORA = document.querySelector('#modalConfigImpressora')
+const MENSAGEM_MODAL_IMPRESSORA = document.querySelector('#mensagemModalImpressora')
+const BTN_FECHAR_MODAL_IMPRESSORA = document.querySelector('#btnFecharModalImpressora')
 const FORM_CONFIG_IMPRESSORA = document.querySelector('#formConfigImpressora')
 const SELECT_PAPEL_IMPRESSORA = document.querySelector('#selectPapelImpressora')
 const INPUT_COLUNAS_IMPRESSORA = document.querySelector('#inputColunasImpressora')
@@ -104,6 +125,10 @@ const INPUT_UNIDADE_PRICE = document.querySelector('#unidadePrice')
 const BTN_LIMPAR_UNIDADE = document.querySelector('#btnLimparUnidade')
 const LISTA_UNIDADES = document.querySelector('#listaUnidades')
 
+const FORM_BUSCA_CLIENTES = document.querySelector('#formBuscaClientes')
+const INPUT_BUSCA_CLIENTES = document.querySelector('#buscaClientes')
+const BTN_LIMPAR_BUSCA_CLIENTES = document.querySelector('#btnLimparBuscaClientes')
+const RESUMO_CLIENTES = document.querySelector('#resumoClientes')
 const BTN_RECARREGAR_CLIENTES = document.querySelector('#btnRecarregarClientes')
 const FORM_CLIENTE = document.querySelector('#formCliente')
 const INPUT_CLIENTE_ID = document.querySelector('#clienteId')
@@ -142,6 +167,9 @@ const FILTRO_STATUS_RELATO = document.querySelector('#filtroStatusRelato')
 const BTN_RECARREGAR_RELATOS = document.querySelector('#btnRecarregarRelatos')
 const LISTA_RELATOS = document.querySelector('#listaRelatos')
 
+const DEBOUNCE_BUSCA_MS = 400
+const DEBOUNCE_CARDAPIO_MS = 550
+
 let pedidosEmCache = []
 let menuItemsEmCache = []
 let relatosEmCache = []
@@ -150,13 +178,46 @@ let lojaAberta = true
 let alternandoLoja = false
 let sequenciaCepCliente = 0
 let sequenciaCepEndereco = 0
+let sequenciaBuscaPedidos = 0
+let sequenciaBuscaClientes = 0
+let sequenciaBuscaCardapioPedido = 0
+let timerBuscaPedidos = null
+let timerBuscaClientes = null
+let timerBuscaCardapioPedido = null
+
+function mostrarMensagemElemento(elemento, texto, tipo) {
+    if (!elemento) return
+    elemento.textContent = texto || ''
+    elemento.classList.remove('erro', 'sucesso')
+    if (tipo) {
+        elemento.classList.add(tipo)
+    }
+}
 
 function mostrarMensagemAdmin(texto, tipo) {
-    if (!MENSAGEM_ADMIN) return
-    MENSAGEM_ADMIN.textContent = texto || ''
-    MENSAGEM_ADMIN.classList.remove('erro', 'sucesso')
-    if (tipo) {
-        MENSAGEM_ADMIN.classList.add(tipo)
+    mostrarMensagemElemento(MENSAGEM_ADMIN, texto, tipo)
+}
+
+function abrirModalAdmin(modal, elementoMensagem) {
+    mostrarMensagemElemento(elementoMensagem, '', null)
+    if (!modal) return
+    if (typeof modal.showModal === 'function') {
+        if (!modal.open) {
+            modal.showModal()
+        }
+    } else {
+        modal.open = true
+    }
+}
+
+function fecharModalAdmin(modal) {
+    if (!modal) return
+    if (typeof modal.close === 'function') {
+        if (modal.open) {
+            modal.close()
+        }
+    } else {
+        modal.open = false
     }
 }
 
@@ -575,6 +636,90 @@ function resolverTipoPedidoAdmin(pedido) {
     return 'pickup'
 }
 
+function limparSugestoesCardapio() {
+    if (!LISTA_SUGESTOES_CARDAPIO) return
+    LISTA_SUGESTOES_CARDAPIO.replaceChildren()
+    LISTA_SUGESTOES_CARDAPIO.hidden = true
+}
+
+function ehBuscaNumericaOuHash(texto) {
+    return /^#?\s*\d+$/.test(String(texto || '').trim())
+}
+
+function termoBuscaCardapioValido(texto) {
+    const limpo = String(texto || '').trim()
+    if (!limpo) return false
+    if (ehBuscaNumericaOuHash(limpo)) return true
+    return limpo.length >= 3
+}
+
+function selecionarItemCardapioNoModal(item) {
+    if (!item) return
+    if (INPUT_PEDIDO_MENU_ID) {
+        INPUT_PEDIDO_MENU_ID.value = String(item.id)
+    }
+    if (ITEM_PEDIDO_SELECIONADO) {
+        ITEM_PEDIDO_SELECIONADO.textContent = `Selecionado: #${item.id} — ${item.name} (${formatarMoeda(item.price)})`
+    }
+    limparSugestoesCardapio()
+}
+
+function renderizarSugestoesCardapio(itens) {
+    if (!LISTA_SUGESTOES_CARDAPIO) return
+    LISTA_SUGESTOES_CARDAPIO.replaceChildren()
+
+    if (!Array.isArray(itens) || itens.length === 0) {
+        LISTA_SUGESTOES_CARDAPIO.appendChild(
+            criarTexto('p', 'Nenhum item do cardápio encontrado.', 'admin__sugestao__vazia')
+        )
+        LISTA_SUGESTOES_CARDAPIO.hidden = false
+        return
+    }
+
+    for (const item of itens) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'admin__sugestao__item'
+
+        const estoqueNum = item.stock !== undefined && item.stock !== null ? Number(item.stock) : null
+        let statusEstoque = ''
+        if (estoqueNum !== null && Number.isFinite(estoqueNum)) {
+            statusEstoque = estoqueNum <= 0 ? ' | Indisponível' : ` | Estoque: ${estoqueNum}`
+        }
+
+        btn.textContent = `#${item.id} — ${item.name || 'Item'} | ${item.category || 'Cardápio'} | ${formatarMoeda(item.price)}${statusEstoque}`
+        btn.addEventListener('click', () => {
+            selecionarItemCardapioNoModal(item)
+        })
+        LISTA_SUGESTOES_CARDAPIO.appendChild(btn)
+    }
+
+    LISTA_SUGESTOES_CARDAPIO.hidden = false
+}
+
+async function buscarItensCardapioParaModal() {
+    const termo = lerTexto(INPUT_BUSCA_ITEM_PEDIDO)
+    if (!termoBuscaCardapioValido(termo)) {
+        limparSugestoesCardapio()
+        return
+    }
+
+    const seqAtual = ++sequenciaBuscaCardapioPedido
+    const res = await requisicaoApi(`/menu?search=${encodeURIComponent(termo)}`, { method: 'GET' })
+    if (seqAtual !== sequenciaBuscaCardapioPedido) {
+        return
+    }
+    if (lerTexto(INPUT_BUSCA_ITEM_PEDIDO) !== termo) {
+        return
+    }
+    if (!res.ok) {
+        limparSugestoesCardapio()
+        return
+    }
+
+    renderizarSugestoesCardapio(extrairLista(res.dados))
+}
+
 function preencherFormularioPedido(pedido) {
     if (INPUT_PEDIDO_ID) INPUT_PEDIDO_ID.value = String(pedido.id || '')
     if (INPUT_PEDIDO_CUSTOMER_ID) INPUT_PEDIDO_CUSTOMER_ID.value = String(pedido.customer_id || '')
@@ -592,6 +737,33 @@ function preencherFormularioPedido(pedido) {
             : ''
     }
     if (INPUT_PEDIDO_NOTES) INPUT_PEDIDO_NOTES.value = pedido.notes || ''
+    if (INPUT_BUSCA_ITEM_PEDIDO) INPUT_BUSCA_ITEM_PEDIDO.value = ''
+    limparSugestoesCardapio()
+
+    if (ITEM_PEDIDO_SELECIONADO) {
+        let nomePratoAtual = ''
+        let precoPratoAtual = null
+        if (Array.isArray(pedido.order_items) && pedido.order_items.length > 0 && pedido.order_items[0].menuItem) {
+            nomePratoAtual = pedido.order_items[0].menuItem.name || ''
+            precoPratoAtual = pedido.order_items[0].menuItem.price
+        } else if (pedido.order_items_id) {
+            const pratoCache = menuItemsEmCache.find((m) => Number(m.id) === Number(pedido.order_items_id))
+            if (pratoCache) {
+                nomePratoAtual = pratoCache.name || ''
+                precoPratoAtual = pratoCache.price
+            }
+        }
+        if (nomePratoAtual && pedido.order_items_id) {
+            ITEM_PEDIDO_SELECIONADO.textContent = `Selecionado: #${pedido.order_items_id} — ${nomePratoAtual} (${formatarMoeda(precoPratoAtual)})`
+        } else {
+            ITEM_PEDIDO_SELECIONADO.textContent = ''
+        }
+    }
+
+    if (TITULO_MODAL_PEDIDO) {
+        TITULO_MODAL_PEDIDO.textContent = `Alterar pedido #${pedido.id}`
+    }
+    abrirModalAdmin(MODAL_PEDIDO, MENSAGEM_MODAL_PEDIDO)
 }
 
 function formatarHoraBrtPedido(valor) {
@@ -604,6 +776,20 @@ function formatarHoraBrtPedido(valor) {
         minute: '2-digit',
         hour12: false,
     }).format(data)
+}
+
+function formatarDataHoraBrtPedido(valor) {
+    if (!valor) return ''
+    const data = new Date(valor)
+    if (Number.isNaN(data.getTime())) return ''
+    const dataTexto = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+    }).format(data)
+    const horaTexto = formatarHoraBrtPedido(data)
+    return `${dataTexto} às ${horaTexto}`
 }
 
 function formatarParaInputDatetimeLocal(valor) {
@@ -621,12 +807,89 @@ function formatarParaInputDatetimeLocal(valor) {
     return partes.replace(' ', 'T')
 }
 
-function limparFormularioPedido() {
+function limparFormularioPedido(ehNovoPedido) {
     if (FORM_PEDIDO && typeof FORM_PEDIDO.reset === 'function') FORM_PEDIDO.reset()
     if (INPUT_PEDIDO_ID) INPUT_PEDIDO_ID.value = ''
     if (INPUT_PEDIDO_TABLE_NUMBER) INPUT_PEDIDO_TABLE_NUMBER.value = ''
     if (INPUT_PEDIDO_COURIER) INPUT_PEDIDO_COURIER.value = ''
     if (INPUT_PEDIDO_ESTIMATED) INPUT_PEDIDO_ESTIMATED.value = ''
+    if (INPUT_BUSCA_ITEM_PEDIDO) INPUT_BUSCA_ITEM_PEDIDO.value = ''
+    if (ITEM_PEDIDO_SELECIONADO) ITEM_PEDIDO_SELECIONADO.textContent = ''
+    limparSugestoesCardapio()
+    mostrarMensagemElemento(MENSAGEM_MODAL_PEDIDO, '', null)
+    if (TITULO_MODAL_PEDIDO) {
+        TITULO_MODAL_PEDIDO.textContent = ehNovoPedido ? 'Criar pedido' : 'Criar ou alterar pedido'
+    }
+}
+
+function atualizarVisibilidadeHorasPersonalizadas() {
+    const mostrar = Boolean(FILTRO_HORAS_PEDIDOS && FILTRO_HORAS_PEDIDOS.value === 'custom')
+    if (LABEL_HORAS_PERSONALIZADAS) {
+        LABEL_HORAS_PERSONALIZADAS.hidden = !mostrar
+    }
+    if (INPUT_HORAS_PERSONALIZADAS) {
+        INPUT_HORAS_PERSONALIZADAS.hidden = !mostrar
+        if (!mostrar) {
+            INPUT_HORAS_PERSONALIZADAS.value = ''
+        }
+    }
+}
+
+function montarQueryPedidos() {
+    const params = new URLSearchParams()
+    const busca = lerTexto(INPUT_BUSCA_PEDIDOS)
+    const horasModo = lerTexto(FILTRO_HORAS_PEDIDOS)
+    const horasPersonalizadas = lerTexto(INPUT_HORAS_PERSONALIZADAS)
+    const dataEspecifica = lerTexto(FILTRO_DATA_PEDIDOS)
+    const incluirHistorico = Boolean(CHECK_HISTORICO_PEDIDOS && CHECK_HISTORICO_PEDIDOS.checked)
+
+    if (busca) {
+        params.set('search', busca)
+    }
+
+    if (dataEspecifica) {
+        params.set('date', dataEspecifica)
+    } else if (horasModo === 'custom') {
+        if (horasPersonalizadas) {
+            params.set('hours', horasPersonalizadas.replace(',', '.'))
+        }
+    } else if (horasModo) {
+        params.set('hours', horasModo)
+    } else if (incluirHistorico) {
+        params.set('include_history', 'true')
+    }
+
+    return params.toString()
+}
+
+function descreverRecortePedidos() {
+    const busca = lerTexto(INPUT_BUSCA_PEDIDOS)
+    const horasModo = lerTexto(FILTRO_HORAS_PEDIDOS)
+    const horasPersonalizadas = lerTexto(INPUT_HORAS_PERSONALIZADAS)
+    const dataEspecifica = lerTexto(FILTRO_DATA_PEDIDOS)
+    const incluirHistorico = Boolean(CHECK_HISTORICO_PEDIDOS && CHECK_HISTORICO_PEDIDOS.checked)
+
+    let descricao = 'Hoje (Horário de Brasília)'
+    if (dataEspecifica) {
+        const partes = dataEspecifica.split('-')
+        const dataFormatada = partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : dataEspecifica
+        descricao = `Data: ${dataFormatada}`
+    } else if (horasModo === 'custom' && horasPersonalizadas) {
+        descricao = `Últimas ${horasPersonalizadas} hora(s)`
+    } else if (horasModo === '1') {
+        descricao = 'Última 1 hora'
+    } else if (horasModo) {
+        descricao = `Últimas ${horasModo} horas`
+    } else if (incluirHistorico) {
+        descricao = 'Histórico completo'
+    } else if (busca && ehBuscaNumericaOuHash(busca)) {
+        descricao = `Busca por comanda (${busca})`
+    }
+
+    if (busca && !ehBuscaNumericaOuHash(busca)) {
+        descricao += ` | Busca: "${busca}"`
+    }
+    return descricao
 }
 
 function renderizarPedidos() {
@@ -641,8 +904,22 @@ function renderizarPedidos() {
         return true
     })
 
+    if (RESUMO_PEDIDOS) {
+        RESUMO_PEDIDOS.textContent = `Exibindo ${filtrados.length} pedido(s) — ${descreverRecortePedidos()}`
+    }
+
     if (filtrados.length === 0) {
-        LISTA_PEDIDOS.appendChild(criarTexto('p', 'Nenhum pedido encontrado.', 'admin__vazio'))
+        const busca = lerTexto(INPUT_BUSCA_PEDIDOS)
+        const horasModo = lerTexto(FILTRO_HORAS_PEDIDOS)
+        const dataEspecifica = lerTexto(FILTRO_DATA_PEDIDOS)
+        const incluirHistorico = Boolean(CHECK_HISTORICO_PEDIDOS && CHECK_HISTORICO_PEDIDOS.checked)
+        const recortePadraoHoje = !incluirHistorico && !dataEspecifica && (!horasModo || (horasModo === 'custom' && !lerTexto(INPUT_HORAS_PERSONALIZADAS)))
+
+        let msgVazia = 'Nenhum pedido encontrado.'
+        if (busca && !ehBuscaNumericaOuHash(busca) && recortePadraoHoje) {
+            msgVazia = "Nenhum pedido encontrado para os filtros atuais. Marque 'Mostrar pedidos históricos' para consultar dias anteriores."
+        }
+        LISTA_PEDIDOS.appendChild(criarTexto('p', msgVazia, 'admin__vazio'))
         return
     }
 
@@ -683,6 +960,10 @@ function renderizarPedidos() {
         const foneCliente = cliente.phone ? mascaraTelefone(cliente.phone) : 'Não informado'
 
         card.appendChild(criarTexto('p', `Cliente: ${nomeCliente} — Tel: ${foneCliente}`, 'admin__card__texto'))
+        const feitoEmTexto = formatarDataHoraBrtPedido(pedido.order_date || pedido.createdAt)
+        if (feitoEmTexto) {
+            card.appendChild(criarTexto('p', `Feito em: ${feitoEmTexto}`, 'admin__card__texto'))
+        }
         if (ehEntrega) {
             const endPedido = pedido.delivery_address || cliente.address || 'Endereço não informado'
             const taxaTexto = pedido.delivery_fee_to_be_arranged
@@ -838,7 +1119,13 @@ function renderizarPedidos() {
 }
 
 async function carregarPedidos() {
-    const res = await requisicaoApi('/pedidos', { method: 'GET', comAuth: true })
+    const seqAtual = ++sequenciaBuscaPedidos
+    const query = montarQueryPedidos()
+    const caminho = query ? `/pedidos?${query}` : '/pedidos'
+    const res = await requisicaoApi(caminho, { method: 'GET', comAuth: true })
+    if (seqAtual !== sequenciaBuscaPedidos) {
+        return
+    }
     if (!res.ok) {
         mostrarMensagemAdmin(res.erro || 'Não foi possível carregar os pedidos.', 'erro')
         return
@@ -1127,12 +1414,24 @@ function renderizarClientes(clientes) {
 }
 
 async function carregarClientes() {
-    const res = await requisicaoApi('/users', { method: 'GET', comAuth: true })
+    const seqAtual = ++sequenciaBuscaClientes
+    const termo = lerTexto(INPUT_BUSCA_CLIENTES)
+    const caminho = termo ? `/users?search=${encodeURIComponent(termo)}` : '/users'
+    const res = await requisicaoApi(caminho, { method: 'GET', comAuth: true })
+    if (seqAtual !== sequenciaBuscaClientes) {
+        return
+    }
     if (!res.ok) {
         mostrarMensagemAdmin(res.erro || 'Não foi possível carregar os clientes.', 'erro')
         return
     }
-    renderizarClientes(extrairLista(res.dados))
+    const lista = extrairLista(res.dados)
+    if (RESUMO_CLIENTES) {
+        RESUMO_CLIENTES.textContent = termo
+            ? `Exibindo ${lista.length} cliente(s) — Busca: "${termo}"`
+            : `Exibindo ${lista.length} cliente(s)`
+    }
+    renderizarClientes(lista)
 }
 
 function renderizarEnderecos(enderecos) {
@@ -1393,8 +1692,141 @@ if (BTN_RECARREGAR_DASHBOARD) {
 if (BTN_RECARREGAR_PEDIDOS) {
     BTN_RECARREGAR_PEDIDOS.addEventListener('click', () => Promise.all([carregarPedidos(), carregarStatusImpressora()]))
 }
-if (BTN_LIMPAR_PEDIDO) BTN_LIMPAR_PEDIDO.addEventListener('click', limparFormularioPedido)
+if (BTN_NOVO_PEDIDO) {
+    BTN_NOVO_PEDIDO.addEventListener('click', () => {
+        limparFormularioPedido(true)
+        abrirModalAdmin(MODAL_PEDIDO, MENSAGEM_MODAL_PEDIDO)
+    })
+}
+if (BTN_FECHAR_MODAL_PEDIDO) {
+    BTN_FECHAR_MODAL_PEDIDO.addEventListener('click', () => {
+        fecharModalAdmin(MODAL_PEDIDO)
+    })
+}
+if (BTN_LIMPAR_PEDIDO) {
+    BTN_LIMPAR_PEDIDO.addEventListener('click', () => {
+        limparFormularioPedido(true)
+    })
+}
+if (INPUT_BUSCA_ITEM_PEDIDO) {
+    INPUT_BUSCA_ITEM_PEDIDO.addEventListener('input', () => {
+        if (timerBuscaCardapioPedido) {
+            clearTimeout(timerBuscaCardapioPedido)
+            timerBuscaCardapioPedido = null
+        }
+        const termo = lerTexto(INPUT_BUSCA_ITEM_PEDIDO)
+        if (!termoBuscaCardapioValido(termo)) {
+            sequenciaBuscaCardapioPedido += 1
+            limparSugestoesCardapio()
+            return
+        }
+        timerBuscaCardapioPedido = setTimeout(() => {
+            timerBuscaCardapioPedido = null
+            buscarItensCardapioParaModal()
+        }, DEBOUNCE_CARDAPIO_MS)
+    })
+}
+if (FORM_BUSCA_PEDIDOS) {
+    FORM_BUSCA_PEDIDOS.addEventListener('submit', (evento) => {
+        evento.preventDefault()
+        if (timerBuscaPedidos) {
+            clearTimeout(timerBuscaPedidos)
+            timerBuscaPedidos = null
+        }
+        carregarPedidos()
+    })
+}
+if (INPUT_BUSCA_PEDIDOS) {
+    INPUT_BUSCA_PEDIDOS.addEventListener('input', () => {
+        if (timerBuscaPedidos) {
+            clearTimeout(timerBuscaPedidos)
+        }
+        timerBuscaPedidos = setTimeout(() => {
+            timerBuscaPedidos = null
+            carregarPedidos()
+        }, DEBOUNCE_BUSCA_MS)
+    })
+}
+if (FILTRO_HORAS_PEDIDOS) {
+    FILTRO_HORAS_PEDIDOS.addEventListener('change', () => {
+        if (timerBuscaPedidos) {
+            clearTimeout(timerBuscaPedidos)
+            timerBuscaPedidos = null
+        }
+        if (FILTRO_DATA_PEDIDOS) FILTRO_DATA_PEDIDOS.value = ''
+        if (CHECK_HISTORICO_PEDIDOS) CHECK_HISTORICO_PEDIDOS.checked = false
+        atualizarVisibilidadeHorasPersonalizadas()
+        if (FILTRO_HORAS_PEDIDOS.value !== 'custom') {
+            carregarPedidos()
+        }
+    })
+}
+if (INPUT_HORAS_PERSONALIZADAS) {
+    INPUT_HORAS_PERSONALIZADAS.addEventListener('input', () => {
+        if (timerBuscaPedidos) {
+            clearTimeout(timerBuscaPedidos)
+        }
+        timerBuscaPedidos = setTimeout(() => {
+            timerBuscaPedidos = null
+            if (lerTexto(INPUT_HORAS_PERSONALIZADAS)) {
+                carregarPedidos()
+            }
+        }, DEBOUNCE_BUSCA_MS)
+    })
+}
+if (FILTRO_DATA_PEDIDOS) {
+    FILTRO_DATA_PEDIDOS.addEventListener('change', () => {
+        if (timerBuscaPedidos) {
+            clearTimeout(timerBuscaPedidos)
+            timerBuscaPedidos = null
+        }
+        if (FILTRO_HORAS_PEDIDOS) FILTRO_HORAS_PEDIDOS.value = ''
+        if (CHECK_HISTORICO_PEDIDOS) CHECK_HISTORICO_PEDIDOS.checked = false
+        atualizarVisibilidadeHorasPersonalizadas()
+        carregarPedidos()
+    })
+}
+if (CHECK_HISTORICO_PEDIDOS) {
+    CHECK_HISTORICO_PEDIDOS.addEventListener('change', () => {
+        if (timerBuscaPedidos) {
+            clearTimeout(timerBuscaPedidos)
+            timerBuscaPedidos = null
+        }
+        if (CHECK_HISTORICO_PEDIDOS.checked) {
+            if (FILTRO_HORAS_PEDIDOS) FILTRO_HORAS_PEDIDOS.value = ''
+            if (FILTRO_DATA_PEDIDOS) FILTRO_DATA_PEDIDOS.value = ''
+            atualizarVisibilidadeHorasPersonalizadas()
+        }
+        carregarPedidos()
+    })
+}
+if (BTN_LIMPAR_FILTROS_PEDIDOS) {
+    BTN_LIMPAR_FILTROS_PEDIDOS.addEventListener('click', () => {
+        if (timerBuscaPedidos) {
+            clearTimeout(timerBuscaPedidos)
+            timerBuscaPedidos = null
+        }
+        if (INPUT_BUSCA_PEDIDOS) INPUT_BUSCA_PEDIDOS.value = ''
+        if (FILTRO_HORAS_PEDIDOS) FILTRO_HORAS_PEDIDOS.value = ''
+        if (FILTRO_DATA_PEDIDOS) FILTRO_DATA_PEDIDOS.value = ''
+        if (CHECK_HISTORICO_PEDIDOS) CHECK_HISTORICO_PEDIDOS.checked = false
+        if (FILTRO_STATUS_PEDIDO) FILTRO_STATUS_PEDIDO.value = ''
+        if (FILTRO_TIPO_PEDIDO) FILTRO_TIPO_PEDIDO.value = ''
+        atualizarVisibilidadeHorasPersonalizadas()
+        carregarPedidos()
+    })
+}
 if (BTN_ATUALIZAR_IMPRESSORA) BTN_ATUALIZAR_IMPRESSORA.addEventListener('click', carregarStatusImpressora)
+if (BTN_ABRIR_CONFIG_IMPRESSORA) {
+    BTN_ABRIR_CONFIG_IMPRESSORA.addEventListener('click', () => {
+        abrirModalAdmin(MODAL_CONFIG_IMPRESSORA, MENSAGEM_MODAL_IMPRESSORA)
+    })
+}
+if (BTN_FECHAR_MODAL_IMPRESSORA) {
+    BTN_FECHAR_MODAL_IMPRESSORA.addEventListener('click', () => {
+        fecharModalAdmin(MODAL_CONFIG_IMPRESSORA)
+    })
+}
 
 if (SELECT_PAPEL_IMPRESSORA) {
     SELECT_PAPEL_IMPRESSORA.addEventListener('change', () => {
@@ -1408,6 +1840,9 @@ if (SELECT_PAPEL_IMPRESSORA) {
 if (FORM_CONFIG_IMPRESSORA) {
     FORM_CONFIG_IMPRESSORA.addEventListener('submit', async (evento) => {
         evento.preventDefault()
+        mostrarMensagemElemento(MENSAGEM_MODAL_IMPRESSORA, '', null)
+        mostrarMensagemAdmin('', null)
+
         const corpo = {}
         const papel = lerTexto(SELECT_PAPEL_IMPRESSORA)
         const colunas = lerValorInteiro(INPUT_COLUNAS_IMPRESSORA)
@@ -1417,24 +1852,36 @@ if (FORM_CONFIG_IMPRESSORA) {
         if (colunas !== undefined) corpo.printer_columns = colunas
         if (minutosPadrao !== undefined) corpo.default_delivery_minutes = minutosPadrao
 
-        await executarAcaoAdmin(
-            '/impressora/config',
-            { method: 'PUT', body: corpo },
-            'Configuração da impressora atualizada com sucesso!',
-            (dados) => {
-                if (dados && dados.config) {
-                    atualizarUiImpressora(dados)
-                } else {
-                    return carregarStatusImpressora()
-                }
-            }
-        )
+        const res = await requisicaoApi('/impressora/config', {
+            method: 'PUT',
+            body: corpo,
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_IMPRESSORA,
+                res.erro || 'Não foi possível salvar a configuração da impressora.',
+                'erro'
+            )
+            return
+        }
+
+        fecharModalAdmin(MODAL_CONFIG_IMPRESSORA)
+        mostrarMensagemAdmin('Configuração da impressora atualizada com sucesso!', 'sucesso')
+        if (res.dados && res.dados.config) {
+            atualizarUiImpressora(res.dados)
+        } else {
+            await carregarStatusImpressora()
+        }
     })
 }
 
 if (FORM_PEDIDO) {
     FORM_PEDIDO.addEventListener('submit', async (evento) => {
         evento.preventDefault()
+        mostrarMensagemElemento(MENSAGEM_MODAL_PEDIDO, '', null)
+        mostrarMensagemAdmin('', null)
+
         const idEdicao = lerTexto(INPUT_PEDIDO_ID)
         const corpo = {}
 
@@ -1456,28 +1903,50 @@ if (FORM_PEDIDO) {
 
         if (idEdicao && ehIdPositivo(idEdicao)) {
             adicionarSeDefinido(corpo, 'total_amount', lerValorDecimal(INPUT_PEDIDO_TOTAL))
-            await executarAcaoAdmin(
-                `/pedidos/${Number(idEdicao)}`,
-                { method: 'PUT', body: corpo },
-                `Pedido #${Number(idEdicao)} atualizado.`,
-                async () => {
-                    limparFormularioPedido()
-                    await Promise.all([carregarPedidos(), carregarDashboard(), carregarMenuItems()])
-                }
-            )
+            const resEdicao = await requisicaoApi(`/pedidos/${Number(idEdicao)}`, {
+                method: 'PUT',
+                body: corpo,
+                comAuth: true,
+            })
+            if (!resEdicao.ok) {
+                mostrarMensagemElemento(
+                    MENSAGEM_MODAL_PEDIDO,
+                    resEdicao.erro || 'Não foi possível atualizar o pedido.',
+                    'erro'
+                )
+                return
+            }
+
+            let textoSucesso = `Pedido #${Number(idEdicao)} atualizado.`
+            if (resEdicao.dados && typeof resEdicao.dados.whatsappWarning === 'string' && resEdicao.dados.whatsappWarning.trim()) {
+                textoSucesso = resEdicao.dados.whatsappWarning.trim()
+            }
+            limparFormularioPedido(false)
+            fecharModalAdmin(MODAL_PEDIDO)
+            mostrarMensagemAdmin(textoSucesso, 'sucesso')
+            await Promise.all([carregarPedidos(), carregarDashboard(), carregarMenuItems()])
             return
         }
 
         adicionarSeDefinido(corpo, 'quantity', lerValorInteiro(INPUT_PEDIDO_QUANTITY))
-        await executarAcaoAdmin(
-            '/pedidos',
-            { method: 'POST', body: corpo },
-            'Pedido criado com sucesso!',
-            async () => {
-                limparFormularioPedido()
-                await Promise.all([carregarPedidos(), carregarDashboard(), carregarMenuItems()])
-            }
-        )
+        const resCriacao = await requisicaoApi('/pedidos', {
+            method: 'POST',
+            body: corpo,
+            comAuth: true,
+        })
+        if (!resCriacao.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_PEDIDO,
+                resCriacao.erro || 'Não foi possível criar o pedido.',
+                'erro'
+            )
+            return
+        }
+
+        limparFormularioPedido(false)
+        fecharModalAdmin(MODAL_PEDIDO)
+        mostrarMensagemAdmin('Pedido criado com sucesso!', 'sucesso')
+        await Promise.all([carregarPedidos(), carregarDashboard(), carregarMenuItems()])
     })
 }
 
@@ -1717,6 +2186,37 @@ if (INPUT_CLIENTE_CEP) {
     })
 }
 
+if (FORM_BUSCA_CLIENTES) {
+    FORM_BUSCA_CLIENTES.addEventListener('submit', (evento) => {
+        evento.preventDefault()
+        if (timerBuscaClientes) {
+            clearTimeout(timerBuscaClientes)
+            timerBuscaClientes = null
+        }
+        carregarClientes()
+    })
+}
+if (INPUT_BUSCA_CLIENTES) {
+    INPUT_BUSCA_CLIENTES.addEventListener('input', () => {
+        if (timerBuscaClientes) {
+            clearTimeout(timerBuscaClientes)
+        }
+        timerBuscaClientes = setTimeout(() => {
+            timerBuscaClientes = null
+            carregarClientes()
+        }, DEBOUNCE_BUSCA_MS)
+    })
+}
+if (BTN_LIMPAR_BUSCA_CLIENTES) {
+    BTN_LIMPAR_BUSCA_CLIENTES.addEventListener('click', () => {
+        if (timerBuscaClientes) {
+            clearTimeout(timerBuscaClientes)
+            timerBuscaClientes = null
+        }
+        if (INPUT_BUSCA_CLIENTES) INPUT_BUSCA_CLIENTES.value = ''
+        carregarClientes()
+    })
+}
 if (BTN_RECARREGAR_CLIENTES) BTN_RECARREGAR_CLIENTES.addEventListener('click', carregarClientes)
 if (BTN_LIMPAR_CLIENTE) {
     BTN_LIMPAR_CLIENTE.addEventListener('click', () => {

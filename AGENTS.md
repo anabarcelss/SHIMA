@@ -10,6 +10,12 @@ Frontend estático do restaurante **Shima Culinária Oriental**, construído par
 - **Proibido frameworks/ferramentas de build no frontend (por hora):** não adicione React, Vue, Angular, Svelte, Tailwind, Bootstrap, jQuery, TypeScript, Vite, Webpack, Babel ou bibliotecas de UI.
 - **Banco/API:** toda persistência de usuário/pedidos, validação definitiva, bcrypt, JWT (`HS256`, `issuer: 'shima-api'`, 15 min, emitido em cookie `HttpOnly` `shima_access_token` e mantido apenas em memória privada no cliente), refresh token em cookie `HttpOnly` (`7d` / `30d` com rotação, revogação e proteção anti-CSRF via `Origin`/`Sec-Fetch-Site`) e CORS ficam no backend `shima` (`http://localhost:3000` / `http://127.0.0.1:3000` em desenvolvimento local e `https://api.shimaoriental.tech` em produção).
 
+## Escopo de Repositórios e Branches Permitidos (Proibido Mexer em Produção)
+
+- **Regra inegociável:** o agente **NÃO está habilitado** a mexer, editar arquivos, fazer checkout, merge, commit ou push no repositório/branch **`backend`** (produção) nem na branch **`main`** (produção).
+- **Branches permitidas:** o agente só está autorizado a trabalhar exclusivamente em **`frontend-test`** (frontend test), **`frontend-dev`** (frontend dev) e **`backend-dev`** (backend dev).
+- Antes de qualquer alteração ou operação Git, verifique sempre a branch ativa para garantir que nenhuma modificação encoste em `backend` (prod) ou `main` (prod).
+
 ## Uso Obrigatório da Skill `/grill-me` em TODOS os Prompts
 
 - **Regra inegociável de fluxo de trabalho:** a skill **`grill-me`** DEVE ser acionada em **TODOS os prompts** antes de começar qualquer implementação neste projeto (ou na integração frontend/backend).
@@ -146,7 +152,7 @@ SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-050 / SEC-001..SEC-008
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-051 / SEC-001..SEC-009
 ├── .github/
 │   └── workflows/
 │       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)
@@ -196,15 +202,15 @@ SHIMA/
 │   ├── pagamento.js          # Envio autenticado POST /pedidos, fluxo Dinheiro/Cartão vs Pix e envio de encomenda (403 RESTAURANT_CLOSED)
 │   ├── perfil.js             # Perfil do cliente em leitura/edição, modal de endereços ViaCEP, favoritos (Pedir novamente) e pedidos
 │   ├── relatar-erro.js       # Envio e edição de relatos de erro e perfil de aparelho em modo desenvolvimento
-│   └── admin.js              # Guarda admin + status da loja + Dashboard + CEP automático + CRUD completo e despacho WhatsApp
+│   └── admin.js              # Guarda admin + status da loja + Dashboard + filtros/busca Pedidos e Clientes (400ms) + modais <dialog> + busca Full-Text de cardápio (550ms) + CEP e WhatsApp
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
-    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (14 testes)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-050
-    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-008)
+    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (18 testes)
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-051
+    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-009)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
-    ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (3 testes)
+    ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (4 testes)
     └── helpers/
         ├── domSandbox.js     # Sandbox DOM leve em `node:vm` com Cookie Jar HttpOnly e fetch real
         └── mockBackendServer.js # Servidor HTTP local espelhando CORS/Helmet/JWT/refresh/cardápio/loja/dashboard/perfil/CRUD/bot
@@ -218,15 +224,15 @@ SHIMA/
 | `/login` | `POST` | `Content-Type: application/json`; `{ phone, password, rememberMe? }` ou `{ cpf, password, rememberMe? }` (DDI `55` normalizado no `phone`) | `200 { msg, token, user }` + header `authorization` + cookies `HttpOnly` `shima_access_token` (`15m`) e `shima_refresh_token` (`7d` ou `30d`) ou `400/401/413/429` |
 | `/refresh` | `POST` | Cookie `HttpOnly` `shima_refresh_token` (`credentials: 'include'`, proteção anti-CSRF) | `200 { msg, token, user }` + renovação de `shima_access_token` e rotação de `shima_refresh_token` + header `authorization` ou `401/403/429` |
 | `/logout` | `POST` | Cookies `HttpOnly` (`credentials: 'include'`, proteção anti-CSRF) | `200 { msg }` revogando refresh token no MySQL e limpando `shima_access_token` e `shima_refresh_token` |
-| `/users`, `/users/:id` e `/users/:id/profile-summary` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` ou cookie `HttpOnly` `shima_access_token`; `DELETE /users/:id` por não-admin exige `{ currentPassword }` | `200/201` sem expor `password`; `/profile-summary` devolve `{ user, addresses, orders, favorite_combos }` |
+| `/users`, `/users/:id` e `/users/:id/profile-summary` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` ou cookie `HttpOnly` `shima_access_token`; `GET /users/` aceita `?search=`, `?q=`, `?name=`, `?order_id=`; `DELETE /users/:id` por não-admin exige `{ currentPassword }` | `200/201` sem expor `password`; `/profile-summary` devolve `{ user, addresses, orders, favorite_combos }` |
 | `/addresses` e `/addresses/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` | `200/201` endereços do cliente (com `name`) ou todos (admin) |
 | `/cep/:cep` | `GET` | Pública | `200 { CEP, cep, rua, bairro, cidade, estado, delivery }` ou `400/404` |
 | `/store/status` | `GET / PUT` | `GET` público; `PUT` admin JWT `{ is_open, closed_message? }` | `200 { is_open, closed_message }` |
-| `/menu` e `/menu/:id` | `GET / POST / PUT / DELETE` | `GET` público (`?featured=true`); `POST/PUT/DELETE` admin JWT | `200/201` pratos do cardápio (incluindo `Promoções`, `stock`, `is_featured`) com imagens |
+| `/menu` e `/menu/:id` | `GET / POST / PUT / DELETE` | `GET` público (`?featured=true`, `?search=`, `?q=`); `POST/PUT/DELETE` admin JWT | `200/201` pratos do cardápio (incluindo `Promoções`, `stock`, `is_featured`) com imagens e busca Full-Text/`#ID` |
 | `/menu/:id/images` e `/menu-images/:id` | `GET / POST / PUT / DELETE` | `GET` público; escrita admin JWT (`POST /menu/:id/images/upload` aceita binário JPG/PNG/WEBP/AVIF até 5MB com validação de magic bytes e `?is_primary=true`, servindo em `/uploads/menu/...`) | `200/201` gestão de imagens, upload e `is_primary` |
 | `/units` e `/units/:id` | `GET / POST / PUT / DELETE` | `GET` público; `POST/PUT/DELETE` admin JWT | `200/201` peças unitárias (Monte seu Combo) |
 | `/pedidos/dashboard` | `GET` | `Authorization: Bearer <token>` (apenas `admin`); `?period=today\|7d\|30d\|all` ou `?date=YYYY-MM-DD` | `200 { restaurant_open, today, period, payment_methods, popular_combos }` (Horário de Brasília) |
-| `/pedidos` e `/pedidos/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>`; `POST { order_items?, unit_items?, addons?, address_id?, payment_method, notes?, is_preorder?, preorder_note? }` | `201` (baixa estoque; se loja fechada retorna `403 RESTAURANT_CLOSED`; encomendas nascem `Pendente` mesmo em Dinheiro/Cartão); `PUT` restaura estoque ao cancelar |
+| `/pedidos` e `/pedidos/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>`; `GET /pedidos/` padrão "Hoje" (BRT) com `?include_history=true`, `?scope=all`, `?date=YYYY-MM-DD`, `?hours=N`, `?search=`, `?q=`, `?order_id=`, `?customer_name=`; `POST { order_items?, unit_items?, addons?, address_id?, payment_method, notes?, is_preorder?, preorder_note? }` | `201` (baixa estoque; se loja fechada retorna `403 RESTAURANT_CLOSED`; encomendas nascem `Pendente` mesmo em Dinheiro/Cartão); `PUT` restaura estoque ao cancelar |
 | `/pedidos/:id/acompanhar-whatsapp` | `POST` | `Authorization: Bearer <token>` (dono do pedido ou admin) | `200 { msg, orderId, chatId }` disparando bot com detalhes não-sensíveis ou `400/401/403/404/503` |
 | `/pedidos/:id/despachar` e `/pedidos/despachar-ultimo` | `PATCH` | `Authorization: Bearer <token>` (apenas admin) | `200 { msg, orderId, status: 'Saiu para entrega' }` + aviso ao cliente no WhatsApp ou `400/401/403/404/503` |
 | `/app-config` | `GET` | Pública (`Cache-Control: no-store`) | `200 { environment, isDevelopment, errorReportsEnabled, swaggerEnabled, restaurantOpen }` |

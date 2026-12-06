@@ -5926,4 +5926,325 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
         }
     });
+
+    it('REG-054: cabeçalho Cache-Control no-store em /pedidos e /users e isolamento estrito nas transições sequenciais de busca e horas', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const hashedPw = await EncryptPassword('Reg054Senha!');
+        const phoneSuffix = String(Date.now()).slice(-6);
+        const createdOrderIds = [];
+        const createdCustomerIds = [];
+
+        try {
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin REG054 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(540),
+                address: 'Rua Adm 54, 1',
+                phone: `27941${phoneSuffix}`,
+                role: 'admin',
+            });
+            const cliUm = await dataSource.Customer.create({
+                name: `Helena Unica Reg054 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(541),
+                address: 'Rua Helena, 10',
+                phone: `27942${phoneSuffix}`,
+                role: 'user',
+            });
+            const cliDois = await dataSource.Customer.create({
+                name: `Mateus Exclusivo Reg054 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(542),
+                address: 'Rua Mateus, 20',
+                phone: `27943${phoneSuffix}`,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, cliUm.id, cliDois.id);
+
+            const nowMs = Date.now();
+            const ped30m = await dataSource.Order.create({
+                customer_id: cliUm.id,
+                order_date: new Date(nowMs - 30 * 60 * 1000),
+                order_items_id: tempMenuItemId,
+                total_amount: 55.0,
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+            });
+            const ped2h = await dataSource.Order.create({
+                customer_id: cliDois.id,
+                order_date: new Date(nowMs - 2 * 60 * 60 * 1000),
+                order_items_id: tempMenuItemId,
+                total_amount: 65.0,
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+            });
+            const ped5h = await dataSource.Order.create({
+                customer_id: cliDois.id,
+                order_date: new Date(nowMs - 5 * 60 * 60 * 1000),
+                order_items_id: tempMenuItemId,
+                total_amount: 75.0,
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+            });
+            const ped3d = await dataSource.Order.create({
+                customer_id: cliDois.id,
+                order_date: new Date(nowMs - 3 * 24 * 60 * 60 * 1000),
+                order_items_id: tempMenuItemId,
+                total_amount: 85.0,
+                status: 'Entregue',
+                payment_method: 'Pix',
+            });
+            createdOrderIds.push(ped30m.id, ped2h.id, ped5h.id, ped3d.id);
+
+            const adminJwt = await generateToken({
+                id: adminUser.id,
+                cpf: adminUser.cpf,
+                role: adminUser.role,
+            });
+            const headers = { authorization: `Bearer ${adminJwt}` };
+
+            await withEphemeralServer(async (url) => {
+                // 1) Cache-Control: no-store em /users e /pedidos + isolamento em /users
+                const usersAllRes = await fetch(`${url}/users/`, { headers });
+                assert.equal(usersAllRes.status, 200);
+                assert.equal(usersAllRes.headers.get('cache-control'), 'no-store');
+                const usersAll = await usersAllRes.json();
+                assert.ok(usersAll.some((u) => u.id === cliUm.id));
+                assert.ok(usersAll.some((u) => u.id === cliDois.id));
+
+                const usersByNameRes = await fetch(`${url}/users/?search=Helena`, { headers });
+                assert.equal(usersByNameRes.status, 200);
+                const usersByName = await usersByNameRes.json();
+                assert.ok(usersByName.some((u) => u.id === cliUm.id));
+                assert.equal(usersByName.some((u) => u.id === cliDois.id), false);
+
+                const usersByHashOrderRes = await fetch(`${url}/users/?search=${encodeURIComponent(`#${ped2h.id}`)}`, { headers });
+                assert.equal(usersByHashOrderRes.status, 200);
+                const usersByHashOrder = await usersByHashOrderRes.json();
+                assert.deepEqual(usersByHashOrder.map((u) => u.id), [cliDois.id]);
+
+                const usersByNumOrderRes = await fetch(`${url}/users/?search=${ped3d.id}`, { headers });
+                assert.equal(usersByNumOrderRes.status, 200);
+                assert.deepEqual((await usersByNumOrderRes.json()).map((u) => u.id), [cliDois.id]);
+
+                // 2) Isolamento sequencial em /pedidos por nome, #ID e janelas de horas (1h, 3h, 12h)
+                const pedHojeRes = await fetch(`${url}/pedidos/`, { headers });
+                assert.equal(pedHojeRes.status, 200);
+                assert.equal(pedHojeRes.headers.get('cache-control'), 'no-store');
+
+                const pedByNameRes = await fetch(`${url}/pedidos/?search=Helena`, { headers });
+                assert.equal(pedByNameRes.status, 200);
+                const pedByNameIds = (await pedByNameRes.json()).map((o) => o.id);
+                assert.ok(pedByNameIds.includes(ped30m.id));
+                assert.equal(pedByNameIds.includes(ped2h.id), false);
+                assert.equal(pedByNameIds.includes(ped5h.id), false);
+
+                const pedByIdRes = await fetch(`${url}/pedidos/?search=${encodeURIComponent(`#${ped3d.id}`)}`, { headers });
+                assert.equal(pedByIdRes.status, 200);
+                assert.deepEqual((await pedByIdRes.json()).map((o) => o.id), [ped3d.id]);
+
+                const ped1hIds = (await (await fetch(`${url}/pedidos/?hours=1`, { headers })).json()).map((o) => o.id);
+                assert.ok(ped1hIds.includes(ped30m.id));
+                assert.equal(ped1hIds.includes(ped2h.id), false);
+                assert.equal(ped1hIds.includes(ped5h.id), false);
+                assert.equal(ped1hIds.includes(ped3d.id), false);
+
+                const ped3hIds = (await (await fetch(`${url}/pedidos/?hours=3`, { headers })).json()).map((o) => o.id);
+                assert.ok(ped3hIds.includes(ped30m.id));
+                assert.ok(ped3hIds.includes(ped2h.id));
+                assert.equal(ped3hIds.includes(ped5h.id), false);
+                assert.equal(ped3hIds.includes(ped3d.id), false);
+
+                const ped12hIds = (await (await fetch(`${url}/pedidos/?hours=12`, { headers })).json()).map((o) => o.id);
+                assert.ok(ped12hIds.includes(ped30m.id));
+                assert.ok(ped12hIds.includes(ped2h.id));
+                assert.ok(ped12hIds.includes(ped5h.id));
+                assert.equal(ped12hIds.includes(ped3d.id), false);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-055: edição, adição e remoção de taxa de entrega (delivery_fee) no pedido com recálculo automático do total e bloqueio para usuário comum', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const hashedPw = await EncryptPassword('Reg055Senha!');
+        const phoneSuffix = String(Date.now()).slice(-6);
+        const createdOrderIds = [];
+        const createdAddressIds = [];
+        const createdCustomerIds = [];
+
+        try {
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin Taxa REG055 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(550),
+                address: 'Rua Adm 55, 1',
+                phone: `27944${phoneSuffix}`,
+                role: 'admin',
+            });
+            const cliUser = await dataSource.Customer.create({
+                name: `Cliente Taxa REG055 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(551),
+                address: 'Rua Cli 55, 2',
+                phone: `27945${phoneSuffix}`,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, cliUser.id);
+
+            const addrPraia = await dataSource.Address.create({
+                customer_id: cliUser.id,
+                name: 'Casa',
+                CEP: '29055200',
+                estado: 'ES',
+                rua: 'Rua Aleixo Netto',
+                numero_casa: '100',
+                bairro: 'Praia do Canto',
+                cidade: 'Vitória',
+            });
+            createdAddressIds.push(addrPraia.id);
+
+            const adminJwt = await generateToken({
+                id: adminUser.id,
+                cpf: adminUser.cpf,
+                role: adminUser.role,
+            });
+            const userJwt = await generateToken({
+                id: cliUser.id,
+                cpf: cliUser.cpf,
+                role: cliUser.role,
+            });
+
+            await withEphemeralServer(async (url) => {
+                // 1) Usuário comum tentando forjar delivery_fee: 0 no POST tem a taxa ignorada e paga R$ 10,00 de Praia do Canto
+                const userPostRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${userJwt}`,
+                    },
+                    body: JSON.stringify({
+                        order_items: [{ menu_item_id: tempMenuItemId, quantity: 1 }],
+                        order_type: 'delivery',
+                        address_id: addrPraia.id,
+                        payment_method: 'Pix',
+                        delivery_fee: 0,
+                    }),
+                });
+                assert.equal(userPostRes.status, 201);
+                const userOrder = await userPostRes.json();
+                createdOrderIds.push(userOrder.id);
+                assert.equal(Number(userOrder.delivery_fee), 10);
+                const itemPrice = Number(Number(userOrder.total_amount - 10).toFixed(2));
+
+                // 2) Admin cria pedido Delivery com taxa manual R$ 15,00
+                const adminPostRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({
+                        customer_id: cliUser.id,
+                        order_items: [{ menu_item_id: tempMenuItemId, quantity: 1 }],
+                        order_type: 'delivery',
+                        address_id: addrPraia.id,
+                        payment_method: 'Pix',
+                        delivery_fee: 15,
+                    }),
+                });
+                assert.equal(adminPostRes.status, 201);
+                const adminOrder = await adminPostRes.json();
+                createdOrderIds.push(adminOrder.id);
+                assert.equal(Number(adminOrder.delivery_fee), 15);
+                assert.equal(Number(adminOrder.total_amount), Number((itemPrice + 15).toFixed(2)));
+
+                // 3) Admin altera delivery_fee no PUT de 10 para 14 -> total_amount aumenta +4 automaticamente
+                const putAlterRes = await fetch(`${url}/pedidos/${userOrder.id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({ delivery_fee: 14 }),
+                });
+                assert.equal(putAlterRes.status, 200);
+                const afterAlter = await dataSource.Order.findByPk(userOrder.id);
+                assert.equal(Number(afterAlter.delivery_fee), 14);
+                assert.equal(Boolean(afterAlter.delivery_fee_to_be_arranged), false);
+                assert.equal(Number(afterAlter.total_amount), Number((itemPrice + 14).toFixed(2)));
+
+                // 4) Admin retira a taxa (delivery_fee: 0) -> total_amount desconta 14 automaticamente
+                const putRemoveRes = await fetch(`${url}/pedidos/${userOrder.id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({ delivery_fee: 0 }),
+                });
+                assert.equal(putRemoveRes.status, 200);
+                const afterRemove = await dataSource.Order.findByPk(userOrder.id);
+                assert.equal(Number(afterRemove.delivery_fee), 0);
+                assert.equal(Number(afterRemove.total_amount), itemPrice);
+
+                // 5) Adiciona taxa R$ 12,50 a pedido que estava "a combinar" -> limpa delivery_fee_to_be_arranged e soma +12,50
+                await afterRemove.update({ delivery_fee_to_be_arranged: true });
+                const putAddRes = await fetch(`${url}/pedidos/${userOrder.id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({ delivery_fee: 12.5 }),
+                });
+                assert.equal(putAddRes.status, 200);
+                const afterAdd = await dataSource.Order.findByPk(userOrder.id);
+                assert.equal(Number(afterAdd.delivery_fee), 12.5);
+                assert.equal(Boolean(afterAdd.delivery_fee_to_be_arranged), false);
+                assert.equal(Number(afterAdd.total_amount), Number((itemPrice + 12.5).toFixed(2)));
+
+                // 6) Valida taxa negativa (400) e remoção de taxa ao mudar modalidade para pickup
+                const badFeeRes = await fetch(`${url}/pedidos/${userOrder.id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({ delivery_fee: -5 }),
+                });
+                assert.equal(badFeeRes.status, 400);
+
+                const toPickupRes = await fetch(`${url}/pedidos/${userOrder.id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({ order_type: 'pickup' }),
+                });
+                assert.equal(toPickupRes.status, 200);
+                const afterPickup = await dataSource.Order.findByPk(userOrder.id);
+                assert.equal(afterPickup.order_type, 'pickup');
+                assert.equal(Number(afterPickup.delivery_fee), 0);
+                assert.equal(Number(afterPickup.total_amount), itemPrice);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdAddressIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: createdAddressIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
 });

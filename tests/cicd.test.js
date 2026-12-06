@@ -120,6 +120,9 @@ exit 0
         `#!/usr/bin/env bash
 set -euo pipefail
 echo "DOCKER: $*" >> "\${STUB_LOG:?}"
+if [ "\${STUB_DRAIN_STDIN:-0}" = "1" ] && [ "\${1:-}" = "compose" ] && [ "\${2:-}" = "run" ]; then
+    cat >/dev/null
+fi
 if [ "\${1:-}" = "inspect" ]; then
     container="\${@: -1}"
     current_sha="$(git -C "\${BACKEND_DIR}" rev-parse HEAD 2>/dev/null || echo "")"
@@ -540,6 +543,44 @@ describe('Esteira CI/CD — Backend SHIMA (tests/cicd.test.js)', () => {
         assert.ok(
             doc.includes('shima_cicd.pub'),
             'CICD.md deve alertar explicitamente para não colar shima_cicd.pub em VPS_HOST_KEY'
+        );
+    });
+
+    it('CICD-12: execução via bash -s sobrevive a docker compose run que consome stdin e workflow valida marcador final', () => {
+        const ctx = createTempGitRepos();
+        const sha = ctx.commitToOrigin(
+            'backend-dev',
+            { 'src/routes/orderRoutes.js': '// v4\nmodule.exports = { v: 4 };\n' },
+            'fix: protege deploy via stdin contra docker compose run'
+        );
+
+        const res = ctx.runDeploy({
+            deployBranch: 'backend-dev',
+            viaStdin: true,
+            extraEnv: { STUB_DRAIN_STDIN: '1' },
+        });
+        assert.equal(res.status, 0, `Deploy via stdin falhou: ${res.stderr}\n${res.stdout}`);
+        assert.equal(git(ctx.vpsDir, ['rev-parse', 'HEAD']), sha);
+
+        const logs = ctx.readLogLines();
+        assert.ok(logs.some((l) => l.includes('compose run --rm migrate')), 'Deve rodar migrate');
+        assert.ok(logs.some((l) => l.includes('compose up -d --no-deps api')), 'Deve atualizar container api após migrate');
+        assert.ok(logs.some((l) => l.startsWith('DOCKER: inspect') && l.includes('shima-api')), 'Deve aguardar shima-api healthy');
+        assert.ok(logs.some((l) => l.startsWith('CURL:') && l.includes('/health')), 'Deve testar /health local');
+        assert.ok(logs.includes('SMOKE_CALLED'), 'Deve rodar smoke test pós-deploy');
+        assert.ok(
+            res.stdout.includes('[Deploy Backend] Concluído com sucesso!'),
+            'Deve emitir marcador final de conclusão do deploy'
+        );
+
+        const deployScript = fs.readFileSync(deployScriptPath, 'utf8');
+        assert.match(deployScript, /main\(\)\s*\{/, 'Script deve encapsular o fluxo em main()');
+        assert.match(deployScript, /docker compose run --rm migrate[^\n]*<\/dev\/null/, 'docker compose run deve fechar stdin com </dev/null');
+
+        const yml = fs.readFileSync(workflowPath, 'utf8');
+        assert.ok(
+            yml.includes('[Deploy Backend] Concluído com sucesso!'),
+            'Workflow deve exigir marcador final de conclusão para evitar falso positivo por EOF em stdin'
         );
     });
 });

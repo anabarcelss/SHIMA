@@ -28,48 +28,6 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
     exit 0
 fi
 
-DEPLOY_BRANCH="${DEPLOY_BRANCH:-}"
-case "${DEPLOY_BRANCH}" in
-    backend-dev|backend)
-        ;;
-    *)
-        echo "Erro: DEPLOY_BRANCH inválida ou ausente ('${DEPLOY_BRANCH}'). Valores permitidos: backend-dev ou backend." >&2
-        exit 1
-        ;;
-esac
-
-if [ -n "${BACKEND_DIR:-}" ]; then
-    :
-elif [ -n "${BASH_SOURCE[0]:-}" ]; then
-    BACKEND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-else
-    BACKEND_DIR="/opt/SHIMA"
-fi
-
-FRONTEND_DIR="${FRONTEND_DIR:-/opt/Front/SHIMA}"
-BACKUP_SCRIPT="${BACKUP_SCRIPT:-${BACKEND_DIR}/scripts/backup-mysql.sh}"
-SMOKE_TEST_SCRIPT="${SMOKE_TEST_SCRIPT:-${FRONTEND_DIR}/deploy/verificar-vps.sh}"
-SKIP_BACKUP="${SKIP_BACKUP:-false}"
-FORCE_REBUILD_BOT="${FORCE_REBUILD_BOT:-false}"
-HEALTHCHECK_RETRIES="${HEALTHCHECK_RETRIES:-45}"
-HEALTHCHECK_INTERVAL_SEC="${HEALTHCHECK_INTERVAL_SEC:-2}"
-API_LOCAL_HEALTH_URL="${API_LOCAL_HEALTH_URL:-http://127.0.0.1:${DOCKER_API_PORT:-3000}/health}"
-
-if [ ! -d "${BACKEND_DIR}/.git" ] || [ ! -f "${BACKEND_DIR}/docker-compose.yml" ]; then
-    echo "Erro: repositório backend ou docker-compose.yml não encontrado em ${BACKEND_DIR}." >&2
-    exit 1
-fi
-
-cd "${BACKEND_DIR}"
-
-OLD_SHA="$(git rev-parse HEAD)"
-OLD_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-DEPLOY_TOUCHED_CONTAINERS=false
-MIGRATIONS_CHANGED=false
-BOT_CHANGED=false
-CADDY_CHANGED=false
-ROLLBACK_DONE=false
-
 rollback() {
     if [ "${ROLLBACK_DONE}" = "true" ]; then
         return 0
@@ -78,20 +36,20 @@ rollback() {
 
     echo "[Rollback] Restaurando código para ${OLD_BRANCH} (${OLD_SHA}) sem remover .env ou volumes..." >&2
     if [ -n "${OLD_BRANCH}" ] && [ "${OLD_BRANCH}" != "HEAD" ]; then
-        git checkout -f -B "${OLD_BRANCH}" "${OLD_SHA}" >/dev/null 2>&1 || git checkout -f "${OLD_SHA}" >/dev/null 2>&1 || true
+        git checkout -f -B "${OLD_BRANCH}" "${OLD_SHA}" >/dev/null 2>&1 </dev/null || git checkout -f "${OLD_SHA}" >/dev/null 2>&1 </dev/null || true
     else
-        git checkout -f "${OLD_SHA}" >/dev/null 2>&1 || true
+        git checkout -f "${OLD_SHA}" >/dev/null 2>&1 </dev/null || true
     fi
 
     if [ "${DEPLOY_TOUCHED_CONTAINERS}" = "true" ]; then
         echo "[Rollback] Subindo novamente a versão estável anterior..." >&2
         if [ "${BOT_CHANGED}" = "true" ]; then
-            docker compose up -d --build --no-deps bot >/dev/null 2>&1 || true
+            docker compose up -d --build --no-deps bot >/dev/null 2>&1 </dev/null || true
         fi
-        docker compose up -d --build --no-deps api >/dev/null 2>&1 || true
+        docker compose up -d --build --no-deps api >/dev/null 2>&1 </dev/null || true
         if [ "${CADDY_CHANGED}" = "true" ]; then
-            docker compose up -d --no-deps caddy >/dev/null 2>&1 || true
-            (docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile || docker compose restart caddy) >/dev/null 2>&1 || true
+            docker compose up -d --no-deps caddy >/dev/null 2>&1 </dev/null || true
+            (docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null || docker compose restart caddy </dev/null) >/dev/null 2>&1 || true
         fi
     fi
 }
@@ -122,99 +80,145 @@ aguardar_container_healthy() {
     return 1
 }
 
-echo "[Deploy Backend] Buscando origin/${DEPLOY_BRANCH} em ${BACKEND_DIR}..."
-git fetch --prune origin "${DEPLOY_BRANCH}"
-NEW_SHA="$(git rev-parse "origin/${DEPLOY_BRANCH}")"
+main() {
+    DEPLOY_BRANCH="${DEPLOY_BRANCH:-}"
+    case "${DEPLOY_BRANCH}" in
+        backend-dev|backend)
+            ;;
+        *)
+            echo "Erro: DEPLOY_BRANCH inválida ou ausente ('${DEPLOY_BRANCH}'). Valores permitidos: backend-dev ou backend." >&2
+            exit 1
+            ;;
+    esac
 
-CHANGED_FILES="$(git diff --name-only "${OLD_SHA}" "${NEW_SHA}" || true)"
-
-if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^src/migrations/'; then
-    MIGRATIONS_CHANGED=true
-fi
-
-if [ "${FORCE_REBUILD_BOT}" = "true" ]; then
-    BOT_CHANGED=true
-elif printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(Dockerfile\.bot|package\.json|package-lock\.json|docker-compose\.yml|src/botApp\.js|src/botServer\.js|src/cfg/whatsappWeb\.js|src/cfg/botInternalAuth\.js|src/cfg/validateEnv\.js|src/cfg/secretValidation\.js|src/cfg/dbAppAuth\.js|src/config/|src/models/|scripts/bot-entrypoint\.sh)'; then
-    BOT_CHANGED=true
-fi
-
-if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(Caddyfile|docker-compose\.yml)'; then
-    CADDY_CHANGED=true
-fi
-
-echo "[Deploy Backend] Atualizando working tree para ${DEPLOY_BRANCH} (${NEW_SHA}) preservando .env e volumes..."
-git checkout -f -B "${DEPLOY_BRANCH}" "origin/${DEPLOY_BRANCH}"
-
-if [ "${MIGRATIONS_CHANGED}" = "true" ] && [ "${SKIP_BACKUP}" != "true" ]; then
-    echo "[Deploy Backend] Novas migrations detectadas; executando backup pré-migration..."
-    if [ ! -f "${BACKUP_SCRIPT}" ]; then
-        falhar_com_rollback "Script de backup não encontrado em ${BACKUP_SCRIPT}."
+    if [ -n "${BACKEND_DIR:-}" ]; then
+        :
+    elif [ -n "${BASH_SOURCE[0]:-}" ]; then
+        BACKEND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    else
+        BACKEND_DIR="/opt/SHIMA"
     fi
-    if ! bash "${BACKUP_SCRIPT}"; then
-        falhar_com_rollback "Backup pré-migration falhou; abortando antes de alterar o banco."
+
+    FRONTEND_DIR="${FRONTEND_DIR:-/opt/Front/SHIMA}"
+    BACKUP_SCRIPT="${BACKUP_SCRIPT:-${BACKEND_DIR}/scripts/backup-mysql.sh}"
+    SMOKE_TEST_SCRIPT="${SMOKE_TEST_SCRIPT:-${FRONTEND_DIR}/deploy/verificar-vps.sh}"
+    SKIP_BACKUP="${SKIP_BACKUP:-false}"
+    FORCE_REBUILD_BOT="${FORCE_REBUILD_BOT:-false}"
+    HEALTHCHECK_RETRIES="${HEALTHCHECK_RETRIES:-45}"
+    HEALTHCHECK_INTERVAL_SEC="${HEALTHCHECK_INTERVAL_SEC:-2}"
+    API_LOCAL_HEALTH_URL="${API_LOCAL_HEALTH_URL:-http://127.0.0.1:${DOCKER_API_PORT:-3000}/health}"
+
+    if [ ! -d "${BACKEND_DIR}/.git" ] || [ ! -f "${BACKEND_DIR}/docker-compose.yml" ]; then
+        echo "Erro: repositório backend ou docker-compose.yml não encontrado em ${BACKEND_DIR}." >&2
+        exit 1
     fi
-fi
 
-echo "[Deploy Backend] Garantindo MySQL ativo e construindo imagens migrate/api..."
-if ! docker compose up -d mysql; then
-    falhar_com_rollback "Falha ao garantir o serviço mysql."
-fi
+    cd "${BACKEND_DIR}"
 
-if ! docker compose build migrate api; then
-    falhar_com_rollback "Falha no build das imagens migrate/api."
-fi
+    OLD_SHA="$(git rev-parse HEAD)"
+    OLD_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+    DEPLOY_TOUCHED_CONTAINERS=false
+    MIGRATIONS_CHANGED=false
+    BOT_CHANGED=false
+    CADDY_CHANGED=false
+    ROLLBACK_DONE=false
 
-DEPLOY_TOUCHED_CONTAINERS=true
+    echo "[Deploy Backend] Buscando origin/${DEPLOY_BRANCH} em ${BACKEND_DIR}..."
+    git fetch --prune origin "${DEPLOY_BRANCH}" </dev/null
+    NEW_SHA="$(git rev-parse "origin/${DEPLOY_BRANCH}")"
 
-echo "[Deploy Backend] Aplicando migrations via container migrate..."
-if ! docker compose run --rm migrate; then
-    falhar_com_rollback "Falha ao executar migrations (docker compose run --rm migrate)."
-fi
+    CHANGED_FILES="$(git diff --name-only "${OLD_SHA}" "${NEW_SHA}" || true)"
 
-if [ "${BOT_CHANGED}" = "true" ]; then
-    echo "[Deploy Backend] Alterações no módulo do bot detectadas; reconstruindo/reiniciando shima-bot..."
-    if ! docker compose up -d --build --no-deps bot; then
-        falhar_com_rollback "Falha ao atualizar container bot."
+    if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^src/migrations/'; then
+        MIGRATIONS_CHANGED=true
     fi
-    if ! aguardar_container_healthy "shima-bot"; then
-        falhar_com_rollback "Healthcheck do container shima-bot falhou."
+
+    if [ "${FORCE_REBUILD_BOT}" = "true" ]; then
+        BOT_CHANGED=true
+    elif printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(Dockerfile\.bot|package\.json|package-lock\.json|docker-compose\.yml|src/botApp\.js|src/botServer\.js|src/cfg/whatsappWeb\.js|src/cfg/botInternalAuth\.js|src/cfg/validateEnv\.js|src/cfg/secretValidation\.js|src/cfg/dbAppAuth\.js|src/config/|src/models/|scripts/bot-entrypoint\.sh)'; then
+        BOT_CHANGED=true
     fi
-else
-    echo "[Deploy Backend] Nenhuma alteração do bot WhatsApp; sessão do shima-bot preservada sem restart."
-fi
 
-echo "[Deploy Backend] Atualizando apenas o serviço api..."
-if ! docker compose up -d --no-deps api; then
-    falhar_com_rollback "Falha ao atualizar container api."
-fi
-
-if ! aguardar_container_healthy "shima-api"; then
-    falhar_com_rollback "Healthcheck do container shima-api falhou."
-fi
-
-if [ "${CADDY_CHANGED}" = "true" ]; then
-    echo "[Deploy Backend] Alteração em Caddyfile/Compose detectada; recarregando caddy..."
-    if ! docker compose up -d --no-deps caddy; then
-        falhar_com_rollback "Falha ao atualizar container caddy."
+    if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(Caddyfile|docker-compose\.yml)'; then
+        CADDY_CHANGED=true
     fi
-    if ! (docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile || docker compose restart caddy); then
-        falhar_com_rollback "Falha ao recarregar configuração do Caddy."
-    fi
-    if ! aguardar_container_healthy "shima-proxy"; then
-        falhar_com_rollback "Healthcheck do container shima-proxy falhou."
-    fi
-fi
 
-echo "[Deploy Backend] Validando HTTP /health local (${API_LOCAL_HEALTH_URL})..."
-if ! curl -fsS --max-time 10 "${API_LOCAL_HEALTH_URL}" >/dev/null; then
-    falhar_com_rollback "Endpoint ${API_LOCAL_HEALTH_URL} não respondeu HTTP 2xx."
-fi
+    echo "[Deploy Backend] Atualizando working tree para ${DEPLOY_BRANCH} (${NEW_SHA}) preservando .env e volumes..."
+    git checkout -f -B "${DEPLOY_BRANCH}" "origin/${DEPLOY_BRANCH}" </dev/null
 
-if [ -f "${SMOKE_TEST_SCRIPT}" ]; then
-    echo "[Deploy Backend] Executando smoke test pós-deploy (${SMOKE_TEST_SCRIPT})..."
-    if ! bash "${SMOKE_TEST_SCRIPT}"; then
-        falhar_com_rollback "Smoke test pós-deploy (${SMOKE_TEST_SCRIPT}) falhou."
+    if [ "${MIGRATIONS_CHANGED}" = "true" ] && [ "${SKIP_BACKUP}" != "true" ]; then
+        echo "[Deploy Backend] Novas migrations detectadas; executando backup pré-migration..."
+        if [ ! -f "${BACKUP_SCRIPT}" ]; then
+            falhar_com_rollback "Script de backup não encontrado em ${BACKUP_SCRIPT}."
+        fi
+        if ! bash "${BACKUP_SCRIPT}" </dev/null; then
+            falhar_com_rollback "Backup pré-migration falhou; abortando antes de alterar o banco."
+        fi
     fi
-fi
 
-echo "[Deploy Backend] Concluído com sucesso! Branch=${DEPLOY_BRANCH} ${OLD_SHA} -> ${NEW_SHA}"
+    echo "[Deploy Backend] Garantindo MySQL ativo e construindo imagens migrate/api..."
+    if ! docker compose up -d mysql </dev/null; then
+        falhar_com_rollback "Falha ao garantir o serviço mysql."
+    fi
+
+    if ! docker compose build migrate api </dev/null; then
+        falhar_com_rollback "Falha no build das imagens migrate/api."
+    fi
+
+    DEPLOY_TOUCHED_CONTAINERS=true
+
+    echo "[Deploy Backend] Aplicando migrations via container migrate..."
+    if ! docker compose run --rm migrate </dev/null; then
+        falhar_com_rollback "Falha ao executar migrations (docker compose run --rm migrate)."
+    fi
+
+    if [ "${BOT_CHANGED}" = "true" ]; then
+        echo "[Deploy Backend] Alterações no módulo do bot detectadas; reconstruindo/reiniciando shima-bot..."
+        if ! docker compose up -d --build --no-deps bot </dev/null; then
+            falhar_com_rollback "Falha ao atualizar container bot."
+        fi
+        if ! aguardar_container_healthy "shima-bot"; then
+            falhar_com_rollback "Healthcheck do container shima-bot falhou."
+        fi
+    else
+        echo "[Deploy Backend] Nenhuma alteração do bot WhatsApp; sessão do shima-bot preservada sem restart."
+    fi
+
+    echo "[Deploy Backend] Atualizando apenas o serviço api..."
+    if ! docker compose up -d --no-deps api </dev/null; then
+        falhar_com_rollback "Falha ao atualizar container api."
+    fi
+
+    if ! aguardar_container_healthy "shima-api"; then
+        falhar_com_rollback "Healthcheck do container shima-api falhou."
+    fi
+
+    if [ "${CADDY_CHANGED}" = "true" ]; then
+        echo "[Deploy Backend] Alteração em Caddyfile/Compose detectada; recarregando caddy..."
+        if ! docker compose up -d --no-deps caddy </dev/null; then
+            falhar_com_rollback "Falha ao atualizar container caddy."
+        fi
+        if ! (docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null || docker compose restart caddy </dev/null); then
+            falhar_com_rollback "Falha ao recarregar configuração do Caddy."
+        fi
+        if ! aguardar_container_healthy "shima-proxy"; then
+            falhar_com_rollback "Healthcheck do container shima-proxy falhou."
+        fi
+    fi
+
+    echo "[Deploy Backend] Validando HTTP /health local (${API_LOCAL_HEALTH_URL})..."
+    if ! curl -fsS --max-time 10 "${API_LOCAL_HEALTH_URL}" </dev/null >/dev/null; then
+        falhar_com_rollback "Endpoint ${API_LOCAL_HEALTH_URL} não respondeu HTTP 2xx."
+    fi
+
+    if [ -f "${SMOKE_TEST_SCRIPT}" ]; then
+        echo "[Deploy Backend] Executando smoke test pós-deploy (${SMOKE_TEST_SCRIPT})..."
+        if ! bash "${SMOKE_TEST_SCRIPT}" </dev/null; then
+            falhar_com_rollback "Smoke test pós-deploy (${SMOKE_TEST_SCRIPT}) falhou."
+        fi
+    fi
+
+    echo "[Deploy Backend] Concluído com sucesso! Branch=${DEPLOY_BRANCH} ${OLD_SHA} -> ${NEW_SHA}"
+}
+
+main "$@"

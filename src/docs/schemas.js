@@ -1083,6 +1083,17 @@ const schemas = {
                 maximum: 10000,
                 description: 'Taxa de entrega opcional.',
             },
+            delivery_fee: {
+                type: 'number',
+                nullable: true,
+                minimum: 0,
+                maximum: 10000,
+                description: 'Taxa de entrega opcional (considerada apenas para administradores na criação).',
+            },
+            delivery_fee_to_be_arranged: {
+                type: 'boolean',
+                description: 'Indica se a taxa de entrega ficou a combinar.',
+            },
             items: {
                 oneOf: [
                     { type: 'string' },
@@ -1104,6 +1115,19 @@ const schemas = {
             order_items_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 2 },
             order_date: { type: 'string', format: 'date-time' },
             total_amount: { type: 'number', minimum: 0, exclusiveMinimum: true, maximum: 100000, example: 150 },
+            delivery_fee: {
+                type: 'number',
+                nullable: true,
+                minimum: 0,
+                maximum: 10000,
+                description: 'Taxa de entrega atualizada pelo administrador (0 para retirar; recalcula total_amount automaticamente quando omitido).',
+                example: 10,
+            },
+            delivery_fee_to_be_arranged: {
+                type: 'boolean',
+                description: 'Indica se a taxa de entrega permanece a combinar.',
+                example: false,
+            },
             status: { $ref: '#/components/schemas/OrderStatus' },
             order_type: {
                 type: 'string',

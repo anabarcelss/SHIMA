@@ -40,6 +40,7 @@ class OrderController extends Controller {
     // Admin visualiza todos os pedidos (do dia atual por padrão ou conforme filtros); cliente comum visualiza apenas os próprios pedidos
     async getAll(req, res, next) {
         try {
+            res.set("Cache-Control", "no-store");
             const authUser = await loadAuthenticatedUser(req);
             const pagination = req.pagination || null;
             const filters = req.orderFilters || {};
@@ -257,6 +258,19 @@ class OrderController extends Controller {
                         resolvedDeliveryFee = 0;
                         deliveryFeeToBeArranged = true;
                     }
+                }
+
+                // Permite que apenas o administrador informe ou retire manualmente a taxa de entrega ao criar um pedido Delivery
+                if (
+                    authUser.role === 'admin' &&
+                    resolvedOrderType === 'delivery' &&
+                    req.body.delivery_fee !== undefined
+                ) {
+                    resolvedDeliveryFee = Number(Number(req.body.delivery_fee).toFixed(2));
+                    deliveryFeeToBeArranged =
+                        req.body.delivery_fee_to_be_arranged !== undefined
+                            ? Boolean(req.body.delivery_fee_to_be_arranged)
+                            : false;
                 }
 
                 for (const [menuId, totalQty] of qtyByMenuId.entries()) {
@@ -526,6 +540,56 @@ class OrderController extends Controller {
                     throw new RequisicaoIncorreta('Pedidos cancelados não podem ser reabertos');
                 }
 
+                let effectiveOrderType = existing.order_type || 'delivery';
+                if (updatePayload.order_type !== undefined) {
+                    const normalizedOrderType = normalizeOrderType(updatePayload.order_type);
+                    if (!normalizedOrderType) {
+                        throw new RequisicaoIncorreta(
+                            'Tipo de pedido inválido. Opções permitidas: delivery, pickup, dine_in'
+                        );
+                    }
+                    updatePayload.order_type = normalizedOrderType;
+                    effectiveOrderType = normalizedOrderType;
+                }
+
+                if (effectiveOrderType === 'pickup' || effectiveOrderType === 'dine_in') {
+                    updatePayload.address_id = null;
+                    updatePayload.delivery_address = null;
+                    updatePayload.delivery_fee = 0;
+                    updatePayload.delivery_fee_to_be_arranged = false;
+                    if (effectiveOrderType === 'pickup') {
+                        updatePayload.table_number = null;
+                    }
+                    if (updatePayload.total_amount === undefined && Number(existing.delivery_fee || 0) > 0) {
+                        updatePayload.total_amount = Number(
+                            Math.max(
+                                0.01,
+                                Number(existing.total_amount || 0) - Number(existing.delivery_fee || 0)
+                            ).toFixed(2)
+                        );
+                    }
+                } else if (effectiveOrderType === 'delivery') {
+                    if (updatePayload.order_type !== undefined) {
+                        updatePayload.table_number = null;
+                    }
+                    if (updatePayload.delivery_fee !== undefined) {
+                        const nextFee = Number(Number(updatePayload.delivery_fee).toFixed(2));
+                        updatePayload.delivery_fee = nextFee;
+                        if (updatePayload.delivery_fee_to_be_arranged === undefined) {
+                            updatePayload.delivery_fee_to_be_arranged = false;
+                        }
+                        if (updatePayload.total_amount === undefined) {
+                            const prevFee = Number(existing.delivery_fee || 0);
+                            updatePayload.total_amount = Number(
+                                Math.max(
+                                    0.01,
+                                    Number(existing.total_amount || 0) - prevFee + nextFee
+                                ).toFixed(2)
+                            );
+                        }
+                    }
+                }
+
                 const effectivePaymentMethod = updatePayload.payment_method || existing.payment_method;
                 const effectiveTotal = Number(
                     updatePayload.total_amount !== undefined
@@ -605,27 +669,6 @@ class OrderController extends Controller {
                                 );
                             }
                         }
-                    }
-                }
-
-                if (updatePayload.order_type !== undefined) {
-                    const effectiveType = normalizeOrderType(updatePayload.order_type);
-                    if (!effectiveType) {
-                        throw new RequisicaoIncorreta(
-                            'Tipo de pedido inválido. Opções permitidas: delivery, pickup, dine_in'
-                        );
-                    }
-                    updatePayload.order_type = effectiveType;
-                    if (effectiveType === 'pickup' || effectiveType === 'dine_in') {
-                        updatePayload.address_id = null;
-                        updatePayload.delivery_address = null;
-                        updatePayload.delivery_fee = 0;
-                        updatePayload.delivery_fee_to_be_arranged = false;
-                        if (effectiveType === 'pickup') {
-                            updatePayload.table_number = null;
-                        }
-                    } else if (effectiveType === 'delivery') {
-                        updatePayload.table_number = null;
                     }
                 }
 

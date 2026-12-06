@@ -984,6 +984,29 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         cleaned.total_amount = Number(total.toFixed(2));
     }
 
+    if (raw.delivery_fee !== undefined) {
+        if (raw.delivery_fee === null || raw.delivery_fee === '') {
+            cleaned.delivery_fee = 0;
+        } else {
+            let feeCandidate = raw.delivery_fee;
+            if (typeof feeCandidate === 'string') {
+                feeCandidate = feeCandidate.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.');
+            }
+            const parsedFee = parseValidNumber(feeCandidate);
+            if (Number.isNaN(parsedFee) || parsedFee < 0 || parsedFee > 10000) {
+                return { error: 'Taxa de entrega inválida: informe um valor entre 0 e 10000' };
+            }
+            cleaned.delivery_fee = Number(parsedFee.toFixed(2));
+        }
+    }
+
+    if (raw.delivery_fee_to_be_arranged !== undefined) {
+        if (typeof raw.delivery_fee_to_be_arranged !== 'boolean') {
+            return { error: 'Campo delivery_fee_to_be_arranged deve ser booleano (true ou false)' };
+        }
+        cleaned.delivery_fee_to_be_arranged = raw.delivery_fee_to_be_arranged;
+    }
+
     if (raw.status !== undefined) {
         if (typeof raw.status !== 'string') {
             return { error: 'Status do pedido inválido' };

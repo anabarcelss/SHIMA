@@ -42,6 +42,7 @@ class CustomerController extends Controller {
     // Lista clientes para o painel admin com busca opcional por nome ou ID do pedido da comanda
     async getAll(req, res, next) {
         try {
+            res.set("Cache-Control", "no-store");
             const customers = await this.entityService.getAllRegistries({
                 pagination: req.pagination || null,
                 filters: req.customerFilters || {},

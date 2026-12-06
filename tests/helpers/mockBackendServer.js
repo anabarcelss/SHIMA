@@ -227,6 +227,24 @@ const UNITS_PADRAO = [
     { id: 2, name: 'Hot Filadélfia', category: 'Hot', price: 5.0 },
 ]
 
+function ehUnidadeHot(unit) {
+    if (!unit || typeof unit !== 'object') return false
+    const categoria = String(unit.category || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+    const nome = String(unit.name || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+    return /\bhot(s)?\b/i.test(categoria) || /\bhot(s)?\b/i.test(nome)
+}
+
+function enriquecerUnidade(unit) {
+    return {
+        ...unit,
+        quantity_step: ehUnidadeHot(unit) ? 5 : 1,
+    }
+}
+
 const ADDON_CATALOG = {
     'Molho tarê': 3.0,
     'Molho shoyo': 3.0,
@@ -1149,7 +1167,7 @@ async function createMockBackendServer(initialOptions = {}) {
             // /units e /units/:id
             if (cleanPath === '/units') {
                 if (req.method === 'GET') {
-                    sendJson(res, 200, state.units)
+                    sendJson(res, 200, state.units.map(enriquecerUnidade))
                     return
                 }
                 if (req.method === 'POST') {
@@ -1165,7 +1183,7 @@ async function createMockBackendServer(initialOptions = {}) {
                         price: Number(Number(body.price).toFixed(2)),
                     }
                     state.units.push(novaUnit)
-                    sendJson(res, 201, novaUnit)
+                    sendJson(res, 201, enriquecerUnidade(novaUnit))
                     return
                 }
             }
@@ -1391,14 +1409,18 @@ async function createMockBackendServer(initialOptions = {}) {
 
                 const unitItensSalvos = []
                 if (hasUnitItems) {
+                    const qtdPorUnitId = new Map()
+                    const mapaUnitPorId = new Map()
                     for (const unitReq of body.unit_items) {
                         const unit = state.units.find((u) => u.id === Number(unitReq.unit_id))
                         if (!unit) {
                             sendJson(res, 400, { msg: 'Peça unitária do combo não encontrada', status: 400 })
                             return
                         }
-                        const precoUnit = Number(unit.price)
                         const qtd = Number(unitReq.quantity || 1)
+                        qtdPorUnitId.set(unit.id, (qtdPorUnitId.get(unit.id) || 0) + qtd)
+                        mapaUnitPorId.set(unit.id, unit)
+                        const precoUnit = Number(unit.price)
                         const subtotal = Number((precoUnit * qtd).toFixed(2))
                         totalCalculado = Number((totalCalculado + subtotal).toFixed(2))
                         unitItensSalvos.push({
@@ -1409,6 +1431,16 @@ async function createMockBackendServer(initialOptions = {}) {
                             unit_price: precoUnit,
                             subtotal,
                         })
+                    }
+                    for (const [unitId, totalQtd] of qtdPorUnitId.entries()) {
+                        const unit = mapaUnitPorId.get(unitId)
+                        if (ehUnidadeHot(unit) && totalQtd % 5 !== 0) {
+                            sendJson(res, 400, {
+                                msg: `Peças Hot devem ser pedidas de 5 em 5 unidades. "${unit.name}" recebeu ${totalQtd} unidade(s).`,
+                                status: 400,
+                            })
+                            return
+                        }
                     }
                 }
 

@@ -476,6 +476,9 @@
                 if (/^Estoque insuficiente para "[^<>"]{1,120}"\. Disponível: \d+, solicitado: \d+\.$/.test(msgLimpa)) {
                     return msgLimpa
                 }
+                if (/^Peças Hot devem ser pedidas de 5 em 5 unidades\. "[^<>"]{1,120}" recebeu \d+ unidade\(s\)\.$/.test(msgLimpa)) {
+                    return msgLimpa
+                }
                 if (/^Status inválido\./.test(msgLimpa)) {
                     return 'Selecione um status de pedido válido.'
                 }

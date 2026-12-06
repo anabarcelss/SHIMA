@@ -251,6 +251,14 @@ main section:nth-of-type(n) article.peca__item {
     font-weight: 500;
 }
 
+.peca__regra {
+    display: block;
+    margin-top: 2px;
+    font-family: Poppins, sans-serif;
+    font-size: 0.75rem;
+    color: var(--foco-visivel);
+}
+
 .contador {
     display: flex;
     align-items: center;

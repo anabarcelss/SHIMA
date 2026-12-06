@@ -549,6 +549,11 @@ function atualizarTotalCombo() {
 
 function criarCardPecaUnitaria(peca) {
     let quantidade = 0
+    let passoQuantidade = 1
+    const passoApi = Number(peca.quantity_step)
+    if (Number.isInteger(passoApi) && passoApi > 1) {
+        passoQuantidade = passoApi
+    }
 
     const article = document.createElement('article')
     article.className = 'peca__item'
@@ -560,6 +565,13 @@ function criarCardPecaUnitaria(peca) {
     precoPeca.textContent = formatarMoeda(peca.price)
     infoDiv.appendChild(nomePeca)
     infoDiv.appendChild(precoPeca)
+
+    if (passoQuantidade > 1) {
+        const regraPeca = document.createElement('small')
+        regraPeca.className = 'peca__regra'
+        regraPeca.textContent = `Pedido de ${passoQuantidade} em ${passoQuantidade} un.`
+        infoDiv.appendChild(regraPeca)
+    }
 
     const contadorDiv = document.createElement('div')
     contadorDiv.className = 'contador'
@@ -578,7 +590,7 @@ function criarCardPecaUnitaria(peca) {
     btnMais.textContent = '+'
 
     btnMais.addEventListener('click', () => {
-        quantidade += 1
+        quantidade += passoQuantidade
         spanQtd.textContent = String(quantidade)
         mostrarAvisoCardapio(MENSAGEM_MONTE_COMBO, '')
         atualizarTotalCombo()
@@ -586,7 +598,7 @@ function criarCardPecaUnitaria(peca) {
 
     btnMenos.addEventListener('click', () => {
         if (quantidade > 0) {
-            quantidade -= 1
+            quantidade = Math.max(0, quantidade - passoQuantidade)
             spanQtd.textContent = String(quantidade)
             atualizarTotalCombo()
         }

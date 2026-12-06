@@ -25,6 +25,7 @@ const NOME_USUARIO = document.querySelector('#nomeUsuario')
 const DROPDOWN_USUARIO = document.querySelector('#dropdownUsuario')
 const BTN_PERFIL = document.querySelector('#btnMenuPerfil')
 const BTN_PEDIDOS = document.querySelector('#btnMenuPedidos')
+const BTN_ACOMPANHAR_PEDIDO = document.querySelector('#btnMenuAcompanharPedido')
 const LINK_ADMIN = document.querySelector('#linkMenuAdmin')
 const BTN_SAIR = document.querySelector('#btnMenuSair')
 const AVISO_MENU = document.querySelector('#avisoMenuUsuario')
@@ -215,6 +216,19 @@ if (BTN_PEDIDOS) {
         }
         fecharDropdown()
         window.location.assign('perfil.html#pedidos')
+    })
+}
+
+if (BTN_ACOMPANHAR_PEDIDO) {
+    BTN_ACOMPANHAR_PEDIDO.addEventListener('click', (evento) => {
+        if (evento && typeof evento.stopPropagation === 'function') {
+            evento.stopPropagation()
+        }
+        if (AVISO_MENU) {
+            const aviso = BTN_ACOMPANHAR_PEDIDO.getAttribute('data-aviso') || ''
+            AVISO_MENU.textContent = aviso
+            AVISO_MENU.hidden = !aviso
+        }
     })
 }
 

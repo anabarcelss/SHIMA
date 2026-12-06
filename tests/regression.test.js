@@ -825,7 +825,7 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal(pecas.length, 2)
         await pecas[0].querySelector('.btn-mais').click()
         await pecas[0].querySelector('.btn-mais').click() // 2x Niguiri Salmão (2 * 7.50 = 15.00)
-        await pecas[1].querySelector('.btn-mais').click() // 1x Hot Filadélfia (5.00)
+        await pecas[1].querySelector('.btn-mais').click() // 5x Hot Filadélfia (5 * 5.00 = 25.00)
         await cardapioPage.document.querySelector('.monte__resumo button').click()
 
         const adicionais = cardapioPage.document.querySelectorAll('#modal_adicionais .adicional__item')
@@ -837,13 +837,13 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal(carrinho[0].menu_item_id, null)
         assert.deepEqual(carrinho[0].pecasComboDetalhadas, [
             { unit_id: 1, name: 'Niguiri Salmão', quantity: 2 },
-            { unit_id: 2, name: 'Hot Filadélfia', quantity: 1 },
+            { unit_id: 2, name: 'Hot Filadélfia', quantity: 5 },
         ])
         assert.deepEqual(carrinho[0].adicionaisDetalhados, [
             { name: 'Molho tarê', quantity: 1 },
         ])
 
-        // Simula adulteração de preço local para provar que o total Pix vem exclusivamente do servidor (23,00)
+        // Simula adulteração de preço local para provar que o total Pix vem exclusivamente do servidor (43,00)
         carrinho[0].precoUnitario = 0.01
         carrinho[0].precoTotal = 0.01
 
@@ -864,20 +864,20 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal(reqPost.body.order_items, undefined, 'Combo unitário puro não pode forjar fallback menu_item_id=1')
         assert.deepEqual(reqPost.body.unit_items, [
             { unit_id: 1, quantity: 2 },
-            { unit_id: 2, quantity: 1 },
+            { unit_id: 2, quantity: 5 },
         ])
         assert.deepEqual(reqPost.body.addons, [{ name: 'Molho tarê', quantity: 1 }])
 
         const pedidoCriado = mockServer.state.orders[mockServer.state.orders.length - 1]
-        assert.equal(pedidoCriado.total_amount, 23)
+        assert.equal(pedidoCriado.total_amount, 43)
 
         const hrefPix = decodeURIComponent(
             pagPage.document.querySelector('#btn_ir_whatsapp').getAttribute('href')
         )
         assert.ok(hrefPix.includes('2x Niguiri Salmão'))
-        assert.ok(hrefPix.includes('1x Hot Filadélfia'))
+        assert.ok(hrefPix.includes('5x Hot Filadélfia'))
         assert.ok(hrefPix.includes('1x Molho tarê (adicional)'))
-        assert.ok(hrefPix.includes('23,00'))
+        assert.ok(hrefPix.includes('43,00'))
         assert.equal(hrefPix.includes('0,01'), false)
 
         // 2) Carrinho corrompido sem menu_item_id nem unit_id válido aborta envio no frontend sem forjar pedido
@@ -2322,10 +2322,10 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
                         nome: 'Combo Personalizado',
                         quantidade: 1,
                         precoUnitario: 20,
-                        pecasCombo: ['2x Sushi Salmão', '4x Hot Philadelphia'],
+                        pecasCombo: ['2x Sushi Salmão', '5x Hot Philadelphia'],
                         pecasComboDetalhadas: [
                             { unit_id: 1, name: 'Sushi Salmão', quantity: 2 },
-                            { unit_id: 2, name: 'Hot Philadelphia', quantity: 4 },
+                            { unit_id: 2, name: 'Hot Philadelphia', quantity: 5 },
                         ],
                         observacao: 'Sem cebolinha',
                     },
@@ -3132,6 +3132,152 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
                 adminHtml.includes(`id="${modalId}" class="admin__modal"`),
                 `admin.html deve aplicar classe admin__modal em #${modalId}`
             )
+        }
+    })
+
+    it('REG-055: peças Hot em Monte seu Combo avançam/recuam de 5 em 5, pagamento mapeia 400 do backend e dropdown oferece Acompanhar seu pedido', async () => {
+        const cpf = gerarCpfValido(88)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Hot REG055',
+            password: 'SenhaHot123!',
+            cpf,
+            phone: '27988550088',
+            address: 'Rua Teste, 55',
+            role: 'user',
+        })
+        const adminCpf = gerarCpfValido(89)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Hot REG055',
+            password: 'SenhaAdmin123!',
+            cpf: adminCpf,
+            phone: '27988550099',
+            address: 'Restaurante',
+            role: 'admin',
+        })
+        const userToken = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+        const adminToken = mockServer.signJwt({ id: adminId, cpf: adminCpf, role: 'admin' })
+
+        // 1) Monte seu Combo em cardapio.html aplica passo 5 nas peças Hot e passo 1 nas demais
+        const cardapioPage = loadHtmlPage('html/cardapio.html', {
+            apiUrl: mockServer.url,
+            hash: '#monte_seu_combo',
+        })
+        await cardapioPage.flushAsync(60)
+
+        const pecas = cardapioPage.document.querySelectorAll('#lista_pecas_unitarias .peca__item')
+        assert.equal(pecas.length, 2)
+        const cardSushi = pecas[0]
+        const cardHot = pecas[1]
+
+        assert.equal(cardSushi.querySelector('.peca__regra'), null)
+        const regraHot = cardHot.querySelector('.peca__regra')
+        assert.ok(regraHot, 'Peça Hot deve exibir legenda da regra de 5 em 5')
+        assert.equal(regraHot.textContent, 'Pedido de 5 em 5 un.')
+
+        const spanSushiQtd = cardSushi.querySelector('.contador span')
+        const spanHotQtd = cardHot.querySelector('.contador span')
+        await cardSushi.querySelector('.btn-mais').click()
+        await cardSushi.querySelector('.btn-mais').click()
+        assert.equal(spanSushiQtd.textContent, '2')
+        await cardSushi.querySelector('.btn-menos').click()
+        assert.equal(spanSushiQtd.textContent, '1')
+
+        await cardHot.querySelector('.btn-mais').click()
+        assert.equal(spanHotQtd.textContent, '5')
+        await cardHot.querySelector('.btn-mais').click()
+        assert.equal(spanHotQtd.textContent, '10')
+        await cardHot.querySelector('.btn-menos').click()
+        assert.equal(spanHotQtd.textContent, '5')
+        await cardHot.querySelector('.btn-menos').click()
+        assert.equal(spanHotQtd.textContent, '0')
+        await cardHot.querySelector('.btn-menos').click()
+        assert.equal(spanHotQtd.textContent, '0')
+
+        // 2) Pagamento recebendo carrinho adulterado (2x Hot) recebe 400 do backend e exibe mensagem segura
+        const carrinhoAdulterado = [
+            {
+                id: 1,
+                menu_item_id: null,
+                nome: 'Combo Personalizado',
+                quantidade: 1,
+                precoUnitario: 10,
+                pecasCombo: ['2x Hot Filadélfia'],
+                pecasComboDetalhadas: [{ unit_id: 2, name: 'Hot Filadélfia', quantity: 2 }],
+            },
+        ]
+        const pagPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: userToken },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Hot REG055' }),
+                shima_carrinho: JSON.stringify(carrinhoAdulterado),
+            },
+        })
+        await pagPage.flushAsync(60)
+        const radiosTipo = pagPage.document.querySelectorAll('input[name="tipo_pedido"]')
+        for (const r of radiosTipo) r.checked = r.value === 'pickup'
+        await radiosTipo.find((r) => r.value === 'pickup').dispatchEvent({ type: 'change' })
+        await pagPage.submitForm('#form_pagamento')
+        await pagPage.flushAsync(60)
+
+        const msgPag = pagPage.document.querySelector('#mensagemPagamento')
+        assert.ok(msgPag && msgPag.textContent.includes('5 em 5 unidades'), 'Mensagem amigável do backend deve aparecer ao rejeitar Hot inválido')
+        assert.ok(pagPage.localStorage.getItem('shima_carrinho'), 'Carrinho deve ser preservado após rejeição 400')
+
+        // 3) Botão #btnMenuAcompanharPedido nas 4 páginas, logo abaixo de #btnMenuPedidos, visível para cliente e admin
+        for (const htmlFile of [
+            'html/index.html',
+            'html/cardapio.html',
+            'html/admin.html',
+            'html/relatar-erro.html',
+        ]) {
+            const htmlSrc = fs.readFileSync(path.join(ROOT_DIR, htmlFile), 'utf8')
+            const posPedidos = htmlSrc.indexOf('id="btnMenuPedidos"')
+            const posAcompanhar = htmlSrc.indexOf('id="btnMenuAcompanharPedido"')
+            const posAdmin = htmlSrc.indexOf('id="linkMenuAdmin"')
+            assert.ok(posPedidos !== -1 && posAcompanhar !== -1 && posAdmin !== -1, `${htmlFile} deve conter os itens do menu`)
+            assert.ok(posPedidos < posAcompanhar && posAcompanhar < posAdmin, `${htmlFile}: Acompanhar seu pedido deve ficar entre Pedidos e Painel Admin`)
+        }
+
+        for (const fluxo of [
+            { arquivo: 'html/index.html', token: userToken, uid: userId, nome: 'Cliente Hot REG055', ehAdmin: false },
+            { arquivo: 'html/cardapio.html', token: adminToken, uid: adminId, nome: 'Admin Hot REG055', ehAdmin: true },
+        ]) {
+            const page = loadHtmlPage(fluxo.arquivo, {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: fluxo.token },
+                initialStorage: {
+                    shima_usuario: JSON.stringify({ id: fluxo.uid, name: fluxo.nome }),
+                },
+            })
+            await page.flushAsync(60)
+
+            const dropdown = page.document.querySelector('#dropdownUsuario')
+            const btnUsuario = page.document.querySelector('#btnUsuario')
+            const btnAcompanhar = page.document.querySelector('#btnMenuAcompanharPedido')
+            const linkAdmin = page.document.querySelector('#linkMenuAdmin')
+            const avisoMenu = page.document.querySelector('#avisoMenuUsuario')
+
+            assert.ok(btnAcompanhar && btnAcompanhar.textContent.trim() === 'Acompanhar seu pedido')
+            assert.equal(btnAcompanhar.hidden, false)
+            assert.equal(linkAdmin.hidden, !fluxo.ehAdmin)
+
+            await btnUsuario.click()
+            assert.equal(dropdown.hidden, false)
+            await btnAcompanhar.click()
+            assert.equal(dropdown.hidden, false, 'Dropdown deve permanecer aberto para leitura do aviso')
+            assert.equal(avisoMenu.hidden, false)
+            assert.equal(avisoMenu.textContent, 'Em breve você poderá acompanhar seu pedido por aqui.')
+
+            // Fecha dropdown e valida limpeza automática do aviso
+            await btnUsuario.click()
+            assert.equal(dropdown.hidden, true)
+            assert.equal(avisoMenu.hidden, true)
+            assert.equal(avisoMenu.textContent, '')
         }
     })
 })

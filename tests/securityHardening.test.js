@@ -304,7 +304,7 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
                 body: {
                     unit_items: [
                         { unit_id: 1, quantity: 2 }, // 15.00
-                        { unit_id: 2, quantity: 1 }, // 5.00
+                        { unit_id: 2, quantity: 5 }, // 25.00 (peça Hot de 5 em 5)
                     ],
                     addons: [{ name: 'Wasabi', quantity: 2 }], // 8.00
                     payment_method: 'Pix',
@@ -330,9 +330,9 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
 
             assert.equal(ctrlErr, null);
             assert.equal(statusCode, 201);
-            assert.equal(persistedOrderPayload.total_amount, 28);
+            assert.equal(persistedOrderPayload.total_amount, 48);
             assert.equal(persistedOrderPayload.order_items_id, null);
-            assert.equal(jsonResponse.total_amount, 28);
+            assert.equal(jsonResponse.total_amount, 48);
             assert.equal(jsonResponse.unit_items.length, 2);
             assert.equal(jsonResponse.addons.length, 1);
             assert.ok(persistedOrderPayload.notes.includes('2x Niguiri Salmão'));
@@ -2016,6 +2016,116 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         ]) {
             const res = await runMiddleware(validateMenuQuery, { query: badMenuQuery });
             assert.equal(res.err?.status, 400, `Esperava 400 para menuQuery ${JSON.stringify(badMenuQuery)}`);
+        }
+    });
+
+    it('Regra de peças Hot (5 em 5 por sabor em unitRules e OrderController sem MySQL)', async () => {
+        const {
+            HOT_UNIT_STEP,
+            DEFAULT_UNIT_STEP,
+            isHotUnit,
+            getUnitQuantityStep,
+            formatHotUnitStepError,
+        } = require('../src/cfg/unitRules.js');
+        const OrderController = require('../src/controller/OrderController.js');
+
+        assert.equal(HOT_UNIT_STEP, 5);
+        assert.equal(DEFAULT_UNIT_STEP, 1);
+        assert.equal(isHotUnit({ category: 'Hot', name: 'Hot Salmão' }), true);
+        assert.equal(isHotUnit({ category: 'Hot Especial', name: 'Salmão Alho-Poró' }), true);
+        assert.equal(isHotUnit({ category: 'Hots', name: 'Filadélfia' }), true);
+        assert.equal(isHotUnit({ category: 'Especial', name: 'Hot Banana' }), true);
+        assert.equal(isHotUnit({ category: 'Sushi', name: 'Sushi Salmão' }), false);
+        assert.equal(getUnitQuantityStep({ category: 'Hot', name: 'Hot Skin' }), 5);
+        assert.equal(getUnitQuantityStep({ category: 'Sushi', name: 'Sushi Salmão' }), 1);
+        assert.equal(
+            formatHotUnitStepError('Hot Salmão', 3),
+            'Peças Hot devem ser pedidas de 5 em 5 unidades. "Hot Salmão" recebeu 3 unidade(s).'
+        );
+
+        const origCustomerFindByPk = dataSource.Customer.findByPk;
+        const origUnitFindAll = dataSource.Unit.findAll;
+        const origTransaction = dataSource.sequelize.transaction;
+
+        try {
+            dataSource.Customer.findByPk = async (id) => ({ id, cpf: '123', role: 'user' });
+            dataSource.Unit.findAll = async ({ where }) => {
+                const catalogo = [
+                    { id: 1, category: 'Sushi', name: 'Sushi Salmão', price: 3.0 },
+                    { id: 25, category: 'Hot', name: 'Hot Salmão', price: 3.1 },
+                    { id: 26, category: 'Hot', name: 'Hot Skin', price: 3.1 },
+                ];
+                return catalogo.filter((u) => where.id.includes(u.id));
+            };
+            dataSource.sequelize.transaction = async (fn) => fn({ LOCK: { UPDATE: 'UPDATE' } });
+
+            const ctrl = new OrderController({ botClient: {} });
+            ctrl.entityService = {
+                createRegistry: async (payload) => ({
+                    id: 99,
+                    ...payload,
+                    toJSON() {
+                        return { id: 99, ...payload };
+                    },
+                }),
+            };
+
+            const runCreate = async (unitItems) => {
+                let errCaptured = null;
+                let statusCode = null;
+                await ctrl.createData(
+                    {
+                        authUser: { id: 10, role: 'user' },
+                        body: { unit_items: unitItems, payment_method: 'Pix' },
+                    },
+                    {
+                        status(code) {
+                            statusCode = code;
+                            return this;
+                        },
+                        json() {
+                            return this;
+                        },
+                    },
+                    (err) => {
+                        errCaptured = err;
+                    }
+                );
+                return { err: errCaptured, statusCode };
+            };
+
+            // Rejeita 1x, 3x e 3+2 em sabores diferentes
+            for (const badItems of [
+                [{ unit_id: 25, quantity: 1 }],
+                [{ unit_id: 25, quantity: 3 }],
+                [
+                    { unit_id: 25, quantity: 3 },
+                    { unit_id: 26, quantity: 2 },
+                ],
+            ]) {
+                const r = await runCreate(badItems);
+                assert.equal(r.err?.status, 400);
+                assert.ok(r.err?.message.includes('5 em 5 unidades'));
+            }
+
+            // Aceita 5x e aceita 2+3 do mesmo unit_id
+            const okSingle = await runCreate([
+                { unit_id: 1, quantity: 1 },
+                { unit_id: 25, quantity: 5 },
+            ]);
+            assert.equal(okSingle.err, null);
+            assert.equal(okSingle.statusCode, 201);
+
+            const okAgg = await runCreate([
+                { unit_id: 25, quantity: 2 },
+                { unit_id: 25, quantity: 3 },
+            ]);
+            assert.equal(okAgg.err, null);
+            assert.equal(okAgg.statusCode, 201);
+        } finally {
+            dataSource.Customer.findByPk = origCustomerFindByPk;
+            dataSource.Unit.findAll = origUnitFindAll;
+            dataSource.sequelize.transaction = origTransaction;
         }
     });
 });

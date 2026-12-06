@@ -14,6 +14,7 @@ const {
     formatOrderDeliveryAddress,
 } = require("../middlewares/inputValidator.js");
 const { resolveCanonicalAddon } = require("../cfg/addonCatalog.js");
+const { getUnitQuantityStep, formatHotUnitStepError } = require("../cfg/unitRules.js");
 const { createBotClient } = require("../cfg/botClient.js");
 const dataSource = require("../models");
 
@@ -192,6 +193,16 @@ class OrderController extends Controller {
 
                 const menuItemById = new Map(lockedMenuItems.map((item) => [Number(item.id), item]));
                 const unitById = new Map(loadedUnits.map((unit) => [Number(unit.id), unit]));
+
+                for (const [unitId, totalQty] of qtyByUnitId.entries()) {
+                    const unit = unitById.get(unitId);
+                    const requiredStep = getUnitQuantityStep(unit);
+                    if (requiredStep > 1 && totalQty % requiredStep !== 0) {
+                        throw new RequisicaoIncorreta(
+                            formatHotUnitStepError(unit.name, totalQty)
+                        );
+                    }
+                }
 
                 const hasExplicitOrderType = req.body.order_type !== undefined;
                 const hasAddressIdInput = req.body.address_id !== undefined && req.body.address_id !== null;

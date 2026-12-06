@@ -1,5 +1,6 @@
 'use strict';
 const { Model } = require('sequelize');
+const { getUnitQuantityStep } = require('../cfg/unitRules.js');
 
 module.exports = (sequelize, DataTypes) => {
   class Unit extends Model {
@@ -7,6 +8,13 @@ module.exports = (sequelize, DataTypes) => {
      * Modelo independente de peças unitárias ("Monte seu Combo").
      */
     static associate(_models) {}
+
+    // Garante serialização de quantity_step mesmo em create() com fields restritos
+    toJSON() {
+      const values = super.toJSON();
+      values.quantity_step = this.quantity_step;
+      return values;
+    }
   }
 
   Unit.init(
@@ -25,6 +33,15 @@ module.exports = (sequelize, DataTypes) => {
         get() {
           const raw = this.getDataValue('price');
           return raw === null || raw === undefined ? null : Number(raw);
+        },
+      },
+      quantity_step: {
+        type: DataTypes.VIRTUAL,
+        get() {
+          return getUnitQuantityStep({
+            category: this.getDataValue('category'),
+            name: this.getDataValue('name'),
+          });
         },
       },
     },

@@ -5306,7 +5306,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                         order_items: [{ menu_item_id: tempMenuItemId, quantity: 1 }],
                         unit_items: [
                             { unit_id: unit1.id, quantity: 2 },
-                            { unit_id: unit2.id, quantity: 4 },
+                            { unit_id: unit2.id, quantity: 5 },
                         ],
                     }),
                 });
@@ -5320,7 +5320,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 assert.equal(created.unit_items[0].name, 'Sushi Salmão REG050');
                 assert.equal(created.unit_items[0].quantity, 2);
                 assert.equal(created.unit_items[1].name, 'Hot Philadelphia REG050');
-                assert.equal(created.unit_items[1].quantity, 4);
+                assert.equal(created.unit_items[1].quantity, 5);
 
                 // 2) POST /pedidos com notes explícito preserva apenas a observação real
                 const createObsRes = await fetch(`${url}/pedidos/`, {
@@ -5378,7 +5378,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
 
                 const whatsappMsg = formatOrderMessage(detailedOrder.toJSON());
                 assert.ok(whatsappMsg.includes('2x Sushi Salmão REG050'));
-                assert.ok(whatsappMsg.includes('4x Hot Philadelphia REG050'));
+                assert.ok(whatsappMsg.includes('5x Hot Philadelphia REG050'));
                 assert.equal(whatsappMsg.includes('Observações / Detalhes'), false);
             });
         } finally {
@@ -6241,6 +6241,260 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
             if (createdAddressIds.length > 0) {
                 await dataSource.Address.destroy({ where: { id: createdAddressIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-056: peças unitárias Hot exigem múltiplos de 5 por sabor em POST /pedidos/, expõem quantity_step em /units e preservam menu_items prontos', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const hashedPw = await EncryptPassword('Reg056Senha!');
+        const phoneSuffix = String(Date.now()).slice(-6);
+        const createdOrderIds = [];
+        const createdUnitIds = [];
+        const createdMenuIds = [];
+        const createdCustomerIds = [];
+
+        try {
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin Hot REG056 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(560),
+                address: 'Rua Adm 56, 1',
+                phone: `27934${phoneSuffix}`,
+                role: 'admin',
+            });
+            const cliUser = await dataSource.Customer.create({
+                name: `Cliente Hot REG056 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(561),
+                address: 'Rua Cli 56, 2',
+                phone: `27935${phoneSuffix}`,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, cliUser.id);
+
+            const unitSushi = await dataSource.Unit.create({
+                category: 'Sushi',
+                name: 'Sushi Salmão REG056',
+                price: 3.0,
+            });
+            const unitHotSalmao = await dataSource.Unit.create({
+                category: 'Hot',
+                name: 'Hot Salmão REG056',
+                price: 3.1,
+            });
+            const unitHotEspecial = await dataSource.Unit.create({
+                category: 'Hot Especial',
+                name: 'Hot Salmão Alho-Poró REG056',
+                price: 4.1,
+            });
+            createdUnitIds.push(unitSushi.id, unitHotSalmao.id, unitHotEspecial.id);
+
+            const menuHot = await dataSource.Menu_item.create({
+                name: `Porção 10 Hot Filadélfia REG056 ${uniqueSuffix}`,
+                category: 'Hot',
+                ingredients: '10 peças de Hot Filadélfia',
+                price: 35.0,
+                description: 'Porção pronta',
+                quantity: 10,
+                stock: 8,
+            });
+            createdMenuIds.push(menuHot.id);
+
+            const adminJwt = await generateToken({
+                id: adminUser.id,
+                cpf: adminUser.cpf,
+                role: adminUser.role,
+            });
+            const userJwt = await generateToken({
+                id: cliUser.id,
+                cpf: cliUser.cpf,
+                role: cliUser.role,
+            });
+
+            await withEphemeralServer(async (url) => {
+                // 1) GET /units/ e GET /menu/pecas expõem quantity_step corretamente
+                const unitsRes = await fetch(`${url}/units/`);
+                assert.equal(unitsRes.status, 200);
+                const unitsBody = await unitsRes.json();
+                const fetchedSushi = unitsBody.find((u) => u.id === unitSushi.id);
+                const fetchedHot = unitsBody.find((u) => u.id === unitHotSalmao.id);
+                const fetchedHotEsp = unitsBody.find((u) => u.id === unitHotEspecial.id);
+                assert.equal(fetchedSushi?.quantity_step, 1);
+                assert.equal(fetchedHot?.quantity_step, 5);
+                assert.equal(fetchedHotEsp?.quantity_step, 5);
+
+                const pecasRes = await fetch(`${url}/menu/pecas`);
+                assert.equal(pecasRes.status, 200);
+                const pecasBody = await pecasRes.json();
+                assert.equal(pecasBody.find((u) => u.id === unitHotSalmao.id)?.quantity_step, 5);
+                assert.equal(pecasBody.find((u) => u.id === unitSushi.id)?.quantity_step, 1);
+
+                // Admin cadastra nova peça Hot e API já retorna quantity_step: 5
+                const createHotUnitRes = await fetch(`${url}/units/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({
+                        category: 'Hots',
+                        name: `Hot Couve REG056 ${uniqueSuffix}`,
+                        price: 4.5,
+                    }),
+                });
+                assert.equal(createHotUnitRes.status, 201);
+                const createdHotUnit = await createHotUnitRes.json();
+                createdUnitIds.push(createdHotUnit.id);
+                assert.equal(createdHotUnit.quantity_step, 5);
+
+                // 2) Rejeita quantidades 1, 2, 4 e 6 de Hot (e não abate estoque do menu_item enviado junto)
+                const stockBefore = Number((await dataSource.Menu_item.findByPk(menuHot.id)).stock);
+                for (const badQty of [1, 2, 4, 6]) {
+                    const badRes = await fetch(`${url}/pedidos/`, {
+                        method: 'POST',
+                        headers: {
+                            'content-type': 'application/json',
+                            authorization: `Bearer ${userJwt}`,
+                        },
+                        body: JSON.stringify({
+                            order_type: 'pickup',
+                            payment_method: 'Pix',
+                            order_items: [{ menu_item_id: menuHot.id, quantity: 1 }],
+                            unit_items: [{ unit_id: unitHotSalmao.id, quantity: badQty }],
+                        }),
+                    });
+                    assert.equal(badRes.status, 400, `Quantidade ${badQty} em peça Hot deve retornar 400`);
+                    const badJson = await badRes.json();
+                    assert.ok(String(badJson.msg || '').includes('5 em 5 unidades'));
+                }
+                const stockAfterRejected = Number((await dataSource.Menu_item.findByPk(menuHot.id)).stock);
+                assert.equal(stockAfterRejected, stockBefore, 'Pedido Hot inválido não pode abater estoque de menu_item');
+
+                // 3) Rejeita soma de sabores distintos (3x Hot Salmão + 2x Hot Especial) e também rejeita para admin
+                const mixedFlavorsRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${userJwt}`,
+                    },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        unit_items: [
+                            { unit_id: unitHotSalmao.id, quantity: 3 },
+                            { unit_id: unitHotEspecial.id, quantity: 2 },
+                        ],
+                    }),
+                });
+                assert.equal(mixedFlavorsRes.status, 400);
+
+                const adminBadRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({
+                        customer_id: cliUser.id,
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        unit_items: [{ unit_id: unitHotEspecial.id, quantity: 3 }],
+                    }),
+                });
+                assert.equal(adminBadRes.status, 400);
+
+                // 4) Entradas duplicadas do mesmo unit_id Hot: 2+2=4 -> 400; 2+3=5 -> 201
+                const dupBadRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${userJwt}`,
+                    },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        unit_items: [
+                            { unit_id: unitHotSalmao.id, quantity: 2 },
+                            { unit_id: unitHotSalmao.id, quantity: 2 },
+                        ],
+                    }),
+                });
+                assert.equal(dupBadRes.status, 400);
+
+                const dupOkRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${userJwt}`,
+                    },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        unit_items: [
+                            { unit_id: unitHotSalmao.id, quantity: 2 },
+                            { unit_id: unitHotSalmao.id, quantity: 3 },
+                        ],
+                    }),
+                });
+                assert.equal(dupOkRes.status, 201);
+                const dupOkJson = await dupOkRes.json();
+                createdOrderIds.push(dupOkJson.id);
+                assert.equal(Number(dupOkJson.total_amount), Number((5 * 3.1).toFixed(2)));
+
+                // 5) Aceita 5x Hot + 10x Hot Especial + 2x Sushi livre + 1x porção pronta de Hot no cardápio
+                const validComboRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${userJwt}`,
+                    },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        order_items: [{ menu_item_id: menuHot.id, quantity: 1 }],
+                        unit_items: [
+                            { unit_id: unitHotSalmao.id, quantity: 5 },
+                            { unit_id: unitHotEspecial.id, quantity: 10 },
+                            { unit_id: unitSushi.id, quantity: 2 },
+                        ],
+                    }),
+                });
+                assert.equal(validComboRes.status, 201);
+                const validComboJson = await validComboRes.json();
+                createdOrderIds.push(validComboJson.id);
+                const expectedComboTotal = Number((35.0 + 5 * 3.1 + 10 * 4.1 + 2 * 3.0).toFixed(2));
+                assert.equal(Number(validComboJson.total_amount), expectedComboTotal);
+
+                // 6) Item pronto de menu_items com "Hot" no nome continua sendo pedido normalmente com quantity 1
+                const menuOnlyRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${userJwt}`,
+                    },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        order_items: [{ menu_item_id: menuHot.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(menuOnlyRes.status, 201);
+                const menuOnlyJson = await menuOnlyRes.json();
+                createdOrderIds.push(menuOnlyJson.id);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdUnitIds.length > 0) {
+                await dataSource.Unit.destroy({ where: { id: createdUnitIds } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
             }
             if (createdCustomerIds.length > 0) {
                 await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});

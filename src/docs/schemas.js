@@ -1215,6 +1215,12 @@ const schemas = {
             category: { type: 'string', example: 'Sushi' },
             name: { type: 'string', example: 'Sushi Salmão' },
             price: { type: 'number', format: 'float', example: 3 },
+            quantity_step: {
+                type: 'integer',
+                enum: [1, 5],
+                description: 'Passo obrigatório de quantidade por sabor (5 para peças Hot/Hot Especial; 1 para demais peças).',
+                example: 1,
+            },
             createdAt: { type: 'string', format: 'date-time' },
             updatedAt: { type: 'string', format: 'date-time' },
         },

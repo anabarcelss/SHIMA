@@ -1481,6 +1481,17 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                 }
 
+                if (authUser.role === 'admin' && resolvedOrderType === 'delivery' && body.delivery_fee !== undefined) {
+                    const parsedFee = body.delivery_fee === null || body.delivery_fee === '' ? 0 : Number(body.delivery_fee)
+                    if (!Number.isFinite(parsedFee) || parsedFee < 0 || parsedFee > 10000) {
+                        sendJson(res, 400, { msg: 'Taxa de entrega inválida: informe um valor entre 0 e 10000', status: 400 })
+                        return
+                    }
+                    resolvedDeliveryFee = Number(parsedFee.toFixed(2))
+                    deliveryFeeToBeArranged =
+                        body.delivery_fee_to_be_arranged !== undefined ? Boolean(body.delivery_fee_to_be_arranged) : false
+                }
+
                 const finalTotalAmount = Number((totalCalculado + resolvedDeliveryFee).toFixed(2))
 
                 for (const d of deducoesEstoque) {
@@ -1789,7 +1800,38 @@ async function createMockBackendServer(initialOptions = {}) {
                         sendJson(res, 400, { msg: 'Pedidos cancelados não podem ser reabertos', status: 400 })
                         return
                     }
-                    state.orders[idx] = { ...state.orders[idx], ...body }
+                    const nextPayload = { ...body }
+                    const prevOrder = state.orders[idx]
+                    const effectiveType = nextPayload.order_type !== undefined
+                        ? String(nextPayload.order_type).trim().toLowerCase()
+                        : (prevOrder.order_type || 'delivery')
+                    if (!['delivery', 'pickup', 'dine_in'].includes(effectiveType)) {
+                        sendJson(res, 400, { msg: 'Tipo de pedido inválido. Opções permitidas: delivery, pickup, dine_in', status: 400 })
+                        return
+                    }
+                    if (effectiveType === 'pickup' || effectiveType === 'dine_in') {
+                        nextPayload.delivery_fee = 0
+                        nextPayload.delivery_fee_to_be_arranged = false
+                        if (nextPayload.total_amount === undefined && Number(prevOrder.delivery_fee || 0) > 0) {
+                            nextPayload.total_amount = Number(Math.max(0.01, Number(prevOrder.total_amount || 0) - Number(prevOrder.delivery_fee || 0)).toFixed(2))
+                        }
+                    } else if (nextPayload.delivery_fee !== undefined) {
+                        const rawFee = nextPayload.delivery_fee === null || nextPayload.delivery_fee === '' ? 0 : Number(nextPayload.delivery_fee)
+                        if (!Number.isFinite(rawFee) || rawFee < 0 || rawFee > 10000) {
+                            sendJson(res, 400, { msg: 'Taxa de entrega inválida: informe um valor entre 0 e 10000', status: 400 })
+                            return
+                        }
+                        const nextFee = Number(rawFee.toFixed(2))
+                        nextPayload.delivery_fee = nextFee
+                        if (nextPayload.delivery_fee_to_be_arranged === undefined) {
+                            nextPayload.delivery_fee_to_be_arranged = false
+                        }
+                        if (nextPayload.total_amount === undefined) {
+                            const prevFee = Number(prevOrder.delivery_fee || 0)
+                            nextPayload.total_amount = Number(Math.max(0.01, Number(prevOrder.total_amount || 0) - prevFee + nextFee).toFixed(2))
+                        }
+                    }
+                    state.orders[idx] = { ...prevOrder, ...nextPayload }
                     if (body.status === 'Cancelado' && prevStatus !== 'Cancelado') {
                         const itensPedido = Array.isArray(state.orders[idx].order_items) ? state.orders[idx].order_items : []
                         for (const oi of itensPedido) {
@@ -1980,6 +2022,10 @@ async function createMockBackendServer(initialOptions = {}) {
                     return
                 }
                 if (req.method === 'PUT') {
+                    if (body.name !== undefined && String(body.name).trim().length < 2) {
+                        sendJson(res, 400, { msg: 'Nome inválido: informe entre 2 e 120 caracteres com letras', status: 400 })
+                        return
+                    }
                     state.users[idx] = { ...state.users[idx], ...body, id: targetId }
                     sendJson(res, 200, { msg: 'Alterado com sucesso', update: true })
                     return
@@ -2075,6 +2121,10 @@ async function createMockBackendServer(initialOptions = {}) {
                     return
                 }
                 if (req.method === 'PUT') {
+                    if (body.CEP !== undefined && cleanDigits(body.CEP).length !== 8) {
+                        sendJson(res, 400, { msg: 'CEP inválido: informe 8 dígitos válidos', status: 400 })
+                        return
+                    }
                     state.addresses[idx] = { ...state.addresses[idx], ...body, id: addrId }
                     sendJson(res, 200, { msg: 'Alterado com sucesso', update: true })
                     return

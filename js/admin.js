@@ -73,6 +73,8 @@ const SELECT_PEDIDO_PAYMENT = document.querySelector('#pedidoPaymentMethod')
 const SELECT_PEDIDO_STATUS = document.querySelector('#pedidoStatus')
 const SELECT_PEDIDO_ORDER_TYPE = document.querySelector('#pedidoOrderType')
 const INPUT_PEDIDO_TABLE_NUMBER = document.querySelector('#pedidoTableNumber')
+const INPUT_PEDIDO_DELIVERY_FEE = document.querySelector('#pedidoDeliveryFee')
+const BTN_RETIRAR_TAXA_ENTREGA = document.querySelector('#btnRetirarTaxaEntrega')
 const INPUT_PEDIDO_TOTAL = document.querySelector('#pedidoTotalAmount')
 const INPUT_PEDIDO_COURIER = document.querySelector('#pedidoCourierName')
 const INPUT_PEDIDO_ESTIMATED = document.querySelector('#pedidoEstimatedDeliveryAt')
@@ -94,7 +96,6 @@ const INPUT_TEMPO_ENTREGA_PADRAO = document.querySelector('#inputTempoEntregaPad
 
 const BTN_RECARREGAR_CARDAPIO = document.querySelector('#btnRecarregarCardapio')
 const FORM_MENU_ITEM = document.querySelector('#formMenuItem')
-const INPUT_MENU_ID = document.querySelector('#menuItemId')
 const INPUT_MENU_NAME = document.querySelector('#menuName')
 const INPUT_MENU_CATEGORY = document.querySelector('#menuCategory')
 const INPUT_MENU_PRICE = document.querySelector('#menuPrice')
@@ -105,6 +106,19 @@ const INPUT_MENU_INGREDIENTS = document.querySelector('#menuIngredients')
 const INPUT_MENU_DESCRIPTION = document.querySelector('#menuDescription')
 const BTN_LIMPAR_MENU = document.querySelector('#btnLimparMenuItem')
 const LISTA_MENU_ITEMS = document.querySelector('#listaMenuItems')
+const MODAL_EDITAR_MENU_ITEM = document.querySelector('#modalEditarMenuItem')
+const TITULO_MODAL_EDITAR_MENU_ITEM = document.querySelector('#tituloModalEditarMenuItem')
+const MENSAGEM_MODAL_EDITAR_MENU_ITEM = document.querySelector('#mensagemModalEditarMenuItem')
+const FORM_EDITAR_MENU_ITEM = document.querySelector('#formEditarMenuItem')
+const INPUT_EDIT_MENU_ID = document.querySelector('#editMenuItemId')
+const INPUT_EDIT_MENU_NAME = document.querySelector('#editMenuName')
+const INPUT_EDIT_MENU_CATEGORY = document.querySelector('#editMenuCategory')
+const INPUT_EDIT_MENU_PRICE = document.querySelector('#editMenuPrice')
+const INPUT_EDIT_MENU_QUANTITY = document.querySelector('#editMenuQuantity')
+const INPUT_EDIT_MENU_STOCK = document.querySelector('#editMenuStock')
+const INPUT_EDIT_MENU_INGREDIENTS = document.querySelector('#editMenuIngredients')
+const INPUT_EDIT_MENU_DESCRIPTION = document.querySelector('#editMenuDescription')
+const BTN_FECHAR_MODAL_EDITAR_MENU_ITEM = document.querySelector('#btnFecharModalEditarMenuItem')
 
 const BTN_RECARREGAR_IMAGENS = document.querySelector('#btnRecarregarImagens')
 const FORM_MENU_IMAGE = document.querySelector('#formMenuImage')
@@ -131,7 +145,6 @@ const BTN_LIMPAR_BUSCA_CLIENTES = document.querySelector('#btnLimparBuscaCliente
 const RESUMO_CLIENTES = document.querySelector('#resumoClientes')
 const BTN_RECARREGAR_CLIENTES = document.querySelector('#btnRecarregarClientes')
 const FORM_CLIENTE = document.querySelector('#formCliente')
-const INPUT_CLIENTE_ID = document.querySelector('#clienteId')
 const INPUT_CLIENTE_NAME = document.querySelector('#clienteName')
 const INPUT_CLIENTE_CPF = document.querySelector('#clienteCpf')
 const INPUT_CLIENTE_PHONE = document.querySelector('#clientePhone')
@@ -146,10 +159,26 @@ const INPUT_CLIENTE_CIDADE = document.querySelector('#clienteCidade')
 const INPUT_CLIENTE_REFERENCIA = document.querySelector('#clienteReferencia')
 const BTN_LIMPAR_CLIENTE = document.querySelector('#btnLimparCliente')
 const LISTA_CLIENTES = document.querySelector('#listaClientes')
+const MODAL_EDITAR_CLIENTE = document.querySelector('#modalEditarCliente')
+const TITULO_MODAL_EDITAR_CLIENTE = document.querySelector('#tituloModalEditarCliente')
+const MENSAGEM_MODAL_EDITAR_CLIENTE = document.querySelector('#mensagemModalEditarCliente')
+const FORM_EDITAR_CLIENTE = document.querySelector('#formEditarCliente')
+const INPUT_EDIT_CLIENTE_ID = document.querySelector('#editClienteId')
+const INPUT_EDIT_CLIENTE_NAME = document.querySelector('#editClienteName')
+const INPUT_EDIT_CLIENTE_CPF = document.querySelector('#editClienteCpf')
+const INPUT_EDIT_CLIENTE_PHONE = document.querySelector('#editClientePhone')
+const INPUT_EDIT_CLIENTE_PASSWORD = document.querySelector('#editClientePassword')
+const INPUT_EDIT_CLIENTE_CEP = document.querySelector('#editClienteCep')
+const INPUT_EDIT_CLIENTE_ESTADO = document.querySelector('#editClienteEstado')
+const INPUT_EDIT_CLIENTE_RUA = document.querySelector('#editClienteRua')
+const INPUT_EDIT_CLIENTE_NUMERO = document.querySelector('#editClienteNumero')
+const INPUT_EDIT_CLIENTE_BAIRRO = document.querySelector('#editClienteBairro')
+const INPUT_EDIT_CLIENTE_CIDADE = document.querySelector('#editClienteCidade')
+const INPUT_EDIT_CLIENTE_REFERENCIA = document.querySelector('#editClienteReferencia')
+const BTN_FECHAR_MODAL_EDITAR_CLIENTE = document.querySelector('#btnFecharModalEditarCliente')
 
 const BTN_RECARREGAR_ENDERECOS = document.querySelector('#btnRecarregarEnderecos')
 const FORM_ENDERECO = document.querySelector('#formEndereco')
-const INPUT_ENDERECO_ID = document.querySelector('#enderecoId')
 const INPUT_ENDERECO_CUSTOMER_ID = document.querySelector('#enderecoCustomerId')
 const INPUT_ENDERECO_CEP = document.querySelector('#enderecoCep')
 const INPUT_ENDERECO_ESTADO = document.querySelector('#enderecoEstado')
@@ -160,6 +189,20 @@ const INPUT_ENDERECO_CIDADE = document.querySelector('#enderecoCidade')
 const INPUT_ENDERECO_REFERENCIA = document.querySelector('#enderecoReferencia')
 const BTN_LIMPAR_ENDERECO = document.querySelector('#btnLimparEndereco')
 const LISTA_ENDERECOS = document.querySelector('#listaEnderecos')
+const MODAL_EDITAR_ENDERECO = document.querySelector('#modalEditarEndereco')
+const TITULO_MODAL_EDITAR_ENDERECO = document.querySelector('#tituloModalEditarEndereco')
+const MENSAGEM_MODAL_EDITAR_ENDERECO = document.querySelector('#mensagemModalEditarEndereco')
+const FORM_EDITAR_ENDERECO = document.querySelector('#formEditarEndereco')
+const INPUT_EDIT_ENDERECO_ID = document.querySelector('#editEnderecoId')
+const INPUT_EDIT_ENDERECO_NAME = document.querySelector('#editEnderecoName')
+const INPUT_EDIT_ENDERECO_CEP = document.querySelector('#editEnderecoCep')
+const INPUT_EDIT_ENDERECO_ESTADO = document.querySelector('#editEnderecoEstado')
+const INPUT_EDIT_ENDERECO_RUA = document.querySelector('#editEnderecoRua')
+const INPUT_EDIT_ENDERECO_NUMERO = document.querySelector('#editEnderecoNumero')
+const INPUT_EDIT_ENDERECO_BAIRRO = document.querySelector('#editEnderecoBairro')
+const INPUT_EDIT_ENDERECO_CIDADE = document.querySelector('#editEnderecoCidade')
+const INPUT_EDIT_ENDERECO_REFERENCIA = document.querySelector('#editEnderecoReferencia')
+const BTN_FECHAR_MODAL_EDITAR_ENDERECO = document.querySelector('#btnFecharModalEditarEndereco')
 
 const TAB_RELATOS = document.querySelector('#tabRelatos')
 const FILTRO_TIPO_RELATO = document.querySelector('#filtroTipoRelato')
@@ -178,12 +221,17 @@ let lojaAberta = true
 let alternandoLoja = false
 let sequenciaCepCliente = 0
 let sequenciaCepEndereco = 0
+let sequenciaCepEditCliente = 0
+let sequenciaCepEditEndereco = 0
 let sequenciaBuscaPedidos = 0
 let sequenciaBuscaClientes = 0
 let sequenciaBuscaCardapioPedido = 0
 let timerBuscaPedidos = null
 let timerBuscaClientes = null
 let timerBuscaCardapioPedido = null
+let totalPedidoEditadoManualmente = false
+let totalOriginalEdicaoPedido = null
+let taxaOriginalEdicaoPedido = 0
 
 function mostrarMensagemElemento(elemento, texto, tipo) {
     if (!elemento) return
@@ -279,7 +327,12 @@ function criarBotaoAcao(rotulo, classeExtra, aoClicar) {
     btn.type = 'button'
     btn.className = classeExtra ? `admin__btn ${classeExtra}` : 'admin__btn'
     btn.textContent = rotulo
-    btn.addEventListener('click', aoClicar)
+    btn.addEventListener('click', (evento) => {
+        if (evento && typeof evento.stopPropagation === 'function') {
+            evento.stopPropagation()
+        }
+        aoClicar(evento)
+    })
     return btn
 }
 
@@ -720,6 +773,19 @@ async function buscarItensCardapioParaModal() {
     renderizarSugestoesCardapio(extrairLista(res.dados))
 }
 
+function atualizarPreviewTotalComTaxa() {
+    if (!lerTexto(INPUT_PEDIDO_ID) || totalPedidoEditadoManualmente || totalOriginalEdicaoPedido === null) {
+        return
+    }
+    const taxaTexto = lerTexto(INPUT_PEDIDO_DELIVERY_FEE).replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.')
+    const novaTaxa = taxaTexto === '' ? 0 : Number(taxaTexto)
+    if (!Number.isFinite(novaTaxa) || novaTaxa < 0) return
+    const totalPreview = Math.max(0.01, totalOriginalEdicaoPedido - taxaOriginalEdicaoPedido + novaTaxa)
+    if (INPUT_PEDIDO_TOTAL) {
+        INPUT_PEDIDO_TOTAL.value = totalPreview.toFixed(2)
+    }
+}
+
 function preencherFormularioPedido(pedido) {
     if (INPUT_PEDIDO_ID) INPUT_PEDIDO_ID.value = String(pedido.id || '')
     if (INPUT_PEDIDO_CUSTOMER_ID) INPUT_PEDIDO_CUSTOMER_ID.value = String(pedido.customer_id || '')
@@ -729,7 +795,17 @@ function preencherFormularioPedido(pedido) {
     if (SELECT_PEDIDO_STATUS && pedido.status) SELECT_PEDIDO_STATUS.value = pedido.status
     if (SELECT_PEDIDO_ORDER_TYPE) SELECT_PEDIDO_ORDER_TYPE.value = resolverTipoPedidoAdmin(pedido)
     if (INPUT_PEDIDO_TABLE_NUMBER) INPUT_PEDIDO_TABLE_NUMBER.value = pedido.table_number || ''
+    if (INPUT_PEDIDO_DELIVERY_FEE) {
+        INPUT_PEDIDO_DELIVERY_FEE.value = pedido.delivery_fee != null ? String(pedido.delivery_fee) : '0'
+    }
     if (INPUT_PEDIDO_TOTAL) INPUT_PEDIDO_TOTAL.value = pedido.total_amount != null ? String(pedido.total_amount) : ''
+    totalPedidoEditadoManualmente = false
+    totalOriginalEdicaoPedido = pedido.total_amount != null && Number.isFinite(Number(pedido.total_amount))
+        ? Number(pedido.total_amount)
+        : null
+    taxaOriginalEdicaoPedido = pedido.delivery_fee != null && Number.isFinite(Number(pedido.delivery_fee))
+        ? Number(pedido.delivery_fee)
+        : 0
     if (INPUT_PEDIDO_COURIER) INPUT_PEDIDO_COURIER.value = pedido.courier_name || ''
     if (INPUT_PEDIDO_ESTIMATED) {
         INPUT_PEDIDO_ESTIMATED.value = pedido.estimated_delivery_at
@@ -811,10 +887,14 @@ function limparFormularioPedido(ehNovoPedido) {
     if (FORM_PEDIDO && typeof FORM_PEDIDO.reset === 'function') FORM_PEDIDO.reset()
     if (INPUT_PEDIDO_ID) INPUT_PEDIDO_ID.value = ''
     if (INPUT_PEDIDO_TABLE_NUMBER) INPUT_PEDIDO_TABLE_NUMBER.value = ''
+    if (INPUT_PEDIDO_DELIVERY_FEE) INPUT_PEDIDO_DELIVERY_FEE.value = ''
     if (INPUT_PEDIDO_COURIER) INPUT_PEDIDO_COURIER.value = ''
     if (INPUT_PEDIDO_ESTIMATED) INPUT_PEDIDO_ESTIMATED.value = ''
     if (INPUT_BUSCA_ITEM_PEDIDO) INPUT_BUSCA_ITEM_PEDIDO.value = ''
     if (ITEM_PEDIDO_SELECIONADO) ITEM_PEDIDO_SELECIONADO.textContent = ''
+    totalPedidoEditadoManualmente = false
+    totalOriginalEdicaoPedido = null
+    taxaOriginalEdicaoPedido = 0
     limparSugestoesCardapio()
     mostrarMensagemElemento(MENSAGEM_MODAL_PEDIDO, '', null)
     if (TITULO_MODAL_PEDIDO) {
@@ -916,7 +996,9 @@ function renderizarPedidos() {
         const recortePadraoHoje = !incluirHistorico && !dataEspecifica && (!horasModo || (horasModo === 'custom' && !lerTexto(INPUT_HORAS_PERSONALIZADAS)))
 
         let msgVazia = 'Nenhum pedido encontrado.'
-        if (busca && !ehBuscaNumericaOuHash(busca) && recortePadraoHoje) {
+        if (busca && !ehBuscaNumericaOuHash(busca) && busca.length < 3) {
+            msgVazia = 'Digite pelo menos 3 letras para buscar por nome do cliente ou informe o nº da comanda (ex.: #42).'
+        } else if (busca && !ehBuscaNumericaOuHash(busca) && recortePadraoHoje) {
             msgVazia = "Nenhum pedido encontrado para os filtros atuais. Marque 'Mostrar pedidos históricos' para consultar dias anteriores."
         }
         LISTA_PEDIDOS.appendChild(criarTexto('p', msgVazia, 'admin__vazio'))
@@ -1127,11 +1209,39 @@ async function carregarPedidos() {
         return
     }
     if (!res.ok) {
-        mostrarMensagemAdmin(res.erro || 'Não foi possível carregar os pedidos.', 'erro')
+        const msgErro = res.erro || 'Não foi possível carregar os pedidos.'
+        if (RESUMO_PEDIDOS) RESUMO_PEDIDOS.textContent = msgErro
+        mostrarMensagemAdmin(msgErro, 'erro')
         return
     }
     pedidosEmCache = extrairLista(res.dados)
     renderizarPedidos()
+}
+
+function abrirModalEditarMenuItem(item) {
+    if (INPUT_EDIT_MENU_ID) INPUT_EDIT_MENU_ID.value = String(item.id || '')
+    if (INPUT_EDIT_MENU_NAME) INPUT_EDIT_MENU_NAME.value = item.name || ''
+    if (INPUT_EDIT_MENU_CATEGORY) INPUT_EDIT_MENU_CATEGORY.value = item.category || ''
+    if (INPUT_EDIT_MENU_PRICE) INPUT_EDIT_MENU_PRICE.value = item.price != null ? String(item.price) : ''
+    if (INPUT_EDIT_MENU_QUANTITY) INPUT_EDIT_MENU_QUANTITY.value = item.quantity != null ? String(item.quantity) : ''
+    if (INPUT_EDIT_MENU_STOCK) INPUT_EDIT_MENU_STOCK.value = item.stock != null ? String(item.stock) : ''
+    if (INPUT_EDIT_MENU_INGREDIENTS) INPUT_EDIT_MENU_INGREDIENTS.value = item.ingredients || ''
+    if (INPUT_EDIT_MENU_DESCRIPTION) INPUT_EDIT_MENU_DESCRIPTION.value = item.description || ''
+    if (TITULO_MODAL_EDITAR_MENU_ITEM) {
+        TITULO_MODAL_EDITAR_MENU_ITEM.textContent = `Editar prato #${item.id}`
+    }
+    abrirModalAdmin(MODAL_EDITAR_MENU_ITEM, MENSAGEM_MODAL_EDITAR_MENU_ITEM)
+}
+
+function eventoVeioDeAcaoCard(evento, card) {
+    let atual = evento ? evento.target : null
+    while (atual && atual !== card) {
+        if (atual.tagName === 'BUTTON' || (atual.classList && atual.classList.contains('admin__card__acoes'))) {
+            return true
+        }
+        atual = atual.parentNode
+    }
+    return false
 }
 
 function renderizarMenuItems(itens) {
@@ -1145,7 +1255,11 @@ function renderizarMenuItems(itens) {
 
     for (const item of itens) {
         const card = document.createElement('article')
-        card.className = 'admin__card'
+        card.className = 'admin__card admin__card--clicavel'
+        card.addEventListener('click', (evento) => {
+            if (eventoVeioDeAcaoCard(evento, card)) return
+            abrirModalEditarMenuItem(item)
+        })
 
         const estoqueAtual = item.stock !== undefined && item.stock !== null ? Number(item.stock) : null
         const semEstoque = estoqueAtual !== null && Number.isFinite(estoqueAtual) && estoqueAtual <= 0
@@ -1173,15 +1287,7 @@ function renderizarMenuItems(itens) {
         acoes.className = 'admin__card__acoes'
         acoes.appendChild(
             criarBotaoAcao('Editar', 'admin__btn--destaque', () => {
-                if (INPUT_MENU_ID) INPUT_MENU_ID.value = String(item.id)
-                if (INPUT_MENU_NAME) INPUT_MENU_NAME.value = item.name || ''
-                if (INPUT_MENU_CATEGORY) INPUT_MENU_CATEGORY.value = item.category || ''
-                if (INPUT_MENU_PRICE) INPUT_MENU_PRICE.value = item.price != null ? String(item.price) : ''
-                if (INPUT_MENU_QUANTITY) INPUT_MENU_QUANTITY.value = item.quantity != null ? String(item.quantity) : ''
-                if (INPUT_MENU_STOCK) INPUT_MENU_STOCK.value = item.stock != null ? String(item.stock) : ''
-                if (INPUT_MENU_INGREDIENTS) INPUT_MENU_INGREDIENTS.value = item.ingredients || ''
-                if (INPUT_MENU_DESCRIPTION) INPUT_MENU_DESCRIPTION.value = item.description || ''
-                if (INPUT_MENU_IMAGE_URL) INPUT_MENU_IMAGE_URL.value = ''
+                abrirModalEditarMenuItem(item)
             })
         )
         if (semEstoque) {
@@ -1365,12 +1471,36 @@ async function carregarUnidades() {
     renderizarUnidades(extrairLista(res.dados))
 }
 
+function abrirModalEditarCliente(cliente) {
+    if (INPUT_EDIT_CLIENTE_ID) INPUT_EDIT_CLIENTE_ID.value = String(cliente.id || '')
+    if (INPUT_EDIT_CLIENTE_NAME) INPUT_EDIT_CLIENTE_NAME.value = cliente.name || ''
+    if (INPUT_EDIT_CLIENTE_CPF) INPUT_EDIT_CLIENTE_CPF.value = cliente.cpf ? mascaraCpf(cliente.cpf) : ''
+    if (INPUT_EDIT_CLIENTE_PHONE) INPUT_EDIT_CLIENTE_PHONE.value = cliente.phone ? mascaraTelefone(cliente.phone) : ''
+    if (INPUT_EDIT_CLIENTE_PASSWORD) INPUT_EDIT_CLIENTE_PASSWORD.value = ''
+    if (INPUT_EDIT_CLIENTE_CEP) INPUT_EDIT_CLIENTE_CEP.value = ''
+    if (INPUT_EDIT_CLIENTE_ESTADO) INPUT_EDIT_CLIENTE_ESTADO.value = ''
+    if (INPUT_EDIT_CLIENTE_RUA) INPUT_EDIT_CLIENTE_RUA.value = ''
+    if (INPUT_EDIT_CLIENTE_NUMERO) INPUT_EDIT_CLIENTE_NUMERO.value = ''
+    if (INPUT_EDIT_CLIENTE_BAIRRO) INPUT_EDIT_CLIENTE_BAIRRO.value = ''
+    if (INPUT_EDIT_CLIENTE_CIDADE) INPUT_EDIT_CLIENTE_CIDADE.value = ''
+    if (INPUT_EDIT_CLIENTE_REFERENCIA) INPUT_EDIT_CLIENTE_REFERENCIA.value = ''
+    if (TITULO_MODAL_EDITAR_CLIENTE) {
+        TITULO_MODAL_EDITAR_CLIENTE.textContent = `Editar cliente #${cliente.id}`
+    }
+    abrirModalAdmin(MODAL_EDITAR_CLIENTE, MENSAGEM_MODAL_EDITAR_CLIENTE)
+}
+
 function renderizarClientes(clientes) {
     if (!LISTA_CLIENTES) return
     LISTA_CLIENTES.replaceChildren()
 
     if (clientes.length === 0) {
-        LISTA_CLIENTES.appendChild(criarTexto('p', 'Nenhum cliente encontrado.', 'admin__vazio'))
+        const termo = lerTexto(INPUT_BUSCA_CLIENTES)
+        const msgVazia =
+            termo && !ehBuscaNumericaOuHash(termo) && termo.length < 3
+                ? 'Digite pelo menos 3 letras para buscar por nome do cliente ou informe o nº da comanda (ex.: #42).'
+                : 'Nenhum cliente encontrado.'
+        LISTA_CLIENTES.appendChild(criarTexto('p', msgVazia, 'admin__vazio'))
         return
     }
 
@@ -1390,12 +1520,7 @@ function renderizarClientes(clientes) {
         acoes.className = 'admin__card__acoes'
         acoes.appendChild(
             criarBotaoAcao('Editar', 'admin__btn--destaque', () => {
-                if (INPUT_CLIENTE_ID) INPUT_CLIENTE_ID.value = String(cliente.id)
-                if (INPUT_CLIENTE_NAME) INPUT_CLIENTE_NAME.value = cliente.name || ''
-                if (INPUT_CLIENTE_CPF) INPUT_CLIENTE_CPF.value = cliente.cpf ? mascaraCpf(cliente.cpf) : ''
-                if (INPUT_CLIENTE_PHONE) INPUT_CLIENTE_PHONE.value = cliente.phone ? mascaraTelefone(cliente.phone) : ''
-                if (INPUT_CLIENTE_PASSWORD) INPUT_CLIENTE_PASSWORD.value = ''
-                if (INPUT_CLIENTE_REPEAT) INPUT_CLIENTE_REPEAT.value = ''
+                abrirModalEditarCliente(cliente)
             })
         )
         acoes.appendChild(
@@ -1422,7 +1547,9 @@ async function carregarClientes() {
         return
     }
     if (!res.ok) {
-        mostrarMensagemAdmin(res.erro || 'Não foi possível carregar os clientes.', 'erro')
+        const msgErro = res.erro || 'Não foi possível carregar os clientes.'
+        if (RESUMO_CLIENTES) RESUMO_CLIENTES.textContent = msgErro
+        mostrarMensagemAdmin(msgErro, 'erro')
         return
     }
     const lista = extrairLista(res.dados)
@@ -1432,6 +1559,22 @@ async function carregarClientes() {
             : `Exibindo ${lista.length} cliente(s)`
     }
     renderizarClientes(lista)
+}
+
+function abrirModalEditarEndereco(end) {
+    if (INPUT_EDIT_ENDERECO_ID) INPUT_EDIT_ENDERECO_ID.value = String(end.id || '')
+    if (INPUT_EDIT_ENDERECO_NAME) INPUT_EDIT_ENDERECO_NAME.value = end.name || ''
+    if (INPUT_EDIT_ENDERECO_CEP) INPUT_EDIT_ENDERECO_CEP.value = end.CEP ? mascaraCep(end.CEP) : ''
+    if (INPUT_EDIT_ENDERECO_ESTADO) INPUT_EDIT_ENDERECO_ESTADO.value = end.estado || ''
+    if (INPUT_EDIT_ENDERECO_RUA) INPUT_EDIT_ENDERECO_RUA.value = end.rua || ''
+    if (INPUT_EDIT_ENDERECO_NUMERO) INPUT_EDIT_ENDERECO_NUMERO.value = end.numero_casa || ''
+    if (INPUT_EDIT_ENDERECO_BAIRRO) INPUT_EDIT_ENDERECO_BAIRRO.value = end.bairro || ''
+    if (INPUT_EDIT_ENDERECO_CIDADE) INPUT_EDIT_ENDERECO_CIDADE.value = end.cidade || ''
+    if (INPUT_EDIT_ENDERECO_REFERENCIA) INPUT_EDIT_ENDERECO_REFERENCIA.value = end.referencia || ''
+    if (TITULO_MODAL_EDITAR_ENDERECO) {
+        TITULO_MODAL_EDITAR_ENDERECO.textContent = `Editar endereço #${end.id}`
+    }
+    abrirModalAdmin(MODAL_EDITAR_ENDERECO, MENSAGEM_MODAL_EDITAR_ENDERECO)
 }
 
 function renderizarEnderecos(enderecos) {
@@ -1462,15 +1605,7 @@ function renderizarEnderecos(enderecos) {
         acoes.className = 'admin__card__acoes'
         acoes.appendChild(
             criarBotaoAcao('Editar', 'admin__btn--destaque', () => {
-                if (INPUT_ENDERECO_ID) INPUT_ENDERECO_ID.value = String(end.id)
-                if (INPUT_ENDERECO_CUSTOMER_ID) INPUT_ENDERECO_CUSTOMER_ID.value = String(end.customer_id || '')
-                if (INPUT_ENDERECO_CEP) INPUT_ENDERECO_CEP.value = end.CEP ? mascaraCep(end.CEP) : ''
-                if (INPUT_ENDERECO_ESTADO) INPUT_ENDERECO_ESTADO.value = end.estado || ''
-                if (INPUT_ENDERECO_RUA) INPUT_ENDERECO_RUA.value = end.rua || ''
-                if (INPUT_ENDERECO_NUMERO) INPUT_ENDERECO_NUMERO.value = end.numero_casa || ''
-                if (INPUT_ENDERECO_BAIRRO) INPUT_ENDERECO_BAIRRO.value = end.bairro || ''
-                if (INPUT_ENDERECO_CIDADE) INPUT_ENDERECO_CIDADE.value = end.cidade || ''
-                if (INPUT_ENDERECO_REFERENCIA) INPUT_ENDERECO_REFERENCIA.value = end.referencia || ''
+                abrirModalEditarEndereco(end)
             })
         )
         acoes.appendChild(
@@ -1768,9 +1903,7 @@ if (INPUT_HORAS_PERSONALIZADAS) {
         }
         timerBuscaPedidos = setTimeout(() => {
             timerBuscaPedidos = null
-            if (lerTexto(INPUT_HORAS_PERSONALIZADAS)) {
-                carregarPedidos()
-            }
+            carregarPedidos()
         }, DEBOUNCE_BUSCA_MS)
     })
 }
@@ -1876,6 +2009,25 @@ if (FORM_CONFIG_IMPRESSORA) {
     })
 }
 
+if (INPUT_PEDIDO_TOTAL) {
+    INPUT_PEDIDO_TOTAL.addEventListener('input', () => {
+        totalPedidoEditadoManualmente = true
+    })
+}
+if (INPUT_PEDIDO_DELIVERY_FEE) {
+    INPUT_PEDIDO_DELIVERY_FEE.addEventListener('input', () => {
+        atualizarPreviewTotalComTaxa()
+    })
+}
+if (BTN_RETIRAR_TAXA_ENTREGA) {
+    BTN_RETIRAR_TAXA_ENTREGA.addEventListener('click', () => {
+        if (INPUT_PEDIDO_DELIVERY_FEE) {
+            INPUT_PEDIDO_DELIVERY_FEE.value = '0'
+        }
+        atualizarPreviewTotalComTaxa()
+    })
+}
+
 if (FORM_PEDIDO) {
     FORM_PEDIDO.addEventListener('submit', async (evento) => {
         evento.preventDefault()
@@ -1891,6 +2043,10 @@ if (FORM_PEDIDO) {
         adicionarSeDefinido(corpo, 'status', lerTexto(SELECT_PEDIDO_STATUS))
         adicionarSeDefinido(corpo, 'order_type', lerTexto(SELECT_PEDIDO_ORDER_TYPE))
         adicionarSeDefinido(corpo, 'table_number', lerTexto(INPUT_PEDIDO_TABLE_NUMBER))
+        const taxaEntrega = lerValorDecimal(INPUT_PEDIDO_DELIVERY_FEE)
+        if (taxaEntrega !== undefined) {
+            corpo.delivery_fee = taxaEntrega
+        }
         adicionarSeDefinido(corpo, 'courier_name', lerTexto(INPUT_PEDIDO_COURIER))
         const estimadoTexto = lerTexto(INPUT_PEDIDO_ESTIMATED)
         if (estimadoTexto) {
@@ -1902,7 +2058,9 @@ if (FORM_PEDIDO) {
         adicionarSeDefinido(corpo, 'notes', lerTexto(INPUT_PEDIDO_NOTES))
 
         if (idEdicao && ehIdPositivo(idEdicao)) {
-            adicionarSeDefinido(corpo, 'total_amount', lerValorDecimal(INPUT_PEDIDO_TOTAL))
+            if (totalPedidoEditadoManualmente || taxaEntrega === undefined) {
+                adicionarSeDefinido(corpo, 'total_amount', lerValorDecimal(INPUT_PEDIDO_TOTAL))
+            }
             const resEdicao = await requisicaoApi(`/pedidos/${Number(idEdicao)}`, {
                 method: 'PUT',
                 body: corpo,
@@ -1954,14 +2112,12 @@ if (BTN_RECARREGAR_CARDAPIO) BTN_RECARREGAR_CARDAPIO.addEventListener('click', c
 if (BTN_LIMPAR_MENU) {
     BTN_LIMPAR_MENU.addEventListener('click', () => {
         if (FORM_MENU_ITEM && typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
-        if (INPUT_MENU_ID) INPUT_MENU_ID.value = ''
     })
 }
 
 if (FORM_MENU_ITEM) {
     FORM_MENU_ITEM.addEventListener('submit', async (evento) => {
         evento.preventDefault()
-        const idEdicao = lerTexto(INPUT_MENU_ID)
         const corpo = {}
 
         adicionarSeDefinido(corpo, 'name', lerTexto(INPUT_MENU_NAME))
@@ -1971,22 +2127,8 @@ if (FORM_MENU_ITEM) {
         adicionarSeDefinido(corpo, 'stock', lerValorInteiro(INPUT_MENU_STOCK))
         adicionarSeDefinido(corpo, 'ingredients', lerTexto(INPUT_MENU_INGREDIENTS))
         adicionarSeDefinido(corpo, 'description', lerTexto(INPUT_MENU_DESCRIPTION))
-
-        if (idEdicao && ehIdPositivo(idEdicao)) {
-            await executarAcaoAdmin(
-                `/menu/${Number(idEdicao)}`,
-                { method: 'PUT', body: corpo },
-                `Prato #${Number(idEdicao)} atualizado.`,
-                async () => {
-                    if (typeof FORM_MENU_ITEM.reset === 'function') FORM_MENU_ITEM.reset()
-                    if (INPUT_MENU_ID) INPUT_MENU_ID.value = ''
-                    await carregarMenuItems()
-                }
-            )
-            return
-        }
-
         adicionarSeDefinido(corpo, 'image_url', lerTexto(INPUT_MENU_IMAGE_URL))
+
         await executarAcaoAdmin(
             '/menu',
             { method: 'POST', body: corpo },
@@ -1996,6 +2138,53 @@ if (FORM_MENU_ITEM) {
                 await carregarMenuItems()
             }
         )
+    })
+}
+
+if (BTN_FECHAR_MODAL_EDITAR_MENU_ITEM) {
+    BTN_FECHAR_MODAL_EDITAR_MENU_ITEM.addEventListener('click', () => {
+        fecharModalAdmin(MODAL_EDITAR_MENU_ITEM)
+    })
+}
+
+if (FORM_EDITAR_MENU_ITEM) {
+    FORM_EDITAR_MENU_ITEM.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MENU_ITEM, '', null)
+        mostrarMensagemAdmin('', null)
+
+        const idEdicao = lerTexto(INPUT_EDIT_MENU_ID)
+        if (!ehIdPositivo(idEdicao)) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MENU_ITEM, 'Item do cardápio inválido para edição.', 'erro')
+            return
+        }
+
+        const corpo = {}
+        adicionarSeDefinido(corpo, 'name', lerTexto(INPUT_EDIT_MENU_NAME))
+        adicionarSeDefinido(corpo, 'category', lerTexto(INPUT_EDIT_MENU_CATEGORY))
+        adicionarSeDefinido(corpo, 'price', lerValorDecimal(INPUT_EDIT_MENU_PRICE))
+        adicionarSeDefinido(corpo, 'quantity', lerValorInteiro(INPUT_EDIT_MENU_QUANTITY))
+        adicionarSeDefinido(corpo, 'stock', lerValorInteiro(INPUT_EDIT_MENU_STOCK))
+        adicionarSeDefinido(corpo, 'ingredients', lerTexto(INPUT_EDIT_MENU_INGREDIENTS))
+        adicionarSeDefinido(corpo, 'description', lerTexto(INPUT_EDIT_MENU_DESCRIPTION))
+
+        const res = await requisicaoApi(`/menu/${Number(idEdicao)}`, {
+            method: 'PUT',
+            body: corpo,
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_EDITAR_MENU_ITEM,
+                res.erro || 'Não foi possível atualizar o prato.',
+                'erro'
+            )
+            return
+        }
+
+        fecharModalAdmin(MODAL_EDITAR_MENU_ITEM)
+        mostrarMensagemAdmin(`Prato #${Number(idEdicao)} atualizado.`, 'sucesso')
+        await carregarMenuItems()
     })
 }
 
@@ -2133,18 +2322,40 @@ if (FORM_UNIDADE) {
     })
 }
 
-async function buscarCepAdmin(cepBruto, campos, ehCliente) {
+async function buscarCepAdmin(cepBruto, campos, chaveAlvo, elementoMensagemErro) {
     const cepLimpo = limparDigitos(cepBruto)
     if (cepLimpo.length !== 8) return
 
-    const reqAtual = ehCliente ? ++sequenciaCepCliente : ++sequenciaCepEndereco
+    let reqAtual = 0
+    if (chaveAlvo === true || chaveAlvo === 'cliente') {
+        reqAtual = ++sequenciaCepCliente
+    } else if (chaveAlvo === 'editCliente') {
+        reqAtual = ++sequenciaCepEditCliente
+    } else if (chaveAlvo === 'editEndereco') {
+        reqAtual = ++sequenciaCepEditEndereco
+    } else {
+        reqAtual = ++sequenciaCepEndereco
+    }
+
     const res = await requisicaoApi(`/cep/${cepLimpo}`, { method: 'GET' })
-    const sequenciaAtual = ehCliente ? sequenciaCepCliente : sequenciaCepEndereco
+    let sequenciaAtual = sequenciaCepEndereco
+    if (chaveAlvo === true || chaveAlvo === 'cliente') {
+        sequenciaAtual = sequenciaCepCliente
+    } else if (chaveAlvo === 'editCliente') {
+        sequenciaAtual = sequenciaCepEditCliente
+    } else if (chaveAlvo === 'editEndereco') {
+        sequenciaAtual = sequenciaCepEditEndereco
+    }
     if (reqAtual !== sequenciaAtual) return
     if (campos.cep && limparDigitos(campos.cep.value) !== cepLimpo) return
 
+    const destinoMensagem = elementoMensagemErro || MENSAGEM_ADMIN
     if (!res.ok || !res.dados) {
-        mostrarMensagemAdmin(res.erro || 'CEP não encontrado. Preencha o endereço manualmente.', 'erro')
+        mostrarMensagemElemento(
+            destinoMensagem,
+            res.erro || 'CEP não encontrado. Preencha o endereço manualmente.',
+            'erro'
+        )
         return
     }
 
@@ -2152,7 +2363,7 @@ async function buscarCepAdmin(cepBruto, campos, ehCliente) {
     if (campos.rua) campos.rua.value = String(res.dados.rua || '')
     if (campos.bairro) campos.bairro.value = String(res.dados.bairro || '')
     if (campos.cidade) campos.cidade.value = String(res.dados.cidade || '')
-    mostrarMensagemAdmin('', null)
+    mostrarMensagemElemento(destinoMensagem, '', null)
 }
 
 if (INPUT_CLIENTE_CPF) {
@@ -2221,14 +2432,12 @@ if (BTN_RECARREGAR_CLIENTES) BTN_RECARREGAR_CLIENTES.addEventListener('click', c
 if (BTN_LIMPAR_CLIENTE) {
     BTN_LIMPAR_CLIENTE.addEventListener('click', () => {
         if (FORM_CLIENTE && typeof FORM_CLIENTE.reset === 'function') FORM_CLIENTE.reset()
-        if (INPUT_CLIENTE_ID) INPUT_CLIENTE_ID.value = ''
     })
 }
 
 if (FORM_CLIENTE) {
     FORM_CLIENTE.addEventListener('submit', async (evento) => {
         evento.preventDefault()
-        const idEdicao = lerTexto(INPUT_CLIENTE_ID)
         const corpo = {}
 
         adicionarSeDefinido(corpo, 'name', lerTexto(INPUT_CLIENTE_NAME))
@@ -2250,23 +2459,6 @@ if (FORM_CLIENTE) {
         adicionarSeDefinido(endereco, 'cidade', lerTexto(INPUT_CLIENTE_CIDADE))
         adicionarSeDefinido(endereco, 'referencia', lerTexto(INPUT_CLIENTE_REFERENCIA))
 
-        if (idEdicao && ehIdPositivo(idEdicao)) {
-            if (Object.keys(endereco).length > 0) {
-                corpo.address = endereco
-            }
-            await executarAcaoAdmin(
-                `/users/${Number(idEdicao)}`,
-                { method: 'PUT', body: corpo },
-                `Cliente #${Number(idEdicao)} atualizado.`,
-                async () => {
-                    if (typeof FORM_CLIENTE.reset === 'function') FORM_CLIENTE.reset()
-                    if (INPUT_CLIENTE_ID) INPUT_CLIENTE_ID.value = ''
-                    await carregarClientes()
-                }
-            )
-            return
-        }
-
         adicionarSeDefinido(corpo, 'repeatPassword', repetirSenha)
         corpo.address = endereco
         await executarAcaoAdmin(
@@ -2278,6 +2470,104 @@ if (FORM_CLIENTE) {
                 await carregarClientes()
             }
         )
+    })
+}
+
+if (INPUT_EDIT_CLIENTE_CPF) {
+    INPUT_EDIT_CLIENTE_CPF.addEventListener('input', () => {
+        INPUT_EDIT_CLIENTE_CPF.value = mascaraCpf(INPUT_EDIT_CLIENTE_CPF.value)
+    })
+}
+if (INPUT_EDIT_CLIENTE_PHONE) {
+    INPUT_EDIT_CLIENTE_PHONE.addEventListener('input', () => {
+        INPUT_EDIT_CLIENTE_PHONE.value = mascaraTelefone(INPUT_EDIT_CLIENTE_PHONE.value)
+    })
+}
+if (INPUT_EDIT_CLIENTE_CEP) {
+    const camposCepEditCliente = {
+        cep: INPUT_EDIT_CLIENTE_CEP,
+        estado: INPUT_EDIT_CLIENTE_ESTADO,
+        rua: INPUT_EDIT_CLIENTE_RUA,
+        bairro: INPUT_EDIT_CLIENTE_BAIRRO,
+        cidade: INPUT_EDIT_CLIENTE_CIDADE,
+    }
+    INPUT_EDIT_CLIENTE_CEP.addEventListener('input', async () => {
+        INPUT_EDIT_CLIENTE_CEP.value = mascaraCep(INPUT_EDIT_CLIENTE_CEP.value)
+        if (limparDigitos(INPUT_EDIT_CLIENTE_CEP.value).length === 8) {
+            await buscarCepAdmin(
+                INPUT_EDIT_CLIENTE_CEP.value,
+                camposCepEditCliente,
+                'editCliente',
+                MENSAGEM_MODAL_EDITAR_CLIENTE
+            )
+        }
+    })
+    INPUT_EDIT_CLIENTE_CEP.addEventListener('blur', async () => {
+        if (limparDigitos(INPUT_EDIT_CLIENTE_CEP.value).length === 8) {
+            await buscarCepAdmin(
+                INPUT_EDIT_CLIENTE_CEP.value,
+                camposCepEditCliente,
+                'editCliente',
+                MENSAGEM_MODAL_EDITAR_CLIENTE
+            )
+        }
+    })
+}
+if (BTN_FECHAR_MODAL_EDITAR_CLIENTE) {
+    BTN_FECHAR_MODAL_EDITAR_CLIENTE.addEventListener('click', () => {
+        fecharModalAdmin(MODAL_EDITAR_CLIENTE)
+    })
+}
+if (FORM_EDITAR_CLIENTE) {
+    FORM_EDITAR_CLIENTE.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_CLIENTE, '', null)
+        mostrarMensagemAdmin('', null)
+
+        const idEdicao = lerTexto(INPUT_EDIT_CLIENTE_ID)
+        if (!ehIdPositivo(idEdicao)) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_CLIENTE, 'Cliente inválido para edição.', 'erro')
+            return
+        }
+
+        const corpo = {}
+        adicionarSeDefinido(corpo, 'name', lerTexto(INPUT_EDIT_CLIENTE_NAME))
+        const cpfLimpo = limparDigitos(INPUT_EDIT_CLIENTE_CPF ? INPUT_EDIT_CLIENTE_CPF.value : '')
+        adicionarSeDefinido(corpo, 'cpf', cpfLimpo)
+        const foneLimpo = normalizarTelefone(INPUT_EDIT_CLIENTE_PHONE ? INPUT_EDIT_CLIENTE_PHONE.value : '')
+        adicionarSeDefinido(corpo, 'phone', foneLimpo)
+        const senha = INPUT_EDIT_CLIENTE_PASSWORD ? INPUT_EDIT_CLIENTE_PASSWORD.value : ''
+        adicionarSeDefinido(corpo, 'password', senha)
+
+        const endereco = {}
+        adicionarSeDefinido(endereco, 'CEP', limparDigitos(INPUT_EDIT_CLIENTE_CEP ? INPUT_EDIT_CLIENTE_CEP.value : ''))
+        adicionarSeDefinido(endereco, 'estado', lerTexto(INPUT_EDIT_CLIENTE_ESTADO).toUpperCase())
+        adicionarSeDefinido(endereco, 'rua', lerTexto(INPUT_EDIT_CLIENTE_RUA))
+        adicionarSeDefinido(endereco, 'numero_casa', lerTexto(INPUT_EDIT_CLIENTE_NUMERO))
+        adicionarSeDefinido(endereco, 'bairro', lerTexto(INPUT_EDIT_CLIENTE_BAIRRO))
+        adicionarSeDefinido(endereco, 'cidade', lerTexto(INPUT_EDIT_CLIENTE_CIDADE))
+        adicionarSeDefinido(endereco, 'referencia', lerTexto(INPUT_EDIT_CLIENTE_REFERENCIA))
+        if (Object.keys(endereco).length > 0) {
+            corpo.address = endereco
+        }
+
+        const res = await requisicaoApi(`/users/${Number(idEdicao)}`, {
+            method: 'PUT',
+            body: corpo,
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_EDITAR_CLIENTE,
+                res.erro || 'Não foi possível atualizar o cliente.',
+                'erro'
+            )
+            return
+        }
+
+        fecharModalAdmin(MODAL_EDITAR_CLIENTE)
+        mostrarMensagemAdmin(`Cliente #${Number(idEdicao)} atualizado.`, 'sucesso')
+        await carregarClientes()
     })
 }
 
@@ -2306,16 +2596,15 @@ if (BTN_RECARREGAR_ENDERECOS) BTN_RECARREGAR_ENDERECOS.addEventListener('click',
 if (BTN_LIMPAR_ENDERECO) {
     BTN_LIMPAR_ENDERECO.addEventListener('click', () => {
         if (FORM_ENDERECO && typeof FORM_ENDERECO.reset === 'function') FORM_ENDERECO.reset()
-        if (INPUT_ENDERECO_ID) INPUT_ENDERECO_ID.value = ''
     })
 }
 
 if (FORM_ENDERECO) {
     FORM_ENDERECO.addEventListener('submit', async (evento) => {
         evento.preventDefault()
-        const idEdicao = lerTexto(INPUT_ENDERECO_ID)
         const corpo = {}
 
+        adicionarSeDefinido(corpo, 'customer_id', lerValorInteiro(INPUT_ENDERECO_CUSTOMER_ID))
         adicionarSeDefinido(corpo, 'CEP', limparDigitos(INPUT_ENDERECO_CEP ? INPUT_ENDERECO_CEP.value : ''))
         adicionarSeDefinido(corpo, 'estado', lerTexto(INPUT_ENDERECO_ESTADO).toUpperCase())
         adicionarSeDefinido(corpo, 'rua', lerTexto(INPUT_ENDERECO_RUA))
@@ -2324,21 +2613,6 @@ if (FORM_ENDERECO) {
         adicionarSeDefinido(corpo, 'cidade', lerTexto(INPUT_ENDERECO_CIDADE))
         adicionarSeDefinido(corpo, 'referencia', lerTexto(INPUT_ENDERECO_REFERENCIA))
 
-        if (idEdicao && ehIdPositivo(idEdicao)) {
-            await executarAcaoAdmin(
-                `/addresses/${Number(idEdicao)}`,
-                { method: 'PUT', body: corpo },
-                `Endereço #${Number(idEdicao)} atualizado.`,
-                async () => {
-                    if (typeof FORM_ENDERECO.reset === 'function') FORM_ENDERECO.reset()
-                    if (INPUT_ENDERECO_ID) INPUT_ENDERECO_ID.value = ''
-                    await carregarEnderecos()
-                }
-            )
-            return
-        }
-
-        adicionarSeDefinido(corpo, 'customer_id', lerValorInteiro(INPUT_ENDERECO_CUSTOMER_ID))
         await executarAcaoAdmin(
             '/addresses',
             { method: 'POST', body: corpo },
@@ -2348,6 +2622,83 @@ if (FORM_ENDERECO) {
                 await carregarEnderecos()
             }
         )
+    })
+}
+
+if (INPUT_EDIT_ENDERECO_CEP) {
+    const camposCepEditEndereco = {
+        cep: INPUT_EDIT_ENDERECO_CEP,
+        estado: INPUT_EDIT_ENDERECO_ESTADO,
+        rua: INPUT_EDIT_ENDERECO_RUA,
+        bairro: INPUT_EDIT_ENDERECO_BAIRRO,
+        cidade: INPUT_EDIT_ENDERECO_CIDADE,
+    }
+    INPUT_EDIT_ENDERECO_CEP.addEventListener('input', async () => {
+        INPUT_EDIT_ENDERECO_CEP.value = mascaraCep(INPUT_EDIT_ENDERECO_CEP.value)
+        if (limparDigitos(INPUT_EDIT_ENDERECO_CEP.value).length === 8) {
+            await buscarCepAdmin(
+                INPUT_EDIT_ENDERECO_CEP.value,
+                camposCepEditEndereco,
+                'editEndereco',
+                MENSAGEM_MODAL_EDITAR_ENDERECO
+            )
+        }
+    })
+    INPUT_EDIT_ENDERECO_CEP.addEventListener('blur', async () => {
+        if (limparDigitos(INPUT_EDIT_ENDERECO_CEP.value).length === 8) {
+            await buscarCepAdmin(
+                INPUT_EDIT_ENDERECO_CEP.value,
+                camposCepEditEndereco,
+                'editEndereco',
+                MENSAGEM_MODAL_EDITAR_ENDERECO
+            )
+        }
+    })
+}
+if (BTN_FECHAR_MODAL_EDITAR_ENDERECO) {
+    BTN_FECHAR_MODAL_EDITAR_ENDERECO.addEventListener('click', () => {
+        fecharModalAdmin(MODAL_EDITAR_ENDERECO)
+    })
+}
+if (FORM_EDITAR_ENDERECO) {
+    FORM_EDITAR_ENDERECO.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_ENDERECO, '', null)
+        mostrarMensagemAdmin('', null)
+
+        const idEdicao = lerTexto(INPUT_EDIT_ENDERECO_ID)
+        if (!ehIdPositivo(idEdicao)) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_ENDERECO, 'Endereço inválido para edição.', 'erro')
+            return
+        }
+
+        const corpo = {}
+        adicionarSeDefinido(corpo, 'name', lerTexto(INPUT_EDIT_ENDERECO_NAME))
+        adicionarSeDefinido(corpo, 'CEP', limparDigitos(INPUT_EDIT_ENDERECO_CEP ? INPUT_EDIT_ENDERECO_CEP.value : ''))
+        adicionarSeDefinido(corpo, 'estado', lerTexto(INPUT_EDIT_ENDERECO_ESTADO).toUpperCase())
+        adicionarSeDefinido(corpo, 'rua', lerTexto(INPUT_EDIT_ENDERECO_RUA))
+        adicionarSeDefinido(corpo, 'numero_casa', lerTexto(INPUT_EDIT_ENDERECO_NUMERO))
+        adicionarSeDefinido(corpo, 'bairro', lerTexto(INPUT_EDIT_ENDERECO_BAIRRO))
+        adicionarSeDefinido(corpo, 'cidade', lerTexto(INPUT_EDIT_ENDERECO_CIDADE))
+        adicionarSeDefinido(corpo, 'referencia', lerTexto(INPUT_EDIT_ENDERECO_REFERENCIA))
+
+        const res = await requisicaoApi(`/addresses/${Number(idEdicao)}`, {
+            method: 'PUT',
+            body: corpo,
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_EDITAR_ENDERECO,
+                res.erro || 'Não foi possível atualizar o endereço.',
+                'erro'
+            )
+            return
+        }
+
+        fecharModalAdmin(MODAL_EDITAR_ENDERECO)
+        mostrarMensagemAdmin(`Endereço #${Number(idEdicao)} atualizado.`, 'sucesso')
+        await carregarEnderecos()
     })
 }
 

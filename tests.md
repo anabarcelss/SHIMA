@@ -12,9 +12,9 @@ Os testes rodam com módulos nativos do **Node.js** (`node:test`, `node:assert/s
 tests/
 ├── runTests.js                  # Orquestrador CLI acionado por `npm test`
 ├── integration.test.js          # Fluxos ponta a ponta (18 testes: cadastro, login, refresh 15m, perfil, cardápio/carrinho/pagamento, admin, busca, modais <dialog>)
-├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-051)
-├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-008)
-├── cicd.test.js                 # Suíte da esteira CI/CD (CICD-01, CICD-07, CICD-08, CICD-09, CICD-10, CICD-11)
+├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-053)
+├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-009)
+├── cicd.test.js                 # Suíte da esteira CI/CD (CICD-01, CICD-07..CICD-12)
 ├── liveBackend.test.js          # Integração ao vivo contra Backend/SHIMA (ou ../shima) com Express + MySQL
 └── helpers/
     ├── domSandbox.js            # Parseia os HTMLs reais, simula Cookie Jar HttpOnly/localStorage/select/fetch real
@@ -84,7 +84,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-051`
+### Catálogo `REG-001` a `REG-053`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -139,6 +139,8 @@ tests/
 | `REG-049` | Subtítulo `#perfilSaudacao` ilegível por baixo contraste (`1,07:1` devido à especificidade de `style.css`) e demais falhas de contraste WCAG AA | Valida especificidade maior em `css/perfil.css` garantindo texto claro sobre `#141418`, remoção de `#535353` em `.footer__login p`, dourado escuro (`>= 4,5:1`) sobre `#F7F5EC` na Home, contraste AA nos badges de loja, bordas de `input`/`select`/`textarea` `>= 3:1` (SC 1.4.11) e indicador `:focus-visible` global. |
 | `REG-050` | Reintrodução de `require(path.resolve(...))`, ausência do comando `npm run lint` ou omissão das regras WCAG AA / lint nos `AGENTS.md` | Executa `node ./scripts/lint-imports.js` (`exit code 0`), valida bloqueio de `require(path.resolve(...))`, `require(path.join(__dirname, literal))` e `node_modules` preservando exceções documentadas, e verifica presença das regras de WCAG Nível AA (`4,5:1`/`3:1`, `SC 1.4.3`, `SC 1.4.11`) e `npm run lint` no `AGENTS.md`. |
 | `REG-051` | Filtro de horas na aba Pedidos falhando na virada da meia-noite, resposta atrasada do modal sobrescrevendo sugestão atual ou XSS nas buscas e timestamps | Simula relógio às `01:00` BRT filtrando `"Últimas 3h"` (`?hours=3`) mantendo pedidos de `23:30` do dia anterior, garante descarte por sequência de resposta atrasada (`160ms`) em `#buscaItemPedido`, verifica bloqueio anti-XSS em `<dialog>`/sugestões (`_innerHTMLWrites === 0`) e exibe `Feito em: DD/MM/AAAA às HH:mm`. |
+| `REG-052` | Transições sequenciais de busca em Clientes/Pedidos ou filtro por horas mantendo cards antigos na tela | Alterna `#buscaClientes` (nome, `#ID`, `ID`, `< 3` letras com orientação e limpar) e `#buscaPedidos` / `#filtroHorasPedidos` (`1h`, `3h`, `6h`, personalizado `2.5h` e limpar) confirmando atualização e remoção estrita dos cards fora de cada recorte (`_innerHTMLWrites === 0`). |
+| `REG-053` | Edição inline mista para Clientes/Endereços/Cardápio ou impossibilidade de alterar/retirar taxa de entrega no modal de Pedido | Garante formulários inline dedicados ao cadastro, modais `<dialog>` ao clicar em `Editar` (Clientes/Endereços) ou direto no card (Cardápio, preservando botões internos), e alteração/adição/remoção (`#btnRetirarTaxaEntrega`) de `delivery_fee` no `#modalPedido` com recálculo do total. |
 
 ---
 
@@ -152,6 +154,7 @@ Executável via `npm run test:cicd`, validando o script de deploy zero-downtime 
 - **`CICD-09` (Auditoria e hardening de `.github/workflows/deploy-frontend.yml`):** verificar gatilho em `frontend-dev` e `workflow_dispatch`, `permissions: contents: read`, `concurrency` com `cancel-in-progress: false`, job `test` rodando `node --check` + `npm test`, `needs: [test]` no deploy, uso exclusivo de `secrets.*` + `known_hosts` com `StrictHostKeyChecking=yes` e ausência de interpolação insegura `${{ github.event.* }}`.
 - **`CICD-10` (Contrato da documentação `CICD.md` e referências):** confirmar que `CICD.md` traz nas primeiras 45 linhas o tutorial direto de troca de `frontend-dev`/`backend-dev` para `main`/`backend`, além de explicar a esteira, secrets e rollback, com links atualizados em `README.md`, `AGENTS.md` e `tests.md`.
 - **`CICD-11` (Sanitização SSH e pré-validação de `known_hosts`):** verificar em `.github/workflows/deploy-frontend.yml` a remoção de `\r`/espaços dos segredos SSH, a pré-checagem via `ssh-keygen -F` (tratando porta `22` e `[host]:porta`), a detecção diagnóstica de chave `.pub` de usuário colada por engano em `VPS_HOST_KEY` mantendo `StrictHostKeyChecking=yes`, e o comando atualizado em `CICD.md`.
+- **`CICD-12` (Proteção contra truncamento de `stdin` em `bash -s`):** simular smoke test consumindo `stdin` durante execução via `bash -s` → `deploy/deploy-frontend-vps.sh` encapsula o fluxo em `main()` e redireciona `</dev/null`, concluindo o deploy com `[Deploy Frontend] Concluído com sucesso!`, exigido por `.github/workflows/deploy-frontend.yml`.
 
 ---
 

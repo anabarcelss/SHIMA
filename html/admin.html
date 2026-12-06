@@ -248,6 +248,13 @@
                                 Mesa (se consumo local)
                                 <input type="text" id="pedidoTableNumber" maxlength="20" placeholder="Ex: 04">
                             </label>
+                            <div class="admin__campo__taxa">
+                                <label>
+                                    Taxa de Entrega (R$)
+                                    <input type="text" id="pedidoDeliveryFee" inputmode="decimal" placeholder="Ex: 10.00 ou 0 para retirar">
+                                </label>
+                                <button type="button" class="admin__btn" id="btnRetirarTaxaEntrega">Retirar taxa (R$ 0,00)</button>
+                            </div>
                             <label>
                                 Valor Total (R$) — edição
                                 <input type="text" id="pedidoTotalAmount" inputmode="decimal" placeholder="Ex: 64.90">
@@ -323,8 +330,7 @@
                 </div>
 
                 <form id="formMenuItem" class="admin__form">
-                    <h4>Cadastrar ou editar prato</h4>
-                    <input type="hidden" id="menuItemId">
+                    <h4>Cadastrar novo prato</h4>
                     <div class="admin__grid">
                         <label>
                             Nome do Prato
@@ -370,10 +376,54 @@
                         <textarea id="menuDescription" rows="2" placeholder="Descrição do prato"></textarea>
                     </label>
                     <div class="admin__form__acoes">
-                        <button type="submit" class="container__botao_cardapio" id="btnSalvarMenuItem">Salvar prato</button>
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarMenuItem">Cadastrar prato</button>
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparMenuItem">Limpar formulário</button>
                     </div>
                 </form>
+
+                <dialog id="modalEditarMenuItem" class="admin__modal" aria-labelledby="tituloModalEditarMenuItem">
+                    <form id="formEditarMenuItem" class="admin__form">
+                        <div class="admin__modal__topo">
+                            <h4 id="tituloModalEditarMenuItem">Editar prato</h4>
+                        </div>
+                        <p id="mensagemModalEditarMenuItem" class="mensagem__form" role="alert" aria-live="polite"></p>
+                        <input type="hidden" id="editMenuItemId">
+                        <div class="admin__grid">
+                            <label>
+                                Nome do Prato
+                                <input type="text" id="editMenuName" placeholder="Ex: Combinado Salmão 20 peças">
+                            </label>
+                            <label>
+                                Categoria
+                                <input type="text" id="editMenuCategory" list="listaCategoriasCardapio" placeholder="Ex: Combos Individuais, Entradas, Bebidas">
+                            </label>
+                            <label>
+                                Preço (R$)
+                                <input type="text" id="editMenuPrice" inputmode="decimal" placeholder="Ex: 59.90">
+                            </label>
+                            <label>
+                                Peças / Quantidade
+                                <input type="text" id="editMenuQuantity" inputmode="numeric" placeholder="Ex: 20">
+                            </label>
+                            <label>
+                                Estoque
+                                <input type="text" id="editMenuStock" inputmode="numeric" placeholder="Ex: 30">
+                            </label>
+                        </div>
+                        <label class="admin__campo__largo">
+                            Ingredientes
+                            <input type="text" id="editMenuIngredients" placeholder="Ex: Salmão fresco, arroz, alga nori">
+                        </label>
+                        <label class="admin__campo__largo">
+                            Descrição
+                            <textarea id="editMenuDescription" rows="2" placeholder="Descrição do prato"></textarea>
+                        </label>
+                        <div class="admin__form__acoes">
+                            <button type="submit" class="container__botao_cardapio" id="btnSalvarEditarMenuItem">Salvar alterações</button>
+                            <button type="button" class="container__botao container__botao--secundario" id="btnFecharModalEditarMenuItem">Cancelar</button>
+                        </div>
+                    </form>
+                </dialog>
 
                 <div id="listaMenuItems" class="admin__lista"></div>
 
@@ -455,8 +505,7 @@
                 </div>
 
                 <form id="formCliente" class="admin__form">
-                    <h4>Cadastrar ou editar cliente</h4>
-                    <input type="hidden" id="clienteId">
+                    <h4>Cadastrar novo cliente</h4>
                     <div class="admin__grid">
                         <label>
                             Nome Completo
@@ -471,8 +520,8 @@
                             <input type="text" id="clientePhone" maxlength="20" placeholder="(00) 00000-0000">
                         </label>
                         <label>
-                            Senha (obrigatória ao criar)
-                            <input type="password" id="clientePassword" placeholder="Deixe vazio para manter">
+                            Senha
+                            <input type="password" id="clientePassword" placeholder="Crie uma senha">
                         </label>
                         <label>
                             Repetir Senha
@@ -508,10 +557,70 @@
                         </label>
                     </div>
                     <div class="admin__form__acoes">
-                        <button type="submit" class="container__botao_cardapio" id="btnSalvarCliente">Salvar cliente</button>
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarCliente">Cadastrar cliente</button>
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparCliente">Limpar formulário</button>
                     </div>
                 </form>
+
+                <dialog id="modalEditarCliente" class="admin__modal" aria-labelledby="tituloModalEditarCliente">
+                    <form id="formEditarCliente" class="admin__form">
+                        <div class="admin__modal__topo">
+                            <h4 id="tituloModalEditarCliente">Editar cliente</h4>
+                        </div>
+                        <p id="mensagemModalEditarCliente" class="mensagem__form" role="alert" aria-live="polite"></p>
+                        <input type="hidden" id="editClienteId">
+                        <div class="admin__grid">
+                            <label>
+                                Nome Completo
+                                <input type="text" id="editClienteName" placeholder="Nome do cliente">
+                            </label>
+                            <label>
+                                CPF
+                                <input type="text" id="editClienteCpf" maxlength="14" placeholder="000.000.000-00">
+                            </label>
+                            <label>
+                                WhatsApp / Telefone
+                                <input type="text" id="editClientePhone" maxlength="20" placeholder="(00) 00000-0000">
+                            </label>
+                            <label>
+                                Nova Senha (opcional)
+                                <input type="password" id="editClientePassword" placeholder="Deixe vazio para manter">
+                            </label>
+                            <label>
+                                CEP (opcional)
+                                <input type="text" id="editClienteCep" maxlength="9" placeholder="00000-000">
+                            </label>
+                            <label>
+                                UF
+                                <input type="text" id="editClienteEstado" maxlength="2" placeholder="ES">
+                            </label>
+                            <label>
+                                Rua
+                                <input type="text" id="editClienteRua" placeholder="Rua">
+                            </label>
+                            <label>
+                                Número
+                                <input type="text" id="editClienteNumero" placeholder="Número ou S/N">
+                            </label>
+                            <label>
+                                Bairro
+                                <input type="text" id="editClienteBairro" placeholder="Bairro">
+                            </label>
+                            <label>
+                                Cidade
+                                <input type="text" id="editClienteCidade" placeholder="Cidade">
+                            </label>
+                            <label>
+                                Referência
+                                <input type="text" id="editClienteReferencia" placeholder="Ponto de referência">
+                            </label>
+                        </div>
+                        <div class="admin__form__acoes">
+                            <button type="submit" class="container__botao_cardapio" id="btnSalvarEditarCliente">Salvar alterações</button>
+                            <button type="button" class="container__botao container__botao--secundario" id="btnFecharModalEditarCliente">Cancelar</button>
+                        </div>
+                    </form>
+                </dialog>
 
                 <form id="formBuscaClientes" class="admin__form admin__filtros">
                     <div class="admin__filtros__linha">
@@ -538,8 +647,7 @@
                 </div>
 
                 <form id="formEndereco" class="admin__form">
-                    <h4>Cadastrar ou editar endereço</h4>
-                    <input type="hidden" id="enderecoId">
+                    <h4>Cadastrar novo endereço</h4>
                     <div class="admin__grid">
                         <label>
                             ID do Cliente
@@ -575,10 +683,58 @@
                         </label>
                     </div>
                     <div class="admin__form__acoes">
-                        <button type="submit" class="container__botao_cardapio" id="btnSalvarEndereco">Salvar endereço</button>
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarEndereco">Cadastrar endereço</button>
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparEndereco">Limpar formulário</button>
                     </div>
                 </form>
+
+                <dialog id="modalEditarEndereco" class="admin__modal" aria-labelledby="tituloModalEditarEndereco">
+                    <form id="formEditarEndereco" class="admin__form">
+                        <div class="admin__modal__topo">
+                            <h4 id="tituloModalEditarEndereco">Editar endereço</h4>
+                        </div>
+                        <p id="mensagemModalEditarEndereco" class="mensagem__form" role="alert" aria-live="polite"></p>
+                        <input type="hidden" id="editEnderecoId">
+                        <div class="admin__grid">
+                            <label>
+                                Apelido / Nome
+                                <input type="text" id="editEnderecoName" placeholder="Ex: Casa, Trabalho">
+                            </label>
+                            <label>
+                                CEP
+                                <input type="text" id="editEnderecoCep" maxlength="9" placeholder="00000-000">
+                            </label>
+                            <label>
+                                UF
+                                <input type="text" id="editEnderecoEstado" maxlength="2" placeholder="ES">
+                            </label>
+                            <label>
+                                Rua
+                                <input type="text" id="editEnderecoRua" placeholder="Rua">
+                            </label>
+                            <label>
+                                Número
+                                <input type="text" id="editEnderecoNumero" placeholder="Número ou S/N">
+                            </label>
+                            <label>
+                                Bairro
+                                <input type="text" id="editEnderecoBairro" placeholder="Bairro">
+                            </label>
+                            <label>
+                                Cidade
+                                <input type="text" id="editEnderecoCidade" placeholder="Cidade">
+                            </label>
+                            <label>
+                                Referência
+                                <input type="text" id="editEnderecoReferencia" placeholder="Ponto de referência">
+                            </label>
+                        </div>
+                        <div class="admin__form__acoes">
+                            <button type="submit" class="container__botao_cardapio" id="btnSalvarEditarEndereco">Salvar alterações</button>
+                            <button type="button" class="container__botao container__botao--secundario" id="btnFecharModalEditarEndereco">Cancelar</button>
+                        </div>
+                    </form>
+                </dialog>
 
                 <div id="listaEnderecos" class="admin__lista"></div>
             </section>

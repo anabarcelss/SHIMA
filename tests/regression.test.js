@@ -2761,4 +2761,340 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             mockServer.state.menuDelayFn = null
         }
     })
+
+    it('REG-052: transições sequenciais de busca de clientes/pedidos e filtro por horas atualizam e isolam o DOM sem registros antigos', async () => {
+        const cpfAdm = gerarCpfValido(520)
+        const cpfA = gerarCpfValido(521)
+        const cpfB = gerarCpfValido(522)
+        const cpfC = gerarCpfValido(523)
+
+        mockServer.state.users.push(
+            { id: 920, name: 'Admin REG052', cpf: cpfAdm, phone: '27995200000', password: 'SenhaReg052!', role: 'admin', address: 'Rua Adm, 1' },
+            { id: 921, name: 'Larissa Exclusiva', cpf: cpfA, phone: '27995210001', password: 'SenhaReg052!', role: 'user', address: 'Rua A, 10' },
+            { id: 922, name: 'Rodrigo Secundario', cpf: cpfB, phone: '27995220002', password: 'SenhaReg052!', role: 'user', address: 'Rua B, 20' },
+            { id: 923, name: 'Beatriz Terceira', cpf: cpfC, phone: '27995230003', password: 'SenhaReg052!', role: 'user', address: 'Rua C, 30' }
+        )
+
+        const baseNow = new Date('2026-12-06T15:00:00.000-03:00')
+        const baseMs = baseNow.getTime()
+        const ped30m = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: 921,
+            order_date: new Date(baseMs - 30 * 60 * 1000).toISOString(),
+            order_items_id: 1,
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+            total_amount: 49.9,
+            order_type: 'pickup',
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+        }
+        const ped2h = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: 922,
+            order_date: new Date(baseMs - 2 * 60 * 60 * 1000).toISOString(),
+            order_items_id: 2,
+            order_items: [{ menu_item_id: 2, quantity: 1, unit_price: 38.0, subtotal: 38.0 }],
+            total_amount: 38.0,
+            order_type: 'pickup',
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+        }
+        const ped5h = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: 923,
+            order_date: new Date(baseMs - 5 * 60 * 60 * 1000).toISOString(),
+            order_items_id: 3,
+            order_items: [{ menu_item_id: 3, quantity: 1, unit_price: 29.5, subtotal: 29.5 }],
+            total_amount: 29.5,
+            order_type: 'pickup',
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+        }
+        const ped3d = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: 922,
+            order_date: new Date(baseMs - 3 * 24 * 60 * 60 * 1000).toISOString(),
+            order_items_id: 1,
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+            total_amount: 49.9,
+            order_type: 'pickup',
+            status: 'Entregue',
+            payment_method: 'Pix',
+        }
+        mockServer.state.orders.push(ped30m, ped2h, ped5h, ped3d)
+        mockServer.state.nowOverride = baseNow
+
+        const tokenAdm = mockServer.signJwt({ id: 920, cpf: cpfAdm, role: 'admin' })
+        try {
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdm },
+                initialStorage: { shima_usuario: JSON.stringify({ id: 920, name: 'Admin REG052' }) },
+            })
+            await adminPage.flushAsync(90)
+
+            // 1) Aba Clientes: transições por nome, #ID, ID, <3 letras e limpar
+            const listaClientes = adminPage.document.querySelector('#listaClientes')
+            assert.equal(listaClientes.textContent.includes('Larissa Exclusiva'), true)
+            assert.equal(listaClientes.textContent.includes('Rodrigo Secundario'), true)
+            assert.equal(listaClientes.textContent.includes('Beatriz Terceira'), true)
+
+            await adminPage.setInput('#buscaClientes', 'Larissa')
+            await adminPage.flushAsync(470)
+            assert.equal(listaClientes.textContent.includes('Larissa Exclusiva'), true)
+            assert.equal(listaClientes.textContent.includes('Rodrigo Secundario'), false)
+            assert.equal(listaClientes.textContent.includes('Beatriz Terceira'), false)
+
+            await adminPage.setInput('#buscaClientes', `#${ped2h.id}`)
+            await adminPage.flushAsync(470)
+            assert.equal(listaClientes.textContent.includes('Rodrigo Secundario'), true)
+            assert.equal(listaClientes.textContent.includes('Larissa Exclusiva'), false)
+            assert.equal(listaClientes.textContent.includes('Beatriz Terceira'), false)
+
+            await adminPage.setInput('#buscaClientes', String(ped5h.id))
+            await adminPage.flushAsync(470)
+            assert.equal(listaClientes.textContent.includes('Beatriz Terceira'), true)
+            assert.equal(listaClientes.textContent.includes('Rodrigo Secundario'), false)
+
+            await adminPage.setInput('#buscaClientes', 'Ma')
+            await adminPage.flushAsync(470)
+            assert.ok(listaClientes.textContent.includes('3 letras'))
+            assert.equal(listaClientes.textContent.includes('Larissa Exclusiva'), false)
+
+            await adminPage.document.querySelector('#btnLimparBuscaClientes').click()
+            await adminPage.flushAsync(80)
+            assert.equal(listaClientes.textContent.includes('Larissa Exclusiva'), true)
+            assert.equal(listaClientes.textContent.includes('Rodrigo Secundario'), true)
+            assert.equal(listaClientes.textContent.includes('Beatriz Terceira'), true)
+
+            // 2) Aba Pedidos: busca por nome, #ID e janelas sequenciais de horas (1h, 3h, 6h, custom 2h e limpar custom)
+            const listaPedidos = adminPage.document.querySelector('#listaPedidos')
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped30m.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped2h.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped5h.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped3d.id}`), false)
+
+            await adminPage.setInput('#buscaPedidos', 'Larissa')
+            await adminPage.flushAsync(470)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped30m.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped2h.id}`), false)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped5h.id}`), false)
+
+            await adminPage.setInput('#buscaPedidos', `#${ped3d.id}`)
+            await adminPage.flushAsync(470)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped3d.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped30m.id}`), false)
+
+            await adminPage.document.querySelector('#btnLimparFiltrosPedidos').click()
+            await adminPage.flushAsync(80)
+
+            await adminPage.setInput('#filtroHorasPedidos', '1')
+            await adminPage.flushAsync(80)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped30m.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped2h.id}`), false)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped5h.id}`), false)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped3d.id}`), false)
+
+            await adminPage.setInput('#filtroHorasPedidos', '3')
+            await adminPage.flushAsync(80)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped30m.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped2h.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped5h.id}`), false)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped3d.id}`), false)
+
+            await adminPage.setInput('#filtroHorasPedidos', '6')
+            await adminPage.flushAsync(80)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped30m.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped2h.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped5h.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped3d.id}`), false)
+
+            await adminPage.setInput('#filtroHorasPedidos', 'custom')
+            await adminPage.setInput('#inputHorasPersonalizadas', '2.5')
+            await adminPage.flushAsync(470)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped30m.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped2h.id}`), true)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped5h.id}`), false)
+
+            await adminPage.setInput('#inputHorasPersonalizadas', '')
+            await adminPage.flushAsync(470)
+            assert.equal(listaPedidos.textContent.includes(`Pedido #${ped5h.id}`), true)
+        } finally {
+            mockServer.state.nowOverride = null
+        }
+    })
+
+    it('REG-053: modais de edição para Clientes, Endereços e Cardápio (clique no card) e edição/remoção de taxa de entrega no modal de Pedido', async () => {
+        const cpfAdm = gerarCpfValido(530)
+        const cpfCli = gerarCpfValido(531)
+        mockServer.state.users.push(
+            { id: 930, name: 'Admin REG053', cpf: cpfAdm, phone: '27995300000', password: 'SenhaReg053!', role: 'admin', address: 'Rua Adm 53, 1' },
+            { id: 931, name: 'Cliente Modal REG053', cpf: cpfCli, phone: '27995310001', password: 'SenhaReg053!', role: 'user', address: 'Rua Cli 53, 2' }
+        )
+
+        const endReg = {
+            id: mockServer.state.nextAddressId++,
+            customer_id: 931,
+            name: 'Casa Original',
+            CEP: '29055200',
+            estado: 'ES',
+            rua: 'Rua Aleixo Netto',
+            numero_casa: '50',
+            bairro: 'Praia do Canto',
+            cidade: 'Vitória',
+            referencia: 'Portão azul',
+        }
+        mockServer.state.addresses.push(endReg)
+
+        const pedComTaxa = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: 931,
+            address_id: endReg.id,
+            delivery_address: '[Casa Original] Rua Aleixo Netto, 50 - Praia do Canto, Vitória/ES - CEP 29055200',
+            delivery_fee: 10.0,
+            delivery_fee_to_be_arranged: false,
+            order_date: new Date().toISOString(),
+            order_items_id: 1,
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+            total_amount: 59.9,
+            order_type: 'delivery',
+            status: 'Confirmado',
+            payment_method: 'Dinheiro',
+        }
+        const pedACombinar = {
+            id: mockServer.state.nextOrderId++,
+            customer_id: 931,
+            address_id: endReg.id,
+            delivery_address: 'Vila Velha - Centro',
+            delivery_fee: 0,
+            delivery_fee_to_be_arranged: true,
+            order_date: new Date().toISOString(),
+            order_items_id: 2,
+            order_items: [{ menu_item_id: 2, quantity: 1, unit_price: 38.0, subtotal: 38.0 }],
+            total_amount: 38.0,
+            order_type: 'delivery',
+            status: 'Confirmado',
+            payment_method: 'Pix',
+        }
+        mockServer.state.orders.push(pedComTaxa, pedACombinar)
+
+        const tokenAdm = mockServer.signJwt({ id: 930, cpf: cpfAdm, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdm },
+            initialStorage: { shima_usuario: JSON.stringify({ id: 930, name: 'Admin REG053' }) },
+        })
+        await adminPage.flushAsync(90)
+
+        // 1) Formulários inline permanecem apenas para criação (botões Cadastrar)
+        assert.equal(adminPage.document.querySelector('#clienteId'), null)
+        assert.equal(adminPage.document.querySelector('#enderecoId'), null)
+        assert.equal(adminPage.document.querySelector('#menuItemId'), null)
+
+        // 2) Edição de Cliente via modal <dialog id="modalEditarCliente">
+        const cardCli = adminPage.document
+            .querySelectorAll('#listaClientes .admin__card')
+            .find((c) => c.textContent.includes('Cliente Modal REG053'))
+        await cardCli.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Editar').click()
+        const modalCli = adminPage.document.querySelector('#modalEditarCliente')
+        assert.equal(modalCli.open, true)
+
+        await adminPage.setInput('#editClienteName', 'A')
+        await adminPage.submitForm('#formEditarCliente')
+        await adminPage.flushAsync(50)
+        assert.equal(modalCli.open, true)
+        assert.ok(adminPage.document.querySelector('#mensagemModalEditarCliente').textContent.trim().length > 0)
+
+        await adminPage.setInput('#editClienteName', 'Cliente Modal Editado')
+        await adminPage.submitForm('#formEditarCliente')
+        await adminPage.flushAsync(60)
+        assert.equal(modalCli.open, false)
+        assert.ok(adminPage.document.querySelector('#listaClientes').textContent.includes('Cliente Modal Editado'))
+
+        // 3) Edição de Endereço via modal <dialog id="modalEditarEndereco">
+        const cardEnd = adminPage.document
+            .querySelectorAll('#listaEnderecos .admin__card')
+            .find((c) => c.textContent.includes(`Endereço #${endReg.id}`))
+        await cardEnd.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Editar').click()
+        const modalEnd = adminPage.document.querySelector('#modalEditarEndereco')
+        assert.equal(modalEnd.open, true)
+        await adminPage.setInput('#editEnderecoRua', 'Rua Aleixo Editada')
+        await adminPage.submitForm('#formEditarEndereco')
+        await adminPage.flushAsync(60)
+        assert.equal(modalEnd.open, false)
+        assert.ok(adminPage.document.querySelector('#listaEnderecos').textContent.includes('Rua Aleixo Editada'))
+
+        // 4) Cardápio: clicar direto no card abre <dialog id="modalEditarMenuItem"> e botão interno não dispara modal
+        const cardMenu = adminPage.document
+            .querySelectorAll('#listaMenuItems .admin__card')
+            .find((c) => c.textContent.includes('#1 —'))
+        const btnIndisponibilizar = cardMenu
+            .querySelectorAll('.admin__btn')
+            .find((b) => b.textContent.includes('Indisponibilizar'))
+        await btnIndisponibilizar.click()
+        await adminPage.flushAsync(60)
+        const modalMenu = adminPage.document.querySelector('#modalEditarMenuItem')
+        assert.equal(modalMenu.open, false)
+
+        const cardMenuAtualizado = adminPage.document
+            .querySelectorAll('#listaMenuItems .admin__card')
+            .find((c) => c.textContent.includes('#1 —'))
+        await cardMenuAtualizado.click()
+        assert.equal(modalMenu.open, true)
+        await adminPage.setInput('#editMenuName', 'Combo Salmão Editado Modal')
+        await adminPage.submitForm('#formEditarMenuItem')
+        await adminPage.flushAsync(60)
+        assert.equal(modalMenu.open, false)
+        assert.ok(adminPage.document.querySelector('#listaMenuItems').textContent.includes('Combo Salmão Editado Modal'))
+
+        // 5) Modal Pedido: alterar taxa (10 -> 14), retirar taxa (#btnRetirarTaxaEntrega -> 0) e adicionar taxa (12)
+        const modalPedido = adminPage.document.querySelector('#modalPedido')
+        const cardPed1 = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedComTaxa.id}`))
+        await cardPed1.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Editar').click()
+        assert.equal(modalPedido.open, true)
+        assert.equal(adminPage.document.querySelector('#pedidoDeliveryFee').value, '10')
+
+        await adminPage.setInput('#pedidoDeliveryFee', '14')
+        assert.equal(adminPage.document.querySelector('#pedidoTotalAmount').value, '63.90')
+        await adminPage.submitForm('#formPedido')
+        await adminPage.flushAsync(60)
+        assert.equal(modalPedido.open, false)
+        const ped1AfterAlter = mockServer.state.orders.find((o) => o.id === pedComTaxa.id)
+        assert.equal(Number(ped1AfterAlter.delivery_fee), 14)
+        assert.equal(Number(ped1AfterAlter.total_amount), 63.9)
+
+        // Retirar taxa pelo botão #btnRetirarTaxaEntrega
+        const cardPed1B = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedComTaxa.id}`))
+        await cardPed1B.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Editar').click()
+        await adminPage.document.querySelector('#btnRetirarTaxaEntrega').click()
+        assert.equal(adminPage.document.querySelector('#pedidoDeliveryFee').value, '0')
+        assert.equal(adminPage.document.querySelector('#pedidoTotalAmount').value, '49.90')
+        await adminPage.submitForm('#formPedido')
+        await adminPage.flushAsync(60)
+        const ped1AfterRemove = mockServer.state.orders.find((o) => o.id === pedComTaxa.id)
+        assert.equal(Number(ped1AfterRemove.delivery_fee), 0)
+        assert.equal(Number(ped1AfterRemove.total_amount), 49.9)
+
+        // Adicionar taxa de R$ 12,00 no pedido "a combinar"
+        const cardPed2 = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedACombinar.id}`))
+        await cardPed2.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Editar').click()
+        await adminPage.setInput('#pedidoDeliveryFee', '12')
+        assert.equal(adminPage.document.querySelector('#pedidoTotalAmount').value, '50.00')
+        await adminPage.submitForm('#formPedido')
+        await adminPage.flushAsync(60)
+        const ped2AfterAdd = mockServer.state.orders.find((o) => o.id === pedACombinar.id)
+        assert.equal(Number(ped2AfterAdd.delivery_fee), 12)
+        assert.equal(Boolean(ped2AfterAdd.delivery_fee_to_be_arranged), false)
+        assert.equal(Number(ped2AfterAdd.total_amount), 50)
+        assert.equal(adminPage.document.querySelector('#listaPedidos')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#listaClientes')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#listaEnderecos')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#listaMenuItems')._innerHTMLWrites, 0)
+    })
 })

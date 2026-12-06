@@ -109,6 +109,9 @@ exit 0
         `#!/usr/bin/env bash
 set -euo pipefail
 echo "SMOKE_CALLED" >> "\${STUB_LOG:?}"
+if [ "\${STUB_DRAIN_STDIN:-0}" = "1" ]; then
+    cat >/dev/null
+fi
 if [ "\${STUB_SMOKE_FAIL:-0}" = "1" ]; then
     echo "Smoke test frontend falhou simulado" >&2
     exit 1
@@ -343,5 +346,31 @@ describe('Esteira CI/CD — Frontend SHIMA (tests/cicd.test.js)', () => {
             doc.includes('shima_cicd.pub'),
             'CICD.md deve alertar explicitamente para não colar shima_cicd.pub em VPS_HOST_KEY'
         )
+    })
+
+    it('CICD-12: execução via bash -s sobrevive a smoke test que drena stdin e workflow valida marcador final', () => {
+        const ctx = createTempFrontendRepos()
+        const sha = ctx.commitToOrigin(
+            'frontend-dev',
+            { 'js/admin.js': '// admin v2\n' },
+            'fix: protege deploy frontend via stdin'
+        )
+
+        const res = ctx.runDeploy({
+            deployBranch: 'frontend-dev',
+            viaStdin: true,
+            extraEnv: { STUB_DRAIN_STDIN: '1' },
+        })
+        assert.equal(res.status, 0, `Deploy frontend via stdin falhou: ${res.stderr}\n${res.stdout}`)
+        assert.equal(git(ctx.vpsDir, ['rev-parse', 'HEAD']), sha)
+        assert.ok(ctx.readLogLines().includes('SMOKE_CALLED'))
+        assert.ok(res.stdout.includes('[Deploy Frontend] Concluído com sucesso!'))
+
+        const deployScript = fs.readFileSync(deployScriptPath, 'utf8')
+        assert.match(deployScript, /main\(\)\s*\{/)
+        assert.match(deployScript, /<\/dev\/null/)
+
+        const yml = fs.readFileSync(workflowPath, 'utf8')
+        assert.ok(yml.includes('[Deploy Frontend] Concluído com sucesso!'))
     })
 })

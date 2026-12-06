@@ -71,6 +71,9 @@
         'Pedidos cancelados não podem ser reabertos': 'Pedidos cancelados não podem ser reabertos.',
         'Observações inválidas: máximo de 1000 caracteres': 'As observações devem ter no máximo 1000 caracteres.',
         'Valor total do pedido inválido': 'Informe um valor total válido.',
+        'Taxa de entrega inválida: informe um valor entre 0 e 10000': 'Informe uma taxa de entrega válida (R$ 0,00 ou maior).',
+        'Campo delivery_fee_to_be_arranged deve ser booleano (true ou false)':
+            'Não foi possível atualizar a configuração da taxa de entrega.',
         'Forma de pagamento inválida. Opções permitidas: Cartão Crédito, Cartão Débito, Cartão Crédito e Débito, Pix, Voucher, Dinheiro':
             'Selecione uma forma de pagamento válida.',
         'Telefone do cliente não informado.': 'Telefone do cliente não encontrado para envio no WhatsApp.',

@@ -152,7 +152,7 @@ SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-051 / SEC-001..SEC-009
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-053 / SEC-001..SEC-009
 ├── .github/
 │   └── workflows/
 │       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)
@@ -192,7 +192,7 @@ SHIMA/
 │   ├── pagamento.html        # Pagamento (Dinheiro/Cartão auto-aceito vs Pix + bloco de encomenda com loja fechada)
 │   ├── perfil.html           # Perfil do cliente (logo + Voltar, leitura/edição, Pedidos, Favoritos e Endereços com modal)
 │   ├── relatar-erro.html     # Tela de relato de feedback de erro em modo desenvolvimento
-│   └── admin.html            # Painel Administrativo com status da loja, Dashboard e CRUD completo dos módulos
+│   └── admin.html            # Painel Administrativo com status da loja, Dashboard, busca Pedidos/Clientes e modais <dialog> (Pedido, Impressora, Editar Cliente/Endereço/Cardápio)
 ├── js/
 │   ├── api.js                # Config da API, máscaras, sessão 15 min + /refresh + /logout, anti-Open Redirect, erros seguros
 │   ├── login.js              # Alternância WhatsApp/CPF, rememberMe e envio do POST /login
@@ -202,12 +202,12 @@ SHIMA/
 │   ├── pagamento.js          # Envio autenticado POST /pedidos, fluxo Dinheiro/Cartão vs Pix e envio de encomenda (403 RESTAURANT_CLOSED)
 │   ├── perfil.js             # Perfil do cliente em leitura/edição, modal de endereços ViaCEP, favoritos (Pedir novamente) e pedidos
 │   ├── relatar-erro.js       # Envio e edição de relatos de erro e perfil de aparelho em modo desenvolvimento
-│   └── admin.js              # Guarda admin + status da loja + Dashboard + filtros/busca Pedidos e Clientes (400ms) + modais <dialog> + busca Full-Text de cardápio (550ms) + CEP e WhatsApp
+│   └── admin.js              # Guarda admin + status da loja + Dashboard + filtros/busca Pedidos e Clientes (400ms) + modais <dialog> de edição (Cliente/Endereço/Cardápio/Pedido com taxa de entrega/Impressora) + busca Full-Text de cardápio (550ms) + CEP e WhatsApp
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
     ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (18 testes)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-051
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-053
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-009)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (4 testes)

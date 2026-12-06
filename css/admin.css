@@ -813,3 +813,23 @@
     color: var(--branco-destaque);
     opacity: 0.85;
 }
+
+#adminConteudo .admin__card--clicavel {
+    cursor: pointer;
+    transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+#adminConteudo .admin__card--clicavel:hover,
+#adminConteudo .admin__card--clicavel:focus-visible {
+    border-color: var(--dourado-texto);
+}
+
+#adminConteudo .admin__campo__taxa {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+#adminConteudo .admin__campo__taxa .admin__btn {
+    align-self: flex-start;
+}

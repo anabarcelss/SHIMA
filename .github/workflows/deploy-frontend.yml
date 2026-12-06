@@ -138,6 +138,8 @@ jobs:
           set -euo pipefail
           CLEAN_HOST="$(printf '%s' "${VPS_HOST}" | tr -d '\r' | xargs)"
           CLEAN_USER="$(printf '%s' "${VPS_USER}" | tr -d '\r' | xargs)"
+          DEPLOY_LOG="$(mktemp)"
+          trap 'rm -f "${DEPLOY_LOG}"' EXIT
           ssh -p "${EFFECTIVE_PORT}" \
             -i ~/.ssh/id_ed25519 \
             -o BatchMode=yes \
@@ -145,7 +147,11 @@ jobs:
             -o UserKnownHostsFile=~/.ssh/known_hosts \
             -o ConnectTimeout=15 \
             "${CLEAN_USER}@${CLEAN_HOST}" \
-            "DEPLOY_BRANCH='${TARGET_BRANCH}' FRONTEND_DIR='${EFFECTIVE_FRONTEND_DIR}' bash -s" < deploy/deploy-frontend-vps.sh
+            "DEPLOY_BRANCH='${TARGET_BRANCH}' FRONTEND_DIR='${EFFECTIVE_FRONTEND_DIR}' bash -s" < deploy/deploy-frontend-vps.sh | tee "${DEPLOY_LOG}"
+          if ! grep -qF "[Deploy Frontend] Concluído com sucesso!" "${DEPLOY_LOG}"; then
+            echo "Erro: deploy remoto do frontend encerrou sem confirmar '[Deploy Frontend] Concluído com sucesso!' (possível truncamento de stdin)." >&2
+            exit 1
+          fi
 
       - name: Limpar credenciais SSH temporárias do runner
         if: always()

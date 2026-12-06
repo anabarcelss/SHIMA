@@ -3097,4 +3097,41 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal(adminPage.document.querySelector('#listaEnderecos')._innerHTMLWrites, 0)
         assert.equal(adminPage.document.querySelector('#listaMenuItems')._innerHTMLWrites, 0)
     })
+
+    it('REG-054: modais <dialog> do admin e perfil ficam centralizados no desktop e mobile sobrepondo o reset global * { margin: 0 }', () => {
+        const styleCss = fs.readFileSync(path.join(ROOT_DIR, 'css/style.css'), 'utf8')
+        const adminCss = fs.readFileSync(path.join(ROOT_DIR, 'css/admin.css'), 'utf8')
+        const perfilCss = fs.readFileSync(path.join(ROOT_DIR, 'css/perfil.css'), 'utf8')
+        const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
+
+        assert.match(styleCss, /\*\s*\{\s*margin:\s*0\s*;/, 'style.css mantém reset global')
+
+        const blocoAdminModal = adminCss.match(/#adminConteudo\s+\.admin__modal\s*\{[\s\S]*?\}/)
+        assert.ok(blocoAdminModal, 'css/admin.css deve estilizar #adminConteudo .admin__modal')
+        assert.match(blocoAdminModal[0], /position:\s*fixed\s*;/)
+        assert.match(blocoAdminModal[0], /inset:\s*0\s*;/)
+        assert.match(blocoAdminModal[0], /margin:\s*auto\s*;/)
+
+        const blocoAdminMobile = adminCss.match(/@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*#adminConteudo\s+\.admin__modal[\s\S]*#adminConteudo\s+\.admin__modal\s+\.admin__grid\s*\{[\s\S]*?grid-template-columns:\s*1fr\s*;/)
+        assert.ok(blocoAdminMobile, 'css/admin.css deve adaptar largura, margem e grid do modal no mobile <= 600px')
+
+        const blocoPerfilModal = perfilCss.match(/\.modal__endereco\s*\{[\s\S]*?\}/)
+        assert.ok(blocoPerfilModal, 'css/perfil.css deve estilizar .modal__endereco')
+        assert.match(blocoPerfilModal[0], /position:\s*fixed\s*;/)
+        assert.match(blocoPerfilModal[0], /inset:\s*0\s*;/)
+        assert.match(blocoPerfilModal[0], /margin:\s*auto\s*;/)
+
+        for (const modalId of [
+            'modalConfigImpressora',
+            'modalPedido',
+            'modalEditarMenuItem',
+            'modalEditarCliente',
+            'modalEditarEndereco',
+        ]) {
+            assert.ok(
+                adminHtml.includes(`id="${modalId}" class="admin__modal"`),
+                `admin.html deve aplicar classe admin__modal em #${modalId}`
+            )
+        }
+    })
 })

@@ -371,6 +371,9 @@
 }
 
 .modal__endereco {
+    position: fixed;
+    inset: 0;
+    margin: auto;
     background-color: var(--cor-de-fundo-baloes);
     color: var(--branco-destaque);
     border: 1px solid var(--dourado-texto);

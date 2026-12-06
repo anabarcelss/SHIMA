@@ -741,16 +741,32 @@
 }
 
 #adminConteudo .admin__modal {
+    position: fixed;
+    inset: 0;
+    margin: auto;
     background-color: var(--cor-de-fundo-baloes);
     color: var(--branco-destaque);
     border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
     border-radius: 12px;
     padding: 0;
-    width: min(760px, 94vw);
-    max-width: 94vw;
-    max-height: 90vh;
+    width: min(760px, calc(100vw - 24px));
+    max-width: calc(100vw - 24px);
+    max-height: min(90vh, 90dvh);
     overflow-y: auto;
     box-sizing: border-box;
+}
+
+@media (max-width: 600px) {
+    #adminConteudo .admin__modal {
+        width: calc(100vw - 20px);
+        max-width: calc(100vw - 20px);
+        max-height: min(90vh, 90dvh);
+        margin: auto;
+    }
+
+    #adminConteudo .admin__modal .admin__grid {
+        grid-template-columns: 1fr;
+    }
 }
 
 #adminConteudo .admin__modal::backdrop {

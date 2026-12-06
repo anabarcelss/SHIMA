@@ -116,7 +116,7 @@ Requer apenas **Node.js** nativo:
 npm test                  # Roda integração + não-regressão + segurança/XSS + CI/CD + lint
 npm run lint              # Valida regra de require() sem path.resolve desnecessário
 npm run test:integration  # Roda apenas testes de integração (18 testes)
-npm run test:regression   # Roda apenas casos REG-001..REG-053 (53 testes)
+npm run test:regression   # Roda apenas casos REG-001..REG-054 (54 testes)
 npm run test:security     # Roda auditoria e testes SEC-001..SEC-009 (9 testes)
 npm run test:cicd         # Roda testes da esteira CI/CD e tutorial de troca dev -> prod (7 testes)
 npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (4 testes)

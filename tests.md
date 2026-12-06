@@ -12,7 +12,7 @@ Os testes rodam com módulos nativos do **Node.js** (`node:test`, `node:assert/s
 tests/
 ├── runTests.js                  # Orquestrador CLI acionado por `npm test`
 ├── integration.test.js          # Fluxos ponta a ponta (18 testes: cadastro, login, refresh 15m, perfil, cardápio/carrinho/pagamento, admin, busca, modais <dialog>)
-├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-053)
+├── regression.test.js           # Suíte de não-regressão (REG-001 a REG-054)
 ├── security.test.js             # Suíte de segurança e proteção anti-XSS/Open Redirect/Hardening (SEC-001 a SEC-009)
 ├── cicd.test.js                 # Suíte da esteira CI/CD (CICD-01, CICD-07..CICD-12)
 ├── liveBackend.test.js          # Integração ao vivo contra Backend/SHIMA (ou ../shima) com Express + MySQL
@@ -84,7 +84,7 @@ tests/
 - Nunca afrouxe ou pule (`skip`) um teste existente para fazer uma mudança passar.
 - Todo bug corrigido deve ganhar imediatamente um caso `REG-XXX` reproduzindo a falha original.
 
-### Catálogo `REG-001` a `REG-053`
+### Catálogo `REG-001` a `REG-054`
 
 | ID | Bug / Risco Prevenido | O que o teste garante |
 |---|---|---|
@@ -141,6 +141,7 @@ tests/
 | `REG-051` | Filtro de horas na aba Pedidos falhando na virada da meia-noite, resposta atrasada do modal sobrescrevendo sugestão atual ou XSS nas buscas e timestamps | Simula relógio às `01:00` BRT filtrando `"Últimas 3h"` (`?hours=3`) mantendo pedidos de `23:30` do dia anterior, garante descarte por sequência de resposta atrasada (`160ms`) em `#buscaItemPedido`, verifica bloqueio anti-XSS em `<dialog>`/sugestões (`_innerHTMLWrites === 0`) e exibe `Feito em: DD/MM/AAAA às HH:mm`. |
 | `REG-052` | Transições sequenciais de busca em Clientes/Pedidos ou filtro por horas mantendo cards antigos na tela | Alterna `#buscaClientes` (nome, `#ID`, `ID`, `< 3` letras com orientação e limpar) e `#buscaPedidos` / `#filtroHorasPedidos` (`1h`, `3h`, `6h`, personalizado `2.5h` e limpar) confirmando atualização e remoção estrita dos cards fora de cada recorte (`_innerHTMLWrites === 0`). |
 | `REG-053` | Edição inline mista para Clientes/Endereços/Cardápio ou impossibilidade de alterar/retirar taxa de entrega no modal de Pedido | Garante formulários inline dedicados ao cadastro, modais `<dialog>` ao clicar em `Editar` (Clientes/Endereços) ou direto no card (Cardápio, preservando botões internos), e alteração/adição/remoção (`#btnRetirarTaxaEntrega`) de `delivery_fee` no `#modalPedido` com recálculo do total. |
+| `REG-054` | Modais `<dialog>` ancorados no canto superior esquerdo pelo reset `* { margin: 0 }` de `style.css` no desktop ou mobile | Confirma `position: fixed; inset: 0; margin: auto;` em `#adminConteudo .admin__modal` (`css/admin.css`) e `.modal__endereco` (`css/perfil.css`), adaptação responsiva mobile (`<= 600px`) com grid em 1 coluna e presença da classe `.admin__modal` nos 5 `<dialog>` do `admin.html`. |
 
 ---
 

@@ -152,7 +152,7 @@ SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-053 / SEC-001..SEC-009
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-054 / SEC-001..SEC-009
 ├── .github/
 │   └── workflows/
 │       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)
@@ -207,7 +207,7 @@ SHIMA/
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
     ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (18 testes)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-053
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-054
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-009)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (4 testes)

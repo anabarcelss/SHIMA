@@ -1,7 +1,20 @@
 const { Op } = require("sequelize");
 const Services = require("./Services.js");
-const { buildFullTextBooleanQuery } = require("../middlewares/inputValidator.js");
+const {
+    buildFullTextBooleanQuery,
+    escapeSqlLike,
+    sanitizePhone,
+    sanitizeText,
+} = require("../middlewares/inputValidator.js");
 const dataSource = require("../models");
+
+const CUSTOMER_SENSITIVE_FIELDS = [
+    'password',
+    'reset_code_hash',
+    'reset_expires_at',
+    'reset_attempts',
+    'reset_requested_at',
+];
 
 function buildCustomerFullTextCondition(term) {
     const booleanQuery = buildFullTextBooleanQuery(term);
@@ -42,26 +55,31 @@ class CustomerServices extends Services {
         }
 
         if (filters.search) {
+            const orConds = [];
             const nameCond = buildCustomerFullTextCondition(filters.search);
-            let orderCustomerId = null;
+            if (nameCond) {
+                orConds.push(nameCond);
+            }
             if (filters.searchOrderId) {
                 const matchedOrder = await dataSource.Order.findByPk(Number(filters.searchOrderId), {
                     attributes: ['customer_id'],
                     raw: true,
                 });
                 if (matchedOrder && matchedOrder.customer_id) {
-                    orderCustomerId = Number(matchedOrder.customer_id);
+                    orConds.push({ id: Number(matchedOrder.customer_id) });
                 }
             }
+            const rawDigits = String(filters.search).replace(/\D/g, '');
+            const normPhone = sanitizePhone(filters.search);
+            if (rawDigits.length >= 4) {
+                orConds.push({ phone: { [Op.like]: `%${escapeSqlLike(rawDigits)}%` } });
+            }
+            if (normPhone && normPhone.length >= 4 && normPhone !== rawDigits) {
+                orConds.push({ phone: { [Op.like]: `%${escapeSqlLike(normPhone)}%` } });
+            }
 
-            if (orderCustomerId && nameCond) {
-                andConditions.push({
-                    [Op.or]: [nameCond, { id: orderCustomerId }],
-                });
-            } else if (orderCustomerId) {
-                andConditions.push({ id: orderCustomerId });
-            } else if (nameCond) {
-                andConditions.push(nameCond);
+            if (orConds.length > 0) {
+                andConditions.push(orConds.length === 1 ? orConds[0] : { [Op.or]: orConds });
             } else {
                 andConditions.push({ id: -1 });
             }
@@ -69,36 +87,99 @@ class CustomerServices extends Services {
 
         return this.findPaginatedOrBounded(pagination, {
             ...(andConditions.length > 0 ? { where: { [Op.and]: andConditions } } : {}),
-            attributes: { exclude: ['password'] },
+            attributes: { exclude: CUSTOMER_SENSITIVE_FIELDS },
             include: [{ model: dataSource.Address, as: 'addresses' }],
             order: [['id', 'ASC']],
         });
     }
 
-    // Exclui o campo password ao buscar cliente por ID e inclui endereços vinculados
+    // Exclui campos sensíveis ao buscar cliente por ID e inclui endereços vinculados
     async getRegistryById(id) {
         return dataSource[this.model].findByPk(id, {
-            attributes: { exclude: ['password'] },
+            attributes: { exclude: CUSTOMER_SENSITIVE_FIELDS },
             include: [{ model: dataSource.Address, as: 'addresses' }],
         });
     }
 
-    // Busca cliente por CPF mantendo password para verificação de login e unicidade
-    async getCustomerByCpf(cpf) {
-        return dataSource[this.model].findOne({
-            where: { cpf }
+    // Busca rápida de clientes para o PDV por nome (curto ou completo) ou telefone sem expor password/cpf/reset_*
+    async searchCustomersForAdmin(queryText, { limit = 20 } = {}) {
+        const cleanText = sanitizeText(String(queryText || ''));
+        const rawDigits = String(queryText || '').replace(/\D/g, '');
+        const normPhone = sanitizePhone(queryText);
+        const orConditions = [];
+
+        if (rawDigits.length >= 3) {
+            orConditions.push({ phone: { [Op.like]: `%${escapeSqlLike(rawDigits)}%` } });
+        }
+        if (normPhone && normPhone.length >= 3 && normPhone !== rawDigits) {
+            orConditions.push({ phone: { [Op.like]: `%${escapeSqlLike(normPhone)}%` } });
+        }
+        if (cleanText && /[a-zA-ZÀ-ÿ]{2,}/.test(cleanText)) {
+            const ftCond = buildCustomerFullTextCondition(cleanText);
+            if (ftCond) {
+                orConditions.push(ftCond);
+            }
+            orConditions.push({ name: { [Op.like]: `%${escapeSqlLike(cleanText)}%` } });
+        }
+
+        if (orConditions.length === 0) {
+            return [];
+        }
+
+        const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 20);
+        const rows = await dataSource[this.model].findAll({
+            where: { [Op.or]: orConditions },
+            attributes: ['id', 'name', 'phone', 'address', 'password'],
+            include: [{ model: dataSource.Address, as: 'addresses' }],
+            order: [['id', 'ASC']],
+            limit: safeLimit,
+        });
+
+        return rows.map((row) => {
+            const plain = row.toJSON();
+            const hasPassword = Boolean(plain.password);
+            return {
+                id: plain.id,
+                name: plain.name,
+                phone: plain.phone,
+                address: plain.address || null,
+                has_password: hasPassword,
+                addresses: Array.isArray(plain.addresses) ? plain.addresses : [],
+            };
         });
     }
 
-    // Busca cliente por telefone normalizado (contempla também eventual registro com prefixo DDI 55)
-    async getCustomerByPhone(phone) {
-        const { Op } = dataSource.Sequelize;
-        const candidates = [phone];
-        if (typeof phone === 'string' && (phone.length === 10 || phone.length === 11)) {
-            candidates.push(`55${phone}`);
-        }
+    // Busca cliente por CPF mantendo password para verificação de login e unicidade
+    async getCustomerByCpf(cpf, options = {}) {
         return dataSource[this.model].findOne({
-            where: { phone: { [Op.in]: candidates } }
+            where: { cpf },
+            ...options,
+        });
+    }
+
+    // Busca cliente por telefone normalizado de forma bidirecional (com e sem prefixo DDI 55)
+    async getCustomerByPhone(phone, options = {}) {
+        const rawDigits = String(phone || '').replace(/\D/g, '');
+        const normalized = sanitizePhone(phone);
+        const candidates = new Set();
+        if (normalized) {
+            candidates.add(normalized);
+            if (normalized.length === 10 || normalized.length === 11) {
+                candidates.add(`55${normalized}`);
+            }
+        }
+        if (rawDigits) {
+            candidates.add(rawDigits);
+            if (rawDigits.startsWith('55') && (rawDigits.length === 12 || rawDigits.length === 13)) {
+                candidates.add(rawDigits.slice(2));
+            }
+        }
+        const candidateList = Array.from(candidates).filter(Boolean);
+        if (candidateList.length === 0) return null;
+
+        return dataSource[this.model].findOne({
+            where: { phone: { [Op.in]: candidateList } },
+            ...options,
         });
     }
 
@@ -110,5 +191,7 @@ class CustomerServices extends Services {
     }
     */
 }
+
+CustomerServices.CUSTOMER_SENSITIVE_FIELDS = CUSTOMER_SENSITIVE_FIELDS;
 
 module.exports = CustomerServices;

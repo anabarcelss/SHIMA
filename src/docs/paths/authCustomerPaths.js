@@ -407,4 +407,101 @@ module.exports = {
             },
         },
     },
+    '/auth/forgot-password': {
+        post: {
+            tags: ['Autenticação'],
+            summary: 'Solicitar código OTP de recuperação ou ativação via WhatsApp',
+            description:
+                'Gera e envia um código numérico de 6 dígitos (validade de 10 minutos, hash SHA-256 no banco) para o WhatsApp cadastrado, inclusive contas silenciosas do PDV. Possui rate limit por IP e cooldown anti-enumeração de 60 segundos por telefone.',
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/ForgotPasswordRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Resposta genérica anti-enumeração confirmando envio caso o número esteja cadastrado.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/ErrorResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                503: { $ref: '#/components/responses/ServiceUnavailable' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/auth/reset-password': {
+        post: {
+            tags: ['Autenticação'],
+            summary: 'Validar código OTP e redefinir senha',
+            description:
+                'Valida o código de 6 dígitos enviado no WhatsApp (expiração de 10 minutos e limite de 5 tentativas falhas), grava a nova senha com hash bcrypt único e revoga todos os refresh tokens ativos do cliente.',
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/ResetPasswordRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Senha redefinida com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/ErrorResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/admin/customers/search': {
+        get: {
+            tags: ['Clientes'],
+            summary: 'Buscar clientes no PDV por nome ou telefone (Admin)',
+            description:
+                'Busca até 20 clientes por nome (curto ou completo) ou telefone normalizado sem expor `password`, `cpf` ou campos `reset_*`.',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                {
+                    name: 'q',
+                    in: 'query',
+                    required: true,
+                    schema: { type: 'string', minLength: 1, maxLength: 120 },
+                    description: 'Nome ou telefone (parcial ou completo) do cliente.',
+                },
+            ],
+            responses: {
+                200: {
+                    description: 'Lista de clientes encontrados.',
+                    content: {
+                        'application/json': {
+                            schema: {
+                                type: 'array',
+                                items: { $ref: '#/components/schemas/AdminCustomerSearchItem' },
+                            },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
 };

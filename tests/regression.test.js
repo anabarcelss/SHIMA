@@ -861,21 +861,26 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         }
     });
 
-    it('REG-016: sincronia de customers.cpf (NOT NULL + UNIQUE), preservação de email no DB/importações e tabela addresses com todas as colunas', async () => {
+    it('REG-016: sincronia de customers.cpf (nullable + UNIQUE pós-PDV), preservação de email no DB/importações e tabela addresses com todas as colunas', async () => {
         const validator = require('../src/middlewares/inputValidator.js');
         assert.equal(typeof validator.sanitizeEmail, 'function', 'sanitizeEmail deve permanecer exportado nas importações');
         assert.equal(typeof validator.sanitizeCpf, 'function');
         assert.equal(typeof validator.isValidCpf, 'function');
 
-        // 1) Model Customer e tabela customers
+        // 1) Model Customer e tabela customers (cpf nullable para cadastro silencioso PDV, mantendo índice UNIQUE)
         const cpfAttr = dataSource.Customer.rawAttributes.cpf;
         assert.ok(cpfAttr, 'Model Customer deve declarar o atributo cpf');
-        assert.equal(cpfAttr.allowNull, false);
+        assert.equal(cpfAttr.allowNull, true);
         assert.ok(dataSource.Customer.rawAttributes.email, 'Model Customer deve manter email sincronizado com DB');
 
         const [custCpfCols] = await dataSource.sequelize.query("SHOW COLUMNS FROM customers LIKE 'cpf'");
         assert.equal(custCpfCols.length, 1);
-        assert.equal(custCpfCols[0].Null, 'NO');
+        assert.equal(custCpfCols[0].Null, 'YES');
+
+        const [custCpfIdx] = await dataSource.sequelize.query(
+            "SHOW INDEX FROM customers WHERE Column_name = 'cpf' AND Non_unique = 0"
+        );
+        assert.ok(custCpfIdx.length >= 1, 'Tabela customers deve manter índice UNIQUE em cpf');
 
         const [custEmailCols] = await dataSource.sequelize.query("SHOW COLUMNS FROM customers LIKE 'email'");
         assert.equal(custEmailCols.length, 1);
@@ -5040,7 +5045,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         assert.ok(caddyfile.includes('respond @blocked 404'));
     });
 
-    it('REG-048: dependências usam importação padrão sem path.resolve/path.join estático e OpenAPI documenta todas as 69 rotas', () => {
+    it('REG-048: dependências usam importação padrão sem path.resolve/path.join estático e OpenAPI documenta todas as 74 rotas', () => {
         const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
         const hasSocketIoClient =
             Boolean(pkg.devDependencies && pkg.devDependencies['socket.io-client']) ||
@@ -5137,7 +5142,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             swaggerSpec.paths['/pedidos/{id}/imprimir']?.post,
             'OpenAPI deve documentar POST /pedidos/{id}/imprimir'
         );
-        assert.equal(totalOps, 69, `OpenAPI deve documentar exatamente 69 operações, encontrou ${totalOps}`);
+        assert.equal(totalOps, 74, `OpenAPI deve documentar exatamente 74 operações, encontrou ${totalOps}`);
     });
 
     it('REG-049: tabela orders persiste order_type (delivery/pickup/dine_in) e table_number, exige endereço em delivery, zera taxa em pickup/dine_in e retorna delivery em /addresses?include_delivery_fee=true', async () => {
@@ -6499,6 +6504,257 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             if (createdCustomerIds.length > 0) {
                 await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
             }
+        }
+    });
+
+    it('REG-057: normalização unificada de telefone (+55/0055/055/550/DDD 55) entre sanitizePhone, CustomerServices.getCustomerByPhone e bot WhatsApp', async () => {
+        const { sanitizePhone } = require('../src/middlewares/inputValidator.js');
+        const cs = new CustomerServices();
+        const createdIds = [];
+
+        try {
+            assert.equal(sanitizePhone('005527988460527'), '27988460527');
+            assert.equal(sanitizePhone('05527988460527'), '27988460527');
+            assert.equal(sanitizePhone('+55 027 98846-0527'), '27988460527');
+            assert.equal(sanitizePhone('+55 (55) 99887-7665'), '55998877665');
+
+            const cDdd55 = await dataSource.Customer.create({
+                name: 'Cliente Reg DDD55',
+                password: null,
+                cpf: null,
+                address: null,
+                phone: '55998877600',
+                role: 'user',
+            });
+            createdIds.push(cDdd55.id);
+
+            const cEs = await dataSource.Customer.create({
+                name: 'Cliente Reg ES',
+                password: null,
+                cpf: null,
+                address: null,
+                phone: '27998877600',
+                role: 'user',
+            });
+            createdIds.push(cEs.id);
+
+            // Busca bidirecional encontra 11 dígitos mesmo quando consultado com prefixo DDI 55
+            const foundByDdi = await cs.getCustomerByPhone('5527998877600');
+            assert.ok(foundByDdi);
+            assert.equal(foundByDdi.id, cEs.id);
+
+            const foundDdd55 = await cs.getCustomerByPhone('+55 (55) 99887-7600');
+            assert.ok(foundDdd55);
+            assert.equal(foundDdd55.id, cDdd55.id);
+        } finally {
+            if (createdIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-058: proteção contra password === null em /login, PUT /users/:id e DELETE /users/:id + garantia de hash bcrypt único', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const createdIds = [];
+        try {
+            const silentUser = await dataSource.Customer.create({
+                name: 'Silencioso Reg 058',
+                password: null,
+                cpf: null,
+                address: null,
+                phone: '27991118899',
+                role: 'user',
+            });
+            createdIds.push(silentUser.id);
+            const silentJwt = await generateToken({ id: silentUser.id, cpf: null, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // Login nunca dá 500
+                const loginRes = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ phone: '27991118899', password: 'Teste123!' }),
+                });
+                assert.equal(loginRes.status, 401);
+
+                // PUT /users/:id com currentPassword nunca dá 500
+                const putRes = await fetch(`${url}/users/${silentUser.id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${silentJwt}`,
+                    },
+                    body: JSON.stringify({
+                        password: 'NovaSenha123!',
+                        currentPassword: 'QualquerSenha123!',
+                    }),
+                });
+                assert.equal(putRes.status, 401);
+
+                // DELETE /users/:id com currentPassword nunca dá 500
+                const delRes = await fetch(`${url}/users/${silentUser.id}`, {
+                    method: 'DELETE',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${silentJwt}`,
+                    },
+                    body: JSON.stringify({ currentPassword: 'QualquerSenha123!' }),
+                });
+                assert.equal(delRes.status, 401);
+
+                // Upgrade em /register aplica hash único (bcrypt.compare true e prefixo $2b$ ou $2a$)
+                const bcrypt = require('bcrypt');
+                const plain = 'SenhaUnicaReg123!';
+                const regRes = await fetch(`${url}/register`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({
+                        name: 'Silencioso Ativado Reg',
+                        password: plain,
+                        repeatPassword: plain,
+                        cpf: buildValidCpf(88),
+                        phone: '27991118899',
+                        address: {
+                            CEP: '29010-000',
+                            estado: 'ES',
+                            rua: 'Rua Reg',
+                            numero_casa: '10',
+                            bairro: 'Centro',
+                            cidade: 'Vitória',
+                        },
+                    }),
+                });
+                assert.equal(regRes.status, 201);
+                const updatedDb = await dataSource.Customer.findByPk(silentUser.id);
+                assert.ok(/^\$2[aby]\$\d{2}\$/.test(updatedDb.password));
+                assert.equal(await bcrypt.compare(plain, updatedDb.password), true);
+            });
+        } finally {
+            if (createdIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-059: envio conjunto de addons + notes em POST /pedidos/ preserva ambos no pedido persistido', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const createdCustomerIds = [];
+        const createdMenuIds = [];
+        const createdOrderIds = [];
+        try {
+            const cust = await dataSource.Customer.create({
+                name: 'Cliente Reg 059',
+                password: await EncryptPassword('Reg059123!'),
+                cpf: buildValidCpf(89),
+                address: 'Rua 059',
+                phone: '27992228899',
+                role: 'user',
+            });
+            createdCustomerIds.push(cust.id);
+            const menu = await dataSource.Menu_item.create({
+                name: `Temaki Reg059 ${uniqueSuffix}`,
+                category: 'Temaki',
+                ingredients: 'Salmão',
+                price: 30.0,
+                description: 'Reg059',
+                quantity: 1,
+                stock: 10,
+            });
+            createdMenuIds.push(menu.id);
+            const userJwt = await generateToken({ id: cust.id, cpf: cust.cpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                const res = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${userJwt}`,
+                    },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        order_items: [{ menu_item_id: menu.id, quantity: 1 }],
+                        addons: [{ name: 'Molho shoyo', quantity: 2 }],
+                        notes: 'Caprichar no gergelim',
+                    }),
+                });
+                assert.equal(res.status, 201);
+                const body = await res.json();
+                createdOrderIds.push(body.id);
+                assert.equal(Number(body.total_amount), 36.0);
+                assert.ok(body.notes.includes('Caprichar no gergelim'));
+                assert.ok(body.notes.includes('2x Molho shoyo'));
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-060: OrderController e CustomerController nunca importam whatsappWeb.js diretamente e OpenAPI documenta as 4 novas rotas', () => {
+        for (const rel of ['src/controller/OrderController.js', 'src/controller/CustomerController.js', 'src/services/OrderWhatsAppServices.js']) {
+            const src = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+            assert.equal(src.includes('whatsappWeb.js'), false, `${rel} não deve importar whatsappWeb.js diretamente`);
+        }
+
+        const swaggerSpec = require('../src/docs/swaggerSpec.js');
+        assert.ok(swaggerSpec.paths['/admin/customers/search']?.get, 'OpenAPI deve documentar GET /admin/customers/search');
+        assert.ok(swaggerSpec.paths['/admin/orders/{id}/resend-whatsapp']?.post, 'OpenAPI deve documentar POST /admin/orders/{id}/resend-whatsapp');
+        assert.ok(swaggerSpec.paths['/auth/forgot-password']?.post, 'OpenAPI deve documentar POST /auth/forgot-password');
+        assert.ok(swaggerSpec.paths['/auth/reset-password']?.post, 'OpenAPI deve documentar POST /auth/reset-password');
+        assert.ok(swaggerSpec.paths['/store/schedule']?.put, 'OpenAPI deve documentar PUT /store/schedule');
+    });
+
+    it('REG-061: grade padrão 18:30-22:30 abre/fecha automaticamente em BRT e respeita sobrescrita manual até o próximo marco', async () => {
+        const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+        const { cloneDefaultBusinessHours } = require('../src/cfg/storeSchedule.js');
+        const svc = new StoreSettingServices();
+
+        try {
+            await svc.updateStoreSchedule({
+                auto_schedule_enabled: true,
+                business_hours: cloneDefaultBusinessHours(),
+            });
+
+            // 18:29 fechado -> 18:30 aberto -> 22:29 aberto -> 22:30 fechado
+            assert.equal((await svc.getStoreStatus({ now: new Date('2026-12-08T18:29:00.000-03:00') })).is_open, false);
+            assert.equal((await svc.getStoreStatus({ now: new Date('2026-12-08T18:30:00.000-03:00') })).is_open, true);
+            assert.equal((await svc.getStoreStatus({ now: new Date('2026-12-08T22:29:00.000-03:00') })).is_open, true);
+            assert.equal((await svc.getStoreStatus({ now: new Date('2026-12-08T22:30:00.000-03:00') })).is_open, false);
+
+            // Abertura manual antecipada às 17:00 mantém aberta às 17:30 e fecha sozinha às 22:30
+            await svc.updateStoreStatus({ is_open: true }, { now: new Date('2026-12-08T17:00:00.000-03:00') });
+            const at1730 = await svc.getStoreStatus({ now: new Date('2026-12-08T17:30:00.000-03:00') });
+            assert.equal(at1730.is_open, true);
+            assert.equal(at1730.manual_override_active, true);
+
+            const at2230 = await svc.getStoreStatus({ now: new Date('2026-12-08T22:30:00.000-03:00') });
+            assert.equal(at2230.is_open, false);
+            assert.equal(at2230.manual_override_active, false);
+
+            // Fechamento manual às 20:00 mantém fechada às 20:30 e reabre sozinha às 18:30 do dia seguinte
+            await svc.updateStoreStatus({ is_open: false }, { now: new Date('2026-12-08T20:00:00.000-03:00') });
+            const at2030 = await svc.getStoreStatus({ now: new Date('2026-12-08T20:30:00.000-03:00') });
+            assert.equal(at2030.is_open, false);
+            assert.equal(at2030.manual_override_active, true);
+
+            const nextDay1830 = await svc.getStoreStatus({ now: new Date('2026-12-09T18:30:00.000-03:00') });
+            assert.equal(nextDay1830.is_open, true);
+            assert.equal(nextDay1830.manual_override_active, false);
+        } finally {
+            StoreSettingServices.resetNowProvider();
+            await svc.updateStoreSchedule({
+                auto_schedule_enabled: true,
+                business_hours: cloneDefaultBusinessHours(),
+            }).catch(() => {});
+            await svc.updateStoreStatus({ is_open: true, closed_message: null }).catch(() => {});
         }
     });
 });

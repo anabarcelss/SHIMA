@@ -13,6 +13,7 @@ const whatsappStubState = {
     botReady: true,
     sentDispatches: [],
     sentOrders: [],
+    sentTexts: [],
 };
 
 // Injeta dublê controlado de whatsappWeb.js antes de carregar app.js para evitar abrir o navegador real
@@ -119,17 +120,54 @@ async function stubSendCustomerOrder(orderInput, appOrderData = {}) {
     };
 }
 
+async function stubSendTextMessage(phone, text) {
+    if (!whatsappStubState.botReady) {
+        throw new BaseError('Cliente do WhatsApp ainda não está pronto para enviar mensagens.', 503);
+    }
+    const digits = String(phone || '').replace(/\D/g, '');
+    const chatId = `${digits.startsWith('55') ? digits : `55${digits}`}@c.us`;
+    whatsappStubState.sentTexts.push({
+        phone: String(phone || ''),
+        text: String(text || ''),
+        chatId,
+    });
+    return {
+        chatId,
+        message: String(text || ''),
+        sentMessage: { id: { _serialized: `mock-text-${whatsappStubState.sentTexts.length}` } },
+    };
+}
+
 require.cache[whatsappModulePath] = {
     id: whatsappModulePath,
     filename: whatsappModulePath,
     loaded: true,
     exports: {
-        bot: {},
-        waitUntilBotReady: async () => {},
+        bot: {
+            get info() {
+                return whatsappStubState.botReady ? { wid: { _serialized: '5527999999999@c.us' } } : null;
+            },
+            get pupPage() {
+                return whatsappStubState.botReady ? { isClosed: () => false } : null;
+            },
+        },
+        waitUntilBotReady: async () => {
+            if (!whatsappStubState.botReady) {
+                throw new BaseError('Cliente do WhatsApp ainda não está pronto para enviar mensagens.', 503);
+            }
+        },
         disconnectBot: async () => {},
+        isWaitingQr: () => !whatsappStubState.botReady,
+        getBotDiagnostics: () => ({
+            botReady: whatsappStubState.botReady,
+            authenticated: whatsappStubState.botReady,
+            qrPending: !whatsappStubState.botReady,
+            waState: whatsappStubState.botReady ? 'CONNECTED' : 'DISCONNECTED',
+        }),
         sendCustomerOrder: stubSendCustomerOrder,
         dispatchOrderForDelivery: stubDispatchOrderForDelivery,
         dispatchLastCustomerOrder: stubDispatchLastCustomerOrder,
+        sendTextMessage: stubSendTextMessage,
     },
 };
 
@@ -439,7 +477,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     expressKeys,
                     'As rotas documentadas no OpenAPI devem corresponder exatamente às rotas registradas no Express'
                 );
-                assert.equal(openApiKeys.length, 69);
+                assert.equal(openApiKeys.length, 74);
 
                 for (const [key, expressOp] of expressMap.entries()) {
                     const docOp = openApiMap.get(key);
@@ -2756,6 +2794,1091 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
             assert.equal(legacyOrder.data.delivery_fee_to_be_arranged, false);
             assert.equal(legacyOrder.data.total_amount, 64.9);
             tempOrderIds.push(legacyOrder.data.id);
+        });
+    });
+
+    describe('8. PDV, Cadastro Silencioso, Reenvio WhatsApp e Recuperação de Senha OTP', () => {
+        it('T-BE-01: GET /admin/customers/search e GET /users/ devem exigir admin, buscar nome curto/completo e telefone (+55/DDD 55) sem expor dados sensíveis', async () => {
+            const crypto = require('node:crypto');
+            const createdIds = [];
+            try {
+                const c1 = await dataSource.Customer.create({
+                    name: 'Luana Costa Silva',
+                    password: null,
+                    cpf: null,
+                    address: 'Rua A, 10 - Centro',
+                    phone: '55998877665',
+                    role: 'user',
+                    reset_code_hash: crypto.createHash('sha256').update('123456').digest('hex'),
+                    reset_attempts: 2,
+                });
+                const c2 = await dataSource.Customer.create({
+                    name: 'Lu Oliveira',
+                    password: await EncryptPassword('SenhaLu123!'),
+                    cpf: buildValidCpf(91),
+                    address: 'Rua B, 20 - Centro',
+                    phone: '27999881122',
+                    role: 'user',
+                });
+                createdIds.push(c1.id, c2.id);
+
+                // Sem token -> 401; cliente comum -> 403
+                assert.equal((await apiRequest('/admin/customers/search?q=Luana')).status, 401);
+                assert.equal(
+                    (await apiRequest('/admin/customers/search?q=Luana', { token: userToken })).status,
+                    403
+                );
+
+                // Nome completo
+                const resFull = await apiRequest('/admin/customers/search?q=Luana%20Costa', { token: adminToken });
+                assert.equal(resFull.status, 200);
+                assert.ok(Array.isArray(resFull.data));
+                assert.ok(resFull.data.length <= 20);
+                const foundLuana = resFull.data.find((u) => u.id === c1.id);
+                assert.ok(foundLuana);
+                assert.equal(foundLuana.has_password, false);
+                assert.equal(foundLuana.password, undefined);
+                assert.equal(foundLuana.cpf, undefined);
+                assert.equal(foundLuana.reset_code_hash, undefined);
+                assert.equal(foundLuana.reset_expires_at, undefined);
+                assert.equal(foundLuana.reset_attempts, undefined);
+                assert.equal(foundLuana.reset_requested_at, undefined);
+
+                // Nome curto de 2 letras ("Lu")
+                const resShort = await apiRequest('/admin/customers/search?q=Lu', { token: adminToken });
+                assert.equal(resShort.status, 200);
+                assert.ok(resShort.data.some((u) => u.id === c1.id));
+                assert.ok(resShort.data.some((u) => u.id === c2.id));
+
+                // Trecho de telefone e telefone formatado com +55 e DDD 55
+                const resPartialPhone = await apiRequest('/admin/customers/search?q=9988', { token: adminToken });
+                assert.equal(resPartialPhone.status, 200);
+                assert.ok(resPartialPhone.data.some((u) => u.id === c1.id));
+
+                const resDdd55 = await apiRequest(
+                    `/admin/customers/search?q=${encodeURIComponent('+55 (55) 99887-7665')}`,
+                    { token: adminToken }
+                );
+                assert.equal(resDdd55.status, 200);
+                assert.equal(resDdd55.data.some((u) => u.id === c1.id), true);
+                assert.equal(resDdd55.data.find((u) => u.id === c1.id).phone, '55998877665');
+
+                // GET /users/?search= também encontra por telefone
+                const resUsersPhone = await apiRequest('/users/?search=55998877665', { token: adminToken });
+                assert.equal(resUsersPhone.status, 200);
+                assert.ok(resUsersPhone.data.some((u) => u.id === c1.id));
+            } finally {
+                if (createdIds.length > 0) {
+                    await dataSource.Customer.destroy({ where: { id: createdIds } }).catch(() => {});
+                }
+            }
+        });
+
+        it('T-BE-02 & T-BE-03: POST /pedidos/ PDV cria cliente silencioso, calcula taxa/estoque com loja fechada, reutiliza telefone existente e bloqueia user (403)', async () => {
+            const tempCustomerIds = [];
+            const tempOrderIds = [];
+            let pdvMenu = null;
+            let pdvHotUnit = null;
+            try {
+                pdvMenu = await dataSource.Menu_item.create({
+                    name: `Combo PDV ${uniqueSuffix}`,
+                    category: 'Combos Simples',
+                    ingredients: 'Salmão e arroz',
+                    price: 50.0,
+                    description: 'Combo para teste PDV',
+                    quantity: 10,
+                    stock: 8,
+                });
+                pdvHotUnit = await dataSource.Unit.create({
+                    category: 'Hot',
+                    name: `Hot PDV ${uniqueSuffix}`,
+                    price: 3.0,
+                });
+
+                // Fecha a loja para comprovar que PDV (admin) opera com loja fechada
+                const closeRes = await apiRequest('/store/status', {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { is_open: false, closed_message: 'Fechado teste PDV' },
+                });
+                assert.equal(closeRes.status, 200);
+
+                whatsappStubState.botReady = true;
+                const pdvOrderRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        origin: 'pdv',
+                        order_type: 'delivery',
+                        payment_method: 'Dinheiro',
+                        change_for: 200,
+                        customer: {
+                            name: 'João Balcão',
+                            phone: '+55 (55) 99123-4567',
+                        },
+                        delivery_address_data: {
+                            name: 'Casa',
+                            CEP: '29010-000',
+                            estado: 'ES',
+                            rua: 'Av. Jerônimo Monteiro',
+                            numero_casa: '150',
+                            bairro: 'Centro',
+                            cidade: 'Vitória',
+                            referencia: 'Portão azul',
+                        },
+                        order_items: [{ menu_item_id: pdvMenu.id, quantity: 2 }],
+                        unit_items: [{ unit_id: pdvHotUnit.id, quantity: 5 }],
+                        addons: [{ name: 'Molho tarê', quantity: 1 }],
+                        notes: 'Sem cebolinha',
+                    },
+                });
+                assert.equal(pdvOrderRes.status, 201);
+                tempOrderIds.push(pdvOrderRes.data.id);
+                tempCustomerIds.push(pdvOrderRes.data.customer_id);
+
+                assert.equal(pdvOrderRes.data.origin, 'pdv');
+                assert.equal(pdvOrderRes.data.status, 'Confirmado');
+                assert.equal(pdvOrderRes.data.delivery_fee, 10);
+                // Total: (2 * 50) + (5 * 3) + 3 (tarê) + 10 (taxa Centro) = 128
+                assert.equal(Number(pdvOrderRes.data.total_amount), 128);
+                assert.ok(pdvOrderRes.data.notes.includes('Sem cebolinha'));
+                assert.ok(pdvOrderRes.data.notes.includes('Molho tarê'));
+
+                const silentCustomer = await dataSource.Customer.findByPk(pdvOrderRes.data.customer_id, {
+                    include: [{ model: dataSource.Address, as: 'addresses' }],
+                });
+                assert.ok(silentCustomer);
+                assert.equal(silentCustomer.password, null);
+                assert.equal(silentCustomer.cpf, null);
+                assert.equal(silentCustomer.phone, '55991234567');
+                assert.equal(silentCustomer.addresses.length, 1);
+                assert.ok(silentCustomer.address.includes('Av. Jerônimo Monteiro'));
+
+                const menuAfterDec = await dataSource.Menu_item.findByPk(pdvMenu.id);
+                assert.equal(Number(menuAfterDec.stock), 6);
+
+                // Cancelamento restaura +2
+                const cancelRes = await apiRequest(`/pedidos/${pdvOrderRes.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { status: 'Cancelado' },
+                });
+                assert.equal(cancelRes.status, 200);
+                const menuAfterRestore = await dataSource.Menu_item.findByPk(pdvMenu.id);
+                assert.equal(Number(menuAfterRestore.stock), 8);
+
+                // T-BE-03 (a): 2º pedido PDV reutiliza mesmo cliente sem duplicar (pickup + Pix -> Pendente)
+                const pickupRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        origin: 'pdv',
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        customer: {
+                            name: 'Outro Nome Ignorado',
+                            phone: '55991234567',
+                        },
+                        order_items: [{ menu_item_id: pdvMenu.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(pickupRes.status, 201);
+                tempOrderIds.push(pickupRes.data.id);
+                assert.equal(pickupRes.data.customer_id, silentCustomer.id);
+                assert.equal(pickupRes.data.delivery_fee, 0);
+                assert.equal(pickupRes.data.status, 'Pendente');
+                assert.equal(pickupRes.data.whatsapp_status, 'pending');
+
+                // T-BE-03 (b): Mesa (dine_in) + Pix já confirmado
+                const mesaRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        origin: 'pdv',
+                        order_type: 'dine_in',
+                        table_number: '04',
+                        payment_method: 'Pix',
+                        status: 'Confirmado',
+                        customer_id: silentCustomer.id,
+                        order_items: [{ menu_item_id: pdvMenu.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(mesaRes.status, 201);
+                tempOrderIds.push(mesaRes.data.id);
+                assert.equal(mesaRes.data.table_number, '04');
+                assert.equal(mesaRes.data.status, 'Confirmado');
+
+                // T-BE-03 (c): Cliente comum tentando enviar origin 'pdv' ou objeto customer -> 403
+                const reopenRes = await apiRequest('/store/status', {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { is_open: true },
+                });
+                assert.equal(reopenRes.status, 200);
+
+                const userOriginErr = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        origin: 'pdv',
+                        order_type: 'pickup',
+                        order_items: [{ menu_item_id: pdvMenu.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(userOriginErr.status, 403);
+
+                const userCustomerErr = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_type: 'pickup',
+                        customer: { name: 'Intruso', phone: '27999887766' },
+                        order_items: [{ menu_item_id: pdvMenu.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(userCustomerErr.status, 403);
+            } finally {
+                await apiRequest('/store/status', {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { is_open: true, closed_message: null },
+                }).catch(() => {});
+                if (tempOrderIds.length > 0) {
+                    await dataSource.Order.destroy({ where: { id: tempOrderIds } }).catch(() => {});
+                }
+                if (pdvMenu) {
+                    await dataSource.Menu_item.destroy({ where: { id: pdvMenu.id } }).catch(() => {});
+                }
+                if (pdvHotUnit) {
+                    await dataSource.Unit.destroy({ where: { id: pdvHotUnit.id } }).catch(() => {});
+                }
+                if (tempCustomerIds.length > 0) {
+                    await dataSource.Customer.destroy({ where: { id: tempCustomerIds } }).catch(() => {});
+                }
+            }
+        });
+
+        it('T-BE-04: Upgrade de conta silenciosa em POST /register preserva pedidos/endereços PDV, bloqueia conflito de CPF e protege POST /login contra password null', async () => {
+            const tempCustomerIds = [];
+            const tempOrderIds = [];
+            let menuItem = null;
+            try {
+                menuItem = await dataSource.Menu_item.create({
+                    name: `Item Upgrade ${uniqueSuffix}`,
+                    category: 'Temaki',
+                    ingredients: 'Salmão',
+                    price: 32.0,
+                    description: 'Teste upgrade',
+                    quantity: 1,
+                    stock: 20,
+                });
+
+                const pdvRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        origin: 'pdv',
+                        order_type: 'delivery',
+                        payment_method: 'Dinheiro',
+                        customer: {
+                            name: 'Cliente Silencioso PDV',
+                            phone: '27993334455',
+                        },
+                        delivery_address_data: {
+                            name: 'Trabalho PDV',
+                            CEP: '29010-000',
+                            estado: 'ES',
+                            rua: 'Rua do Comércio',
+                            numero_casa: '50',
+                            bairro: 'Centro',
+                            cidade: 'Vitória',
+                        },
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(pdvRes.status, 201);
+                const silentId = pdvRes.data.customer_id;
+                tempCustomerIds.push(silentId);
+                tempOrderIds.push(pdvRes.data.id);
+
+                // 1) Login antes de ativar conta -> 401 uniforme (sem 500 no bcrypt)
+                const preLogin = await apiRequest('/login', {
+                    method: 'POST',
+                    body: { phone: '27993334455', password: 'QualquerSenha123!' },
+                });
+                assert.equal(preLogin.status, 401);
+                assert.equal(preLogin.data.msg, 'Telefone ou senha inválidos');
+
+                // 2) Tentativa de upgrade com CPF já pertencente a outro usuário -> 400
+                const cpfConflict = await apiRequest('/register', {
+                    method: 'POST',
+                    body: {
+                        name: 'Cliente Ativado',
+                        password: 'NovaSenhaForte123!',
+                        repeatPassword: 'NovaSenhaForte123!',
+                        cpf: customerCpf,
+                        phone: '27993334455',
+                        address: {
+                            CEP: '29055-200',
+                            estado: 'ES',
+                            rua: 'Rua Aleixo Netto',
+                            numero_casa: '99',
+                            bairro: 'Praia do Canto',
+                            cidade: 'Vitória',
+                        },
+                    },
+                });
+                assert.equal(cpfConflict.status, 400);
+                assert.equal(cpfConflict.data.msg, 'CPF já cadastrado');
+
+                // 3) Upgrade válido pelo site -> 201 preservando ID, adicionando endereço e mantendo pedido PDV
+                const freeCpf = buildValidCpf(92);
+                const upgradeRes = await apiRequest('/register', {
+                    method: 'POST',
+                    body: {
+                        name: 'Cliente Silencioso Ativado',
+                        password: 'NovaSenhaForte123!',
+                        repeatPassword: 'NovaSenhaForte123!',
+                        cpf: freeCpf,
+                        phone: '27993334455',
+                        address: {
+                            name: 'Casa Site',
+                            CEP: '29055-200',
+                            estado: 'ES',
+                            rua: 'Rua Aleixo Netto',
+                            numero_casa: '99',
+                            bairro: 'Praia do Canto',
+                            cidade: 'Vitória',
+                        },
+                    },
+                });
+                assert.equal(upgradeRes.status, 201);
+                assert.equal(upgradeRes.data.user.id, silentId);
+                assert.equal(upgradeRes.data.user.password, undefined);
+
+                const addrsAfter = await dataSource.Address.findAll({ where: { customer_id: silentId } });
+                assert.equal(addrsAfter.length, 2);
+
+                // 4) Segundo /register no mesmo telefone agora já ativado -> 400
+                const dupReg = await apiRequest('/register', {
+                    method: 'POST',
+                    body: {
+                        name: 'Duplicado',
+                        password: 'NovaSenhaForte123!',
+                        repeatPassword: 'NovaSenhaForte123!',
+                        cpf: buildValidCpf(93),
+                        phone: '27993334455',
+                        address: {
+                            CEP: '29055-200',
+                            estado: 'ES',
+                            rua: 'Rua X',
+                            numero_casa: '1',
+                            bairro: 'Praia do Canto',
+                            cidade: 'Vitória',
+                        },
+                    },
+                });
+                assert.equal(dupReg.status, 400);
+                assert.equal(dupReg.data.msg, 'Telefone já cadastrado');
+
+                // 5) Login com nova senha e histórico preservado
+                const postLogin = await apiRequest('/login', {
+                    method: 'POST',
+                    body: { phone: '27993334455', password: 'NovaSenhaForte123!' },
+                });
+                assert.equal(postLogin.status, 200);
+                assert.ok(postLogin.data.token);
+
+                const historyRes = await apiRequest('/pedidos/', { token: postLogin.data.token });
+                assert.equal(historyRes.status, 200);
+                assert.ok(historyRes.data.some((o) => o.id === pdvRes.data.id && o.origin === 'pdv'));
+            } finally {
+                if (tempOrderIds.length > 0) {
+                    await dataSource.Order.destroy({ where: { id: tempOrderIds } }).catch(() => {});
+                }
+                if (menuItem) {
+                    await dataSource.Menu_item.destroy({ where: { id: menuItem.id } }).catch(() => {});
+                }
+                if (tempCustomerIds.length > 0) {
+                    await dataSource.Customer.destroy({ where: { id: tempCustomerIds } }).catch(() => {});
+                }
+            }
+        });
+
+        it('T-BE-05: GET /pedidos/dashboard deve incluir resumo por origem (site, pdv, whatsapp) sem alterar chaves existentes', async () => {
+            const tempOrderIds = [];
+            let menuItem = null;
+            try {
+                menuItem = await dataSource.Menu_item.create({
+                    name: `Item Dash Origin ${uniqueSuffix}`,
+                    category: 'Entradas',
+                    ingredients: 'Salmão',
+                    price: 25.0,
+                    description: 'Teste dashboard',
+                    quantity: 1,
+                    stock: 30,
+                });
+
+                const siteRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(siteRes.status, 201);
+                tempOrderIds.push(siteRes.data.id);
+
+                const pdvRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        origin: 'pdv',
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        customer_id: customerId,
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 2 }],
+                    },
+                });
+                assert.equal(pdvRes.status, 201);
+                tempOrderIds.push(pdvRes.data.id);
+
+                const canceledPdv = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        origin: 'pdv',
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        customer_id: customerId,
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    },
+                });
+                tempOrderIds.push(canceledPdv.data.id);
+                await apiRequest(`/pedidos/${canceledPdv.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { status: 'Cancelado' },
+                });
+
+                const dashRes = await apiRequest('/pedidos/dashboard?period=today', { token: adminToken });
+                assert.equal(dashRes.status, 200);
+                assert.ok(dashRes.data.today);
+                assert.ok(dashRes.data.period);
+                assert.ok(Array.isArray(dashRes.data.payment_methods));
+                assert.ok(Array.isArray(dashRes.data.popular_combos));
+                assert.ok(dashRes.data.origins);
+                assert.ok(dashRes.data.origins.site.count >= 1);
+                assert.ok(dashRes.data.origins.site.total >= 25);
+                assert.ok(dashRes.data.origins.pdv.count >= 1);
+                assert.ok(dashRes.data.origins.pdv.total >= 50);
+            } finally {
+                if (tempOrderIds.length > 0) {
+                    await dataSource.Order.destroy({ where: { id: tempOrderIds } }).catch(() => {});
+                }
+                if (menuItem) {
+                    await dataSource.Menu_item.destroy({ where: { id: menuItem.id } }).catch(() => {});
+                }
+            }
+        });
+
+        it('T-BE-06 & T-BE-07: disparo automático na criação + reenvio manual POST /admin/orders/:id/resend-whatsapp com bot online e desconectado', async () => {
+            const tempOrderIds = [];
+            let menuItem = null;
+            try {
+                menuItem = await dataSource.Menu_item.create({
+                    name: `Item WA ${uniqueSuffix}`,
+                    category: 'Yakisoba',
+                    ingredients: 'Macarrão',
+                    price: 40.0,
+                    description: 'Teste WhatsApp',
+                    quantity: 1,
+                    stock: 30,
+                });
+
+                // T-BE-06 (a): Confirmado + bot online -> whatsapp_status = 'sent'
+                whatsappStubState.botReady = true;
+                const sentOrderRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(sentOrderRes.status, 201);
+                tempOrderIds.push(sentOrderRes.data.id);
+                assert.equal(sentOrderRes.data.whatsapp_status, 'sent');
+                assert.equal(sentOrderRes.data.whatsapp_error, null);
+
+                // T-BE-06 (b): Confirmado + bot offline -> ainda retorna 201 com whatsapp_status = 'failed'
+                whatsappStubState.botReady = false;
+                const failedOrderRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(failedOrderRes.status, 201);
+                tempOrderIds.push(failedOrderRes.data.id);
+                assert.equal(failedOrderRes.data.whatsapp_status, 'failed');
+                assert.ok(failedOrderRes.data.whatsapp_error && failedOrderRes.data.whatsapp_error.length > 0);
+
+                // T-BE-06 (c): Pendente (Pix) -> whatsapp_status = 'pending'
+                const pendingOrderRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(pendingOrderRes.status, 201);
+                tempOrderIds.push(pendingOrderRes.data.id);
+                assert.equal(pendingOrderRes.data.whatsapp_status, 'pending');
+                assert.equal(pendingOrderRes.data.whatsapp_error, null);
+
+                // T-BE-07: Reenvio manual RBAC e casos de erro
+                assert.equal(
+                    (await apiRequest(`/admin/orders/${failedOrderRes.data.id}/resend-whatsapp`, { method: 'POST', body: {} })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest(`/admin/orders/${failedOrderRes.data.id}/resend-whatsapp`, { method: 'POST', token: userToken, body: {} })).status,
+                    403
+                );
+                assert.equal(
+                    (await apiRequest('/admin/orders/999999/resend-whatsapp', { method: 'POST', token: adminToken, body: {} })).status,
+                    404
+                );
+
+                // Reenvio com bot desconectado -> 503 claro + failed no banco
+                const resendOffline = await apiRequest(
+                    `/admin/orders/${pendingOrderRes.data.id}/resend-whatsapp`,
+                    { method: 'POST', token: adminToken, body: {} }
+                );
+                assert.equal(resendOffline.status, 503);
+                assert.equal(
+                    resendOffline.data.msg,
+                    'Bot desconectado. Verifique a leitura do QR Code no container bot.'
+                );
+                assert.equal(resendOffline.data.whatsapp_status, 'failed');
+                const dbPendingAfterFail = await dataSource.Order.findByPk(pendingOrderRes.data.id);
+                assert.equal(dbPendingAfterFail.whatsapp_status, 'failed');
+
+                // Bot volta a ficar online -> reenvio de pedido Confirmado -> 200 e status 'sent'
+                whatsappStubState.botReady = true;
+                const resendOnlineConfirm = await apiRequest(
+                    `/admin/orders/${failedOrderRes.data.id}/resend-whatsapp`,
+                    { method: 'POST', token: adminToken, body: {} }
+                );
+                assert.equal(resendOnlineConfirm.status, 200);
+                assert.equal(resendOnlineConfirm.data.whatsapp_status, 'sent');
+                assert.equal(resendOnlineConfirm.data.whatsapp_error, null);
+
+                // Pedido 'Saiu para entrega' -> reenvia aviso de saída sem alterar status
+                await apiRequest(`/pedidos/${sentOrderRes.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { status: 'Saiu para entrega' },
+                });
+                const dispatchesBefore = whatsappStubState.sentDispatches.length;
+                const resendDispatched = await apiRequest(
+                    `/admin/orders/${sentOrderRes.data.id}/resend-whatsapp`,
+                    { method: 'POST', token: adminToken, body: {} }
+                );
+                assert.equal(resendDispatched.status, 200);
+                assert.equal(resendDispatched.data.whatsapp_status, 'sent');
+                assert.equal(whatsappStubState.sentDispatches.length, dispatchesBefore + 1);
+
+                // Pedido cancelado -> 400
+                await apiRequest(`/pedidos/${pendingOrderRes.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { status: 'Cancelado' },
+                });
+                const resendCanceled = await apiRequest(
+                    `/admin/orders/${pendingOrderRes.data.id}/resend-whatsapp`,
+                    { method: 'POST', token: adminToken, body: {} }
+                );
+                assert.equal(resendCanceled.status, 400);
+            } finally {
+                whatsappStubState.botReady = true;
+                if (tempOrderIds.length > 0) {
+                    await dataSource.Order.destroy({ where: { id: tempOrderIds } }).catch(() => {});
+                }
+                if (menuItem) {
+                    await dataSource.Menu_item.destroy({ where: { id: menuItem.id } }).catch(() => {});
+                }
+            }
+        });
+
+        it('T-BE-08 & T-BE-09: fluxo completo OTP forgot-password / reset-password (anti-enumeração, cooldown 60s, bot offline, 5 tentativas, expiração e revogação de refresh tokens)', async () => {
+            const tempCustomerIds = [];
+            try {
+                // Conta silenciosa (password: null, cpf: null) com DDD 55
+                const silentUser = await dataSource.Customer.create({
+                    name: 'Cliente OTP Silencioso',
+                    password: null,
+                    cpf: null,
+                    address: null,
+                    phone: '55997766554',
+                    role: 'user',
+                });
+                tempCustomerIds.push(silentUser.id);
+
+                // Conta ativa com refresh token para testar revogação após reset
+                const activeUser = await dataSource.Customer.create({
+                    name: 'Cliente OTP Ativo',
+                    password: await EncryptPassword('SenhaAntiga123!'),
+                    cpf: buildValidCpf(94),
+                    address: 'Rua OTP, 10',
+                    phone: '27996655443',
+                    role: 'user',
+                });
+                tempCustomerIds.push(activeUser.id);
+
+                // Telefone inválido -> 400
+                const badPhoneRes = await apiRequest('/auth/forgot-password', {
+                    method: 'POST',
+                    body: { phone: '123' },
+                });
+                assert.equal(badPhoneRes.status, 400);
+
+                // Bot desconectado -> 503 sem gravar hash fantasma
+                whatsappStubState.botReady = false;
+                const botDownOtpRes = await apiRequest('/auth/forgot-password', {
+                    method: 'POST',
+                    body: { phone: '+55 (55) 99776-6554' },
+                });
+                assert.equal(botDownOtpRes.status, 503);
+                const silentAfterDown = await dataSource.Customer.findByPk(silentUser.id);
+                assert.equal(silentAfterDown.reset_code_hash, null);
+
+                // Bot online -> envio de OTP para conta silenciosa DDD 55
+                whatsappStubState.botReady = true;
+                const textsBefore = whatsappStubState.sentTexts.length;
+                const forgotOk = await apiRequest('/auth/forgot-password', {
+                    method: 'POST',
+                    body: { phone: '+55 (55) 99776-6554' },
+                });
+                assert.equal(forgotOk.status, 200);
+                assert.equal(
+                    forgotOk.data.msg,
+                    'Se o número estiver cadastrado, você receberá um código no WhatsApp.'
+                );
+                assert.equal(whatsappStubState.sentTexts.length, textsBefore + 1);
+                const otpMatch = whatsappStubState.sentTexts[whatsappStubState.sentTexts.length - 1].text.match(/\b(\d{6})\b/);
+                assert.ok(otpMatch, 'Mensagem WhatsApp deve conter código numérico de 6 dígitos');
+                const validOtpSilent = otpMatch[1];
+
+                const silentWithOtp = await dataSource.Customer.findByPk(silentUser.id);
+                assert.ok(/^[0-9a-f]{64}$/.test(silentWithOtp.reset_code_hash));
+                assert.notEqual(silentWithOtp.reset_code_hash, validOtpSilent);
+                assert.equal(silentWithOtp.reset_attempts, 0);
+                assert.ok(silentWithOtp.reset_expires_at);
+                assert.ok(silentWithOtp.reset_requested_at);
+
+                // Cooldown 60s para telefone existente -> 429
+                const cooldownExisting = await apiRequest('/auth/forgot-password', {
+                    method: 'POST',
+                    body: { phone: '55997766554' },
+                });
+                assert.equal(cooldownExisting.status, 429);
+
+                // Telefone inexistente -> 200 genérico (sem chamar bot) e 2ª tentativa -> 429 uniforme (anti-enumeração)
+                const textsBeforeNonExist = whatsappStubState.sentTexts.length;
+                const forgotNonExist = await apiRequest('/auth/forgot-password', {
+                    method: 'POST',
+                    body: { phone: '27990001122' },
+                });
+                assert.equal(forgotNonExist.status, 200);
+                assert.equal(forgotNonExist.data.msg, forgotOk.data.msg);
+                assert.equal(whatsappStubState.sentTexts.length, textsBeforeNonExist);
+
+                const cooldownNonExist = await apiRequest('/auth/forgot-password', {
+                    method: 'POST',
+                    body: { phone: '27990001122' },
+                });
+                assert.equal(cooldownNonExist.status, 429);
+
+                // T-BE-09: Validações de entrada no reset-password
+                assert.equal(
+                    (
+                        await apiRequest('/auth/reset-password', {
+                            method: 'POST',
+                            body: { phone: '55997766554', code: '12ab', newPassword: 'NovaSenha123!' },
+                        })
+                    ).status,
+                    400
+                );
+                assert.equal(
+                    (
+                        await apiRequest('/auth/reset-password', {
+                            method: 'POST',
+                            body: { phone: '55997766554', code: validOtpSilent, newPassword: 'curta' },
+                        })
+                    ).status,
+                    400
+                );
+                assert.equal(
+                    (
+                        await apiRequest('/auth/reset-password', {
+                            method: 'POST',
+                            body: {
+                                phone: '55997766554',
+                                code: validOtpSilent,
+                                newPassword: 'NovaSenha123!',
+                                repeatPassword: 'OutraSenha123!',
+                            },
+                        })
+                    ).status,
+                    400
+                );
+
+                // 5 tentativas erradas invalidam o código na 5ª falha
+                const wrongCode = validOtpSilent === '000000' ? '111111' : '000000';
+                for (let attempt = 1; attempt <= 5; attempt++) {
+                    const failRes = await apiRequest('/auth/reset-password', {
+                        method: 'POST',
+                        body: {
+                            phone: '55997766554',
+                            code: wrongCode,
+                            newPassword: 'NovaSenha123!',
+                            repeatPassword: 'NovaSenha123!',
+                        },
+                    });
+                    assert.equal(failRes.status, 400);
+                    assert.equal(failRes.data.msg, 'Código inválido ou expirado. Solicite um novo código.');
+                }
+
+                // 6ª tentativa mesmo com código original deve falhar (código invalidado)
+                const afterLimitRes = await apiRequest('/auth/reset-password', {
+                    method: 'POST',
+                    body: {
+                        phone: '55997766554',
+                        code: validOtpSilent,
+                        newPassword: 'NovaSenha123!',
+                        repeatPassword: 'NovaSenha123!',
+                    },
+                });
+                assert.equal(afterLimitRes.status, 400);
+
+                // Novo fluxo para conta silenciosa com DDD 55: limpa reset_requested_at para testar reset válido e expirado
+                await dataSource.Customer.update(
+                    { reset_requested_at: null, reset_attempts: 0 },
+                    { where: { id: silentUser.id } }
+                );
+                // Usa outro formato equivalente que ainda passa no cooldown? Melhor: testa no activeUser!
+                // Primeiro faz login no activeUser para obter cookie shima_refresh_token
+                const activeLoginRes = await apiRequest('/login', {
+                    method: 'POST',
+                    body: { phone: '27996655443', password: 'SenhaAntiga123!' },
+                });
+                assert.equal(activeLoginRes.status, 200);
+                const setCookies = activeLoginRes.headers.getSetCookie();
+                const refreshCookiePair = setCookies.find((c) => c.startsWith('shima_refresh_token='));
+                assert.ok(refreshCookiePair);
+                const refreshCookieHeader = refreshCookiePair.split(';')[0];
+
+                const forgotActive = await apiRequest('/auth/forgot-password', {
+                    method: 'POST',
+                    body: { phone: '27996655443' },
+                });
+                assert.equal(forgotActive.status, 200);
+                const activeOtpCode = whatsappStubState.sentTexts[whatsappStubState.sentTexts.length - 1].text.match(/\b(\d{6})\b/)[1];
+
+                // Força expiração e valida rejeição 400
+                await dataSource.Customer.update(
+                    { reset_expires_at: new Date(Date.now() - 60000) },
+                    { where: { id: activeUser.id } }
+                );
+                const expiredReset = await apiRequest('/auth/reset-password', {
+                    method: 'POST',
+                    body: {
+                        phone: '27996655443',
+                        code: activeOtpCode,
+                        newPassword: 'SenhaRedefinida123!',
+                        repeatPassword: 'SenhaRedefinida123!',
+                    },
+                });
+                assert.equal(expiredReset.status, 400);
+
+                // Restaura expiração futura e conclui reset com sucesso -> revoga refresh tokens
+                await dataSource.Customer.update(
+                    { reset_expires_at: new Date(Date.now() + 5 * 60000), reset_attempts: 0 },
+                    { where: { id: activeUser.id } }
+                );
+                const resetOk = await apiRequest('/auth/reset-password', {
+                    method: 'POST',
+                    body: {
+                        phone: '27996655443',
+                        code: activeOtpCode,
+                        newPassword: 'SenhaRedefinida123!',
+                        repeatPassword: 'SenhaRedefinida123!',
+                    },
+                });
+                assert.equal(resetOk.status, 200);
+
+                const activeAfterReset = await dataSource.Customer.findByPk(activeUser.id);
+                assert.equal(activeAfterReset.reset_code_hash, null);
+                assert.equal(activeAfterReset.reset_expires_at, null);
+                assert.equal(activeAfterReset.reset_attempts, 0);
+
+                // Refresh token antigo deve ter sido revogado (401)
+                const oldRefreshAttempt = await fetch(`${baseUrl}/refresh`, {
+                    method: 'POST',
+                    headers: { Cookie: refreshCookieHeader },
+                });
+                assert.equal(oldRefreshAttempt.status, 401);
+
+                // Login com senha antiga falha e com senha nova passa
+                assert.equal(
+                    (
+                        await apiRequest('/login', {
+                            method: 'POST',
+                            body: { phone: '27996655443', password: 'SenhaAntiga123!' },
+                        })
+                    ).status,
+                    401
+                );
+                assert.equal(
+                    (
+                        await apiRequest('/login', {
+                            method: 'POST',
+                            body: { phone: '27996655443', password: 'SenhaRedefinida123!' },
+                        })
+                    ).status,
+                    200
+                );
+                // Conta silenciosa (cpf: null) completa o reset via OTP e faz login normalmente por WhatsApp
+                const silentResetUser = await dataSource.Customer.create({
+                    name: 'Silencioso OTP Login',
+                    password: null,
+                    cpf: null,
+                    address: null,
+                    phone: '55994443322',
+                    role: 'user',
+                });
+                tempCustomerIds.push(silentResetUser.id);
+
+                const forgotSilentLogin = await apiRequest('/auth/forgot-password', {
+                    method: 'POST',
+                    body: { phone: '55994443322' },
+                });
+                assert.equal(forgotSilentLogin.status, 200);
+                const silentOtp = whatsappStubState.sentTexts[whatsappStubState.sentTexts.length - 1].text.match(/\b(\d{6})\b/)[1];
+
+                const resetSilentOk = await apiRequest('/auth/reset-password', {
+                    method: 'POST',
+                    body: {
+                        phone: '55994443322',
+                        code: silentOtp,
+                        newPassword: 'SenhaSilenciosa123!',
+                        repeatPassword: 'SenhaSilenciosa123!',
+                    },
+                });
+                assert.equal(resetSilentOk.status, 200);
+
+                const silentPostLogin = await apiRequest('/login', {
+                    method: 'POST',
+                    body: { phone: '55994443322', password: 'SenhaSilenciosa123!' },
+                });
+                assert.equal(silentPostLogin.status, 200);
+                assert.equal(silentPostLogin.data.user.cpf, null);
+            } finally {
+                whatsappStubState.botReady = true;
+                if (tempCustomerIds.length > 0) {
+                    await dataSource.Customer.destroy({ where: { id: tempCustomerIds } }).catch(() => {});
+                }
+            }
+        });
+
+        it('T-BE-10: PUT /store/schedule configura grade semanal, múltiplos turnos, virada de meia-noite e sobrescrita manual temporária', async () => {
+            const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+            const { cloneDefaultBusinessHours } = require('../src/cfg/storeSchedule.js');
+            const tempOrderIds = [];
+            let menuItem = null;
+
+            try {
+                menuItem = await dataSource.Menu_item.create({
+                    name: `Item Horario ${uniqueSuffix}`,
+                    category: 'Temaki',
+                    ingredients: 'Salmão',
+                    price: 34.0,
+                    description: 'Teste horários',
+                    quantity: 1,
+                    stock: 20,
+                });
+
+                // RBAC e validações
+                assert.equal((await apiRequest('/store/schedule', { method: 'PUT', body: {} })).status, 401);
+                assert.equal(
+                    (await apiRequest('/store/schedule', { method: 'PUT', token: userToken, body: {} })).status,
+                    403
+                );
+
+                // Turnos sobrepostos no mesmo dia -> 400
+                const badSchedule = cloneDefaultBusinessHours();
+                badSchedule['2'] = {
+                    enabled: true,
+                    shifts: [
+                        { open: '11:00', close: '15:00' },
+                        { open: '14:00', close: '22:00' },
+                    ],
+                };
+                assert.equal(
+                    (
+                        await apiRequest('/store/schedule', {
+                            method: 'PUT',
+                            token: adminToken,
+                            body: { auto_schedule_enabled: true, business_hours: badSchedule },
+                        })
+                    ).status,
+                    400
+                );
+
+                // Grade válida: Segunda (1) fechada, Terça (2) 2 turnos (11:00-14:30 e 18:30-22:30), Sexta (5) 18:30-01:00
+                const customSchedule = cloneDefaultBusinessHours();
+                customSchedule['1'] = { enabled: false, shifts: [] };
+                customSchedule['2'] = {
+                    enabled: true,
+                    shifts: [
+                        { open: '11:00', close: '14:30' },
+                        { open: '18:30', close: '22:30' },
+                    ],
+                };
+                customSchedule['5'] = {
+                    enabled: true,
+                    shifts: [{ open: '18:30', close: '01:00' }],
+                };
+
+                const saveRes = await apiRequest('/store/schedule', {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { auto_schedule_enabled: true, business_hours: customSchedule },
+                });
+                assert.equal(saveRes.status, 200);
+                assert.equal(saveRes.data.auto_schedule_enabled, true);
+                assert.equal(saveRes.data.business_hours['1'].enabled, false);
+                assert.equal(saveRes.data.business_hours['2'].shifts.length, 2);
+
+                // Datas de referência em BRT (-03:00):
+                // 2026-12-07 é Segunda-feira; 2026-12-08 Terça; 2026-12-09 Quarta; 2026-12-12 Sábado
+                let fakeNow = new Date('2026-12-07T20:00:00.000-03:00');
+                StoreSettingServices.setNowProvider(() => fakeNow);
+
+                // Segunda 20:00 (dia fechado) -> fechado para cliente, liberado para encomenda e admin
+                const monStatus = await apiRequest('/store/status');
+                assert.equal(monStatus.status, 200);
+                assert.equal(monStatus.data.is_open, false);
+
+                const monBlocked = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: { order_type: 'pickup', order_items: [{ menu_item_id: menuItem.id, quantity: 1 }] },
+                });
+                assert.equal(monBlocked.status, 403);
+                assert.equal(monBlocked.data.code, 'RESTAURANT_CLOSED');
+
+                const monPreorder = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_type: 'pickup',
+                        is_preorder: true,
+                        preorder_note: 'Terça às 12h',
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(monPreorder.status, 201);
+                tempOrderIds.push(monPreorder.data.id);
+
+                // Terça 12:00 (1º turno 11:00-14:30) -> aberto
+                fakeNow = new Date('2026-12-08T12:00:00.000-03:00');
+                assert.equal((await apiRequest('/store/status')).data.is_open, true);
+                const tueLunchOrder = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: { order_type: 'pickup', order_items: [{ menu_item_id: menuItem.id, quantity: 1 }] },
+                });
+                assert.equal(tueLunchOrder.status, 201);
+                tempOrderIds.push(tueLunchOrder.data.id);
+
+                // Terça 16:00 (intervalo entre turnos) -> fechado
+                fakeNow = new Date('2026-12-08T16:00:00.000-03:00');
+                assert.equal((await apiRequest('/store/status')).data.is_open, false);
+                assert.equal(
+                    (
+                        await apiRequest('/pedidos/', {
+                            method: 'POST',
+                            token: userToken,
+                            body: { order_type: 'pickup', order_items: [{ menu_item_id: menuItem.id, quantity: 1 }] },
+                        })
+                    ).status,
+                    403
+                );
+
+                // Terça 18:30 -> aberto; Terça 22:30 -> fechado
+                fakeNow = new Date('2026-12-08T18:30:00.000-03:00');
+                assert.equal((await apiRequest('/store/status')).data.is_open, true);
+                fakeNow = new Date('2026-12-08T22:30:00.000-03:00');
+                assert.equal((await apiRequest('/store/status')).data.is_open, false);
+
+                // Madrugada de Sábado 00:30 (turno de Sexta 18:30-01:00) -> aberto; 01:00 -> fechado
+                fakeNow = new Date('2026-12-12T00:30:00.000-03:00');
+                assert.equal((await apiRequest('/store/status')).data.is_open, true);
+                fakeNow = new Date('2026-12-12T01:00:00.000-03:00');
+                assert.equal((await apiRequest('/store/status')).data.is_open, false);
+
+                // Sobrescrita manual na Terça 19:00 fechando loja -> mantém fechada às 19:30 e reabre sozinha Quarta 18:30
+                fakeNow = new Date('2026-12-08T19:00:00.000-03:00');
+                const overrideClose = await apiRequest('/store/status', {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { is_open: false },
+                });
+                assert.equal(overrideClose.status, 200);
+                assert.equal(overrideClose.data.manual_override_active, true);
+
+                fakeNow = new Date('2026-12-08T19:30:00.000-03:00');
+                const stillClosed = await apiRequest('/store/status');
+                assert.equal(stillClosed.data.is_open, false);
+                assert.equal(stillClosed.data.manual_override_active, true);
+
+                fakeNow = new Date('2026-12-09T18:30:00.000-03:00');
+                const wedAutoOpen = await apiRequest('/store/status');
+                assert.equal(wedAutoOpen.data.is_open, true);
+                assert.equal(wedAutoOpen.data.manual_override_active, false);
+            } finally {
+                StoreSettingServices.resetNowProvider();
+                await apiRequest('/store/schedule', {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: {
+                        auto_schedule_enabled: true,
+                        business_hours: cloneDefaultBusinessHours(),
+                    },
+                }).catch(() => {});
+                await apiRequest('/store/status', {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { is_open: true, closed_message: null },
+                }).catch(() => {});
+                if (tempOrderIds.length > 0) {
+                    await dataSource.Order.destroy({ where: { id: tempOrderIds } }).catch(() => {});
+                }
+                if (menuItem) {
+                    await dataSource.Menu_item.destroy({ where: { id: menuItem.id } }).catch(() => {});
+                }
+            }
         });
     });
 });

@@ -1,8 +1,14 @@
 const Controller = require('./Controller.js');
 const OrderServices = require("../services/OrderServices.js");
+const CustomerServices = require("../services/CustomerServices.js");
+const AddressServices = require("../services/AddressServices.js");
 const DeliveryFeeServices = require("../services/DeliveryFeeServices.js");
 const StoreSettingServices = require("../services/StoreSettingServices.js");
 const { PrintServices } = require("../services/PrintServices.js");
+const {
+    dispatchOrderWhatsApp,
+    sanitizeWhatsAppErrorReason,
+} = require("../services/OrderWhatsAppServices.js");
 const BaseError = require("../errors/BaseError.js");
 const NotFound = require("../errors/NotFound.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
@@ -11,14 +17,18 @@ const {
     normalizePaymentMethod,
     normalizeOrderType,
     ALLOWED_PAYMENT_METHODS,
+    formatAddressSummary,
     formatOrderDeliveryAddress,
 } = require("../middlewares/inputValidator.js");
 const { resolveCanonicalAddon } = require("../cfg/addonCatalog.js");
 const { getUnitQuantityStep, formatHotUnitStepError } = require("../cfg/unitRules.js");
 const { createBotClient } = require("../cfg/botClient.js");
+const { lookupCep } = require("../cfg/viaCep.js");
 const dataSource = require("../models");
 
 const orderServices = new OrderServices();
+const customerServices = new CustomerServices();
+const addressServices = new AddressServices();
 const deliveryFeeServices = new DeliveryFeeServices();
 const storeSettingServices = new StoreSettingServices();
 const defaultPrintServices = new PrintServices({ orderServices, storeSettingServices });
@@ -70,6 +80,19 @@ class OrderController extends Controller {
                 return next(new RequisicaoIncorreta("Dados para criação não fornecidos"));
             }
 
+            const hasPdvAdminFields =
+                req.body.customer !== undefined ||
+                req.body.delivery_address_data !== undefined ||
+                (req.body.origin !== undefined && req.body.origin !== 'site');
+            if (authUser.role !== 'admin' && hasPdvAdminFields) {
+                return next(
+                    new BaseError(
+                        "Acesso negado: recurso exclusivo para administradores.",
+                        403
+                    )
+                );
+            }
+
             if (
                 authUser.role !== 'admin' &&
                 req.body.customer_id !== undefined &&
@@ -83,7 +106,47 @@ class OrderController extends Controller {
                 );
             }
 
-            const targetCustomerId =
+            const resolvedOrigin =
+                authUser.role === 'admin' && req.body.origin ? req.body.origin : 'site';
+            const inlineCustomerInput =
+                authUser.role === 'admin' && req.body.customer_id === undefined ? req.body.customer : null;
+            let resolvedInlineAddressData =
+                authUser.role === 'admin' && req.body.delivery_address_data
+                    ? { ...req.body.delivery_address_data }
+                    : null;
+
+            if (resolvedInlineAddressData && resolvedInlineAddressData._needsViaCepAutoFill) {
+                const viaCepData = await lookupCep(resolvedInlineAddressData.CEP);
+                resolvedInlineAddressData = {
+                    name: resolvedInlineAddressData.name || 'Principal',
+                    CEP: viaCepData.CEP || resolvedInlineAddressData.CEP,
+                    estado: resolvedInlineAddressData.estado || viaCepData.estado || 'ES',
+                    rua: resolvedInlineAddressData.rua || viaCepData.rua,
+                    numero_casa: resolvedInlineAddressData.numero_casa,
+                    bairro: resolvedInlineAddressData.bairro || viaCepData.bairro,
+                    cidade: resolvedInlineAddressData.cidade || viaCepData.cidade,
+                    referencia:
+                        resolvedInlineAddressData.referencia !== undefined
+                            ? resolvedInlineAddressData.referencia
+                            : (viaCepData.complemento || null),
+                };
+                if (
+                    !resolvedInlineAddressData.rua ||
+                    !resolvedInlineAddressData.bairro ||
+                    !resolvedInlineAddressData.cidade ||
+                    !resolvedInlineAddressData.estado
+                ) {
+                    return next(
+                        new RequisicaoIncorreta(
+                            'CEP único da cidade ou sem logradouro completo: informe rua e bairro manualmente'
+                        )
+                    );
+                }
+            } else if (resolvedInlineAddressData) {
+                delete resolvedInlineAddressData._needsViaCepAutoFill;
+            }
+
+            let targetCustomerId =
                 authUser.role === 'admin' && req.body.customer_id !== undefined
                     ? Number(req.body.customer_id)
                     : Number(authUser.id);
@@ -160,10 +223,32 @@ class OrderController extends Controller {
             }
 
             const createdOrderPayload = await dataSource.sequelize.transaction(async (transaction) => {
-                const customer = await dataSource.Customer.findByPk(targetCustomerId, {
-                    attributes: ['id'],
-                    transaction,
-                });
+                let customer = null;
+                if (inlineCustomerInput) {
+                    customer = await customerServices.getCustomerByPhone(inlineCustomerInput.phone, {
+                        transaction,
+                        lock: transaction.LOCK.UPDATE,
+                    });
+                    if (!customer) {
+                        customer = await dataSource.Customer.create(
+                            {
+                                name: inlineCustomerInput.name,
+                                phone: inlineCustomerInput.phone,
+                                password: null,
+                                cpf: null,
+                                address: null,
+                                role: 'user',
+                            },
+                            { transaction }
+                        );
+                    }
+                    targetCustomerId = Number(customer.id);
+                } else {
+                    customer = await dataSource.Customer.findByPk(targetCustomerId, {
+                        attributes: ['id'],
+                        transaction,
+                    });
+                }
                 const lockedMenuItems =
                     uniqueMenuItemIds.length > 0
                         ? await dataSource.Menu_item.findAll({
@@ -206,6 +291,7 @@ class OrderController extends Controller {
 
                 const hasExplicitOrderType = req.body.order_type !== undefined;
                 const hasAddressIdInput = req.body.address_id !== undefined && req.body.address_id !== null;
+                const hasInlineAddressInput = Boolean(resolvedInlineAddressData);
                 let resolvedOrderType = 'delivery';
                 if (hasExplicitOrderType) {
                     const normalizedType = normalizeOrderType(req.body.order_type);
@@ -217,7 +303,7 @@ class OrderController extends Controller {
                     resolvedOrderType = normalizedType;
                 }
 
-                if (hasExplicitOrderType && resolvedOrderType === 'delivery' && !hasAddressIdInput) {
+                if (hasExplicitOrderType && resolvedOrderType === 'delivery' && !hasAddressIdInput && !hasInlineAddressInput) {
                     throw new RequisicaoIncorreta(
                         'Selecione um endereço de entrega para pedidos de Delivery'
                     );
@@ -232,23 +318,45 @@ class OrderController extends Controller {
                         ? String(req.body.table_number).trim().slice(0, 20)
                         : null;
 
-                if (resolvedOrderType === 'delivery' && hasAddressIdInput) {
-                    const selectedAddress = await dataSource.Address.findByPk(req.body.address_id, {
-                        transaction,
-                    });
-                    if (!selectedAddress) {
-                        if (authUser.role !== 'admin') {
+                if (resolvedOrderType === 'delivery' && (hasAddressIdInput || hasInlineAddressInput)) {
+                    let selectedAddress = null;
+                    if (hasAddressIdInput) {
+                        selectedAddress = await dataSource.Address.findByPk(req.body.address_id, {
+                            transaction,
+                        });
+                        if (!selectedAddress) {
+                            if (authUser.role !== 'admin') {
+                                throw new BaseError(
+                                    'Acesso negado: endereço não pertence ao cliente.',
+                                    403
+                                );
+                            }
+                            throw new RequisicaoIncorreta('Endereço não encontrado');
+                        }
+                        if (Number(selectedAddress.customer_id) !== Number(targetCustomerId)) {
                             throw new BaseError(
                                 'Acesso negado: endereço não pertence ao cliente.',
                                 403
                             );
                         }
-                        throw new RequisicaoIncorreta('Endereço não encontrado');
-                    }
-                    if (Number(selectedAddress.customer_id) !== Number(targetCustomerId)) {
-                        throw new BaseError(
-                            'Acesso negado: endereço não pertence ao cliente.',
-                            403
+                    } else {
+                        selectedAddress = await addressServices.createRegistry(
+                            {
+                                customer_id: targetCustomerId,
+                                name: resolvedInlineAddressData.name || 'Principal',
+                                CEP: resolvedInlineAddressData.CEP,
+                                estado: resolvedInlineAddressData.estado,
+                                rua: resolvedInlineAddressData.rua,
+                                numero_casa: resolvedInlineAddressData.numero_casa,
+                                bairro: resolvedInlineAddressData.bairro,
+                                cidade: resolvedInlineAddressData.cidade,
+                                referencia: resolvedInlineAddressData.referencia ?? null,
+                            },
+                            { transaction }
+                        );
+                        await dataSource.Customer.update(
+                            { address: formatAddressSummary(selectedAddress.toJSON()) },
+                            { where: { id: targetCustomerId }, transaction }
                         );
                     }
 
@@ -377,19 +485,22 @@ class OrderController extends Controller {
                         : null;
 
                 let resolvedNotes = req.body.notes ?? null;
-                if (!resolvedNotes && (resolvedUnitItems.length > 0 || resolvedAddons.length > 0)) {
+                if (resolvedUnitItems.length > 0 || resolvedAddons.length > 0) {
                     const autoParts = [];
-                    if (resolvedUnitItems.length > 0) {
+                    if (!resolvedNotes && resolvedUnitItems.length > 0) {
                         autoParts.push(
                             `Combo Personalizado (Peças: ${resolvedUnitItems.map((u) => `${u.quantity}x ${u.name}`).join(', ')})`
                         );
                     }
                     if (resolvedAddons.length > 0) {
-                        autoParts.push(
-                            `Adicionais: ${resolvedAddons.map((a) => `${a.quantity}x ${a.name}`).join(', ')}`
-                        );
+                        const addonsText = `Adicionais: ${resolvedAddons.map((a) => `${a.quantity}x ${a.name}`).join(', ')}`;
+                        if (!resolvedNotes || !resolvedNotes.includes('Adicionais:')) {
+                            autoParts.push(addonsText);
+                        }
                     }
-                    resolvedNotes = autoParts.join(' | ').slice(0, 1000);
+                    if (autoParts.length > 0) {
+                        resolvedNotes = (resolvedNotes ? `${resolvedNotes} | ${autoParts.join(' | ')}` : autoParts.join(' | ')).slice(0, 1000);
+                    }
                 }
 
                 const isPreorder = Boolean(req.body.is_preorder);
@@ -438,6 +549,9 @@ class OrderController extends Controller {
                         order_type: resolvedOrderType,
                         table_number: resolvedTableNumber,
                         status: initialStatus,
+                        origin: resolvedOrigin,
+                        whatsapp_status: 'pending',
+                        whatsapp_error: null,
                         payment_method: resolvedPaymentMethod,
                         notes: resolvedNotes,
                         is_preorder: isPreorder,
@@ -500,6 +614,14 @@ class OrderController extends Controller {
 
             if (createdOrderPayload.status === 'Confirmado') {
                 this._triggerAutoPrint(createdOrderPayload.id);
+                const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 300;
+                const waResult = await dispatchOrderWhatsApp(createdOrderPayload.id, 'confirmation', {
+                    throwOnError: false,
+                    waitReadyMs: defaultWait,
+                    botClient: this.botClient,
+                });
+                createdOrderPayload.whatsapp_status = waResult.whatsapp_status;
+                createdOrderPayload.whatsapp_error = waResult.whatsapp_error ?? null;
             }
 
             return res.status(201).json(createdOrderPayload);
@@ -698,31 +820,34 @@ class OrderController extends Controller {
             }
 
             if (shouldNotifyConfirmed || shouldNotifyDispatched) {
-                try {
-                    const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 300;
-                    const botClient = this.botClient || createBotClient({ waitReadyMs: defaultWait });
-                    if (shouldNotifyConfirmed) {
-                        await botClient.sendCustomerOrder(id, {});
-                    } else {
-                        await botClient.dispatchOrderForDelivery(id, {
-                            adminRole: 'admin',
-                            forceResend: true,
-                        });
+                const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 300;
+                const waResult = await dispatchOrderWhatsApp(
+                    id,
+                    shouldNotifyConfirmed ? 'confirmation' : 'dispatch',
+                    {
+                        throwOnError: false,
+                        waitReadyMs: defaultWait,
+                        botClient: this.botClient,
                     }
+                );
+                if (waResult.ok) {
                     return res.status(200).json({
                         msg: "Alterado com sucesso",
                         update: true,
                         whatsappNotified: true,
-                    });
-                } catch (_botErro) {
-                    return res.status(200).json({
-                        msg: "Alterado com sucesso",
-                        update: true,
-                        whatsappNotified: false,
-                        whatsappWarning:
-                            "Status atualizado, mas não foi possível notificar o cliente no WhatsApp no momento.",
+                        whatsapp_status: waResult.whatsapp_status,
+                        whatsapp_error: null,
                     });
                 }
+                return res.status(200).json({
+                    msg: "Alterado com sucesso",
+                    update: true,
+                    whatsappNotified: false,
+                    whatsapp_status: waResult.whatsapp_status,
+                    whatsapp_error: waResult.whatsapp_error,
+                    whatsappWarning:
+                        "Status atualizado, mas não foi possível notificar o cliente no WhatsApp no momento.",
+                });
             }
 
             return res.status(200).json({ msg: "Alterado com sucesso", update: true });
@@ -747,11 +872,47 @@ class OrderController extends Controller {
             await this._ensureAdmin(req);
             const botClient = this.botClient || createBotClient();
             const result = await dispatchFn(botClient);
+            if (result && result.orderId) {
+                await dataSource.Order.update(
+                    { whatsapp_status: 'sent', whatsapp_error: null },
+                    { where: { id: result.orderId } }
+                ).catch(() => {});
+            }
             return res.status(200).json({
                 msg: `Pedido #${result.orderId} liberado para entrega e cliente notificado.`,
                 orderId: result.orderId,
                 status: result.status,
                 chatId: result.chatId,
+            });
+        } catch (erro) {
+            const targetId = Number(req.params && req.params.id);
+            if (Number.isInteger(targetId) && targetId >= 1 && erro && erro.status >= 500) {
+                await dataSource.Order.update(
+                    { whatsapp_status: 'failed', whatsapp_error: sanitizeWhatsAppErrorReason(erro) },
+                    { where: { id: targetId } }
+                ).catch(() => {});
+            }
+            return next(erro);
+        }
+    }
+
+    // Reenvia manualmente a notificação de WhatsApp para um pedido existente e persiste o resultado
+    async resendOrderWhatsApp(req, res, next) {
+        try {
+            await this._ensureAdmin(req);
+            const orderId = Number(req.params.id);
+            const messageType = (req.body && req.body.type) || 'auto';
+            const result = await dispatchOrderWhatsApp(orderId, messageType, {
+                throwOnError: true,
+                botClient: this.botClient,
+            });
+            return res.status(200).json({
+                msg: 'Mensagem de WhatsApp reenviada com sucesso.',
+                orderId: result.orderId,
+                chatId: result.chatId,
+                type: result.messageType,
+                whatsapp_status: result.whatsapp_status,
+                whatsapp_error: result.whatsapp_error,
             });
         } catch (erro) {
             return next(erro);
@@ -784,12 +945,23 @@ class OrderController extends Controller {
             const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 1500;
             const botClient = this.botClient || createBotClient({ waitReadyMs: defaultWait });
             const result = await botClient.sendCustomerOrder(orderId, {});
+            await dataSource.Order.update(
+                { whatsapp_status: 'sent', whatsapp_error: null },
+                { where: { id: orderId } }
+            ).catch(() => {});
             return res.status(200).json({
                 msg: `Resumo do pedido #${result.orderId} enviado para o seu WhatsApp!`,
                 orderId: result.orderId,
                 chatId: result.chatId,
             });
         } catch (erro) {
+            const orderId = Number(req.params.id);
+            if (Number.isInteger(orderId) && orderId >= 1 && erro && erro.status >= 500) {
+                await dataSource.Order.update(
+                    { whatsapp_status: 'failed', whatsapp_error: sanitizeWhatsAppErrorReason(erro) },
+                    { where: { id: orderId } }
+                ).catch(() => {});
+            }
             return next(erro);
         }
     }

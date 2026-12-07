@@ -1,5 +1,6 @@
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
 const { resolveCanonicalAddon } = require('../cfg/addonCatalog.js');
+const { validateBusinessHours } = require('../cfg/storeSchedule.js');
 
 const DEFAULT_PAGE_LIMIT = 20;
 const MAX_PAGE_LIMIT = 100;
@@ -24,6 +25,7 @@ const ALLOWED_PAYMENT_METHODS = [
 ];
 
 const ALLOWED_ORDER_TYPES = ['delivery', 'pickup', 'dine_in'];
+const ALLOWED_ORDER_ORIGINS = ['site', 'pdv', 'whatsapp'];
 
 const ORDER_TYPE_MAP = {
     delivery: 'delivery',
@@ -152,6 +154,10 @@ function sanitizeCep(value) {
 function sanitizePhone(value) {
     if (typeof value !== 'string' && typeof value !== 'number') return '';
     let digits = String(value).replace(/\D/g, '');
+    // Remove prefixos 00 / 0 de discagem internacional antes de avaliar o DDI 55 (ex.: 005527... -> 5527...)
+    if (digits.length > 11 && digits.startsWith('0')) {
+        digits = digits.replace(/^0+/, '');
+    }
     if ((digits.length === 13 || digits.length === 14) && digits.startsWith('550')) {
         digits = digits.slice(3);
     } else if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) {
@@ -1113,6 +1119,57 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
             }
             cleaned.estimated_delivery_at = parsedEta;
         }
+    }
+
+    if (raw.origin !== undefined) {
+        if (typeof raw.origin !== 'string') {
+            return { error: `Origem do pedido inválida. Opções permitidas: ${ALLOWED_ORDER_ORIGINS.join(', ')}` };
+        }
+        const originClean = sanitizeText(raw.origin).toLowerCase();
+        if (!ALLOWED_ORDER_ORIGINS.includes(originClean)) {
+            return { error: `Origem do pedido inválida. Opções permitidas: ${ALLOWED_ORDER_ORIGINS.join(', ')}` };
+        }
+        cleaned.origin = originClean;
+    }
+
+    if (requireAllCoreFields && raw.customer !== undefined) {
+        if (!isPlainObject(raw.customer)) {
+            return { error: 'Dados do cliente inválidos para o pedido.' };
+        }
+        const rawCust = stripDangerousKeys(raw.customer);
+        if (typeof rawCust.name !== 'string') {
+            return { error: 'Nome inválido: informe entre 2 e 120 caracteres com letras' };
+        }
+        const custName = sanitizeText(rawCust.name);
+        const custNameErr = validateNameField(custName);
+        if (custNameErr) {
+            return { error: custNameErr };
+        }
+        if (typeof rawCust.phone !== 'string' && typeof rawCust.phone !== 'number') {
+            return { error: 'Número de telefone inválido' };
+        }
+        const custPhone = sanitizePhone(rawCust.phone);
+        if (!isValidBrazilPhone(custPhone)) {
+            return { error: 'Número de telefone inválido' };
+        }
+        cleaned.customer = { name: custName, phone: custPhone };
+    }
+
+    if (requireAllCoreFields && raw.delivery_address_data !== undefined) {
+        if (!isPlainObject(raw.delivery_address_data)) {
+            return { error: 'Endereço de entrega inválido.' };
+        }
+        const { cleaned: cleanedDeliveryAddr, needsViaCepAutoFill, error: deliveryAddrErr } = extractValidatedAddressFields(
+            raw.delivery_address_data,
+            { requireAllCoreFields: true, allowViaCepAutoFill: true }
+        );
+        if (deliveryAddrErr) {
+            return { error: deliveryAddrErr };
+        }
+        cleaned.delivery_address_data = {
+            ...cleanedDeliveryAddr,
+            _needsViaCepAutoFill: Boolean(needsViaCepAutoFill),
+        };
     }
 
     return { cleaned, usedItemsAsOrderItems };
@@ -3078,9 +3135,131 @@ function validateCustomerQuery(req, res, next) {
     return next();
 }
 
+// Sanitiza e valida o parâmetro de busca rápida de clientes no PDV (GET /admin/customers/search?q=...)
+function validateAdminCustomerSearchQuery(req, res, next) {
+    const query = req.query || {};
+    const searchResult = resolveAliasedOptionalQueryText(query, ['q', 'search'], {
+        maxLength: 120,
+        fieldLabel: 'search',
+    });
+    if (searchResult.error) {
+        return next(new RequisicaoIncorreta(searchResult.error));
+    }
+    if (!searchResult.present || !searchResult.value) {
+        return next(new RequisicaoIncorreta('Filtro search inválido: informe entre 1 e 120 caracteres válidos'));
+    }
+    req.adminCustomerSearchQuery = searchResult.value;
+    return next();
+}
+
+// Valida o tipo opcional do reenvio manual de WhatsApp (POST /admin/orders/:id/resend-whatsapp)
+function validateResendWhatsAppInput(req, res, next) {
+    if (req.body === undefined || (isPlainObject(req.body) && Object.keys(req.body).length === 0)) {
+        req.body = { type: 'auto' };
+        return next();
+    }
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Corpo da requisição inválido.'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    if (raw.type === undefined) {
+        req.body = { type: 'auto' };
+        return next();
+    }
+    if (typeof raw.type !== 'string') {
+        return next(new RequisicaoIncorreta('Tipo de mensagem inválido. Opções permitidas: confirmation, dispatch, auto'));
+    }
+    const cleanType = sanitizeText(raw.type).toLowerCase();
+    if (!['confirmation', 'dispatch', 'auto'].includes(cleanType)) {
+        return next(new RequisicaoIncorreta('Tipo de mensagem inválido. Opções permitidas: confirmation, dispatch, auto'));
+    }
+    req.body = { type: cleanType };
+    return next();
+}
+
+// Sanitiza e valida a solicitação de código OTP no WhatsApp (POST /auth/forgot-password)
+function validateForgotPasswordInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    if (typeof raw.phone !== 'string' && typeof raw.phone !== 'number') {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+    const phone = sanitizePhone(raw.phone);
+    if (!isValidBrazilPhone(phone)) {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+    req.body = { phone };
+    return next();
+}
+
+// Sanitiza e valida a redefinição de senha via código OTP (POST /auth/reset-password)
+function validateResetPasswordInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Dados para redefinição de senha inválidos'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    if (typeof raw.phone !== 'string' && typeof raw.phone !== 'number') {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+    const phone = sanitizePhone(raw.phone);
+    if (!isValidBrazilPhone(phone)) {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+
+    const code = typeof raw.code === 'string' || typeof raw.code === 'number'
+        ? String(raw.code).trim()
+        : '';
+    if (!/^\d{6}$/.test(code)) {
+        return next(new RequisicaoIncorreta('Informe o código de 6 dígitos enviado no WhatsApp'));
+    }
+
+    const newPassword = typeof raw.newPassword === 'string' ? raw.newPassword : '';
+    const pwErr = validatePasswordField(newPassword);
+    if (pwErr) {
+        return next(new RequisicaoIncorreta(pwErr));
+    }
+
+    if (raw.repeatPassword !== undefined) {
+        if (typeof raw.repeatPassword !== 'string' || raw.repeatPassword !== newPassword) {
+            return next(new RequisicaoIncorreta('As senhas não coincidem'));
+        }
+    }
+
+    req.body = {
+        phone,
+        code,
+        newPassword,
+        ...(raw.repeatPassword !== undefined ? { repeatPassword: raw.repeatPassword } : {}),
+    };
+    return next();
+}
+
+// Sanitiza e valida a grade semanal de horários automáticos (PUT /store/schedule)
+function validateStoreScheduleInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Dados da grade de horários inválidos'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    if (typeof raw.auto_schedule_enabled !== 'boolean') {
+        return next(new RequisicaoIncorreta('Campo auto_schedule_enabled deve ser booleano (true ou false)'));
+    }
+    const { value: cleanedHours, error } = validateBusinessHours(raw.business_hours);
+    if (error) {
+        return next(new RequisicaoIncorreta(error));
+    }
+    req.body = {
+        auto_schedule_enabled: raw.auto_schedule_enabled,
+        business_hours: cleanedHours,
+    };
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     ALLOWED_ORDER_TYPES,
+    ALLOWED_ORDER_ORIGINS,
     ALLOWED_ERROR_REPORT_TYPES,
     ALLOWED_CONNECTION_TYPES,
     ALLOWED_ERROR_REPORT_STATUSES,
@@ -3114,6 +3293,10 @@ module.exports = {
     validatePaginationQuery,
     validateOrderQuery,
     validateCustomerQuery,
+    validateAdminCustomerSearchQuery,
+    validateResendWhatsAppInput,
+    validateForgotPasswordInput,
+    validateResetPasswordInput,
     validateRegisterInput,
     validateLoginInput,
     validateCustomerUpdateInput,
@@ -3137,6 +3320,7 @@ module.exports = {
     validateCreateDeliveryFeeInput,
     validateUpdateDeliveryFeeInput,
     validateStoreStatusInput,
+    validateStoreScheduleInput,
     validateDashboardQuery,
     validateManualPrintInput,
     validatePrinterConfigInput,

@@ -209,6 +209,9 @@ class OrderServices extends Services {
                 'order_type',
                 'table_number',
                 'status',
+                'origin',
+                'whatsapp_status',
+                'whatsapp_error',
                 'payment_method',
                 'notes',
                 'is_preorder',
@@ -232,6 +235,9 @@ class OrderServices extends Services {
                 'order_type',
                 'table_number',
                 'status',
+                'origin',
+                'whatsapp_status',
+                'whatsapp_error',
                 'payment_method',
                 'notes',
                 'is_preorder',
@@ -277,7 +283,16 @@ class OrderServices extends Services {
             include: [
                 {
                     model: dataSource.Customer,
-                    attributes: { exclude: ['password', 'cpf'] },
+                    attributes: {
+                        exclude: [
+                            'password',
+                            'cpf',
+                            'reset_code_hash',
+                            'reset_expires_at',
+                            'reset_attempts',
+                            'reset_requested_at',
+                        ],
+                    },
                 },
                 ADDRESS_PUBLIC_INCLUDE,
                 {
@@ -407,6 +422,11 @@ class OrderServices extends Services {
         const periodSummary = buildBucketSummary();
         const paymentMap = new Map();
         const comboMap = new Map();
+        const originSummary = {
+            site: { count: 0, total: 0 },
+            pdv: { count: 0, total: 0 },
+            whatsapp: { count: 0, total: 0 },
+        };
 
         const accumulateSummary = (bucket, order) => {
             if (order.status === 'Cancelado') {
@@ -452,6 +472,12 @@ class OrderServices extends Services {
             payEntry.count += 1;
             payEntry.total = roundMoney(payEntry.total + Number(order.total_amount || 0));
             paymentMap.set(method, payEntry);
+
+            const originKey = originSummary[order.origin] ? order.origin : 'site';
+            originSummary[originKey].count += 1;
+            originSummary[originKey].total = roundMoney(
+                originSummary[originKey].total + Number(order.total_amount || 0)
+            );
 
             const orderItems = Array.isArray(order.order_items) ? order.order_items : [];
             const seenMenuInOrder = new Set();
@@ -536,6 +562,7 @@ class OrderServices extends Services {
             },
             payment_methods: paymentMethods,
             popular_combos: popularCombos,
+            origins: originSummary,
         };
     }
 }

@@ -18,6 +18,18 @@ const ALLOWED_ORDER_TYPES = [
   'dine_in'
 ];
 
+const ALLOWED_ORDER_ORIGINS = [
+  'site',
+  'pdv',
+  'whatsapp'
+];
+
+const ALLOWED_WHATSAPP_STATUSES = [
+  'pending',
+  'sent',
+  'failed'
+];
+
 module.exports = (sequelize, DataTypes) => {
   class Order extends Model {
     /**
@@ -105,6 +117,21 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.STRING,
       allowNull: false,
       defaultValue: 'Em preparo'
+    },
+    origin: {
+      type: DataTypes.ENUM(...ALLOWED_ORDER_ORIGINS),
+      allowNull: false,
+      defaultValue: 'site'
+    },
+    whatsapp_status: {
+      type: DataTypes.ENUM(...ALLOWED_WHATSAPP_STATUSES),
+      allowNull: false,
+      defaultValue: 'pending'
+    },
+    whatsapp_error: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      defaultValue: null
     },
     payment_method: {
       type: DataTypes.STRING(50),

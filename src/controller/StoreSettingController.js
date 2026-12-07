@@ -32,6 +32,19 @@ class StoreSettingController extends Controller {
       return next(erro);
     }
   }
+
+  async updateSchedule(req, res, next) {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const updated = await this.entityService.updateStoreSchedule(req.body);
+      return res.status(200).json({
+        msg: 'Horários de funcionamento atualizados com sucesso.',
+        ...updated,
+      });
+    } catch (erro) {
+      return next(erro);
+    }
+  }
 }
 
 module.exports = StoreSettingController;

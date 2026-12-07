@@ -5,6 +5,7 @@ const {
     resolveTrustProxy,
     parseCorsOrigins,
     resolveRateLimits,
+    resolveOtpRateLimit,
 } = require('../middlewares/security.js');
 
 // Valida variáveis de ambiente essenciais no boot para falhar rápido caso estejam ausentes ou fracas
@@ -37,6 +38,7 @@ function validateEnv(env = process.env) {
     resolveTrustProxy(env);
     const corsOrigins = parseCorsOrigins(env);
     resolveRateLimits(env);
+    resolveOtpRateLimit(env);
 
     const useDbAppUser = String(env.USE_DB_APP_USER || '').trim().toLowerCase() === 'true';
     let resolvedAppPass = null;

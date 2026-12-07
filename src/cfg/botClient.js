@@ -132,9 +132,21 @@ function createBotClient({ env = process.env, fetchImpl = global.fetch, timeoutM
         isRemote: false,
         getHealth: async () => {
             const whatsapp = getLocalWhatsapp();
+            if (typeof whatsapp.getBotDiagnostics === 'function') {
+                return {
+                    status: 'ok',
+                    ...whatsapp.getBotDiagnostics(),
+                };
+            }
+            const pageClosed =
+                whatsapp.bot &&
+                whatsapp.bot.pupPage &&
+                typeof whatsapp.bot.pupPage.isClosed === 'function'
+                    ? Boolean(whatsapp.bot.pupPage.isClosed())
+                    : false;
             return {
                 status: 'ok',
-                botReady: Boolean(whatsapp.bot && whatsapp.bot.info && whatsapp.bot.pupPage),
+                botReady: Boolean(whatsapp.bot && whatsapp.bot.info && whatsapp.bot.pupPage && !pageClosed),
                 authenticated: Boolean(whatsapp.bot && whatsapp.bot.info),
                 qrPending:
                     typeof whatsapp.isWaitingQr === 'function'

@@ -6,12 +6,17 @@ const defaultStoreSettingServices = new StoreSettingServices();
 
 // Middleware aplicado exclusivamente nas rotas de envio de pedido do usuário
 function createCheckStoreOpenForOrder({
-  getStatusFn = () => defaultStoreSettingServices.getStoreStatus(),
+  getStatusFn = null,
   loadUserFn = loadAuthenticatedUser,
+  nowProvider = null,
 } = {}) {
   return async function checkStoreOpenForOrder(req, res, next) {
     try {
-      const storeStatus = await getStatusFn();
+      const effectiveNow = typeof nowProvider === 'function' ? nowProvider() : undefined;
+      const storeStatus =
+        typeof getStatusFn === 'function'
+          ? await getStatusFn({ now: effectiveNow })
+          : await defaultStoreSettingServices.getStoreStatus({ now: effectiveNow });
       if (storeStatus && storeStatus.is_open === true) {
         return next();
       }

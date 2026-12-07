@@ -1,9 +1,12 @@
+const crypto = require("crypto");
 const Controller = require('./Controller.js');
 const CustomerServices = require("../services/CustomerServices.js");
 const AddressServices = require("../services/AddressServices.js");
 const OrderServices = require("../services/OrderServices.js");
 const RefreshTokenServices = require("../services/RefreshTokenServices.js");
 const { EncryptPassword, ComparePassword } = require("../cfg/bcryptHash.js");
+const { createBotClient } = require("../cfg/botClient.js");
+const { checkAndTouchOtpCooldown, isOtpOnCooldown } = require("../cfg/otpCooldown.js");
 const { generateToken } = require("../middlewares/jwToken.js");
 const { loadAuthenticatedUser } = require("../middlewares/authorize.js");
 const {
@@ -34,9 +37,23 @@ function getDummyHash() {
     return dummyHashPromise;
 }
 
+function stripSensitiveCustomerFields(customerObj) {
+    if (!customerObj || typeof customerObj !== 'object') return customerObj;
+    const {
+        password: _pw,
+        reset_code_hash: _rc,
+        reset_expires_at: _re,
+        reset_attempts: _ra,
+        reset_requested_at: _rr,
+        ...safeFields
+    } = customerObj;
+    return safeFields;
+}
+
 class CustomerController extends Controller {
-    constructor() {
+    constructor(options = {}) {
         super(customerServices);
+        this.botClient = options.botClient || null;
     }
 
     // Lista clientes para o painel admin com busca opcional por nome ou ID do pedido da comanda
@@ -53,7 +70,7 @@ class CustomerController extends Controller {
         }
     }
 
-    // Registra um novo cliente criptografando a senha com bcrypt, validando duplicidade de CPF e salvando endereço na tabela addresses
+    // Registra um novo cliente ou promove conta silenciosa criada no PDV (password === null) preservando histórico de pedidos
     async registerCustomer(req, res, next) {
         const { name, password, repeatPassword, /* email, */ cpf, address, phone } = req.body;
 
@@ -64,26 +81,67 @@ class CustomerController extends Controller {
             return next(new RequisicaoIncorreta('As senhas não coincidem'));
         }
         try {
-            /* Comentado por hora: verificação de email substituída por CPF
-            const existingByEmail = await this.entityService.getCustomerByEmail(email);
-            if (existingByEmail) {
-                return next(new RequisicaoIncorreta("Email já cadastrado"));
-            }
-            */
-            const existingCustomer = await this.entityService.getCustomerByCpf(cpf);
-            if (existingCustomer) {
-                return next(new RequisicaoIncorreta("CPF já cadastrado"));
-            }
-
-            const existingByPhone = await this.entityService.getCustomerByPhone(phone);
-            if (existingByPhone) {
-                return next(new RequisicaoIncorreta("Telefone já cadastrado"));
-            }
-
             const hashedPassword = await EncryptPassword(password);
             const addressSummary = typeof address === 'string' ? address : formatAddressSummary(address);
 
-            const { newCustomer, createdAddress } = await dataSource.sequelize.transaction(async (transaction) => {
+            const { customerRecord, addressesList, upgraded } = await dataSource.sequelize.transaction(async (transaction) => {
+                const existingByPhone = await this.entityService.getCustomerByPhone(phone, {
+                    transaction,
+                    lock: transaction.LOCK.UPDATE,
+                });
+                if (existingByPhone && existingByPhone.password !== null && existingByPhone.password !== undefined) {
+                    throw new RequisicaoIncorreta("Telefone já cadastrado");
+                }
+
+                const existingByCpf = await this.entityService.getCustomerByCpf(cpf, {
+                    transaction,
+                    lock: transaction.LOCK.UPDATE,
+                });
+                if (existingByCpf && (!existingByPhone || existingByCpf.id !== existingByPhone.id)) {
+                    throw new RequisicaoIncorreta("CPF já cadastrado");
+                }
+
+                if (existingByPhone && (existingByPhone.password === null || existingByPhone.password === undefined)) {
+                    await existingByPhone.update(
+                        {
+                            name,
+                            cpf,
+                            password: hashedPassword,
+                            address: addressSummary,
+                        },
+                        { transaction }
+                    );
+
+                    if (address && typeof address === 'object') {
+                        await addressServices.createRegistry(
+                            {
+                                customer_id: existingByPhone.id,
+                                name: address.name || 'Principal',
+                                CEP: address.CEP,
+                                estado: address.estado,
+                                rua: address.rua,
+                                numero_casa: address.numero_casa,
+                                bairro: address.bairro,
+                                cidade: address.cidade,
+                                referencia: address.referencia ?? null,
+                            },
+                            { transaction }
+                        );
+                    }
+
+                    const allAddrs = await dataSource.Address.findAll({
+                        where: { customer_id: existingByPhone.id },
+                        order: [['id', 'ASC']],
+                        transaction,
+                    });
+
+                    return {
+                        customerRecord: existingByPhone,
+                        addressesList: allAddrs.map((a) => a.toJSON()),
+                        upgraded: true,
+                    };
+                }
+
                 // Todos os usuários cadastrados recebem role padrão 'user'
                 const createdCustomer = await this.entityService.createRegistry({
                     name,
@@ -110,16 +168,21 @@ class CustomerController extends Controller {
                     }, { transaction });
                 }
 
-                return { newCustomer: createdCustomer, createdAddress: addrRecord };
+                return {
+                    customerRecord: createdCustomer,
+                    addressesList: addrRecord ? [addrRecord.toJSON()] : [],
+                    upgraded: false,
+                };
             });
 
-            const { password: _, ...userWithoutPassword } = newCustomer.toJSON();
-            if (createdAddress) {
-                userWithoutPassword.addresses = [createdAddress.toJSON()];
+            const userWithoutSensitive = stripSensitiveCustomerFields(customerRecord.toJSON());
+            if (addressesList.length > 0) {
+                userWithoutSensitive.addresses = addressesList;
             }
             return res.status(201).json({
                 msg: "Usuário criado com sucesso",
-                user: userWithoutPassword
+                user: userWithoutSensitive,
+                ...(upgraded ? { upgraded: true } : {}),
             });
         } catch (erro) {
             next(erro);
@@ -388,6 +451,9 @@ class CustomerController extends Controller {
                 if (!targetCustomer) {
                     return next(new NotFound("Registro não encontrado"));
                 }
+                if (!targetCustomer.password) {
+                    return next(new BaseError("Senha atual incorreta", 401));
+                }
                 const validCurrent = await ComparePassword(
                     req.body.currentPassword,
                     targetCustomer.password
@@ -521,6 +587,9 @@ class CustomerController extends Controller {
                         )
                     );
                 }
+                if (!targetCustomer.password) {
+                    return next(new BaseError('Senha atual incorreta', 401));
+                }
                 const validCurrent = await ComparePassword(
                     req.body.currentPassword,
                     targetCustomer.password
@@ -541,6 +610,182 @@ class CustomerController extends Controller {
             }
 
             return res.status(200).json({ msg: `ID ${targetId} deletado com sucesso` });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Busca rápida de clientes para o PDV administrativo (sem expor password, cpf ou dados de reset)
+    async searchAdminCustomers(req, res, next) {
+        try {
+            res.set("Cache-Control", "no-store");
+            const matches = await this.entityService.searchCustomersForAdmin(req.adminCustomerSearchQuery, {
+                limit: 20,
+            });
+            return res.status(200).json(matches);
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Gera e envia código OTP de 6 dígitos no WhatsApp para recuperação de senha ou ativação de conta silenciosa
+    async forgotPassword(req, res, next) {
+        res.set("Cache-Control", "no-store");
+        const { phone } = req.body;
+        const genericOkMsg = 'Se o número estiver cadastrado, você receberá um código no WhatsApp.';
+        const botUnavailableMsg =
+            'Serviço de envio de código via WhatsApp indisponível no momento. Tente novamente em instantes.';
+
+        try {
+            // Verifica cooldown antes de tocar o banco para impedir enumeração de números cadastrados
+            if (isOtpOnCooldown(phone)) {
+                return next(new BaseError('Aguarde 60 segundos antes de solicitar um novo código.', 429));
+            }
+
+            const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 300;
+            const botClient = this.botClient || createBotClient({ waitReadyMs: defaultWait });
+
+            let health = null;
+            try {
+                if (typeof botClient.getHealth === 'function') {
+                    health = await botClient.getHealth();
+                }
+            } catch (_healthErr) {
+                return next(new BaseError(botUnavailableMsg, 503));
+            }
+
+            if (!health || health.botReady === false) {
+                return next(new BaseError(botUnavailableMsg, 503));
+            }
+
+            checkAndTouchOtpCooldown(phone);
+
+            const customer = await this.entityService.getCustomerByPhone(phone);
+            if (!customer) {
+                return res.status(200).json({ msg: genericOkMsg });
+            }
+
+            if (
+                customer.reset_requested_at &&
+                Date.now() - new Date(customer.reset_requested_at).getTime() < 60 * 1000
+            ) {
+                return next(new BaseError('Aguarde 60 segundos antes de solicitar um novo código.', 429));
+            }
+
+            const otpCode = String(crypto.randomInt(100000, 1000000));
+            const otpHash = crypto.createHash('sha256').update(otpCode).digest('hex');
+            const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+            const requestedAt = new Date();
+
+            await dataSource.Customer.update(
+                {
+                    reset_code_hash: otpHash,
+                    reset_expires_at: expiresAt,
+                    reset_attempts: 0,
+                    reset_requested_at: requestedAt,
+                },
+                { where: { id: customer.id } }
+            );
+
+            const otpText = [
+                '🍣 *Shimã Sushi — Código de Verificação*',
+                '',
+                `Seu código para redefinir a senha ou ativar sua conta é: *${otpCode}*`,
+                '',
+                '⏱️ Este código expira em *10 minutos*.',
+                'Se você não solicitou este código, ignore esta mensagem.',
+            ].join('\n');
+
+            try {
+                await botClient.sendTextMessage(customer.phone, otpText);
+            } catch (_sendErr) {
+                await dataSource.Customer.update(
+                    {
+                        reset_code_hash: null,
+                        reset_expires_at: null,
+                        reset_attempts: 0,
+                    },
+                    { where: { id: customer.id } }
+                ).catch(() => {});
+                return next(new BaseError(botUnavailableMsg, 503));
+            }
+
+            return res.status(200).json({ msg: genericOkMsg });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Valida o código OTP (máx. 5 tentativas / 10 min), define nova senha com hash único e revoga todos os refresh tokens
+    async resetPassword(req, res, next) {
+        res.set("Cache-Control", "no-store");
+        const { phone, code, newPassword } = req.body;
+        const invalidOtpMsg = 'Código inválido ou expirado. Solicite um novo código.';
+
+        try {
+            const providedHashHex = crypto.createHash('sha256').update(String(code)).digest('hex');
+            const hashedPassword = await EncryptPassword(newPassword);
+
+            const outcome = await dataSource.sequelize.transaction(async (transaction) => {
+                const customer = await this.entityService.getCustomerByPhone(phone, {
+                    transaction,
+                    lock: transaction.LOCK.UPDATE,
+                });
+
+                if (
+                    !customer ||
+                    !customer.reset_code_hash ||
+                    !customer.reset_expires_at ||
+                    new Date(customer.reset_expires_at).getTime() <= Date.now() ||
+                    Number(customer.reset_attempts || 0) >= 5
+                ) {
+                    return { ok: false };
+                }
+
+                const storedBuf = Buffer.from(String(customer.reset_code_hash), 'utf8');
+                const providedBuf = Buffer.from(providedHashHex, 'utf8');
+                const isMatch =
+                    storedBuf.length === providedBuf.length &&
+                    crypto.timingSafeEqual(storedBuf, providedBuf);
+
+                if (!isMatch) {
+                    const nextAttempts = Number(customer.reset_attempts || 0) + 1;
+                    const invalidateFields =
+                        nextAttempts >= 5
+                            ? {
+                                  reset_code_hash: null,
+                                  reset_expires_at: null,
+                                  reset_attempts: nextAttempts,
+                              }
+                            : {
+                                  reset_attempts: nextAttempts,
+                              };
+                    await customer.update(invalidateFields, { transaction });
+                    return { ok: false };
+                }
+
+                await customer.update(
+                    {
+                        password: hashedPassword,
+                        reset_code_hash: null,
+                        reset_expires_at: null,
+                        reset_attempts: 0,
+                        reset_requested_at: null,
+                    },
+                    { transaction }
+                );
+
+                await refreshTokenServices.revokeAllForCustomer(customer.id, { transaction });
+                return { ok: true };
+            });
+
+            if (!outcome.ok) {
+                return next(new RequisicaoIncorreta(invalidOtpMsg));
+            }
+
+            return res.status(200).json({
+                msg: 'Senha redefinida com sucesso! Faça login com sua nova senha.',
+            });
         } catch (erro) {
             return next(erro);
         }

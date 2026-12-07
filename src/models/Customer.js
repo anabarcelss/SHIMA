@@ -39,12 +39,15 @@ module.exports = (sequelize, DataTypes) => {
   }
   Customer.init({
     name: DataTypes.STRING,
-    password: DataTypes.STRING,
+    password: {
+      type: DataTypes.STRING(255),
+      allowNull: true
+    },
     // Mantido no model para sincronia com a coluna existente no database
     email: DataTypes.STRING,
     cpf: {
       type: DataTypes.STRING(14),
-      allowNull: false,
+      allowNull: true,
       unique: true
     },
     address: DataTypes.STRING,
@@ -57,6 +60,26 @@ module.exports = (sequelize, DataTypes) => {
     role: {
       type: DataTypes.STRING,
       defaultValue: 'user'
+    },
+    reset_code_hash: {
+      type: DataTypes.STRING(64),
+      allowNull: true,
+      defaultValue: null
+    },
+    reset_expires_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      defaultValue: null
+    },
+    reset_attempts: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 0
+    },
+    reset_requested_at: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      defaultValue: null
     }
   }, {
     sequelize,

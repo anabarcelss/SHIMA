@@ -79,6 +79,8 @@ const {
     formatDispatchMessage,
     waitUntilBotReady,
     disconnectBot,
+    resolveWhatsAppChatId,
+    formatPhoneDisplay,
 } = require('../src/cfg/whatsappWeb.js');
 
 describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
@@ -587,6 +589,66 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
                 bot.pupPage = {};
                 bot.emit('ready');
             }
+        });
+    });
+
+    describe('5. Serviço desacoplado dispatchOrderWhatsApp e normalização de telefone no bot', () => {
+        it('resolveWhatsAppChatId e formatPhoneDisplay devem normalizar +55, 0055, 550 e preservar DDD 55', async () => {
+            const chatDdd55 = await resolveWhatsAppChatId('+55 (55) 99887-7665');
+            assert.ok(chatDdd55);
+            assert.equal(mockWhatsAppState.getNumberIdCalls.at(-1), '5555998877665');
+
+            const chatPrefix550 = await resolveWhatsAppChatId('+55 027 98846-0527');
+            assert.ok(chatPrefix550);
+            assert.equal(mockWhatsAppState.getNumberIdCalls.at(-1), '5527988460527');
+
+            const chatPrefix0055 = await resolveWhatsAppChatId('005527988460527');
+            assert.ok(chatPrefix0055);
+            assert.equal(mockWhatsAppState.getNumberIdCalls.at(-1), '5527988460527');
+
+            assert.equal(formatPhoneDisplay('+55 027 98846-0527'), '(27) 98846-0527');
+            assert.equal(formatPhoneDisplay('55998877665'), '(55) 99887-7665');
+        });
+
+        it('dispatchOrderWhatsApp deve enviar confirmação/despacho quando online e registrar falha segura quando desconectado', async () => {
+            const { dispatchOrderWhatsApp, BOT_DISCONNECTED_MSG } = require('../src/services/OrderWhatsAppServices.js');
+
+            // Online -> confirmação
+            const fakeClientOnline = {
+                getHealth: async () => ({ botReady: true }),
+                sendCustomerOrder: async (id) => ({ orderId: id, chatId: '5527988460599@c.us' }),
+                dispatchOrderForDelivery: async (id) => ({ orderId: id, chatId: '5527988460599@c.us' }),
+            };
+            const okRes = await dispatchOrderWhatsApp(firstOrderId, 'confirmation', { botClient: fakeClientOnline });
+            assert.equal(okRes.ok, true);
+            assert.equal(okRes.whatsapp_status, 'sent');
+            assert.equal(okRes.whatsapp_error, null);
+
+            const dbSent = await dataSource.Order.findByPk(firstOrderId);
+            assert.equal(dbSent.whatsapp_status, 'sent');
+            assert.equal(dbSent.whatsapp_error, null);
+
+            // Desconectado -> throwOnError: false retorna failed e grava no banco sem lançar
+            const fakeClientOffline = {
+                getHealth: async () => ({ botReady: false }),
+            };
+            const softFail = await dispatchOrderWhatsApp(firstOrderId, 'confirmation', {
+                botClient: fakeClientOffline,
+                throwOnError: false,
+            });
+            assert.equal(softFail.ok, false);
+            assert.equal(softFail.whatsapp_status, 'failed');
+            assert.equal(softFail.whatsapp_error, BOT_DISCONNECTED_MSG);
+
+            // Desconectado -> throwOnError: true lança 503 operacional
+            await assert.rejects(
+                () =>
+                    dispatchOrderWhatsApp(firstOrderId, 'auto', {
+                        botClient: fakeClientOffline,
+                        throwOnError: true,
+                    }),
+                (err) => err.status === 503 && err.message === BOT_DISCONNECTED_MSG
+            );
         });
     });
 });

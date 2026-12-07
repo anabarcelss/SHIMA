@@ -1130,5 +1130,91 @@ describe('Bateria de Testes — Sanitização e Validação de Inputs (Login, Us
                 );
             }
         });
+
+        it('deve validar sanitizePhone (0055/055/550/DDD 55) e novos validadores de OTP, busca admin e PDV', () => {
+            const {
+                sanitizePhone,
+                validateForgotPasswordInput,
+                validateResetPasswordInput,
+                validateAdminCustomerSearchQuery,
+                validateResendWhatsAppInput,
+                validateCreateOrderInput,
+            } = require('../src/middlewares/inputValidator.js');
+
+            assert.equal(sanitizePhone('005527988460527'), '27988460527');
+            assert.equal(sanitizePhone('05527988460527'), '27988460527');
+            assert.equal(sanitizePhone('+55 027 98846-0527'), '27988460527');
+            assert.equal(sanitizePhone('55998877665'), '55998877665');
+            assert.equal(sanitizePhone('+55 (55) 99887-7665'), '55998877665');
+
+            const runMw = (mw, req) =>
+                new Promise((resolve) => {
+                    mw(req, {}, (err) => resolve({ err: err || null, req }));
+                });
+
+            // Forgot password
+            return Promise.resolve().then(async () => {
+                const okForgot = await runMw(validateForgotPasswordInput, {
+                    body: { phone: '+55 (55) 99887-7665' },
+                });
+                assert.equal(okForgot.err, null);
+                assert.equal(okForgot.req.body.phone, '55998877665');
+
+                const badForgot = await runMw(validateForgotPasswordInput, {
+                    body: { phone: '123' },
+                });
+                assert.equal(badForgot.err?.status, 400);
+
+                // Reset password
+                const okReset = await runMw(validateResetPasswordInput, {
+                    body: {
+                        phone: '55998877665',
+                        code: '123456',
+                        newPassword: 'SenhaForte123!',
+                        repeatPassword: 'SenhaForte123!',
+                    },
+                });
+                assert.equal(okReset.err, null);
+
+                const badResetCode = await runMw(validateResetPasswordInput, {
+                    body: { phone: '55998877665', code: '12ab', newPassword: 'SenhaForte123!' },
+                });
+                assert.equal(badResetCode.err?.status, 400);
+
+                // Admin customer search
+                const okSearch = await runMw(validateAdminCustomerSearchQuery, {
+                    query: { q: '  Lu  ' },
+                });
+                assert.equal(okSearch.err, null);
+                assert.equal(okSearch.req.adminCustomerSearchQuery, 'Lu');
+
+                const badSearch = await runMw(validateAdminCustomerSearchQuery, { query: {} });
+                assert.equal(badSearch.err?.status, 400);
+
+                // Resend WhatsApp
+                const okResend = await runMw(validateResendWhatsAppInput, { body: { type: 'dispatch' } });
+                assert.equal(okResend.err, null);
+                assert.equal(okResend.req.body.type, 'dispatch');
+
+                const badResend = await runMw(validateResendWhatsAppInput, { body: { type: 'promo' } });
+                assert.equal(badResend.err?.status, 400);
+
+                // PDV order input (origin + customer + delivery_address_data sem address_id)
+                const okPdv = await runMw(validateCreateOrderInput, {
+                    body: {
+                        origin: 'pdv',
+                        order_type: 'delivery',
+                        payment_method: 'Dinheiro',
+                        customer: { name: 'Maria PDV', phone: '(55) 99123-4567' },
+                        delivery_address_data: { CEP: '29010-000', numero_casa: '120' },
+                        order_items: [{ menu_item_id: 1, quantity: 1 }],
+                    },
+                });
+                assert.equal(okPdv.err, null);
+                assert.equal(okPdv.req.body.origin, 'pdv');
+                assert.equal(okPdv.req.body.customer.phone, '55991234567');
+                assert.equal(okPdv.req.body.delivery_address_data.CEP, '29010000');
+            });
+        });
     });
 });

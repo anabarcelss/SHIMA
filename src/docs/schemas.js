@@ -345,7 +345,7 @@ const schemas = {
                 description: 'Coluna mantida no banco de dados (atualmente opcional/nula no fluxo por CPF).',
                 example: null,
             },
-            cpf: { type: 'string', description: 'CPF normalizado com 11 dígitos.', example: '52998224725' },
+            cpf: { type: 'string', nullable: true, description: 'CPF normalizado com 11 dígitos (nulo em cadastros silenciosos do PDV).', example: '52998224725' },
             address: {
                 type: 'string',
                 nullable: true,
@@ -850,6 +850,25 @@ const schemas = {
                 example: '04',
             },
             status: { $ref: '#/components/schemas/OrderStatus' },
+            origin: {
+                type: 'string',
+                enum: ['site', 'pdv', 'whatsapp'],
+                description: 'Origem do pedido (`site`, `pdv` ou `whatsapp`).',
+                example: 'site',
+            },
+            whatsapp_status: {
+                type: 'string',
+                enum: ['pending', 'sent', 'failed'],
+                description: 'Estado da última tentativa de notificação no WhatsApp.',
+                example: 'sent',
+            },
+            whatsapp_error: {
+                type: 'string',
+                nullable: true,
+                maxLength: 255,
+                description: 'Motivo operacional seguro caso o último envio no WhatsApp tenha falhado.',
+                example: null,
+            },
             payment_method: { $ref: '#/components/schemas/PaymentMethod' },
             notes: {
                 type: 'string',
@@ -1093,6 +1112,34 @@ const schemas = {
             delivery_fee_to_be_arranged: {
                 type: 'boolean',
                 description: 'Indica se a taxa de entrega ficou a combinar.',
+            },
+            origin: {
+                type: 'string',
+                enum: ['site', 'pdv', 'whatsapp'],
+                description: 'Origem do pedido (exclusivo para admin no PDV; clientes comuns recebem sempre `"site"`).',
+                example: 'pdv',
+            },
+            customer: {
+                type: 'object',
+                description: 'Dados para cadastro silencioso ou vínculo automático por telefone no PDV (exclusivo admin).',
+                properties: {
+                    name: { type: 'string', minLength: 2, maxLength: 120, example: 'João Balcão' },
+                    phone: { type: 'string', example: '55991234567' },
+                },
+            },
+            delivery_address_data: {
+                type: 'object',
+                description: 'Endereço estruturado inline para entrega via PDV com preenchimento opcional via ViaCEP (exclusivo admin).',
+                properties: {
+                    name: { type: 'string', example: 'Principal' },
+                    CEP: { type: 'string', example: '29010000' },
+                    estado: { type: 'string', example: 'ES' },
+                    rua: { type: 'string', example: 'Rua Teste' },
+                    numero_casa: { type: 'string', example: '150' },
+                    bairro: { type: 'string', example: 'Centro' },
+                    cidade: { type: 'string', example: 'Vitória' },
+                    referencia: { type: 'string', nullable: true, example: 'Portão azul' },
+                },
             },
             items: {
                 oneOf: [
@@ -1356,6 +1403,59 @@ const schemas = {
             estado: { type: 'string', example: 'ES' },
             complemento: { type: 'string', nullable: true, example: null },
             delivery: { $ref: '#/components/schemas/CepDeliveryInfo' },
+        },
+    },
+    AdminCustomerSearchItem: {
+        type: 'object',
+        properties: {
+            id: { type: 'integer', example: 1 },
+            name: { type: 'string', example: 'João Balcão' },
+            phone: { type: 'string', example: '55991234567' },
+            address: { type: 'string', nullable: true, example: 'Rua A, 10 - Centro, Vitória/ES - CEP 29010000' },
+            has_password: { type: 'boolean', example: false },
+            addresses: {
+                type: 'array',
+                items: { $ref: '#/components/schemas/Address' },
+            },
+        },
+    },
+    ForgotPasswordRequest: {
+        type: 'object',
+        required: ['phone'],
+        properties: {
+            phone: { type: 'string', example: '(55) 99887-7665' },
+        },
+    },
+    ResetPasswordRequest: {
+        type: 'object',
+        required: ['phone', 'code', 'newPassword'],
+        properties: {
+            phone: { type: 'string', example: '(55) 99887-7665' },
+            code: { type: 'string', pattern: '^\\d{6}$', example: '123456' },
+            newPassword: { type: 'string', minLength: 8, maxLength: 72, example: 'NovaSenha123!' },
+            repeatPassword: { type: 'string', minLength: 8, maxLength: 72, example: 'NovaSenha123!' },
+        },
+    },
+    ResendWhatsAppRequest: {
+        type: 'object',
+        properties: {
+            type: {
+                type: 'string',
+                enum: ['confirmation', 'dispatch', 'auto'],
+                default: 'auto',
+                example: 'auto',
+            },
+        },
+    },
+    ResendWhatsAppResponse: {
+        type: 'object',
+        properties: {
+            msg: { type: 'string', example: 'Mensagem de WhatsApp reenviada com sucesso.' },
+            orderId: { type: 'integer', example: 12 },
+            chatId: { type: 'string', nullable: true, example: '5527988460599@c.us' },
+            type: { type: 'string', enum: ['confirmation', 'dispatch'], example: 'confirmation' },
+            whatsapp_status: { type: 'string', enum: ['sent', 'failed'], example: 'sent' },
+            whatsapp_error: { type: 'string', nullable: true, example: null },
         },
     },
 };

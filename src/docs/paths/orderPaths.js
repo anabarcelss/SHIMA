@@ -435,4 +435,38 @@ module.exports = {
             },
         },
     },
+    '/admin/orders/{id}/resend-whatsapp': {
+        post: {
+            tags: ['Pedidos'],
+            summary: 'Reenviar notificação de WhatsApp do pedido (Admin)',
+            description:
+                'Aciona manualmente o bot de WhatsApp para reenviar a notificação do pedido (automática pelo status ou explícita via `type`), gravando `whatsapp_status` (`sent`/`failed`) e `whatsapp_error`.',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            requestBody: {
+                required: false,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/ResendWhatsAppRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Mensagem reenviada com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/ResendWhatsAppResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                503: { $ref: '#/components/responses/ServiceUnavailable' },
+                504: { description: 'Timeout aguardando resposta do Bot WhatsApp.' },
+            },
+        },
+    },
 };

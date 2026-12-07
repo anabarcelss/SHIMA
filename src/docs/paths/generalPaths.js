@@ -104,4 +104,40 @@ module.exports = {
             },
         },
     },
+    '/store/schedule': {
+        put: {
+            tags: ['Geral'],
+            summary: 'Configurar grade semanal de horários automáticos (Admin)',
+            description:
+                'Define os dias da semana e turnos de funcionamento automático no Horário de Brasília (`America/Sao_Paulo`), permitindo múltiplos turnos por dia e fechamento em dias específicos.',
+            security: [{ bearerAuth: [] }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            required: ['auto_schedule_enabled', 'business_hours'],
+                            properties: {
+                                auto_schedule_enabled: { type: 'boolean', example: true },
+                                business_hours: {
+                                    type: 'object',
+                                    description: 'Mapa dos dias 0 (Domingo) a 6 (Sábado) com enabled e shifts [{ open, close }].',
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Grade semanal de horários atualizada com sucesso.',
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
 };

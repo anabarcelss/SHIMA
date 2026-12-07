@@ -473,14 +473,28 @@ function formatOrderDate(dateValue) {
         .replace(',', ' às');
 }
 
+// Normaliza dígitos brasileiros removendo prefixos 0055/055/550 e DDI +55 sem cortar o DDD 55
+function normalizeNationalPhoneDigits(rawPhone) {
+    let digits = String(rawPhone || '').replace(/\D/g, '');
+    if (digits.length > 11 && digits.startsWith('0')) {
+        digits = digits.replace(/^0+/, '');
+    }
+    if ((digits.length === 13 || digits.length === 14) && digits.startsWith('550')) {
+        digits = digits.slice(3);
+    } else if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) {
+        digits = digits.slice(2);
+    }
+    if (digits.length > 10 && digits.startsWith('0')) {
+        digits = digits.replace(/^0+/, '');
+    }
+    return digits;
+}
+
 // Formata número de telefone brasileiro para exibição legível
 function formatPhoneDisplay(rawPhone) {
     if (!rawPhone) return 'Não informado';
     const clean = String(rawPhone).split('@')[0];
-    let digits = clean.replace(/\D/g, '');
-    if (digits.startsWith('55') && (digits.length === 12 || digits.length === 13)) {
-        digits = digits.slice(2);
-    }
+    const digits = normalizeNationalPhoneDigits(clean);
     if (digits.length === 11) {
         return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
     }
@@ -626,7 +640,7 @@ async function resolveWhatsAppChatId(rawPhone, { lookupTimeoutMs } = {}) {
         return phoneText;
     }
 
-    let digits = phoneText.replace(/\D/g, '').replace(/^0+/, '');
+    let digits = normalizeNationalPhoneDigits(phoneText);
     if (digits.length < 10) {
         throw new RequisicaoIncorreta(`Número de telefone inválido para WhatsApp: ${rawPhone}`);
     }
@@ -1626,5 +1640,7 @@ module.exports = {
     runWatchdogCheck,
     clearChatIdCache,
     disconnectBot,
+    resolveWhatsAppChatId,
+    formatPhoneDisplay,
     isWaitingQr: () => isQrPending,
 };

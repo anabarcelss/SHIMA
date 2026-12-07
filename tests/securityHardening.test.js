@@ -2128,4 +2128,115 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             dataSource.sequelize.transaction = origTransaction;
         }
     });
+
+    it('deve validar createOtpLimiter, isAuthPublicRoute para rotas /auth/* e cooldown anti-enumeração de 60s por telefone', async () => {
+        const express = require('express');
+        const http = require('node:http');
+        const {
+            createOtpLimiter,
+            createWriteLimiter,
+            isAuthPublicRoute,
+        } = require('../src/middlewares/security.js');
+        const {
+            checkAndTouchOtpCooldown,
+            isOtpOnCooldown,
+            resetOtpCooldownStore,
+        } = require('../src/cfg/otpCooldown.js');
+
+        // 1) isAuthPublicRoute inclui /auth/forgot-password e /auth/reset-password (evitando consumo duplo no writeLimiter)
+        assert.equal(
+            isAuthPublicRoute({ method: 'POST', path: '/auth/forgot-password' }),
+            true
+        );
+        assert.equal(
+            isAuthPublicRoute({ method: 'POST', path: '/auth/reset-password' }),
+            true
+        );
+
+        // 2) createOtpLimiter limita rajada por IP com 429
+        const miniApp = express();
+        miniApp.use(createWriteLimiter());
+        miniApp.post('/auth/forgot-password', createOtpLimiter({ limit: 2 }), (req, res) => {
+            res.status(200).json({ ok: true });
+        });
+        miniApp.use((err, req, res, _next) => {
+            res.status(err.status || 500).json({ msg: err.message, status: err.status || 500 });
+        });
+
+        const srv = http.createServer(miniApp);
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        try {
+            const url = `http://127.0.0.1:${srv.address().port}`;
+            const r1 = await fetch(`${url}/auth/forgot-password`, { method: 'POST' });
+            const r2 = await fetch(`${url}/auth/forgot-password`, { method: 'POST' });
+            const r3 = await fetch(`${url}/auth/forgot-password`, { method: 'POST' });
+            assert.equal(r1.status, 200);
+            assert.equal(r2.status, 200);
+            assert.equal(r3.status, 429);
+        } finally {
+            await new Promise((resolve) => srv.close(resolve));
+        }
+
+        // 3) Cooldown de 60s por telefone normalizado sem enumeração
+        resetOtpCooldownStore();
+        assert.equal(isOtpOnCooldown('55998877665', 1000), false);
+        assert.equal(checkAndTouchOtpCooldown('55998877665', 1000).allowed, true);
+        assert.equal(checkAndTouchOtpCooldown('55998877665', 30000).allowed, false);
+        assert.equal(checkAndTouchOtpCooldown('55998877665', 62000).allowed, true);
+        resetOtpCooldownStore();
+    });
+
+    it('deve validar engine storeSchedule (horários padrão 18:30-22:30, múltiplos turnos, virada meia-noite e sobreposições)', () => {
+        const {
+            DEFAULT_BUSINESS_HOURS,
+            cloneDefaultBusinessHours,
+            validateBusinessHours,
+            isOpenBySchedule,
+            computeNextTransition,
+        } = require('../src/cfg/storeSchedule.js');
+
+        assert.equal(Object.keys(DEFAULT_BUSINESS_HOURS).length, 7);
+        assert.equal(isOpenBySchedule(DEFAULT_BUSINESS_HOURS, new Date('2026-12-08T18:29:00.000-03:00')), false);
+        assert.equal(isOpenBySchedule(DEFAULT_BUSINESS_HOURS, new Date('2026-12-08T18:30:00.000-03:00')), true);
+        assert.equal(isOpenBySchedule(DEFAULT_BUSINESS_HOURS, new Date('2026-12-08T22:29:00.000-03:00')), true);
+        assert.equal(isOpenBySchedule(DEFAULT_BUSINESS_HOURS, new Date('2026-12-08T22:30:00.000-03:00')), false);
+
+        const custom = cloneDefaultBusinessHours();
+        custom['2'] = {
+            enabled: true,
+            shifts: [
+                { open: '11:00', close: '14:30' },
+                { open: '18:30', close: '22:30' },
+            ],
+        };
+        custom['5'] = {
+            enabled: true,
+            shifts: [{ open: '18:30', close: '01:00' }],
+        };
+        assert.equal(validateBusinessHours(custom).error, undefined);
+        assert.equal(isOpenBySchedule(custom, new Date('2026-12-08T12:15:00.000-03:00')), true);
+        assert.equal(isOpenBySchedule(custom, new Date('2026-12-08T15:00:00.000-03:00')), false);
+        assert.equal(isOpenBySchedule(custom, new Date('2026-12-12T00:45:00.000-03:00')), true);
+        assert.equal(isOpenBySchedule(custom, new Date('2026-12-12T01:00:00.000-03:00')), false);
+
+        // Próxima transição de fechamento após 17:00 na terça deve ser 22:30 (ou próximo fechamento = false)
+        const nextClose = computeNextTransition(custom, new Date('2026-12-08T17:00:00.000-03:00'), false);
+        assert.ok(nextClose instanceof Date);
+        assert.equal(nextClose.toISOString(), new Date('2026-12-08T22:30:00.000-03:00').toISOString());
+
+        // Rejeita dia habilitado sem turnos e turnos sobrepostos
+        const emptyEnabled = cloneDefaultBusinessHours();
+        emptyEnabled['0'] = { enabled: true, shifts: [] };
+        assert.ok(validateBusinessHours(emptyEnabled).error);
+
+        const overlap = cloneDefaultBusinessHours();
+        overlap['3'] = {
+            enabled: true,
+            shifts: [
+                { open: '18:00', close: '21:00' },
+                { open: '20:30', close: '23:00' },
+            ],
+        };
+        assert.ok(validateBusinessHours(overlap).error);
+    });
 });

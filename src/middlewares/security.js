@@ -140,6 +140,28 @@ function resolveRateLimits(env = process.env, { isTest = isTestRunner } = {}) {
 }
 
 /**
+ * Resolve e valida o limite de solicitações de OTP no WhatsApp por IP (janela de 15 min).
+ * @param {object} [env=process.env] Variáveis de ambiente
+ * @param {object} [options]
+ * @param {boolean} [options.isTest] Indica execução sob runner de testes
+ * @returns {number}
+ */
+function resolveOtpRateLimit(env = process.env, { isTest = isTestRunner } = {}) {
+    const fallback = isTest ? 1000 : 5;
+    const raw = env.OTP_RATE_LIMIT_MAX !== undefined ? String(env.OTP_RATE_LIMIT_MAX).trim() : '';
+    if (raw === '') {
+        return fallback;
+    }
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+        throw new Error(
+            'Configuração inválida: OTP_RATE_LIMIT_MAX deve ser um número inteiro maior ou igual a 1.'
+        );
+    }
+    return parsed;
+}
+
+/**
  * Middleware Helmet endurecido para respostas JSON da API (sem 'unsafe-inline').
  * @param {object} [overrides={}] Sobrescritas opcionais
  */
@@ -230,7 +252,9 @@ function isAuthPublicRoute(req) {
             cleanPath === '/register' ||
             cleanPath === '/users' ||
             cleanPath === '/refresh' ||
-            cleanPath === '/logout')
+            cleanPath === '/logout' ||
+            cleanPath === '/auth/forgot-password' ||
+            cleanPath === '/auth/reset-password')
     );
 }
 
@@ -310,15 +334,42 @@ function createAuthLimiter(overrides = {}) {
     });
 }
 
+/**
+ * Limiter estrito para solicitação de código OTP no WhatsApp (padrão 5 req / 15 min por IP).
+ * @param {object} [overrides={}] Sobrescritas opcionais
+ */
+function createOtpLimiter(overrides = {}) {
+    const otp = resolveOtpRateLimit();
+
+    return rateLimit({
+        windowMs: FIFTEEN_MINUTES_MS,
+        limit: otp,
+        standardHeaders: true,
+        legacyHeaders: false,
+        handler: (req, res, next) => {
+            return next(
+                new BaseError(
+                    'Muitas solicitações de código. Aguarde alguns minutos e tente novamente.',
+                    429
+                )
+            );
+        },
+        ...overrides,
+    });
+}
+
 module.exports = {
     DEFAULT_LOCAL_CORS_ORIGINS,
     resolveTrustProxy,
     parseCorsOrigins,
     resolveRateLimits,
+    resolveOtpRateLimit,
+    isAuthPublicRoute,
     createHelmetMiddleware,
     createSwaggerHelmetMiddleware,
     createCorsMiddleware,
     createLimiter,
     createWriteLimiter,
     createAuthLimiter,
+    createOtpLimiter,
 };

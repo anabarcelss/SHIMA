@@ -41,6 +41,25 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: false,
         defaultValue: 48,
       },
+      auto_schedule_enabled: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: true,
+        get() {
+          const val = this.getDataValue('auto_schedule_enabled');
+          return val === undefined ? true : Boolean(val);
+        },
+      },
+      business_hours: {
+        type: DataTypes.JSON,
+        allowNull: true,
+        defaultValue: null,
+      },
+      manual_override_until: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        defaultValue: null,
+      },
     },
     {
       sequelize,

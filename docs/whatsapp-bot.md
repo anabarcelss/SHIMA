@@ -295,12 +295,20 @@ async createOrderAndNotify(req, res, next) {
 }
 ```
 
-### Rotas protegidas de liberação pelo Admin (`OrderController.js`)
+### Rotas protegidas de liberação e reenvio pelo Admin (`OrderController.js` + `OrderWhatsAppServices.js`)
+
+Os disparos transacionais da API para o container `bot` são centralizados em `src/services/OrderWhatsAppServices.js` (`dispatchOrderWhatsApp`), registrando o resultado diretamente em `orders.whatsapp_status` (`pending` | `sent` | `failed`) e `orders.whatsapp_error`.
 
 As rotas abaixo em `src/routes/orderRoutes.js` exigem token JWT válido (`tokenValidate`) pertencente a um usuário com `role === 'admin'`:
 
+- `POST /admin/orders/:id/resend-whatsapp` → verifica a conexão do bot (`botClient.getHealth()`), reenvia manualmente a notificação de confirmação (`confirmation`) ou entrega (`dispatch`) do pedido `:id`, atualiza `whatsapp_status`/`whatsapp_error` e retorna `503` com mensagem operacional clara caso o bot esteja desconectado.
 - `PATCH /pedidos/despachar-ultimo` → libera o último pedido pendente (`'Em preparo'`) via `dispatchLastCustomerOrder`, altera o status para `'Saiu para entrega'` e envia o aviso ao telefone do cliente.
 - `PATCH /pedidos/:id/despachar` → libera o pedido `:id` via `dispatchOrderForDelivery`, altera o status para `'Saiu para entrega'` e envia o aviso ao telefone do cliente.
+
+### Envio de OTP (Recuperação / Ativação de Conta) e Normalização Unificada (`+55` vs DDD `55`)
+
+- `POST /auth/forgot-password` verifica o status do bot antes de gerar o código de 6 dígitos e utiliza `botClient.sendTextMessage(phone, textoOtp)` com proteção contra leitura de OTP offline.
+- Tanto a API (`sanitizePhone` / `CustomerServices.getCustomerByPhone`) quanto `whatsappWeb.js` (`normalizeNationalPhoneDigits`) compartilham a mesma normalização para prefixos `+55`, `0055`, `055` e `550`, preservando integralmente números com DDD `55` (Rio Grande do Sul).
 
 Exemplo de corpo opcional enviado pelo painel admin:
 

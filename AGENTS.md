@@ -152,7 +152,7 @@ SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-059 / SEC-001..SEC-011
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-060 / SEC-001..SEC-012
 ├── .github/
 │   └── workflows/
 │       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)
@@ -192,7 +192,7 @@ SHIMA/
 │   ├── pagamento.html        # Pagamento (Dinheiro/Cartão auto-aceito vs Pix + bloco de encomenda com loja fechada)
 │   ├── perfil.html           # Perfil do cliente (logo + Voltar, leitura/edição, Pedidos, Favoritos e Endereços com modal)
 │   ├── relatar-erro.html     # Tela de relato de feedback de erro em modo desenvolvimento
-│   └── admin.html            # Painel Administrativo com status da loja, Dashboard, PDV tela cheia estilo Consumer (3 modais: #modalPdvCriarPedido, #modalPdvItem, #modalPdvNovoCliente), Pedidos (multi-item no #modalPedido + badges origem/WhatsApp + Reenviar), Horários (turnos semanais), CRUDs e modais <dialog>
+│   └── admin.html            # Painel Administrativo com status da loja, Dashboard, PDV tela cheia estilo Consumer (3 telas/modais CSS puro: .order-window, .payment-modal, .payment-entry-submodal + #modalPdvItem/#modalPdvNovoCliente), Pedidos (multi-item no #modalPedido + badges origem/WhatsApp + Reenviar), Horários (turnos semanais), CRUDs e modais <dialog>
 ├── js/
 │   ├── api.js                # Config da API, máscaras, normalização +55/0055/055 (DDD 55), sessão 15 min + /refresh + /logout, anti-Open Redirect, erros seguros
 │   ├── login.js              # Alternância WhatsApp/CPF, rememberMe, envio do POST /login e fluxo OTP em 2 etapas (#modalRecuperarSenha)
@@ -206,9 +206,9 @@ SHIMA/
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
-    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (25 testes, incluindo T-FE-01..T-FE-07)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-059 (59 testes)
-    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-011, 11 testes)
+    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (27 testes, incluindo T-FE-01..T-FE-09)
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-060 (60 testes)
+    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-012, 12 testes)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (5 testes, incluindo T-LIVE-05 e fluxo T-LIVE-06)
     └── helpers/

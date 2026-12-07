@@ -2262,4 +2262,248 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(mockServer.state.addresses.filter((a) => a.customer_id === softId).length, 1)
         assert.equal(cadPage.redirects.at(-1), 'cardapio.html')
     })
+
+    it('T-FE-08: PDV Consumer 3 telas (order-window -> payment-modal -> sub-modal) bloqueio F8, divisão, SHIFT+cédula, .is-paid e duplo clique Finalizar F7', async () => {
+        const cpfAdmin = gerarCpfValido(80)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Stenio Admin PDV',
+            password: 'SenhaAdminFe08!',
+            cpf: cpfAdmin,
+            phone: '27999008811',
+            role: 'admin',
+        })
+        const custId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: custId,
+            name: 'Mariana Comanda',
+            password: null,
+            cpf: null,
+            phone: '27998112233',
+            role: 'user',
+            addresses: [],
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Stenio Admin PDV' }) },
+        })
+        await adminPage.flushAsync(90)
+
+        await adminPage.document.querySelector('#tabPdv').click()
+        await adminPage.document.querySelector('#btnPdvCriarPedido').click()
+        const modalCriar = adminPage.document.querySelector('#modalPdvCriarPedido')
+        assert.equal(modalCriar.open, true)
+        assert.equal(modalCriar.classList.contains('order-window'), true)
+        assert.ok(adminPage.document.querySelector('#pdvCriadoPorNome').textContent.includes('Stenio Admin PDV'))
+
+        // Adiciona Yakisoba (38,00) + Temaki (29,50) = R$ 67,50
+        await adminPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await adminPage.flushAsync(30)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await adminPage.setInput('#pdvBuscaItem', 'Temaki')
+        await adminPage.flushAsync(30)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+        assert.equal(adminPage.document.querySelectorAll('#pdvListaComanda .pdv__comanda__linha').length, 2)
+
+        // Vincula cliente existente via Vincular Cliente (F11)
+        await adminPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await adminPage.setInput('#pdvBuscaCliente', 'Mariana Comanda')
+        await adminPage.flushAsync(250)
+        const resultadoCli = adminPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0]
+        assert.ok(resultadoCli)
+        await resultadoCli.click()
+        await adminPage.setInput('#pdvModalidade', 'pickup')
+
+        // Toggle Bloquear Pedido (F8) impede remoção de item enquanto ativo
+        const chkBloquear = adminPage.document.querySelector('#pdvBloquearPedido')
+        chkBloquear.checked = true
+        await chkBloquear.dispatchEvent({ type: 'change', target: chkBloquear })
+        await adminPage.document.querySelectorAll('#pdvListaComanda .pdv__comanda__remover')[0].click()
+        assert.equal(adminPage.document.querySelectorAll('#pdvListaComanda .pdv__comanda__linha').length, 2)
+        chkBloquear.checked = false
+        await chkBloquear.dispatchEvent({ type: 'change', target: chkBloquear })
+
+        // Alterna Exibição Completa
+        const chkCompleta = adminPage.document.querySelector('#pdvExibicaoCompleta')
+        chkCompleta.checked = false
+        await chkCompleta.dispatchEvent({ type: 'change', target: chkCompleta })
+        chkCompleta.checked = true
+        await chkCompleta.dispatchEvent({ type: 'change', target: chkCompleta })
+
+        // Abre Tela 2 (.payment-modal) por PAGAMENTO (F5)
+        await adminPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        const modalPag = adminPage.document.querySelector('#modalPdvPagamento')
+        assert.equal(modalPag.open, true)
+        assert.equal(modalPag.classList.contains('payment-modal'), true)
+        assert.ok(adminPage.document.querySelector('#pdvPagamentoClienteFaixa').textContent.includes('Mariana Comanda'))
+
+        // Divisão por 2 pessoas -> R$ 33,75 / pessoa
+        await adminPage.setInput('#pdvDividirPessoas', '2')
+        assert.ok(adminPage.document.querySelector('#pdvValorPorPessoa').textContent.includes('33,75'))
+
+        // Abre Tela 3 (.payment-entry-submodal) clicando em B - Débito
+        await adminPage.document.querySelector('#pdvMetodosGrid [data-metodo="debito"]').click()
+        const submodal = adminPage.document.querySelector('#pdvSubmodalPagamento')
+        assert.equal(submodal.classList.contains('is-open'), true)
+
+        // 20,00 + SHIFT+10,00 = 30,00; Bandeira Visa + aut + obs; Salvar
+        await adminPage.document.querySelector('#pdvSubmodalPagamento [data-valor="20"]').click()
+        const btn10 = adminPage.document.querySelector('#pdvSubmodalPagamento [data-valor="10"]')
+        await btn10.dispatchEvent({ type: 'click', target: btn10, shiftKey: true })
+        assert.equal(adminPage.document.querySelector('#pdvSubmodalValor').value, '30,00')
+
+        await adminPage.document.querySelector('#pdvSubmodalPagamento [data-bandeira="Visa"]').click()
+        await adminPage.setInput('#pdvSubmodalAut', '123456')
+        await adminPage.setInput('#pdvSubmodalObs', 'Cartão cliente')
+        await adminPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+
+        assert.equal(submodal.classList.contains('is-open'), false)
+        const entradas1 = adminPage.document.querySelectorAll('#pdvListaPagamentos .payment-entry')
+        assert.equal(entradas1.length, 1)
+        assert.ok(entradas1[0].textContent.includes('Cartão de Débito (Visa)'))
+        assert.ok(entradas1[0].textContent.includes('30,00'))
+        assert.ok(adminPage.document.querySelector('#pdvPagamentoFalta').textContent.includes('37,50'))
+        assert.ok(adminPage.document.querySelector('#pdvPagamentoTotalPago').textContent.includes('30,00'))
+        assert.equal(modalPag.classList.contains('is-paid'), false)
+
+        // 2º pagamento: Pix com [B] Faltando + Enter -> quita (Falta: 0,00 + .is-paid)
+        await adminPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await adminPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        assert.equal(adminPage.document.querySelector('#pdvSubmodalValor').value, '37,50')
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Enter' })
+
+        assert.equal(submodal.classList.contains('is-open'), false)
+        assert.ok(adminPage.document.querySelector('#pdvPagamentoFalta').textContent.includes('0,00'))
+        assert.ok(adminPage.document.querySelector('#pdvPagamentoTotalPago').textContent.includes('67,50'))
+        assert.equal(modalPag.classList.contains('is-paid'), true)
+
+        // Duplo clique em Finalizar (F7) -> apenas 1 POST /pedidos
+        const pedidosAntes = mockServer.state.orders.length
+        const btnFin = adminPage.document.querySelector('#btnPdvPagamentoFinalizar')
+        await Promise.all([btnFin.click(), btnFin.click()])
+        await adminPage.flushAsync(120)
+
+        assert.equal(mockServer.state.orders.length, pedidosAntes + 1)
+        const pedidoCriado = mockServer.state.orders.at(-1)
+        assert.equal(pedidoCriado.origin, 'pdv')
+        assert.ok(String(pedidoCriado.notes || '').includes('Visa'))
+        assert.ok(String(pedidoCriado.notes || '').includes('Pix'))
+        assert.equal(modalPag.open, false)
+        assert.equal(modalCriar.open, false)
+    })
+
+    it('T-FE-09: PDV Consumer atalhos F5/A/L/ESC, remoção de lançamento, troco Dinheiro e Finalizar e Imprimir F9', async () => {
+        const cpfAdmin = gerarCpfValido(81)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin FE09',
+            password: 'SenhaAdminFe09!',
+            cpf: cpfAdmin,
+            phone: '27999008822',
+            role: 'admin',
+        })
+        const custId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: custId,
+            name: 'Lucas Balcão',
+            password: null,
+            cpf: null,
+            phone: '27997112233',
+            role: 'user',
+            addresses: [],
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin FE09' }) },
+        })
+        await adminPage.flushAsync(90)
+
+        await adminPage.document.querySelector('#tabPdv').click()
+        await adminPage.document.querySelector('#btnPdvCriarPedido').click()
+
+        // Combo Salmão Individual (49,90) + cliente em Retirada
+        await adminPage.setInput('#pdvBuscaItem', 'Combo Salmão Individual')
+        await adminPage.flushAsync(30)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await adminPage.document.querySelector('#btnPdvModoPesquisaCliente').click()
+        await adminPage.setInput('#pdvBuscaCliente', 'Lucas Balcão')
+        await adminPage.flushAsync(250)
+        await adminPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await adminPage.setInput('#pdvModalidade', 'pickup')
+
+        // F5 abre modal de pagamento; tecla 'a' abre Dinheiro
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'F5' })
+        const modalPag = adminPage.document.querySelector('#modalPdvPagamento')
+        const submodal = adminPage.document.querySelector('#pdvSubmodalPagamento')
+        assert.equal(modalPag.open, true)
+
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'a' })
+        assert.equal(submodal.classList.contains('is-open'), true)
+
+        // Clica 100,00 -> Limpar [L] zera para 0,00 -> clica 100,00 -> Salvar
+        await adminPage.document.querySelector('#pdvSubmodalPagamento [data-valor="100"]').click()
+        assert.equal(adminPage.document.querySelector('#pdvSubmodalValor').value, '100,00')
+        await adminPage.document.querySelector('#btnPdvSubmodalLimpar').click()
+        assert.equal(adminPage.document.querySelector('#pdvSubmodalValor').value, '0,00')
+        await adminPage.document.querySelector('#pdvSubmodalPagamento [data-valor="100"]').click()
+        await adminPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        assert.equal(modalPag.classList.contains('is-paid'), true)
+
+        // Remove lançamento -> volta estado vazio e remove .is-paid
+        await adminPage.document.querySelector('#pdvListaPagamentos .payment-entry__remover').click()
+        assert.equal(modalPag.classList.contains('is-paid'), false)
+        assert.ok(adminPage.document.querySelector('#pdvListaPagamentos').textContent.includes('Nenhum Pagamento Adicionado.'))
+        assert.ok(adminPage.document.querySelector('#pdvPagamentoFalta').textContent.includes('49,90'))
+
+        // Lança 100,00 novamente e clica Finalizar e Imprimir (F9)
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'a' })
+        await adminPage.document.querySelector('#pdvSubmodalPagamento [data-valor="100"]').click()
+        await adminPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await adminPage.document.querySelector('#btnPdvPagamentoFinalizarImprimir').click()
+        await adminPage.flushAsync(140)
+
+        const pedidoDin = mockServer.state.orders.at(-1)
+        assert.equal(pedidoDin.payment_method, 'Dinheiro')
+        assert.equal(Number(pedidoDin.change_for), 100)
+        const printReq = mockServer.state.requests.find(
+            (r) => r.method === 'POST' && r.path === `/pedidos/${pedidoDin.id}/imprimir`
+        )
+        assert.ok(printReq, 'Finalizar e Imprimir (F9) deve disparar POST /pedidos/:id/imprimir')
+
+        // Verifica pilha ESC de 4 níveis (submodal -> modalPag -> modalCriar -> sair PDV)
+        await adminPage.document.querySelector('#btnPdvCriarPedido').click()
+        await adminPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await adminPage.flushAsync(30)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+        await adminPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'a' })
+        assert.equal(submodal.classList.contains('is-open'), true)
+
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(submodal.classList.contains('is-open'), false)
+        assert.equal(modalPag.open, true)
+
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(modalPag.open, false)
+        assert.equal(adminPage.document.querySelector('#modalPdvCriarPedido').open, true)
+
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(adminPage.document.querySelector('#modalPdvCriarPedido').open, false)
+        assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), true)
+
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), false)
+    })
 })

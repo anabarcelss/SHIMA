@@ -351,6 +351,7 @@ class MockElement {
         const event = {
             type: eventObj.type,
             key: eventObj.key,
+            shiftKey: Boolean(eventObj && eventObj.shiftKey),
             target: eventObj.target || this,
             defaultPrevented: false,
             propagationStopped: false,

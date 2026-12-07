@@ -3401,4 +3401,61 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(cadHtml.includes('id="blocoAtivacaoSoft"'))
         assert.ok(cadHtml.includes('id="inputCodigoSoft"'))
     })
+
+    it('REG-060: CSS puro das 3 telas Consumer (:root tokens, tabular-nums, .is-paid, .is-open) e estrutura HTML sem frameworks', () => {
+        const adminCss = fs.readFileSync(path.join(ROOT_DIR, 'css/admin.css'), 'utf8')
+        const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
+
+        for (const token of [
+            '--bg-surface:',
+            '--bg-subtle:',
+            '--bg-button-light:',
+            '--border-light:',
+            '--bg-dark:',
+            '--bg-dark-footer:',
+            '--bg-dark-input:',
+            '--border-dark:',
+            '--text-primary:',
+            '--text-muted:',
+            '--text-light:',
+            '--color-primary:',
+            '--color-success:',
+            '--color-cash-btn:',
+            '--color-clear-btn:',
+            '--color-cta-dark:',
+            '--color-finish-ready:',
+            '--color-danger:',
+            '--font-ui:',
+            '--font-mono:',
+        ]) {
+            assert.ok(adminCss.includes(token), `css/admin.css deve definir variável ${token}`)
+        }
+
+        assert.ok(adminCss.includes('font-variant-numeric: tabular-nums'), 'Preços/totais devem usar tabular-nums')
+        for (const seletor of [
+            '.order-window',
+            '.order-header',
+            '.order-body',
+            '.order-sidebar',
+            '.order-items',
+            '.order-footer',
+            '.payment-modal',
+            '.payment-summary',
+            '.payment-controls',
+            '.payment-methods-grid',
+            '.payment-list-box',
+            '.payment-entry',
+            '.payment-entry-submodal.is-open',
+            '.payment-modal.is-paid',
+        ]) {
+            assert.ok(adminCss.includes(seletor), `css/admin.css deve conter seletor ${seletor}`)
+        }
+
+        assert.equal(/\sstyle\s*=/i.test(adminHtml), false, 'admin.html não pode conter estilos inline style=')
+        assert.ok(adminHtml.includes('id="modalPdvCriarPedido" class="admin__modal pdv__modal__pedido order-window"'))
+        assert.ok(adminHtml.includes('id="modalPdvPagamento" class="admin__modal payment-modal"'))
+        assert.ok(adminHtml.includes('id="pdvSubmodalPagamento" class="payment-entry-submodal"'))
+        assert.equal((adminHtml.match(/class="payment-method-btn"/g) || []).length, 8)
+        assert.equal((adminHtml.match(/class="btn-cash-bill"/g) || []).length, 6)
+    })
 })

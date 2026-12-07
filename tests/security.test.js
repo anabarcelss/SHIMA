@@ -855,4 +855,65 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         assert.equal(cadPage.document.querySelector('#blocoAtivacaoSoft').textContent.includes('xssCust'), false)
         assert.equal(cadPage.document.querySelector('#nome').value, '')
     })
+
+    it('SEC-012: blindagem anti-XSS nos lançamentos de pagamento, observação, NSU/Nº Aut. e cliente no modal de pagamento', async () => {
+        const cpfAdmin = gerarCpfValido(82)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin SEC012',
+            password: 'SenhaAdminSec012!',
+            cpf: cpfAdmin,
+            phone: '27999008844',
+            role: 'admin',
+        })
+        const custXssId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: custXssId,
+            name: 'Cliente Pag <img src=x onerror="window.xssPayCust=1">',
+            password: null,
+            cpf: null,
+            phone: '27998887766',
+            role: 'user',
+            addresses: [],
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC012' }) },
+        })
+        await adminPage.flushAsync(90)
+
+        await adminPage.document.querySelector('#tabPdv').click()
+        await adminPage.document.querySelector('#btnPdvCriarPedido').click()
+        await adminPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await adminPage.flushAsync(30)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await adminPage.document.querySelector('#btnPdvModoPesquisaCliente').click()
+        await adminPage.setInput('#pdvBuscaCliente', '27998887766')
+        await adminPage.flushAsync(250)
+        await adminPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+
+        await adminPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await adminPage.document.querySelector('#pdvMetodosGrid [data-metodo="credito"]').click()
+        await adminPage.setInput('#pdvSubmodalValor', '38,00')
+        await adminPage.document.querySelector('#pdvSubmodalPagamento [data-bandeira="Master"]').click()
+        await adminPage.setInput('#pdvSubmodalAut', '<script>window.xssNsu=1</script>')
+        await adminPage.setInput('#pdvSubmodalNsu', '<script>window.xssNsu=2</script>')
+        await adminPage.setInput('#pdvSubmodalObs', '<img src=x onerror="window.xssPay=1">')
+        await adminPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+
+        assert.equal(adminPage.context.window.xssPay, undefined)
+        assert.equal(adminPage.context.window.xssNsu, undefined)
+        assert.equal(adminPage.context.window.xssPayCust, undefined)
+        assert.equal(adminPage.document.querySelector('#modalPdvCriarPedido')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#modalPdvPagamento')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#pdvSubmodalPagamento')._innerHTMLWrites, 0)
+
+        const listaPagText = adminPage.document.querySelector('#pdvListaPagamentos').textContent
+        assert.ok(listaPagText.includes('Cartão de Crédito (Master)'))
+    })
 })

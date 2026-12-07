@@ -777,153 +777,395 @@
                     <aside id="pdvResumoCaixa" class="pdv__resumo__caixa" aria-label="Resumo financeiro do dia no PDV"></aside>
                 </div>
 
-                <!-- MODAL 1: CRIAR PEDIDO PDV (70% COMANDA / 30% CLIENTE) -->
-                <dialog id="modalPdvCriarPedido" class="admin__modal pdv__modal__pedido" aria-labelledby="tituloModalPdvCriarPedido">
-                    <div class="pdv__modal__pedido__layout">
-                        <div class="pdv__modal__esquerda">
-                            <div class="admin__modal__topo">
-                                <h4 id="tituloModalPdvCriarPedido">Novo Pedido — PDV</h4>
-                                <button type="button" id="btnFecharModalPdvCriarPedido" class="admin__btn">Fechar (Esc)</button>
-                            </div>
+                <!-- TELA 1: MESA / COMANDA PDV (LAYOUT CONSUMER) -->
+                <dialog id="modalPdvCriarPedido" class="admin__modal pdv__modal__pedido order-window" aria-labelledby="tituloModalPdvCriarPedido">
+                    <div class="order-titlebar">
+                        <span>Mesa / Comanda — PDV</span>
+                        <button type="button" id="btnFecharModalPdvCriarPedidoTopo" class="order-titlebar__close" aria-label="Fechar janela da comanda">×</button>
+                    </div>
 
-                            <div class="pdv__busca__bloco">
-                                <input type="text" id="pdvBuscaItem" maxlength="120" placeholder="Buscar prato ou peça unitária para abrir detalhes..." aria-label="Buscar item do cardápio no PDV">
-                                <div id="pdvCategorias" class="pdv__categorias" role="group" aria-label="Categorias do PDV"></div>
-                                <div id="pdvDropdownItens" class="pdv__dropdown" role="listbox" aria-label="Resultados de itens no PDV" hidden></div>
-                            </div>
-
-                            <div class="pdv__bloco pdv__comanda__bloco">
-                                <h5>Comanda do Pedido</h5>
-                                <div id="pdvListaComanda" class="pdv__comanda"></div>
-                                <label>
-                                    Observações gerais do pedido
-                                    <textarea id="pdvObservacoes" rows="2" maxlength="1000" placeholder="Ex: Entregar no portão, pagamento combinado..."></textarea>
-                                </label>
-                            </div>
-
-                            <div class="admin__form pdv__bloco pdv__fechamento__bloco">
-                                <h5>Fechamento</h5>
-                                <div class="pdv__grid__fechamento">
-                                    <label>
-                                        Modalidade *
-                                        <select id="pdvModalidade">
-                                            <option value="delivery">Delivery (Entrega)</option>
-                                            <option value="pickup">Retirada no balcão</option>
-                                            <option value="dine_in">Consumo na mesa</option>
-                                        </select>
-                                    </label>
-                                    <label>
-                                        Forma de pagamento *
-                                        <select id="pdvPagamento">
-                                            <option value="Pix">Pix</option>
-                                            <option value="Dinheiro">Dinheiro</option>
-                                            <option value="Cartão Crédito">Cartão Crédito</option>
-                                            <option value="Cartão Débito">Cartão Débito</option>
-                                            <option value="Cartão Crédito e Débito">Cartão Crédito e Débito</option>
-                                            <option value="Voucher">Voucher</option>
-                                        </select>
-                                    </label>
+                    <header class="order-header">
+                        <div class="order-header__left">
+                            <span id="pdvNumeroMesaHeader" class="order-table-number">PDV</span>
+                            <div class="order-header__meta">
+                                <div class="order-header__title-row">
+                                    <h4 id="tituloModalPdvCriarPedido">Pedido — PDV</h4>
+                                    <span class="badge-open">Em Aberto</span>
                                 </div>
-
-                                <div id="pdvGrupoEntrega" class="pdv__grupo__entrega">
-                                    <label>
-                                        Endereço salvo do cliente (opcional)
-                                        <select id="pdvSelectEndereco">
-                                            <option value="">Informar novo endereço abaixo</option>
-                                        </select>
-                                    </label>
-                                    <div class="pdv__grid__endereco">
-                                        <label>
-                                            CEP *
-                                            <input type="text" id="pdvCep" inputmode="numeric" maxlength="9" placeholder="00000-000">
-                                        </label>
-                                        <input type="hidden" id="pdvEstado" value="ES">
-                                        <label>
-                                            Número *
-                                            <input type="text" id="pdvNumero" maxlength="30" placeholder="Ex: 120">
-                                        </label>
-                                    </div>
-                                    <button type="button" id="btnPdvSemNumero" class="admin__btn">Sem número (S/N)</button>
-                                    <label>
-                                        Rua *
-                                        <input type="text" id="pdvRua" maxlength="120" placeholder="Nome da rua">
-                                    </label>
-                                    <div class="pdv__grid__endereco">
-                                        <label>
-                                            Bairro *
-                                            <input type="text" id="pdvBairro" maxlength="80" placeholder="Bairro">
-                                        </label>
-                                        <label>
-                                            Cidade *
-                                            <input type="text" id="pdvCidade" maxlength="80" placeholder="Cidade">
-                                        </label>
-                                    </div>
-                                    <label>
-                                        Referência
-                                        <input type="text" id="pdvReferencia" maxlength="120" placeholder="Ponto de referência">
-                                    </label>
-                                    <p id="pdvTaxaInfo" class="admin__card__texto"></p>
-                                    <label>
-                                        Taxa de entrega manual (opcional, R$)
-                                        <input type="text" id="pdvTaxaManual" inputmode="decimal" placeholder="Automática pelo bairro">
-                                    </label>
-                                </div>
-
-                                <div id="pdvGrupoMesa" hidden>
-                                    <label>
-                                        Número da mesa *
-                                        <input type="text" id="pdvMesa" maxlength="20" placeholder="Ex: 04">
-                                    </label>
-                                </div>
-
-                                <label class="admin__check">
-                                    <input type="checkbox" id="pdvPixConfirmado" checked>
-                                    Pagamento já confirmado (inicia como Confirmado)
-                                </label>
-
-                                <label>
-                                    Troco para (R$ — apenas Dinheiro)
-                                    <input type="text" id="pdvTrocoPara" inputmode="decimal" placeholder="Ex: 200">
-                                </label>
-
-                                <label class="admin__check">
-                                    <input type="checkbox" id="pdvEncomenda">
-                                    Pedido para encomenda (horário futuro)
-                                </label>
-
-                                <label>
-                                    Horário / detalhe da encomenda
-                                    <input type="text" id="pdvEncomendaNota" maxlength="255" placeholder="Ex: Entregar às 20:00">
-                                </label>
-
-                                <p class="pdv__total__linha">
-                                    <span>Total estimado:</span>
-                                    <strong id="pdvTotalPreview">R$ 0,00</strong>
-                                </p>
-                                <p id="mensagemPdv" class="mensagem__form" role="alert" aria-live="polite"></p>
-                                <button type="button" id="btnPdvFinalizar" class="container__botao_cardapio">Finalizar Pedido</button>
+                                <p id="pdvHoraInicioComanda" class="order-started-at"></p>
                             </div>
                         </div>
 
-                        <aside id="pdvPainelCliente" class="pdv__modal__direita" aria-label="Seleção de cliente no PDV">
-                            <h5>Cliente do Pedido</h5>
-
-                            <div id="pdvClienteOpcoes" class="pdv__cliente__opcoes">
-                                <button type="button" id="btnPdvAbrirNovoCliente" class="container__botao_cardapio">Adicionar novo cliente</button>
-                                <button type="button" id="btnPdvModoPesquisaCliente" class="admin__btn">Pesquisar cliente</button>
-                            </div>
-
-                            <div id="pdvClienteModoBusca" class="pdv__cliente__modo__busca" hidden>
-                                <div class="pdv__cliente__busca__topo">
-                                    <input type="text" id="pdvBuscaCliente" maxlength="120" placeholder="Nome ou WhatsApp..." aria-label="Pesquisar cliente por nome ou número">
-                                    <button type="button" id="btnPdvVoltarOpcoesCliente" class="admin__btn">Voltar</button>
+                        <div class="order-header__right">
+                            <div class="pdv__busca__bloco">
+                                <div class="order-header__search-row">
+                                    <div class="search-box">
+                                        <span class="search-box__icon" aria-hidden="true">🔍</span>
+                                        <input type="text" id="pdvBuscaItem" maxlength="120" placeholder="Buscar Produto..." aria-label="Buscar item do cardápio no PDV">
+                                    </div>
+                                    <button type="button" id="btnPdvProdutosF3" class="btn-products">
+                                        <span class="icon-basket" aria-hidden="true">🧺</span>
+                                        <span>Produtos (F3)</span>
+                                    </button>
                                 </div>
-                                <div id="pdvResultadosCliente" class="admin__sugestoes" hidden></div>
-                                <button type="button" id="btnPdvCadastrarTermo" class="container__botao_cardapio" hidden></button>
+                                <div id="pdvCategorias" class="pdv__categorias" role="group" aria-label="Categorias do PDV"></div>
+                                <div id="pdvDropdownItens" class="pdv__dropdown" role="listbox" aria-label="Resultados de itens no PDV" hidden></div>
+                            </div>
+                        </div>
+                    </header>
+
+                    <div class="order-body">
+                        <aside class="order-sidebar">
+                            <div class="order-sidebar__top">
+                                <label class="order-sidebar__label">
+                                    <span>Criado por: <strong id="pdvCriadoPorNome">Admin</strong></span>
+                                    <select id="pdvCriadoPorSelect" aria-label="Criado por"></select>
+                                </label>
+
+                                <label class="order-sidebar__label">
+                                    <span>Observação geral</span>
+                                    <textarea id="pdvObservacoes" rows="2" maxlength="1000" placeholder="Anotar observação..."></textarea>
+                                </label>
+
+                                <label class="pdv__switch">
+                                    <input type="checkbox" id="pdvBloquearPedido">
+                                    <span class="pdv__switch__slider" aria-hidden="true"></span>
+                                    <span>Bloquear Pedido (F8)</span>
+                                </label>
+
+                                <div id="pdvPainelCliente" class="order-sidebar__panel" aria-label="Seleção de cliente no PDV">
+                                    <div id="pdvClienteOpcoes" class="pdv__cliente__opcoes">
+                                        <button type="button" id="btnPdvAbrirNovoCliente" class="order-btn-secondary">Adicionar novo cliente</button>
+                                        <button type="button" id="btnPdvModoPesquisaCliente" class="order-btn-secondary">Pesquisar cliente</button>
+                                    </div>
+
+                                    <div id="pdvClienteModoBusca" class="pdv__cliente__modo__busca" hidden>
+                                        <div class="pdv__cliente__busca__topo">
+                                            <input type="text" id="pdvBuscaCliente" maxlength="120" placeholder="Nome ou WhatsApp..." aria-label="Pesquisar cliente por nome ou número">
+                                            <button type="button" id="btnPdvVoltarOpcoesCliente" class="order-btn-secondary">Voltar</button>
+                                        </div>
+                                        <div id="pdvResultadosCliente" class="admin__sugestoes" hidden></div>
+                                        <button type="button" id="btnPdvCadastrarTermo" class="order-btn-secondary" hidden></button>
+                                    </div>
+
+                                    <div id="pdvClienteSelecionado" class="pdv__cliente__selecionado" hidden></div>
+                                </div>
+
+                                <div id="pdvBlocoTaxasModalidade" class="order-sidebar__panel">
+                                    <div class="pdv__grid__fechamento">
+                                        <label>
+                                            Modalidade *
+                                            <select id="pdvModalidade">
+                                                <option value="delivery">Delivery (Entrega)</option>
+                                                <option value="pickup">Retirada no balcão</option>
+                                                <option value="dine_in">Consumo na mesa</option>
+                                            </select>
+                                        </label>
+                                        <label>
+                                            Pagamento rápido
+                                            <select id="pdvPagamento">
+                                                <option value="Pix">Pix</option>
+                                                <option value="Dinheiro">Dinheiro</option>
+                                                <option value="Cartão Crédito">Cartão Crédito</option>
+                                                <option value="Cartão Débito">Cartão Débito</option>
+                                                <option value="Cartão Crédito e Débito">Cartão Crédito e Débito</option>
+                                                <option value="Voucher">Voucher</option>
+                                            </select>
+                                        </label>
+                                    </div>
+
+                                    <div id="pdvGrupoEntrega" class="pdv__grupo__entrega">
+                                        <label>
+                                            Endereço salvo (opcional)
+                                            <select id="pdvSelectEndereco">
+                                                <option value="">Informar novo endereço abaixo</option>
+                                            </select>
+                                        </label>
+                                        <div class="pdv__grid__endereco">
+                                            <label>
+                                                CEP *
+                                                <input type="text" id="pdvCep" inputmode="numeric" maxlength="9" placeholder="00000-000">
+                                            </label>
+                                            <input type="hidden" id="pdvEstado" value="ES">
+                                            <label>
+                                                Número *
+                                                <input type="text" id="pdvNumero" maxlength="30" placeholder="Ex: 120">
+                                            </label>
+                                        </div>
+                                        <button type="button" id="btnPdvSemNumero" class="order-btn-secondary">Sem número (S/N)</button>
+                                        <label>
+                                            Rua *
+                                            <input type="text" id="pdvRua" maxlength="120" placeholder="Nome da rua">
+                                        </label>
+                                        <div class="pdv__grid__endereco">
+                                            <label>
+                                                Bairro *
+                                                <input type="text" id="pdvBairro" maxlength="80" placeholder="Bairro">
+                                            </label>
+                                            <label>
+                                                Cidade *
+                                                <input type="text" id="pdvCidade" maxlength="80" placeholder="Cidade">
+                                            </label>
+                                        </div>
+                                        <label>
+                                            Referência
+                                            <input type="text" id="pdvReferencia" maxlength="120" placeholder="Ponto de referência">
+                                        </label>
+                                        <p id="pdvTaxaInfo" class="order-sidebar__hint"></p>
+                                        <label>
+                                            Taxa manual (R$)
+                                            <input type="text" id="pdvTaxaManual" inputmode="decimal" placeholder="Automática pelo bairro">
+                                        </label>
+                                    </div>
+
+                                    <div id="pdvGrupoMesa" hidden>
+                                        <label>
+                                            Número da mesa *
+                                            <input type="text" id="pdvMesa" maxlength="20" placeholder="Ex: 04">
+                                        </label>
+                                    </div>
+
+                                    <label class="order-check-inline">
+                                        <input type="checkbox" id="pdvPixConfirmado" checked>
+                                        <span>Pagamento já confirmado</span>
+                                    </label>
+
+                                    <label>
+                                        Troco para (R$ — Dinheiro)
+                                        <input type="text" id="pdvTrocoPara" inputmode="decimal" placeholder="Ex: 200">
+                                    </label>
+
+                                    <label class="order-check-inline">
+                                        <input type="checkbox" id="pdvEncomenda">
+                                        <span>Encomenda (horário futuro)</span>
+                                    </label>
+
+                                    <label>
+                                        Detalhe da encomenda
+                                        <input type="text" id="pdvEncomendaNota" maxlength="255" placeholder="Ex: Entregar às 20:00">
+                                    </label>
+
+                                    <button type="button" id="btnPdvFinalizar" class="order-btn-secondary">Finalizar Pedido Rápido</button>
+                                </div>
                             </div>
 
-                            <div id="pdvClienteSelecionado" class="pdv__cliente__selecionado" hidden></div>
+                            <div class="order-sidebar__links">
+                                <button type="button" id="btnPdvVincularClienteF11" class="order-link-btn">
+                                    <span class="order-link-btn__icon" aria-hidden="true">👤</span>
+                                    <span>Vincular Cliente (F11)</span>
+                                </button>
+                                <button type="button" id="btnPdvMaisOpcoesF12" class="order-link-btn">
+                                    <span class="order-link-btn__icon" aria-hidden="true">☰</span>
+                                    <span>Mais Opções (F12)</span>
+                                </button>
+                            </div>
                         </aside>
+
+                        <div class="order-items">
+                            <div class="order-items__header">
+                                <h5 id="pdvTituloItensPedido">Itens do Pedido (0)</h5>
+                                <label class="order-check-inline">
+                                    <input type="checkbox" id="pdvExibicaoCompleta" checked>
+                                    <span>Exibição Completa</span>
+                                </label>
+                            </div>
+
+                            <div id="pdvListaComanda" class="pdv__comanda"></div>
+
+                            <div class="order-totals">
+                                <div class="order-total-row">
+                                    <span>SUBTOTAL:</span>
+                                    <strong id="pdvSubtotalPreview" class="order-money">R$ 0,00</strong>
+                                </div>
+                                <div class="order-total-row order-total-row--final">
+                                    <span>TOTAL:</span>
+                                    <strong id="pdvTotalPreview" class="order-money">R$ 0,00</strong>
+                                </div>
+                            </div>
+                            <p id="mensagemPdv" class="mensagem__form" role="alert" aria-live="polite"></p>
+                        </div>
+                    </div>
+
+                    <footer class="order-footer">
+                        <div class="order-footer__left">
+                            <button type="button" id="btnFecharModalPdvCriarPedido" class="order-btn-back">&lt; Voltar (ESC)</button>
+                        </div>
+                        <div class="order-footer__right">
+                            <button type="button" id="btnPdvImprimirF9" class="order-btn-print">
+                                <span class="order-btn-print__icon" aria-hidden="true">🖨</span>
+                                <span>Imprimir (F9)</span>
+                            </button>
+                            <button type="button" id="btnPdvAbrirPagamento" class="btn-payment">PAGAMENTO (F5)</button>
+                        </div>
+                    </footer>
+                </dialog>
+
+                <!-- TELA 2 E TELA 3: MODAL DE PAGAMENTO + SUB-MODAL DE LANÇAMENTO -->
+                <dialog id="modalPdvPagamento" class="admin__modal payment-modal" aria-labelledby="tituloModalPdvPagamento">
+                    <div class="payment-topbar">
+                        <h4 id="tituloModalPdvPagamento">Pagamento — Pedido PDV</h4>
+                        <button type="button" id="btnFecharModalPdvPagamento" class="payment-close" aria-label="Fechar pagamento">×</button>
+                    </div>
+
+                    <div class="payment-split">
+                        <section class="payment-summary">
+                            <div class="payment-summary__header">
+                                <h5>Conferir e Dividir</h5>
+                                <div class="payment-summary__toolbar">
+                                    <button type="button" id="btnPdvSelecionarDividir" class="payment-link-underline">Selecionar para Dividir</button>
+                                    <label class="payment-check-dark">
+                                        <input type="checkbox" id="pdvPagamentoMostrarObs" checked>
+                                        <span>Mostrar Observações</span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div id="pdvPagamentoResumoItens" class="payment-summary__items"></div>
+
+                            <div class="payment-summary__totals">
+                                <div class="payment-split-people">
+                                    <input type="number" id="pdvDividirPessoas" min="1" max="50" value="1" aria-label="Dividir por quantidade de pessoas">
+                                    <span>Pessoa</span>
+                                    <span id="pdvValorPorPessoa" class="order-money"></span>
+                                </div>
+                                <div class="payment-total-due">
+                                    <span>Total Pagar:</span>
+                                    <strong id="pdvPagamentoTotalPagar" class="order-money">R$ 0,00</strong>
+                                </div>
+                            </div>
+
+                            <div class="payment-summary__footer">
+                                <button type="button" id="btnPdvPagamentoTaxasF10" class="payment-dark-action">Taxas e Descontos (F10)</button>
+                                <button type="button" id="btnPdvPagamentoImprimirF6" class="payment-dark-action">Imprimir (F6)</button>
+                            </div>
+                        </section>
+
+                        <section class="payment-controls">
+                            <div id="pdvPagamentoClienteFaixa" class="payment-client-banner">Nenhum Cliente Selecionado.</div>
+
+                            <div id="pdvMetodosGrid" class="payment-methods-grid">
+                                <button type="button" class="payment-method-btn" data-metodo="dinheiro" data-atalho="a">
+                                    <span class="method-icon" aria-hidden="true">💵</span>
+                                    <span>A - Dinheiro</span>
+                                </button>
+                                <button type="button" class="payment-method-btn" data-metodo="debito" data-atalho="b">
+                                    <span class="method-icon" aria-hidden="true">💳</span>
+                                    <span>B - Débito</span>
+                                </button>
+                                <button type="button" class="payment-method-btn" data-metodo="credito" data-atalho="c">
+                                    <span class="method-icon" aria-hidden="true">💳</span>
+                                    <span>C - Crédito</span>
+                                </button>
+                                <button type="button" class="payment-method-btn" data-metodo="pix" data-atalho="p">
+                                    <span class="method-icon" aria-hidden="true">❖</span>
+                                    <span>P - Pix</span>
+                                </button>
+                                <button type="button" class="payment-method-btn" data-metodo="vale_refeicao" data-atalho="d">
+                                    <span class="method-icon" aria-hidden="true">🍽</span>
+                                    <span>D - V. Refeição</span>
+                                </button>
+                                <button type="button" class="payment-method-btn" data-metodo="vale_alimentacao" data-atalho="e">
+                                    <span class="method-icon" aria-hidden="true">🛒</span>
+                                    <span>E - V. Aliment.</span>
+                                </button>
+                                <button type="button" class="payment-method-btn" data-metodo="fiado" data-atalho="f">
+                                    <span class="method-icon" aria-hidden="true">📝</span>
+                                    <span>F - Fiado</span>
+                                </button>
+                                <button type="button" class="payment-method-btn" data-metodo="outros" data-atalho="o">
+                                    <span class="method-icon" aria-hidden="true">⚙</span>
+                                    <span>O - Outros</span>
+                                </button>
+                            </div>
+
+                            <p class="payment-cash-status">Caixa aberto</p>
+
+                            <div class="payment-list-box">
+                                <div id="pdvListaPagamentos" class="payment-entries"></div>
+                                <div class="payment-list-summary">
+                                    <span>Falta: <strong id="pdvPagamentoFalta" class="order-money">R$ 0,00</strong></span>
+                                    <span id="pdvPagamentoTrocoInfo" class="order-money"></span>
+                                    <span>Total Pago: <strong id="pdvPagamentoTotalPago" class="order-money">R$ 0,00</strong></span>
+                                </div>
+                            </div>
+
+                            <p id="mensagemModalPdvPagamento" class="mensagem__form" role="alert" aria-live="polite"></p>
+
+                            <footer class="payment-footer">
+                                <button type="button" id="btnPdvPagamentoVoltar" class="order-btn-back">&lt; Voltar</button>
+                                <button type="button" id="btnPdvPagamentoFinalizar" class="btn-finish">Finalizar (F7)</button>
+                                <button type="button" id="btnPdvPagamentoFinalizarImprimir" class="btn-finish">Finalizar e Imprimir (F9)</button>
+                            </footer>
+
+                            <!-- TELA 3: SUB-MODAL DE LANÇAMENTO -->
+                            <div id="pdvSubmodalPagamento" class="payment-entry-submodal" hidden>
+                                <div class="payment-submodal__header">
+                                    <h5 id="pdvSubmodalTitulo">Lançar Pagamento</h5>
+                                </div>
+
+                                <div class="payment-submodal__amount">
+                                    <label for="pdvSubmodalValor">Valor:</label>
+                                    <input type="text" id="pdvSubmodalValor" inputmode="decimal" value="0,00">
+                                    <button type="button" id="btnPdvSubmodalFaltando" class="btn-submodal-missing">[B] 0,00 (Faltando)</button>
+                                    <button type="button" id="btnPdvSubmodalLimpar" class="btn-submodal-clear">[L] Limpar</button>
+                                </div>
+
+                                <div class="payment-bills-grid">
+                                    <button type="button" class="btn-cash-bill" data-valor="2">2,00</button>
+                                    <button type="button" class="btn-cash-bill" data-valor="5">5,00</button>
+                                    <button type="button" class="btn-cash-bill" data-valor="10">10,00</button>
+                                    <button type="button" class="btn-cash-bill" data-valor="20">20,00</button>
+                                    <button type="button" class="btn-cash-bill" data-valor="50">50,00</button>
+                                    <button type="button" class="btn-cash-bill" data-valor="100">100,00</button>
+                                </div>
+                                <p class="payment-bills-hint">Clique para preencher. Segure SHIFT para somar ao clicar.</p>
+
+                                <div class="payment-submodal__obs">
+                                    <label for="pdvSubmodalObs">Observação:</label>
+                                    <input type="text" id="pdvSubmodalObs" maxlength="160" placeholder="Opcional...">
+                                </div>
+
+                                <div id="pdvSubmodalBlocoCartao" class="payment-submodal__card">
+                                    <p class="payment-submodal__card-title">Selecione a Bandeira</p>
+                                    <div class="payment-card-grid">
+                                        <div class="payment-brands-grid">
+                                            <button type="button" class="btn-card-brand" data-bandeira="Visa">[V] Visa</button>
+                                            <button type="button" class="btn-card-brand" data-bandeira="Amex">[X] Amex</button>
+                                            <button type="button" class="btn-card-brand" data-bandeira="Master">[M] Master</button>
+                                            <button type="button" class="btn-card-brand" data-bandeira="Outra">[S] Outra</button>
+                                        </div>
+                                        <div class="payment-card-fields">
+                                            <div class="payment-card-field">
+                                                <label for="pdvSubmodalPos">POS:</label>
+                                                <select id="pdvSubmodalPos">
+                                                    <option value="">Padrão</option>
+                                                    <option value="POS 1">POS 1</option>
+                                                    <option value="POS 2">POS 2</option>
+                                                </select>
+                                                <span class="help-dot" title="Maquininha utilizada">?</span>
+                                            </div>
+                                            <div class="payment-card-field">
+                                                <label for="pdvSubmodalAut">Nº Aut.:</label>
+                                                <input type="text" id="pdvSubmodalAut" maxlength="40">
+                                                <span class="help-dot" title="Código de autorização">?</span>
+                                            </div>
+                                            <div class="payment-card-field">
+                                                <label for="pdvSubmodalNsu">NSU:</label>
+                                                <input type="text" id="pdvSubmodalNsu" maxlength="40">
+                                                <span class="help-dot" title="Número sequencial único">?</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <p id="mensagemSubmodalPagamento" class="mensagem__form" role="alert" aria-live="polite"></p>
+
+                                <div class="payment-submodal__footer">
+                                    <button type="button" id="btnPdvSubmodalVoltar" class="payment-dark-btn">&lt; Voltar (ESC)</button>
+                                    <button type="button" id="btnPdvSubmodalSalvar" class="payment-dark-btn payment-dark-btn--save">✓ Salvar (ENTER)</button>
+                                </div>
+                            </div>
+                        </section>
                     </div>
                 </dialog>
 

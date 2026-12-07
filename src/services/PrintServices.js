@@ -113,6 +113,7 @@ function buildItemsSection(rawOrder) {
                 ingredients: menu.ingredients || null,
                 unit_price: Number(unitPrice.toFixed(2)),
                 subtotal: Number(subtotal.toFixed(2)),
+                notes: oi.notes || null,
             });
         }
     } else if (rawOrder.Menu_item) {

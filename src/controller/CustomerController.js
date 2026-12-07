@@ -7,6 +7,7 @@ const RefreshTokenServices = require("../services/RefreshTokenServices.js");
 const { EncryptPassword, ComparePassword } = require("../cfg/bcryptHash.js");
 const { createBotClient } = require("../cfg/botClient.js");
 const { checkAndTouchOtpCooldown, isOtpOnCooldown } = require("../cfg/otpCooldown.js");
+const { lookupCep } = require("../cfg/viaCep.js");
 const { generateToken } = require("../middlewares/jwToken.js");
 const { loadAuthenticatedUser } = require("../middlewares/authorize.js");
 const {
@@ -113,20 +114,37 @@ class CustomerController extends Controller {
                     );
 
                     if (address && typeof address === 'object') {
-                        await addressServices.createRegistry(
-                            {
-                                customer_id: existingByPhone.id,
-                                name: address.name || 'Principal',
-                                CEP: address.CEP,
-                                estado: address.estado,
-                                rua: address.rua,
-                                numero_casa: address.numero_casa,
-                                bairro: address.bairro,
-                                cidade: address.cidade,
-                                referencia: address.referencia ?? null,
-                            },
-                            { transaction }
+                        const existingAddrs = await dataSource.Address.findAll({
+                            where: { customer_id: existingByPhone.id },
+                            transaction,
+                        });
+                        const cleanCep = String(address.CEP || '').replace(/\D/g, '');
+                        const cleanNum = String(address.numero_casa || '').trim().toLowerCase();
+                        const cleanRua = String(address.rua || '').trim().toLowerCase();
+                        const cleanCidade = String(address.cidade || '').trim().toLowerCase();
+                        const hasMatchingAddress = existingAddrs.some(
+                            (addr) =>
+                                String(addr.CEP || '').replace(/\D/g, '') === cleanCep &&
+                                String(addr.numero_casa || '').trim().toLowerCase() === cleanNum &&
+                                String(addr.rua || '').trim().toLowerCase() === cleanRua &&
+                                String(addr.cidade || '').trim().toLowerCase() === cleanCidade
                         );
+                        if (!hasMatchingAddress) {
+                            await addressServices.createRegistry(
+                                {
+                                    customer_id: existingByPhone.id,
+                                    name: address.name || 'Principal',
+                                    CEP: address.CEP,
+                                    estado: address.estado,
+                                    rua: address.rua,
+                                    numero_casa: address.numero_casa,
+                                    bairro: address.bairro,
+                                    cidade: address.cidade,
+                                    referencia: address.referencia ?? null,
+                                },
+                                { transaction }
+                            );
+                        }
                     }
 
                     const allAddrs = await dataSource.Address.findAll({
@@ -628,89 +646,334 @@ class CustomerController extends Controller {
         }
     }
 
-    // Gera e envia código OTP de 6 dígitos no WhatsApp para recuperação de senha ou ativação de conta silenciosa
-    async forgotPassword(req, res, next) {
-        res.set("Cache-Control", "no-store");
-        const { phone } = req.body;
-        const genericOkMsg = 'Se o número estiver cadastrado, você receberá um código no WhatsApp.';
+    async _dispatchOtpViaWhatsApp(phone, customerResolver, { genericOkMsg, actionLabel }) {
         const botUnavailableMsg =
             'Serviço de envio de código via WhatsApp indisponível no momento. Tente novamente em instantes.';
 
+        if (isOtpOnCooldown(phone)) {
+            throw new BaseError('Aguarde 60 segundos antes de solicitar um novo código.', 429);
+        }
+
+        const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 300;
+        const botClient = this.botClient || createBotClient({ waitReadyMs: defaultWait });
+
+        let health = null;
         try {
-            // Verifica cooldown antes de tocar o banco para impedir enumeração de números cadastrados
-            if (isOtpOnCooldown(phone)) {
-                return next(new BaseError('Aguarde 60 segundos antes de solicitar um novo código.', 429));
+            if (typeof botClient.getHealth === 'function') {
+                health = await botClient.getHealth();
             }
+        } catch (_healthErr) {
+            throw new BaseError(botUnavailableMsg, 503);
+        }
 
-            const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 300;
-            const botClient = this.botClient || createBotClient({ waitReadyMs: defaultWait });
+        if (!health || health.botReady === false) {
+            throw new BaseError(botUnavailableMsg, 503);
+        }
 
-            let health = null;
-            try {
-                if (typeof botClient.getHealth === 'function') {
-                    health = await botClient.getHealth();
-                }
-            } catch (_healthErr) {
-                return next(new BaseError(botUnavailableMsg, 503));
-            }
+        checkAndTouchOtpCooldown(phone);
 
-            if (!health || health.botReady === false) {
-                return next(new BaseError(botUnavailableMsg, 503));
-            }
+        const rawCustomer = await this.entityService.getCustomerByPhone(phone);
+        const customer = typeof customerResolver === 'function' ? customerResolver(rawCustomer) : rawCustomer;
+        if (!customer) {
+            return { sent: false, msg: genericOkMsg };
+        }
 
-            checkAndTouchOtpCooldown(phone);
+        if (
+            customer.reset_requested_at &&
+            Date.now() - new Date(customer.reset_requested_at).getTime() < 60 * 1000
+        ) {
+            throw new BaseError('Aguarde 60 segundos antes de solicitar um novo código.', 429);
+        }
 
-            const customer = await this.entityService.getCustomerByPhone(phone);
-            if (!customer) {
-                return res.status(200).json({ msg: genericOkMsg });
-            }
+        const otpCode = String(crypto.randomInt(100000, 1000000));
+        const otpHash = crypto.createHash('sha256').update(otpCode).digest('hex');
+        const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+        const requestedAt = new Date();
 
-            if (
-                customer.reset_requested_at &&
-                Date.now() - new Date(customer.reset_requested_at).getTime() < 60 * 1000
-            ) {
-                return next(new BaseError('Aguarde 60 segundos antes de solicitar um novo código.', 429));
-            }
+        await dataSource.Customer.update(
+            {
+                reset_code_hash: otpHash,
+                reset_expires_at: expiresAt,
+                reset_attempts: 0,
+                reset_requested_at: requestedAt,
+            },
+            { where: { id: customer.id } }
+        );
 
-            const otpCode = String(crypto.randomInt(100000, 1000000));
-            const otpHash = crypto.createHash('sha256').update(otpCode).digest('hex');
-            const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-            const requestedAt = new Date();
+        const otpText = [
+            '🍣 *Shimã Sushi — Código de Verificação*',
+            '',
+            `Seu código ${actionLabel} é: *${otpCode}*`,
+            '',
+            '⏱️ Este código expira em *10 minutos*.',
+            'Se você não solicitou este código, ignore esta mensagem.',
+        ].join('\n');
 
+        try {
+            await botClient.sendTextMessage(customer.phone, otpText);
+        } catch (_sendErr) {
             await dataSource.Customer.update(
                 {
-                    reset_code_hash: otpHash,
-                    reset_expires_at: expiresAt,
+                    reset_code_hash: null,
+                    reset_expires_at: null,
                     reset_attempts: 0,
-                    reset_requested_at: requestedAt,
                 },
                 { where: { id: customer.id } }
-            );
+            ).catch(() => {});
+            throw new BaseError(botUnavailableMsg, 503);
+        }
 
-            const otpText = [
-                '🍣 *Shimã Sushi — Código de Verificação*',
-                '',
-                `Seu código para redefinir a senha ou ativar sua conta é: *${otpCode}*`,
-                '',
-                '⏱️ Este código expira em *10 minutos*.',
-                'Se você não solicitou este código, ignore esta mensagem.',
-            ].join('\n');
+        return { sent: true, msg: genericOkMsg };
+    }
 
-            try {
-                await botClient.sendTextMessage(customer.phone, otpText);
-            } catch (_sendErr) {
-                await dataSource.Customer.update(
-                    {
-                        reset_code_hash: null,
-                        reset_expires_at: null,
-                        reset_attempts: 0,
-                    },
-                    { where: { id: customer.id } }
-                ).catch(() => {});
-                return next(new BaseError(botUnavailableMsg, 503));
+    async _verifyOtpCodeInTransaction({ phone, code, customerFilter, onSuccess }) {
+        const providedHashHex = crypto.createHash('sha256').update(String(code)).digest('hex');
+
+        return dataSource.sequelize.transaction(async (transaction) => {
+            const customer = await this.entityService.getCustomerByPhone(phone, {
+                transaction,
+                lock: transaction.LOCK.UPDATE,
+            });
+
+            if (
+                !customer ||
+                (typeof customerFilter === 'function' && !customerFilter(customer)) ||
+                !customer.reset_code_hash ||
+                !customer.reset_expires_at ||
+                new Date(customer.reset_expires_at).getTime() <= Date.now() ||
+                Number(customer.reset_attempts || 0) >= 5
+            ) {
+                return { ok: false };
             }
 
-            return res.status(200).json({ msg: genericOkMsg });
+            const storedBuf = Buffer.from(String(customer.reset_code_hash), 'utf8');
+            const providedBuf = Buffer.from(providedHashHex, 'utf8');
+            const isMatch =
+                storedBuf.length === providedBuf.length &&
+                crypto.timingSafeEqual(storedBuf, providedBuf);
+
+            if (!isMatch) {
+                const nextAttempts = Number(customer.reset_attempts || 0) + 1;
+                const invalidateFields =
+                    nextAttempts >= 5
+                        ? {
+                              reset_code_hash: null,
+                              reset_expires_at: null,
+                              reset_attempts: nextAttempts,
+                          }
+                        : {
+                              reset_attempts: nextAttempts,
+                          };
+                await customer.update(invalidateFields, { transaction });
+                return { ok: false };
+            }
+
+            const data = await onSuccess(customer, transaction);
+            return { ok: true, data };
+        });
+    }
+
+    // Cria cliente soft (sem senha) imediatamente a partir do PDV administrativo
+    async createSoftCustomer(req, res, next) {
+        res.set("Cache-Control", "no-store");
+        const { name, phone, cpf } = req.body;
+        let { address } = req.body;
+
+        try {
+            if (
+                address &&
+                address.CEP &&
+                (!address.rua || !address.bairro || !address.cidade || !address.estado)
+            ) {
+                const viaCepData = await lookupCep(address.CEP);
+                address = {
+                    ...address,
+                    CEP: viaCepData.CEP || address.CEP,
+                    estado: address.estado || viaCepData.estado,
+                    rua: address.rua || viaCepData.rua,
+                    bairro: address.bairro || viaCepData.bairro,
+                    cidade: address.cidade || viaCepData.cidade,
+                };
+                if (!address.rua || !address.bairro || !address.cidade || !address.estado) {
+                    throw new RequisicaoIncorreta(
+                        'CEP sem logradouro ou bairro completo; preencha rua, bairro, cidade e estado'
+                    );
+                }
+            }
+
+            const addressSummary = address ? formatAddressSummary(address) : null;
+
+            const result = await dataSource.sequelize.transaction(async (transaction) => {
+                const existingPhone = await this.entityService.getCustomerByPhone(phone, {
+                    transaction,
+                    lock: transaction.LOCK.UPDATE,
+                });
+                if (existingPhone) {
+                    throw new RequisicaoIncorreta('Telefone já cadastrado');
+                }
+
+                if (cpf) {
+                    const existingCpf = await this.entityService.getCustomerByCpf(cpf, {
+                        transaction,
+                        lock: transaction.LOCK.UPDATE,
+                    });
+                    if (existingCpf) {
+                        throw new RequisicaoIncorreta('CPF já cadastrado');
+                    }
+                }
+
+                const createdCustomer = await this.entityService.createRegistry(
+                    {
+                        name,
+                        phone,
+                        cpf: cpf || null,
+                        password: null,
+                        role: 'user',
+                        address: addressSummary,
+                    },
+                    { transaction }
+                );
+
+                const addresses = [];
+                if (address) {
+                    const createdAddr = await addressServices.createRegistry(
+                        {
+                            customer_id: createdCustomer.id,
+                            name: address.name || 'Principal',
+                            CEP: address.CEP,
+                            estado: address.estado,
+                            rua: address.rua,
+                            numero_casa: address.numero_casa,
+                            bairro: address.bairro,
+                            cidade: address.cidade,
+                            referencia: address.referencia ?? null,
+                        },
+                        { transaction }
+                    );
+                    addresses.push(createdAddr.toJSON());
+                }
+
+                return {
+                    customer: stripSensitiveCustomerFields(createdCustomer.toJSON()),
+                    addresses,
+                };
+            });
+
+            return res.status(201).json({
+                msg: 'Cliente cadastrado com sucesso no PDV.',
+                ...result,
+            });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Verifica se um telefone pertence a um cadastro soft (password === null) sem expor dados pessoais
+    async checkSoftAccount(req, res, next) {
+        res.set("Cache-Control", "no-store");
+        try {
+            const customer = await this.entityService.getCustomerByPhone(req.body.phone);
+            const hasSoftAccount = Boolean(
+                customer && (customer.password === null || customer.password === undefined)
+            );
+            return res.status(200).json({ hasSoftAccount });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Envia código OTP no WhatsApp apenas para contas soft confirmarem posse antes do pré-preenchimento no cadastro
+    async requestSoftAccountOtp(req, res, next) {
+        res.set("Cache-Control", "no-store");
+        try {
+            const result = await this._dispatchOtpViaWhatsApp(
+                req.body.phone,
+                (c) => (c && (c.password === null || c.password === undefined) ? c : null),
+                {
+                    genericOkMsg:
+                        'Se existir um cadastro rápido para este número, você receberá um código no WhatsApp.',
+                    actionLabel: 'para carregar seus dados e ativar sua conta',
+                }
+            );
+            return res.status(200).json({ msg: result.msg });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Valida código OTP e devolve somente nome, telefone e endereço salvo no PDV para pré-preencher o cadastro
+    async verifySoftAccountOtp(req, res, next) {
+        res.set("Cache-Control", "no-store");
+        const { phone, code } = req.body;
+        const invalidOtpMsg = 'Código inválido ou expirado. Solicite um novo código.';
+
+        try {
+            const outcome = await this._verifyOtpCodeInTransaction({
+                phone,
+                code,
+                customerFilter: (c) => c.password === null || c.password === undefined,
+                onSuccess: async (customer, transaction) => {
+                    await customer.update(
+                        {
+                            reset_code_hash: null,
+                            reset_expires_at: null,
+                            reset_attempts: 0,
+                            reset_requested_at: null,
+                        },
+                        { transaction }
+                    );
+
+                    const latestAddr = await dataSource.Address.findOne({
+                        where: { customer_id: customer.id },
+                        order: [['id', 'DESC']],
+                        transaction,
+                    });
+
+                    return {
+                        name: customer.name,
+                        phone: customer.phone,
+                        address: latestAddr
+                            ? {
+                                  name: latestAddr.name,
+                                  CEP: latestAddr.CEP,
+                                  estado: latestAddr.estado,
+                                  rua: latestAddr.rua,
+                                  numero_casa: latestAddr.numero_casa,
+                                  bairro: latestAddr.bairro,
+                                  cidade: latestAddr.cidade,
+                                  referencia: latestAddr.referencia,
+                              }
+                            : null,
+                    };
+                },
+            });
+
+            if (!outcome.ok) {
+                return next(new RequisicaoIncorreta(invalidOtpMsg));
+            }
+
+            return res.status(200).json({
+                msg: 'Código confirmado.',
+                prefill: outcome.data,
+            });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Gera e envia código OTP de 6 dígitos no WhatsApp para recuperação de senha ou ativação de conta silenciosa
+    async forgotPassword(req, res, next) {
+        res.set("Cache-Control", "no-store");
+        try {
+            const result = await this._dispatchOtpViaWhatsApp(
+                req.body.phone,
+                (c) => c,
+                {
+                    genericOkMsg: 'Se o número estiver cadastrado, você receberá um código no WhatsApp.',
+                    actionLabel: 'para redefinir a senha ou ativar sua conta',
+                }
+            );
+            return res.status(200).json({ msg: result.msg });
         } catch (erro) {
             return next(erro);
         }
@@ -723,60 +986,25 @@ class CustomerController extends Controller {
         const invalidOtpMsg = 'Código inválido ou expirado. Solicite um novo código.';
 
         try {
-            const providedHashHex = crypto.createHash('sha256').update(String(code)).digest('hex');
             const hashedPassword = await EncryptPassword(newPassword);
 
-            const outcome = await dataSource.sequelize.transaction(async (transaction) => {
-                const customer = await this.entityService.getCustomerByPhone(phone, {
-                    transaction,
-                    lock: transaction.LOCK.UPDATE,
-                });
-
-                if (
-                    !customer ||
-                    !customer.reset_code_hash ||
-                    !customer.reset_expires_at ||
-                    new Date(customer.reset_expires_at).getTime() <= Date.now() ||
-                    Number(customer.reset_attempts || 0) >= 5
-                ) {
-                    return { ok: false };
-                }
-
-                const storedBuf = Buffer.from(String(customer.reset_code_hash), 'utf8');
-                const providedBuf = Buffer.from(providedHashHex, 'utf8');
-                const isMatch =
-                    storedBuf.length === providedBuf.length &&
-                    crypto.timingSafeEqual(storedBuf, providedBuf);
-
-                if (!isMatch) {
-                    const nextAttempts = Number(customer.reset_attempts || 0) + 1;
-                    const invalidateFields =
-                        nextAttempts >= 5
-                            ? {
-                                  reset_code_hash: null,
-                                  reset_expires_at: null,
-                                  reset_attempts: nextAttempts,
-                              }
-                            : {
-                                  reset_attempts: nextAttempts,
-                              };
-                    await customer.update(invalidateFields, { transaction });
-                    return { ok: false };
-                }
-
-                await customer.update(
-                    {
-                        password: hashedPassword,
-                        reset_code_hash: null,
-                        reset_expires_at: null,
-                        reset_attempts: 0,
-                        reset_requested_at: null,
-                    },
-                    { transaction }
-                );
-
-                await refreshTokenServices.revokeAllForCustomer(customer.id, { transaction });
-                return { ok: true };
+            const outcome = await this._verifyOtpCodeInTransaction({
+                phone,
+                code,
+                onSuccess: async (customer, transaction) => {
+                    await customer.update(
+                        {
+                            password: hashedPassword,
+                            reset_code_hash: null,
+                            reset_expires_at: null,
+                            reset_attempts: 0,
+                            reset_requested_at: null,
+                        },
+                        { transaction }
+                    );
+                    await refreshTokenServices.revokeAllForCustomer(customer.id, { transaction });
+                    return true;
+                },
             });
 
             if (!outcome.ok) {

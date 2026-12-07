@@ -8,6 +8,9 @@ const {
     validatePaginationQuery,
     validateCustomerQuery,
     validateAdminCustomerSearchQuery,
+    validateCreateSoftCustomerInput,
+    validateSoftAccountCheckInput,
+    validateSoftAccountVerifyOtpInput,
     validateForgotPasswordInput,
     validateResetPasswordInput,
     validateRegisterInput,
@@ -28,7 +31,11 @@ routes.post('/refresh', authLimiter, (req, res, next) => customerController.refr
 routes.post('/logout', authLimiter, (req, res, next) => customerController.customerLogout(req, res, next));
 routes.post('/auth/forgot-password', otpLimiter, validateForgotPasswordInput, (req, res, next) => customerController.forgotPassword(req, res, next));
 routes.post('/auth/reset-password', authLimiter, validateResetPasswordInput, (req, res, next) => customerController.resetPassword(req, res, next));
+routes.post('/auth/soft-account/check', authLimiter, validateSoftAccountCheckInput, (req, res, next) => customerController.checkSoftAccount(req, res, next));
+routes.post('/auth/soft-account/request-otp', otpLimiter, validateSoftAccountCheckInput, (req, res, next) => customerController.requestSoftAccountOtp(req, res, next));
+routes.post('/auth/soft-account/verify-otp', authLimiter, validateSoftAccountVerifyOtpInput, (req, res, next) => customerController.verifySoftAccountOtp(req, res, next));
 routes.get('/admin/customers/search', tokenValidate, requireRole('admin'), validateAdminCustomerSearchQuery, (req, res, next) => customerController.searchAdminCustomers(req, res, next));
+routes.post('/admin/customers/soft', tokenValidate, requireRole('admin'), validateCreateSoftCustomerInput, (req, res, next) => customerController.createSoftCustomer(req, res, next));
 routes.post("/users/", authLimiter, validateRegisterInput, (req, res, next) => customerController.registerCustomer(req, res, next));
 routes.get("/users/", tokenValidate, requireRole('admin'), validatePaginationQuery, validateCustomerQuery, (req, res, next) => customerController.getAll(req, res, next));
 routes.get("/users/:id/profile-summary", tokenValidate, validateIdParam, requireSelfOrAdmin, (req, res, next) => customerController.getProfileSummary(req, res, next));

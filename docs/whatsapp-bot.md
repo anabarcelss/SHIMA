@@ -219,7 +219,7 @@ Neutraliza campos livres controlados pelo usuário (`notes`, `customerName`, `ad
 
 ### `formatOrderMessage(order, appOrderData = {})`
 
-Função pura que monta e retorna a `string` padronizada de confirmação inicial do pedido sem consultar o banco nem enviar mensagens. Útil para pré-visualização ou testes.
+Função pura que monta e retorna a `string` padronizada de confirmação inicial do pedido sem consultar o banco nem enviar mensagens (incluindo observações individuais ` — Obs: ...` de cada item em `order_items` quando preenchidas). Útil para pré-visualização ou testes.
 
 - **Parâmetros:**
   - `order` (`object`): instância/objeto no formato do model `Order` (com `Customer` e `Menu_item`).
@@ -305,9 +305,9 @@ As rotas abaixo em `src/routes/orderRoutes.js` exigem token JWT válido (`tokenV
 - `PATCH /pedidos/despachar-ultimo` → libera o último pedido pendente (`'Em preparo'`) via `dispatchLastCustomerOrder`, altera o status para `'Saiu para entrega'` e envia o aviso ao telefone do cliente.
 - `PATCH /pedidos/:id/despachar` → libera o pedido `:id` via `dispatchOrderForDelivery`, altera o status para `'Saiu para entrega'` e envia o aviso ao telefone do cliente.
 
-### Envio de OTP (Recuperação / Ativação de Conta) e Normalização Unificada (`+55` vs DDD `55`)
+### Envio de OTP (Recuperação / Ativação de Conta / Pré-preenchimento Soft) e Normalização Unificada (`+55` vs DDD `55`)
 
-- `POST /auth/forgot-password` verifica o status do bot antes de gerar o código de 6 dígitos e utiliza `botClient.sendTextMessage(phone, textoOtp)` com proteção contra leitura de OTP offline.
+- `POST /auth/forgot-password` e `POST /auth/soft-account/request-otp` verificam o status do bot antes de gerar o código de 6 dígitos e utilizam `botClient.sendTextMessage(phone, textoOtp)` com proteção contra leitura de OTP offline.
 - Tanto a API (`sanitizePhone` / `CustomerServices.getCustomerByPhone`) quanto `whatsappWeb.js` (`normalizeNationalPhoneDigits`) compartilham a mesma normalização para prefixos `+55`, `0055`, `055` e `550`, preservando integralmente números com DDD `55` (Rio Grande do Sul).
 
 Exemplo de corpo opcional enviado pelo painel admin:

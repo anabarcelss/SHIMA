@@ -801,6 +801,7 @@ const schemas = {
             quantity: { type: 'integer', example: 2 },
             unit_price: { type: 'number', format: 'float', example: 70 },
             subtotal: { type: 'number', format: 'float', example: 140 },
+            notes: { type: 'string', nullable: true, maxLength: 255, example: 'Sem cebolinha, Hashi adaptador' },
             createdAt: { type: 'string', format: 'date-time' },
             updatedAt: { type: 'string', format: 'date-time' },
         },
@@ -1160,6 +1161,19 @@ const schemas = {
         properties: {
             customer_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 1 },
             order_items_id: { type: 'integer', minimum: 1, maximum: 2147483647, example: 2 },
+            order_items: {
+                type: 'array',
+                description: 'Lista completa de itens atualizada (ajusta delta de estoque e recalcula total_amount).',
+                items: {
+                    type: 'object',
+                    required: ['menu_item_id', 'quantity'],
+                    properties: {
+                        menu_item_id: { type: 'integer', minimum: 1 },
+                        quantity: { type: 'integer', minimum: 1 },
+                        notes: { type: 'string', nullable: true, maxLength: 255 },
+                    },
+                },
+            },
             order_date: { type: 'string', format: 'date-time' },
             total_amount: { type: 'number', minimum: 0, exclusiveMinimum: true, maximum: 100000, example: 150 },
             delivery_fee: {
@@ -1456,6 +1470,68 @@ const schemas = {
             type: { type: 'string', enum: ['confirmation', 'dispatch'], example: 'confirmation' },
             whatsapp_status: { type: 'string', enum: ['sent', 'failed'], example: 'sent' },
             whatsapp_error: { type: 'string', nullable: true, example: null },
+        },
+    },
+    CreateSoftCustomerRequest: {
+        type: 'object',
+        required: ['name', 'phone'],
+        properties: {
+            name: { type: 'string', minLength: 2, maxLength: 120, example: 'Carlos PDV' },
+            phone: { type: 'string', example: '(55) 99222-3344' },
+            cpf: { type: 'string', nullable: true, example: '52998224725' },
+            address: {
+                type: 'object',
+                nullable: true,
+                properties: {
+                    name: { type: 'string', example: 'Casa' },
+                    CEP: { type: 'string', example: '29010-000' },
+                    estado: { type: 'string', example: 'ES' },
+                    rua: { type: 'string', example: 'Rua Central' },
+                    numero_casa: { type: 'string', example: '45' },
+                    bairro: { type: 'string', example: 'Centro' },
+                    cidade: { type: 'string', example: 'Vitória' },
+                    referencia: { type: 'string', nullable: true, example: 'Portão preto' },
+                },
+            },
+        },
+    },
+    SoftCustomerResponse: {
+        type: 'object',
+        properties: {
+            msg: { type: 'string', example: 'Cliente cadastrado com sucesso no PDV.' },
+            customer: { $ref: '#/components/schemas/AdminCustomerSearchItem' },
+            addresses: {
+                type: 'array',
+                items: { $ref: '#/components/schemas/Address' },
+            },
+        },
+    },
+    SoftAccountCheckResponse: {
+        type: 'object',
+        properties: {
+            hasSoftAccount: { type: 'boolean', example: true },
+        },
+    },
+    SoftAccountVerifyOtpRequest: {
+        type: 'object',
+        required: ['phone', 'code'],
+        properties: {
+            phone: { type: 'string', example: '(55) 99444-5566' },
+            code: { type: 'string', pattern: '^\\d{6}$', example: '123456' },
+        },
+    },
+    SoftAccountVerifyOtpResponse: {
+        type: 'object',
+        properties: {
+            msg: { type: 'string', example: 'Código confirmado.' },
+            prefill: {
+                type: 'object',
+                properties: {
+                    name: { type: 'string', example: 'Carlos PDV' },
+                    phone: { type: 'string', example: '55994445566' },
+                    address: { $ref: '#/components/schemas/Address' },
+                },
+            },
         },
     },
 };

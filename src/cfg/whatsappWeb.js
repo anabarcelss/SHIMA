@@ -824,7 +824,9 @@ function formatOrderItems(order, appOrderData = {}) {
                 const name = sanitizeWhatsAppField(item.name || menu.name || 'Item') || 'Item';
                 const unitPrice = item.unit_price ?? menu.price;
                 const priceSuffix = unitPrice != null ? ` (${formatCurrency(unitPrice)})` : '';
-                lines.push(`• ${qty}x ${name}${priceSuffix}`);
+                const itemNotes = item.notes ? sanitizeWhatsAppField(item.notes) : '';
+                const notesSuffix = itemNotes ? ` — Obs: ${itemNotes}` : '';
+                lines.push(`• ${qty}x ${name}${priceSuffix}${notesSuffix}`);
             }
         }
         if (hasUnitItems) {

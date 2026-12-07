@@ -286,13 +286,20 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
         const paper = resolvePaperConfig({ printer_paper_size_mm: '72', printer_columns: 42 });
         assert.deepEqual(paper, { paperSizeMm: '72', columns: 42 });
 
-        const kitchenJob = buildPrintJobPayload(state.orders[0], {
-            ticketType: 'kitchen',
-            reprint: false,
-            paperConfig: paper,
-        });
+        const kitchenJob = buildPrintJobPayload(
+            {
+                ...state.orders[0],
+                order_items: [{ ...state.orders[0].order_items[0], notes: 'Sem cebolinha' }],
+            },
+            {
+                ticketType: 'kitchen',
+                reprint: false,
+                paperConfig: paper,
+            }
+        );
         assert.equal(kitchenJob.ticketType, 'kitchen');
         assert.equal(kitchenJob.customer.name, 'João Silva');
+        assert.equal(kitchenJob.items[0].notes, 'Sem cebolinha');
         assert.equal(kitchenJob.order.change_for, 100);
         assert.equal(kitchenJob.order.change_to_return, 35);
         assert.equal(kitchenJob.delivery.is_pickup, false);

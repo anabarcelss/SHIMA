@@ -477,7 +477,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     expressKeys,
                     'As rotas documentadas no OpenAPI devem corresponder exatamente às rotas registradas no Express'
                 );
-                assert.equal(openApiKeys.length, 74);
+                assert.equal(openApiKeys.length, 78);
 
                 for (const [key, expressOp] of expressMap.entries()) {
                     const docOp = openApiMap.get(key);
@@ -3878,6 +3878,410 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                 if (menuItem) {
                     await dataSource.Menu_item.destroy({ where: { id: menuItem.id } }).catch(() => {});
                 }
+            }
+        });
+
+        it('T-BE-11: POST /admin/customers/soft cria cliente silencioso imediato no PDV com ou sem endereço e bloqueia não-admin/duplicado', async () => {
+            const tempCustomerIds = [];
+            try {
+                // Sem token -> 401; usuário comum -> 403
+                assert.equal(
+                    (await apiRequest('/admin/customers/soft', {
+                        method: 'POST',
+                        body: { name: 'Sem Auth', phone: '55992223344' },
+                    })).status,
+                    401
+                );
+                assert.equal(
+                    (await apiRequest('/admin/customers/soft', {
+                        method: 'POST',
+                        token: userToken,
+                        body: { name: 'User Comum', phone: '55992223344' },
+                    })).status,
+                    403
+                );
+
+                // Admin cria cliente soft com endereço completo (DDD 55) e sem senha/CPF
+                const softWithAddr = await apiRequest('/admin/customers/soft', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        name: 'Carlos Soft PDV',
+                        phone: '+55 (55) 99222-3344',
+                        address: {
+                            name: 'Casa',
+                            CEP: '29010-000',
+                            estado: 'ES',
+                            rua: 'Rua dos Desenhos',
+                            numero_casa: '45',
+                            bairro: 'Centro',
+                            cidade: 'Vitória',
+                            referencia: 'Portão preto',
+                        },
+                    },
+                });
+                assert.equal(softWithAddr.status, 201);
+                assert.equal(softWithAddr.data.customer.phone, '55992223344');
+                assert.equal(softWithAddr.data.customer.password, undefined);
+                assert.equal(softWithAddr.data.customer.reset_code_hash, undefined);
+                assert.equal(softWithAddr.data.addresses.length, 1);
+                tempCustomerIds.push(softWithAddr.data.customer.id);
+
+                const dbCust1 = await dataSource.Customer.findByPk(softWithAddr.data.customer.id);
+                assert.equal(dbCust1.password, null);
+                assert.equal(dbCust1.cpf, null);
+
+                // Segundo cliente soft sem endereço (Retirada/Mesa)
+                const softNoAddr = await apiRequest('/admin/customers/soft', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        name: 'Mariana Balcão',
+                        phone: '27993334455',
+                    },
+                });
+                assert.equal(softNoAddr.status, 201);
+                assert.equal(softNoAddr.data.addresses.length, 0);
+                tempCustomerIds.push(softNoAddr.data.customer.id);
+
+                // Telefone duplicado -> 400 sem alterar registro existente
+                const dupRes = await apiRequest('/admin/customers/soft', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        name: 'Tentativa Duplicada',
+                        phone: '55992223344',
+                    },
+                });
+                assert.equal(dupRes.status, 400);
+                const checkName = await dataSource.Customer.findByPk(softWithAddr.data.customer.id);
+                assert.equal(checkName.name, 'Carlos Soft PDV');
+            } finally {
+                if (tempCustomerIds.length > 0) {
+                    await dataSource.Customer.destroy({ where: { id: tempCustomerIds } }).catch(() => {});
+                }
+            }
+        });
+
+        it('T-BE-12: Soft Account Prefill OTP (/auth/soft-account/check, /request-otp, /verify-otp) sem vazar PII e upgrade sem duplicar endereço', async () => {
+            const { resetOtpCooldownStore } = require('../src/cfg/otpCooldown.js');
+            const tempCustomerIds = [];
+            const tempOrderIds = [];
+            let menuItem = null;
+            try {
+                resetOtpCooldownStore();
+                whatsappStubState.botReady = true;
+                whatsappStubState.sentTexts.length = 0;
+
+                menuItem = await dataSource.Menu_item.create({
+                    name: `Item Soft Prefill ${Date.now()}`,
+                    category: 'Combos Simples',
+                    ingredients: 'Salmão, Cream cheese',
+                    price: 50.0,
+                    quantity: 20,
+                    stock: 10,
+                });
+
+                // 1) Admin cria cliente soft com endereço + lança pedido PDV para ele
+                const softRes = await apiRequest('/admin/customers/soft', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        name: 'Juliana Prefill PDV',
+                        phone: '55994445566',
+                        address: {
+                            name: 'Trabalho',
+                            CEP: '29010-000',
+                            estado: 'ES',
+                            rua: 'Av. Central PDV',
+                            numero_casa: '88',
+                            bairro: 'Centro',
+                            cidade: 'Vitória',
+                            referencia: 'Loja 2',
+                        },
+                    },
+                });
+                assert.equal(softRes.status, 201);
+                const softId = softRes.data.customer.id;
+                tempCustomerIds.push(softId);
+
+                const pdvOrder = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        origin: 'pdv',
+                        customer_id: softId,
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        status: 'Confirmado',
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(pdvOrder.status, 201);
+                tempOrderIds.push(pdvOrder.data.id);
+
+                // Conta ativa para garantir que check retorna false para conta comum
+                const activeCust = await dataSource.Customer.create({
+                    name: 'Conta Comum Check',
+                    password: await EncryptPassword('SenhaComum123!'),
+                    cpf: buildValidCpf(96),
+                    address: 'Rua Ativa, 1',
+                    phone: '27995556677',
+                    role: 'user',
+                });
+                tempCustomerIds.push(activeCust.id);
+
+                // 2) /auth/soft-account/check nunca vaza PII
+                const checkUnknown = await apiRequest('/auth/soft-account/check', {
+                    method: 'POST',
+                    body: { phone: '27991112233' },
+                });
+                assert.equal(checkUnknown.status, 200);
+                assert.deepEqual(Object.keys(checkUnknown.data), ['hasSoftAccount']);
+                assert.equal(checkUnknown.data.hasSoftAccount, false);
+
+                const checkActive = await apiRequest('/auth/soft-account/check', {
+                    method: 'POST',
+                    body: { phone: '27995556677' },
+                });
+                assert.equal(checkActive.status, 200);
+                assert.deepEqual(Object.keys(checkActive.data), ['hasSoftAccount']);
+                assert.equal(checkActive.data.hasSoftAccount, false);
+
+                const checkSoft = await apiRequest('/auth/soft-account/check', {
+                    method: 'POST',
+                    body: { phone: '+55 (55) 99444-5566' },
+                });
+                assert.equal(checkSoft.status, 200);
+                assert.deepEqual(Object.keys(checkSoft.data), ['hasSoftAccount']);
+                assert.equal(checkSoft.data.hasSoftAccount, true);
+
+                // 3) Bot offline -> 503 sem gravar hash
+                whatsappStubState.botReady = false;
+                const reqOffline = await apiRequest('/auth/soft-account/request-otp', {
+                    method: 'POST',
+                    body: { phone: '55994445566' },
+                });
+                assert.equal(reqOffline.status, 503);
+                assert.equal((await dataSource.Customer.findByPk(softId)).reset_code_hash, null);
+
+                // 4) Bot online -> 200 envia código + segunda tentativa imediata -> 429 cooldown
+                whatsappStubState.botReady = true;
+                const reqOk = await apiRequest('/auth/soft-account/request-otp', {
+                    method: 'POST',
+                    body: { phone: '55994445566' },
+                });
+                assert.equal(reqOk.status, 200);
+                const msgEnviada = whatsappStubState.sentTexts.at(-1);
+                const codeMatch = msgEnviada && msgEnviada.text.match(/(\d{6})/);
+                assert.ok(codeMatch);
+                const otpValido = codeMatch[1];
+
+                const cooldownRes = await apiRequest('/auth/soft-account/request-otp', {
+                    method: 'POST',
+                    body: { phone: '55994445566' },
+                });
+                assert.equal(cooldownRes.status, 429);
+
+                // 5) Código errado retorna 400 (e 5ª falha invalida), aqui testa 1 erro e depois válido
+                const wrongCode = otpValido === '000000' ? '111111' : '000000';
+                const badVerify = await apiRequest('/auth/soft-account/verify-otp', {
+                    method: 'POST',
+                    body: { phone: '55994445566', code: wrongCode },
+                });
+                assert.equal(badVerify.status, 400);
+                assert.equal(badVerify.data.prefill, undefined);
+
+                const okVerify = await apiRequest('/auth/soft-account/verify-otp', {
+                    method: 'POST',
+                    body: { phone: '55994445566', code: otpValido },
+                });
+                assert.equal(okVerify.status, 200);
+                assert.equal(okVerify.data.prefill.name, 'Juliana Prefill PDV');
+                assert.equal(okVerify.data.prefill.phone, '55994445566');
+                assert.equal(okVerify.data.prefill.address.rua, 'Av. Central PDV');
+                assert.equal(okVerify.data.prefill.cpf, undefined);
+                assert.equal(okVerify.data.prefill.password, undefined);
+
+                // 6) Cliente completa cadastro em POST /register usando mesmo endereço -> promove sem duplicar endereço
+                const cpfUpgrade = buildValidCpf(97);
+                const regRes = await apiRequest('/register', {
+                    method: 'POST',
+                    body: {
+                        name: okVerify.data.prefill.name,
+                        phone: okVerify.data.prefill.phone,
+                        cpf: cpfUpgrade,
+                        password: 'SenhaAtivadaSoft123!',
+                        repeatPassword: 'SenhaAtivadaSoft123!',
+                        address: {
+                            CEP: okVerify.data.prefill.address.CEP,
+                            estado: okVerify.data.prefill.address.estado,
+                            rua: okVerify.data.prefill.address.rua,
+                            numero_casa: okVerify.data.prefill.address.numero_casa,
+                            bairro: okVerify.data.prefill.address.bairro,
+                            cidade: okVerify.data.prefill.address.cidade,
+                            referencia: okVerify.data.prefill.address.referencia,
+                        },
+                    },
+                });
+                assert.equal(regRes.status, 201);
+                assert.equal(regRes.data.user.id, softId);
+
+                const addrsCount = await dataSource.Address.count({ where: { customer_id: softId } });
+                assert.equal(addrsCount, 1, 'Upgrade com endereço idêntico não deve duplicar endereço existente');
+
+                const ordersCount = await dataSource.Order.count({ where: { customer_id: softId } });
+                assert.equal(ordersCount, 1);
+
+                // 7) Limite de 5 tentativas no verify-otp
+                resetOtpCooldownStore();
+                const soft2 = await dataSource.Customer.create({
+                    name: 'Teste Tentativas Soft',
+                    password: null,
+                    cpf: null,
+                    phone: '55994449988',
+                    role: 'user',
+                });
+                tempCustomerIds.push(soft2.id);
+                await apiRequest('/auth/soft-account/request-otp', {
+                    method: 'POST',
+                    body: { phone: '55994449988' },
+                });
+                const code2 = whatsappStubState.sentTexts.at(-1).text.match(/(\d{6})/)[1];
+                const bad2 = code2 === '000000' ? '222222' : '000000';
+                for (let t = 0; t < 5; t += 1) {
+                    const failAttempt = await apiRequest('/auth/soft-account/verify-otp', {
+                        method: 'POST',
+                        body: { phone: '55994449988', code: bad2 },
+                    });
+                    assert.equal(failAttempt.status, 400);
+                }
+                const afterLock = await apiRequest('/auth/soft-account/verify-otp', {
+                    method: 'POST',
+                    body: { phone: '55994449988', code: code2 },
+                });
+                assert.equal(afterLock.status, 400);
+            } finally {
+                whatsappStubState.botReady = true;
+                resetOtpCooldownStore();
+                if (tempOrderIds.length > 0) {
+                    await dataSource.Order.destroy({ where: { id: tempOrderIds } }).catch(() => {});
+                }
+                if (menuItem) {
+                    await dataSource.Menu_item.destroy({ where: { id: menuItem.id } }).catch(() => {});
+                }
+                if (tempCustomerIds.length > 0) {
+                    await dataSource.Customer.destroy({ where: { id: tempCustomerIds } }).catch(() => {});
+                }
+            }
+        });
+
+        it('T-BE-13: criação multi-item com order_items.notes individuais e edição multi-item em PUT /pedidos/:id com delta atômico de estoque e recálculo de total', async () => {
+            const tempOrderIds = [];
+            let combo = null;
+            let yakisoba = null;
+            try {
+                combo = await dataSource.Menu_item.create({
+                    name: `Combo MultiNotas ${Date.now()}`,
+                    category: 'Combos Classic',
+                    ingredients: 'Salmão, Cream cheese, Cebolinha',
+                    price: 60.0,
+                    quantity: 20,
+                    stock: 10,
+                });
+                yakisoba = await dataSource.Menu_item.create({
+                    name: `Yakisoba MultiNotas ${Date.now()}`,
+                    category: 'Yakisoba',
+                    ingredients: 'Macarrão, Carne, Legumes',
+                    price: 35.0,
+                    quantity: 1,
+                    stock: 8,
+                });
+
+                // 1) Cria pedido com 3 linhas em order_items (mesmo prato com obs diferentes + 3º prato)
+                const createRes = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        origin: 'pdv',
+                        customer_id: customerId,
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        status: 'Confirmado',
+                        order_items: [
+                            { menu_item_id: combo.id, quantity: 1, notes: 'Sem cebolinha, Hashi adaptador' },
+                            { menu_item_id: combo.id, quantity: 1, notes: 'Sem cream cheese' },
+                            { menu_item_id: yakisoba.id, quantity: 1, notes: 'Molhos separados' },
+                        ],
+                    },
+                });
+                assert.equal(createRes.status, 201);
+                tempOrderIds.push(createRes.data.id);
+                assert.equal(Number(createRes.data.total_amount), 155.0);
+                assert.equal(createRes.data.order_items.length, 3);
+                assert.equal(createRes.data.order_items[0].notes, 'Sem cebolinha, Hashi adaptador');
+                assert.equal(createRes.data.order_items[1].notes, 'Sem cream cheese');
+                assert.equal(createRes.data.order_items[2].notes, 'Molhos separados');
+
+                // Estoque abatido corretamente (combo: 10 - 2 = 8; yakisoba: 8 - 1 = 7)
+                assert.equal((await dataSource.Menu_item.findByPk(combo.id)).stock, 8);
+                assert.equal((await dataSource.Menu_item.findByPk(yakisoba.id)).stock, 7);
+
+                // GET /pedidos/:id mantém os 3 itens e suas observações
+                const getRes = await apiRequest(`/pedidos/${createRes.data.id}`, {
+                    method: 'GET',
+                    token: adminToken,
+                });
+                assert.equal(getRes.status, 200);
+                assert.equal(getRes.data.order_items.length, 3);
+                assert.equal(getRes.data.order_items[1].notes, 'Sem cream cheese');
+
+                // Usuário comum não pode editar itens -> 403
+                const forbiddenPut = await apiRequest(`/pedidos/${createRes.data.id}`, {
+                    method: 'PUT',
+                    token: userToken,
+                    body: {
+                        order_items: [{ menu_item_id: combo.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(forbiddenPut.status, 403);
+
+                // 2) Admin edita pedido substituindo por 1x combo (com nova nota) + 2x yakisoba -> restaura 1 combo e consome +1 yakisoba
+                const updateRes = await apiRequest(`/pedidos/${createRes.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: {
+                        order_items: [
+                            { menu_item_id: combo.id, quantity: 1, notes: 'Sem salmão extra' },
+                            { menu_item_id: yakisoba.id, quantity: 2, notes: 'Bem passado' },
+                        ],
+                    },
+                });
+                assert.equal(updateRes.status, 200);
+                assert.equal(Number(updateRes.data.total_amount), 130.0);
+                assert.equal(updateRes.data.order_items.length, 2);
+                assert.equal(updateRes.data.order_items[0].notes, 'Sem salmão extra');
+                assert.equal(updateRes.data.order_items[1].notes, 'Bem passado');
+
+                assert.equal((await dataSource.Menu_item.findByPk(combo.id)).stock, 9);
+                assert.equal((await dataSource.Menu_item.findByPk(yakisoba.id)).stock, 6);
+
+                // 3) Tentativa de edição excedendo estoque -> 400 sem alterar pedido/estoque
+                const overStockRes = await apiRequest(`/pedidos/${createRes.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: {
+                        order_items: [{ menu_item_id: combo.id, quantity: 50 }],
+                    },
+                });
+                assert.equal(overStockRes.status, 400);
+                assert.equal((await dataSource.Menu_item.findByPk(combo.id)).stock, 9);
+            } finally {
+                if (tempOrderIds.length > 0) {
+                    await dataSource.Order.destroy({ where: { id: tempOrderIds } }).catch(() => {});
+                }
+                if (combo) await dataSource.Menu_item.destroy({ where: { id: combo.id } }).catch(() => {});
+                if (yakisoba) await dataSource.Menu_item.destroy({ where: { id: yakisoba.id } }).catch(() => {});
             }
         });
     });

@@ -504,4 +504,128 @@ module.exports = {
             },
         },
     },
+    '/admin/customers/soft': {
+        post: {
+            tags: ['Clientes'],
+            summary: 'Cadastrar cliente silencioso (soft) imediatamente pelo PDV (Admin)',
+            description:
+                'Cria um cliente sem senha (`password = null`, CPF opcional) e endereço opcional em uma única transação para uso imediato no modal do PDV.',
+            security: [{ bearerAuth: [] }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/CreateSoftCustomerRequest' },
+                    },
+                },
+            },
+            responses: {
+                201: {
+                    description: 'Cliente soft criado com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/SoftCustomerResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/auth/soft-account/check': {
+        post: {
+            tags: ['Autenticação'],
+            summary: 'Verificar se telefone possui conta silenciosa do PDV (sem vazar PII)',
+            description:
+                'Retorna exclusivamente `{ hasSoftAccount: true | false }` para telefones cadastrados pelo PDV sem senha ativa, sem expor nome, endereço ou CPF.',
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/ForgotPasswordRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Indicador booleano sem dados pessoais.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/SoftAccountCheckResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/auth/soft-account/request-otp': {
+        post: {
+            tags: ['Autenticação'],
+            summary: 'Solicitar código OTP no WhatsApp para carregar dados do PDV no cadastro',
+            description:
+                'Aplica rate limit OTP e cooldown de 60 segundos; envia código de 6 dígitos para o WhatsApp quando o número possui cadastro silencioso.',
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/ForgotPasswordRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Resposta anti-enumeração.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/ErrorResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                503: { $ref: '#/components/responses/ServiceUnavailable' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/auth/soft-account/verify-otp': {
+        post: {
+            tags: ['Autenticação'],
+            summary: 'Confirmar código OTP e obter nome/endereço do PDV para pré-preencher cadastro',
+            description:
+                'Valida o código de 6 dígitos enviado no WhatsApp e devolve somente nome, telefone e último endereço salvo pelo PDV.',
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: { $ref: '#/components/schemas/SoftAccountVerifyOtpRequest' },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Dados liberados após verificação de posse via WhatsApp.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/SoftAccountVerifyOtpResponse' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                413: { $ref: '#/components/responses/PayloadTooLarge' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
 };

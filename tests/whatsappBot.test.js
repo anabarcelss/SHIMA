@@ -650,5 +650,33 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
                 (err) => err.status === 503 && err.message === BOT_DISCONNECTED_MSG
             );
         });
+
+        it('formatOrderMessage deve exibir e sanitizar observações individuais de order_items', () => {
+            const msg = formatOrderMessage({
+                id: 999,
+                order_date: new Date('2026-12-07T19:00:00.000-03:00'),
+                total_amount: 95.0,
+                payment_method: 'Pix',
+                order_type: 'pickup',
+                Customer: { name: 'Cliente Itens Obs', phone: '27988460599' },
+                order_items: [
+                    {
+                        quantity: 1,
+                        unit_price: 60.0,
+                        notes: 'Sem *cream cheese*\nSem cebolinha',
+                        menuItem: { name: 'Combo Salmão 20 peças', price: 60.0 },
+                    },
+                    {
+                        quantity: 1,
+                        unit_price: 35.0,
+                        notes: null,
+                        menuItem: { name: 'Yakisoba Clássico', price: 35.0 },
+                    },
+                ],
+            });
+            assert.ok(msg.includes('Combo Salmão 20 peças'));
+            assert.ok(msg.includes('Obs: Sem cream cheese Sem cebolinha'));
+            assert.ok(msg.includes('Yakisoba Clássico'));
+        });
     });
 });

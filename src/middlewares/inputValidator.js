@@ -753,9 +753,22 @@ function extractValidatedOrderItemsList(rawItems) {
             parsedQty = parsedQtys[0];
         }
 
+        let cleanNotes = null;
+        if (cleanEntry.notes !== undefined && cleanEntry.notes !== null) {
+            if (typeof cleanEntry.notes !== 'string') {
+                return { error: 'Observação do item inválida' };
+            }
+            const trimmedNotes = sanitizeText(cleanEntry.notes);
+            if (trimmedNotes.length > 255) {
+                return { error: 'Observação do item inválida: máximo de 255 caracteres' };
+            }
+            cleanNotes = trimmedNotes || null;
+        }
+
         items.push({
             menu_item_id: parsedIds[0],
             quantity: parsedQty,
+            notes: cleanNotes,
         });
     }
 
@@ -965,11 +978,20 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         } else {
             return { error: 'order_items_id deve ser um inteiro positivo' };
         }
-    } else if (raw.order_items_id !== undefined) {
-        if (!isValidPositiveInt(raw.order_items_id)) {
-            return { error: 'order_items_id deve ser um inteiro positivo' };
+    } else if (raw.order_items !== undefined || raw.order_items_id !== undefined) {
+        if (raw.order_items !== undefined) {
+            const { items, error } = extractValidatedOrderItemsList(raw.order_items);
+            if (error) {
+                return { error };
+            }
+            cleaned.order_items = items;
+            cleaned.order_items_id = items[0].menu_item_id;
+        } else {
+            if (!isValidPositiveInt(raw.order_items_id)) {
+                return { error: 'order_items_id deve ser um inteiro positivo' };
+            }
+            cleaned.order_items_id = Number(String(raw.order_items_id).trim());
         }
-        cleaned.order_items_id = Number(String(raw.order_items_id).trim());
     }
 
     if (raw.order_date !== undefined) {
@@ -3256,6 +3278,98 @@ function validateStoreScheduleInput(req, res, next) {
     return next();
 }
 
+function validateCreateSoftCustomerInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Dados para cadastro de cliente no PDV inválidos'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    if (typeof raw.name !== 'string') {
+        return next(new RequisicaoIncorreta('Formato inválido para o campo name'));
+    }
+    const name = sanitizeText(raw.name);
+    const nameErr = validateNameField(name);
+    if (nameErr) {
+        return next(new RequisicaoIncorreta(nameErr));
+    }
+
+    if (typeof raw.phone !== 'string' && typeof raw.phone !== 'number') {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+    const phone = sanitizePhone(raw.phone);
+    if (!isValidBrazilPhone(phone)) {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+
+    const cleaned = { name, phone };
+
+    if (raw.cpf !== undefined && raw.cpf !== null && String(raw.cpf).trim() !== '') {
+        if (typeof raw.cpf !== 'string' && typeof raw.cpf !== 'number') {
+            return next(new RequisicaoIncorreta('CPF inválido'));
+        }
+        const cpf = sanitizeCpf(String(raw.cpf));
+        if (!isValidCpf(cpf)) {
+            return next(new RequisicaoIncorreta('CPF inválido'));
+        }
+        cleaned.cpf = cpf;
+    }
+
+    if (raw.address !== undefined && raw.address !== null) {
+        if (!isPlainObject(raw.address)) {
+            return next(new RequisicaoIncorreta('Formato inválido para o endereço do cliente'));
+        }
+        const { cleaned: cleanedAddr, error: addrErr } = extractValidatedAddressFields(raw.address, {
+            requireAllCoreFields: true,
+            allowCepOnlyAutofill: true,
+        });
+        if (addrErr) {
+            return next(new RequisicaoIncorreta(addrErr));
+        }
+        cleaned.address = cleanedAddr;
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+function validateSoftAccountCheckInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Informe um número de telefone válido com DDD'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    if (typeof raw.phone !== 'string' && typeof raw.phone !== 'number') {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+    const phone = sanitizePhone(raw.phone);
+    if (!isValidBrazilPhone(phone)) {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+    req.body = { phone };
+    return next();
+}
+
+function validateSoftAccountVerifyOtpInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Dados para confirmação de código inválidos'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    if (typeof raw.phone !== 'string' && typeof raw.phone !== 'number') {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+    const phone = sanitizePhone(raw.phone);
+    if (!isValidBrazilPhone(phone)) {
+        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    }
+    const code =
+        typeof raw.code === 'string' || typeof raw.code === 'number'
+            ? String(raw.code).trim()
+            : '';
+    if (!/^\d{6}$/.test(code)) {
+        return next(new RequisicaoIncorreta('Informe o código de 6 dígitos enviado no WhatsApp'));
+    }
+    req.body = { phone, code };
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     ALLOWED_ORDER_TYPES,
@@ -3294,6 +3408,9 @@ module.exports = {
     validateOrderQuery,
     validateCustomerQuery,
     validateAdminCustomerSearchQuery,
+    validateCreateSoftCustomerInput,
+    validateSoftAccountCheckInput,
+    validateSoftAccountVerifyOtpInput,
     validateResendWhatsAppInput,
     validateForgotPasswordInput,
     validateResetPasswordInput,

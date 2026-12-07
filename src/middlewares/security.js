@@ -254,7 +254,10 @@ function isAuthPublicRoute(req) {
             cleanPath === '/refresh' ||
             cleanPath === '/logout' ||
             cleanPath === '/auth/forgot-password' ||
-            cleanPath === '/auth/reset-password')
+            cleanPath === '/auth/reset-password' ||
+            cleanPath === '/auth/soft-account/check' ||
+            cleanPath === '/auth/soft-account/request-otp' ||
+            cleanPath === '/auth/soft-account/verify-otp')
     );
 }
 

@@ -156,6 +156,7 @@ class OrderController extends Controller {
                 requestedItems = req.body.order_items.map((item) => ({
                     menu_item_id: Number(item.menu_item_id),
                     quantity: Number(item.quantity ?? 1),
+                    notes: item.notes || null,
                 }));
             } else if (hasLegacyItemId) {
                 requestedItems = [
@@ -427,6 +428,7 @@ class OrderController extends Controller {
                         quantity: reqItem.quantity,
                         unit_price: unitPrice,
                         subtotal,
+                        notes: reqItem.notes || null,
                     });
                 }
 
@@ -653,8 +655,15 @@ class OrderController extends Controller {
             return next(new RequisicaoIncorreta());
         }
 
+        const explicitTotalProvided = updatePayload.total_amount !== undefined;
+        const requestedNextItems = Array.isArray(updatePayload.order_items) ? updatePayload.order_items : null;
+        delete updatePayload.order_items;
+
         try {
             let previousStatus = null;
+            let updatedOrderItemsResult = null;
+            let updatedTotalAmountResult = null;
+
             await dataSource.sequelize.transaction(async (transaction) => {
                 const existing = await dataSource.Order.findByPk(id, {
                     lock: transaction.LOCK.UPDATE,
@@ -693,7 +702,7 @@ class OrderController extends Controller {
                     if (effectiveOrderType === 'pickup') {
                         updatePayload.table_number = null;
                     }
-                    if (updatePayload.total_amount === undefined && Number(existing.delivery_fee || 0) > 0) {
+                    if (!explicitTotalProvided && Number(existing.delivery_fee || 0) > 0) {
                         updatePayload.total_amount = Number(
                             Math.max(
                                 0.01,
@@ -711,13 +720,146 @@ class OrderController extends Controller {
                         if (updatePayload.delivery_fee_to_be_arranged === undefined) {
                             updatePayload.delivery_fee_to_be_arranged = false;
                         }
-                        if (updatePayload.total_amount === undefined) {
+                        if (!explicitTotalProvided) {
                             const prevFee = Number(existing.delivery_fee || 0);
                             updatePayload.total_amount = Number(
                                 Math.max(
                                     0.01,
                                     Number(existing.total_amount || 0) - prevFee + nextFee
                                 ).toFixed(2)
+                            );
+                        }
+                    }
+                }
+
+                if (requestedNextItems && requestedNextItems.length > 0) {
+                    if (existing.status === 'Cancelado' || updatePayload.status === 'Cancelado') {
+                        throw new RequisicaoIncorreta(
+                            'Não é possível alterar os itens de um pedido cancelado'
+                        );
+                    }
+
+                    const oldOrderItems = await dataSource.Order_item.findAll({
+                        where: { order_id: id },
+                        transaction,
+                    });
+
+                    const oldQtyByMenu = new Map();
+                    let oldItemsSubtotal = 0;
+                    if (oldOrderItems.length > 0) {
+                        for (const oldRow of oldOrderItems) {
+                            const mid = Number(oldRow.menu_item_id);
+                            oldQtyByMenu.set(mid, (oldQtyByMenu.get(mid) || 0) + Number(oldRow.quantity || 0));
+                            oldItemsSubtotal = Number(
+                                (oldItemsSubtotal + Number(oldRow.subtotal || 0)).toFixed(2)
+                            );
+                        }
+                    } else if (existing.order_items_id) {
+                        oldQtyByMenu.set(Number(existing.order_items_id), 1);
+                    }
+
+                    const newQtyByMenu = new Map();
+                    for (const nextRow of requestedNextItems) {
+                        const mid = Number(nextRow.menu_item_id);
+                        newQtyByMenu.set(mid, (newQtyByMenu.get(mid) || 0) + Number(nextRow.quantity || 1));
+                    }
+
+                    const allMenuIds = Array.from(
+                        new Set([...oldQtyByMenu.keys(), ...newQtyByMenu.keys()])
+                    ).sort((a, b) => a - b);
+
+                    const lockedMenus = await dataSource.Menu_item.findAll({
+                        where: { id: allMenuIds },
+                        order: [['id', 'ASC']],
+                        lock: transaction.LOCK.UPDATE,
+                        transaction,
+                    });
+                    const menuById = new Map(lockedMenus.map((m) => [Number(m.id), m]));
+
+                    for (const mid of newQtyByMenu.keys()) {
+                        if (!menuById.has(mid)) {
+                            throw new RequisicaoIncorreta('Item do cardápio não encontrado');
+                        }
+                    }
+
+                    for (const mid of allMenuIds) {
+                        const menu = menuById.get(mid);
+                        if (!menu || menu.stock === null || menu.stock === undefined) continue;
+                        const delta = (newQtyByMenu.get(mid) || 0) - (oldQtyByMenu.get(mid) || 0);
+                        if (delta > 0 && Number(menu.stock) < delta) {
+                            throw new RequisicaoIncorreta(
+                                `Estoque insuficiente para "${menu.name}". Disponível: ${menu.stock}, solicitado: ${delta}.`
+                            );
+                        }
+                    }
+
+                    for (const mid of allMenuIds) {
+                        const menu = menuById.get(mid);
+                        if (!menu || menu.stock === null || menu.stock === undefined) continue;
+                        const delta = (newQtyByMenu.get(mid) || 0) - (oldQtyByMenu.get(mid) || 0);
+                        if (delta !== 0) {
+                            await menu.update(
+                                { stock: Number(menu.stock) - delta },
+                                { transaction }
+                            );
+                        }
+                    }
+
+                    let newItemsSubtotal = 0;
+                    const bulkRows = requestedNextItems.map((reqItem) => {
+                        const menu = menuById.get(Number(reqItem.menu_item_id));
+                        const unitPrice = Number(Number(menu.price).toFixed(2));
+                        const qty = Number(reqItem.quantity || 1);
+                        const subtotal = Number((unitPrice * qty).toFixed(2));
+                        newItemsSubtotal = Number((newItemsSubtotal + subtotal).toFixed(2));
+                        return {
+                            order_id: id,
+                            menu_item_id: Number(menu.id),
+                            quantity: qty,
+                            unit_price: unitPrice,
+                            subtotal,
+                            notes: reqItem.notes || null,
+                        };
+                    });
+
+                    await dataSource.Order_item.destroy({ where: { order_id: id }, transaction });
+                    const createdReplacementItems = await dataSource.Order_item.bulkCreate(bulkRows, {
+                        transaction,
+                    });
+
+                    updatedOrderItemsResult = createdReplacementItems.map((oi) => {
+                        const menu = menuById.get(Number(oi.menu_item_id));
+                        return {
+                            ...oi.toJSON(),
+                            menuItem: menu
+                                ? {
+                                      id: menu.id,
+                                      name: menu.name,
+                                      category: menu.category,
+                                      ingredients: menu.ingredients || null,
+                                      price: menu.price,
+                                  }
+                                : null,
+                        };
+                    });
+
+                    updatePayload.order_items_id = Number(requestedNextItems[0].menu_item_id);
+                    if (!explicitTotalProvided) {
+                        const currentBaseTotal =
+                            updatePayload.total_amount !== undefined
+                                ? Number(updatePayload.total_amount)
+                                : Number(existing.total_amount || 0);
+                        if (oldOrderItems.length > 0) {
+                            updatePayload.total_amount = Number(
+                                Math.max(0.01, currentBaseTotal - oldItemsSubtotal + newItemsSubtotal).toFixed(2)
+                            );
+                        } else {
+                            const currentFee =
+                                updatePayload.delivery_fee !== undefined
+                                    ? Number(updatePayload.delivery_fee)
+                                    : Number(existing.delivery_fee || 0);
+                            updatePayload.total_amount = Number(
+                                Math.max(0.01, newItemsSubtotal + currentFee).toFixed(2)
                             );
                         }
                     }
@@ -806,7 +948,18 @@ class OrderController extends Controller {
                 }
 
                 await this.entityService.updateRegistry(updatePayload, id, { transaction });
+                updatedTotalAmountResult =
+                    updatePayload.total_amount !== undefined
+                        ? Number(updatePayload.total_amount)
+                        : Number(existing.total_amount || 0);
             });
+
+            const baseResponse = {
+                msg: "Alterado com sucesso",
+                update: true,
+                ...(updatedTotalAmountResult !== null ? { total_amount: updatedTotalAmountResult } : {}),
+                ...(updatedOrderItemsResult ? { order_items: updatedOrderItemsResult } : {}),
+            };
 
             const nextStatus = updatePayload.status;
             const shouldNotifyConfirmed = nextStatus === 'Confirmado' && previousStatus !== 'Confirmado';
@@ -832,16 +985,14 @@ class OrderController extends Controller {
                 );
                 if (waResult.ok) {
                     return res.status(200).json({
-                        msg: "Alterado com sucesso",
-                        update: true,
+                        ...baseResponse,
                         whatsappNotified: true,
                         whatsapp_status: waResult.whatsapp_status,
                         whatsapp_error: null,
                     });
                 }
                 return res.status(200).json({
-                    msg: "Alterado com sucesso",
-                    update: true,
+                    ...baseResponse,
                     whatsappNotified: false,
                     whatsapp_status: waResult.whatsapp_status,
                     whatsapp_error: waResult.whatsapp_error,
@@ -850,7 +1001,7 @@ class OrderController extends Controller {
                 });
             }
 
-            return res.status(200).json({ msg: "Alterado com sucesso", update: true });
+            return res.status(200).json(baseResponse);
         } catch (erro) {
             return next(erro);
         }

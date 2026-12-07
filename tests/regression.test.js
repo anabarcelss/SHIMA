@@ -2482,7 +2482,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         const [orderItemCols] = await dataSource.sequelize.query('SHOW COLUMNS FROM order_items');
         assert.deepEqual(
             orderItemCols.map((c) => c.Field),
-            ['id', 'order_id', 'menu_item_id', 'quantity', 'unit_price', 'subtotal', 'createdAt', 'updatedAt']
+            ['id', 'order_id', 'menu_item_id', 'quantity', 'unit_price', 'subtotal', 'createdAt', 'updatedAt', 'notes']
         );
 
         const expectedIndexes = [
@@ -5045,7 +5045,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         assert.ok(caddyfile.includes('respond @blocked 404'));
     });
 
-    it('REG-048: dependências usam importação padrão sem path.resolve/path.join estático e OpenAPI documenta todas as 74 rotas', () => {
+    it('REG-048: dependências usam importação padrão sem path.resolve/path.join estático e OpenAPI documenta todas as 78 rotas', () => {
         const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
         const hasSocketIoClient =
             Boolean(pkg.devDependencies && pkg.devDependencies['socket.io-client']) ||
@@ -5142,7 +5142,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             swaggerSpec.paths['/pedidos/{id}/imprimir']?.post,
             'OpenAPI deve documentar POST /pedidos/{id}/imprimir'
         );
-        assert.equal(totalOps, 74, `OpenAPI deve documentar exatamente 74 operações, encontrou ${totalOps}`);
+        assert.equal(totalOps, 78, `OpenAPI deve documentar exatamente 78 operações, encontrou ${totalOps}`);
     });
 
     it('REG-049: tabela orders persiste order_type (delivery/pickup/dine_in) e table_number, exige endereço em delivery, zera taxa em pickup/dine_in e retorna delivery em /addresses?include_delivery_fee=true', async () => {
@@ -6755,6 +6755,61 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 business_hours: cloneDefaultBusinessHours(),
             }).catch(() => {});
             await svc.updateStoreStatus({ is_open: true, closed_message: null }).catch(() => {});
+        }
+    });
+
+    it('REG-062: sincronia da coluna order_items.notes entre model, MySQL e SequelizeMeta + cobertura OpenAPI das 78 rotas', async () => {
+        const notesAttr = dataSource.Order_item.rawAttributes.notes;
+        assert.ok(notesAttr, 'Model Order_item deve declarar atributo notes');
+        assert.equal(notesAttr.allowNull, true);
+
+        const [cols] = await dataSource.sequelize.query("SHOW COLUMNS FROM order_items LIKE 'notes'");
+        assert.equal(cols.length, 1);
+        assert.equal(cols[0].Null, 'YES');
+
+        const [migrations] = await dataSource.sequelize.query(
+            "SELECT name FROM SequelizeMeta WHERE name = '20261207163000-add-notes-to-order-items.js'"
+        );
+        assert.equal(migrations.length, 1);
+
+        const swaggerSpec = require('../src/docs/swaggerSpec.js');
+        assert.ok(swaggerSpec.paths['/admin/customers/soft']?.post);
+        assert.ok(swaggerSpec.paths['/auth/soft-account/check']?.post);
+        assert.ok(swaggerSpec.paths['/auth/soft-account/request-otp']?.post);
+        assert.ok(swaggerSpec.paths['/auth/soft-account/verify-otp']?.post);
+    });
+
+    it('REG-063: endpoint /auth/soft-account/check não vaza dados pessoais de cliente existente nem exige autenticação', async () => {
+        const { validateSoftAccountCheckInput, validateSoftAccountVerifyOtpInput, validateCreateSoftCustomerInput } =
+            require('../src/middlewares/inputValidator.js');
+        assert.equal(typeof validateSoftAccountCheckInput, 'function');
+        assert.equal(typeof validateSoftAccountVerifyOtpInput, 'function');
+        assert.equal(typeof validateCreateSoftCustomerInput, 'function');
+
+        const tempCust = await dataSource.Customer.create({
+            name: 'Cliente Reg063 Sigilo',
+            password: null,
+            cpf: null,
+            address: 'Rua Sigilosa, 999 - Centro',
+            phone: '55991119900',
+            role: 'user',
+        });
+        try {
+            await withEphemeralServer(async (url) => {
+                const res = await fetch(`${url}/auth/soft-account/check`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ phone: '+55 (55) 99111-9900' }),
+                });
+                assert.equal(res.status, 200);
+                const json = await res.json();
+                assert.deepEqual(json, { hasSoftAccount: true });
+                const rawStr = JSON.stringify(json);
+                assert.equal(rawStr.includes('Sigilo'), false);
+                assert.equal(rawStr.includes('999'), false);
+            });
+        } finally {
+            await dataSource.Customer.destroy({ where: { id: tempCust.id } }).catch(() => {});
         }
     });
 });

@@ -2152,6 +2152,18 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             isAuthPublicRoute({ method: 'POST', path: '/auth/reset-password' }),
             true
         );
+        assert.equal(
+            isAuthPublicRoute({ method: 'POST', path: '/auth/soft-account/check' }),
+            true
+        );
+        assert.equal(
+            isAuthPublicRoute({ method: 'POST', path: '/auth/soft-account/request-otp' }),
+            true
+        );
+        assert.equal(
+            isAuthPublicRoute({ method: 'POST', path: '/auth/soft-account/verify-otp' }),
+            true
+        );
 
         // 2) createOtpLimiter limita rajada por IP com 429
         const miniApp = express();

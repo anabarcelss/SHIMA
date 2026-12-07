@@ -49,6 +49,11 @@ module.exports = (sequelize, DataTypes) => {
           return raw === null || raw === undefined ? null : Number(raw);
         },
       },
+      notes: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
+        defaultValue: null,
+      },
     },
     {
       sequelize,

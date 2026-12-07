@@ -1693,7 +1693,7 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(adminPage.document.querySelector('#pedidoId').value, String(pedidoCriado.id))
     })
 
-    it('T-FE-01: Aba PDV permite buscar itens/units (passo 5 Hot), adicionais, cadastrar cliente silencioso via CEP, enviar 1 pedido com trava enviando e exibir badge PDV', async () => {
+    it('T-FE-01: PDV estilo Consumer em tela cheia cria pedido com 3 modais, passo 5 Hot, adicionais, cadastro soft via CEP e trava enviando', async () => {
         const cpfAdmin = gerarCpfValido(70)
         const adminId = mockServer.state.nextId++
         mockServer.state.users.push({
@@ -1714,61 +1714,81 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         })
         await adminPage.flushAsync(80)
 
-        // Abre a aba PDV
+        // Abre a aba PDV (entra no modo tela cheia estilo Consumer com header acima do scroll)
         const tabPdv = adminPage.document.querySelector('#tabPdv')
         assert.ok(tabPdv, 'Aba #tabPdv deve existir em admin.html')
         await tabPdv.click()
         await adminPage.flushAsync(80)
         assert.equal(adminPage.document.querySelector('#aba_pdv').hidden, false)
+        assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), true)
 
-        // Filtra e adiciona 1 item de /menu
+        // Clica em + Criar Pedido -> abre #modalPdvCriarPedido (70% catálogo / 30% cliente)
+        await adminPage.document.querySelector('#btnPdvCriarPedido').click()
+        const modalCriar = adminPage.document.querySelector('#modalPdvCriarPedido')
+        assert.equal(modalCriar.open, true)
+
+        // Pesquisa Yakisoba no dropdown superior esquerdo e abre modal estilo Consumer (#modalPdvItem)
         await adminPage.setInput('#pdvBuscaItem', 'Yakisoba')
         await adminPage.flushAsync(40)
-        const cardsMenu = adminPage.document.querySelectorAll('#pdvGradeItens .pdv__item__card')
-        assert.ok(cardsMenu.length >= 1)
-        const btnAddYaki = cardsMenu[0].querySelector('button')
-        await btnAddYaki.click()
+        const itensDropdown = adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')
+        assert.ok(itensDropdown.length >= 1)
+        await itensDropdown[0].click()
 
-        // Filtra "Monte seu Combo (Peças)" e adiciona peça Hot -> deve incrementar de 5 em 5
+        const modalItem = adminPage.document.querySelector('#modalPdvItem')
+        assert.equal(modalItem.open, true)
+        // Adiciona complemento canônico Molho tarê dentro do sub-modal e confirma item
+        const btnAddTare = adminPage.document
+            .querySelectorAll('#pdvItemComplementos button')
+            .find((b) => b.dataset.addon === 'Molho tarê' && b.dataset.acao === 'mais')
+        assert.ok(btnAddTare, 'Seletor de adicionais canônicos deve estar no sub-modal do item')
+        await btnAddTare.click()
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+        assert.equal(modalItem.open, false)
+
+        // Filtra "Monte seu Combo (Peças)" e adiciona peça Hot -> incrementa de 5 em 5 no #modalPdvItem
         await adminPage.setInput('#pdvBuscaItem', '')
         const btnCatUnits = adminPage.document
             .querySelectorAll('#pdvCategorias button')
             .find((b) => b.textContent.includes('Monte seu Combo'))
         assert.ok(btnCatUnits, 'Filtro Monte seu Combo deve existir no PDV')
         await btnCatUnits.click()
-        const cardsUnits = adminPage.document.querySelectorAll('#pdvGradeItens .pdv__item__card')
-        const hotCard = cardsUnits.find((c) => c.textContent.toLowerCase().includes('hot'))
-        assert.ok(hotCard, 'Deve listar peça Hot na categoria Monte seu Combo')
-        await hotCard.querySelector('button').click()
+        const hotDropdownItem = adminPage.document
+            .querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')
+            .find((b) => b.textContent.toLowerCase().includes('hot'))
+        assert.ok(hotDropdownItem, 'Deve listar peça Hot no dropdown de Monte seu Combo')
+        await hotDropdownItem.click()
+        assert.equal(adminPage.document.querySelector('#pdvItemQtd').textContent, '5')
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+
         const comandaTexto = adminPage.document.querySelector('#pdvListaComanda').textContent
         assert.ok(comandaTexto.includes('5x'), 'Peça Hot deve ser adicionada de 5 em 5 unidades')
 
-        // Adiciona adicional canônico
-        const btnAddonTare = adminPage.document
-            .querySelectorAll('#pdvBlocoAdicionais button')
-            .find((b) => b.textContent.includes('Molho tarê'))
-        assert.ok(btnAddonTare, 'Seletor de adicionais canônicos deve estar visível')
-        await btnAddonTare.click()
+        // Direita (30%): Pesquisar cliente -> inexistente -> Cadastrar "<termo>" -> #modalPdvNovoCliente (POST /admin/customers/soft)
+        await adminPage.document.querySelector('#btnPdvModoPesquisaCliente').click()
+        await adminPage.setInput('#pdvBuscaCliente', 'Carlos PDV Silencioso')
+        await adminPage.flushAsync(280)
+        const btnCadastrarTermo = adminPage.document.querySelector('#btnPdvCadastrarTermo')
+        assert.ok(btnCadastrarTermo && btnCadastrarTermo.hidden === false)
+        assert.ok(btnCadastrarTermo.textContent.includes('Carlos PDV Silencioso'))
+        await btnCadastrarTermo.click()
 
-        // Busca cliente inexistente e expande + Cadastrar cliente
-        await adminPage.setInput('#pdvBuscaCliente', 'ClienteNovoPDV')
-        await adminPage.flushAsync(360)
-        const btnToggleNovo = adminPage.document.querySelector('#btnPdvToggleNovoCliente')
-        await btnToggleNovo.click()
-        assert.equal(adminPage.document.querySelector('#pdvFormNovoCliente').hidden, false)
-
-        await adminPage.setInput('#pdvNovoNome', 'Carlos PDV Silencioso')
-        await adminPage.setInput('#pdvNovoTelefone', '(55) 99123-4567')
-
-        // Delivery + CEP (consulta GET /cep/:cep) + Dinheiro + Troco
-        await adminPage.setInput('#pdvModalidade', 'delivery')
-        assert.equal(adminPage.document.querySelector('#pdvGrupoEntrega').hidden, false)
-        await adminPage.setInput('#pdvCep', '29010000')
+        const modalNovoCli = adminPage.document.querySelector('#modalPdvNovoCliente')
+        assert.equal(modalNovoCli.open, true)
+        assert.equal(adminPage.document.querySelector('#pdvCadNome').value, 'Carlos PDV Silencioso')
+        await adminPage.setInput('#pdvCadTelefone', '(55) 99123-4567')
+        await adminPage.setInput('#pdvCadCep', '29010000')
         await adminPage.flushAsync(80)
-        assert.equal(adminPage.document.querySelector('#pdvRua').value, 'Rua Teste')
-        assert.equal(adminPage.document.querySelector('#pdvBairro').value, 'Centro')
-        await adminPage.setInput('#pdvNumero', '321')
+        assert.equal(adminPage.document.querySelector('#pdvCadRua').value, 'Rua Teste')
+        assert.equal(adminPage.document.querySelector('#pdvCadBairro').value, 'Centro')
+        await adminPage.setInput('#pdvCadNumero', '321')
+        await adminPage.submitForm('#formPdvNovoCliente')
+        await adminPage.flushAsync(80)
+        assert.equal(modalNovoCli.open, false)
+        assert.ok(adminPage.document.querySelector('#pdvClienteSelecionado').textContent.includes('Carlos PDV Silencioso'))
 
+        // Delivery + endereço do cliente criado + Dinheiro + Troco
+        await adminPage.setInput('#pdvModalidade', 'delivery')
+        await adminPage.flushAsync(60)
         await adminPage.setInput('#pdvPagamento', 'Dinheiro')
         await adminPage.setInput('#pdvTrocoPara', '200')
         await adminPage.setInput('#pdvObservacoes', 'Sem gengibre')
@@ -1791,8 +1811,8 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const silentUser = mockServer.state.users.find((u) => u.id === pedidoPdv.customer_id)
         assert.ok(silentUser && silentUser.phone === '55991234567' && silentUser.password === null)
 
-        // Comanda limpa após sucesso e aba Pedidos mostra badge PDV
-        assert.equal(adminPage.document.querySelector('#pdvListaComanda').textContent.includes('Yakisoba'), false)
+        // Fecha PDV e confere badge PDV na aba Pedidos + zero innerHTML
+        await adminPage.document.querySelector('#btnSairPdv').click()
         const tabPedidos = adminPage.document.querySelectorAll('.admin__tab').find((b) => b.dataset.aba === 'pedidos')
         await tabPedidos.click()
         await adminPage.flushAsync(80)
@@ -2009,5 +2029,237 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(mockServer.state.businessHours['2'].shifts.length, 2)
         assert.ok(adminPage.document.querySelector('#mensagemHorarios').textContent.includes('sucesso'))
         assert.equal(adminPage.document.querySelector('#aba_horarios')._innerHTMLWrites, 0)
+    })
+
+    it('T-FE-05: PDV Consumer adiciona 3 itens com Ficha Técnica/obs rápidas, remove 1, pesquisa cliente inexistente e fecha pilha por ESC', async () => {
+        const cpfAdmin = gerarCpfValido(74)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Consumer FE05',
+            password: 'SenhaAdminFe05!',
+            cpf: cpfAdmin,
+            phone: '27999005566',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Consumer FE05' }) },
+        })
+        await adminPage.flushAsync(80)
+
+        await adminPage.document.querySelector('#tabPdv').click()
+        await adminPage.flushAsync(60)
+        assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), true)
+        assert.ok(adminPage.document.querySelector('header'))
+
+        await adminPage.document.querySelector('#btnPdvCriarPedido').click()
+        const modalCriar = adminPage.document.querySelector('#modalPdvCriarPedido')
+        const modalItem = adminPage.document.querySelector('#modalPdvItem')
+        const modalNovoCli = adminPage.document.querySelector('#modalPdvNovoCliente')
+
+        // Item 1: Temaki -> desmarca cebolinha na ficha técnica + marca obs rápida
+        await adminPage.setInput('#pdvBuscaItem', 'Temaki')
+        await adminPage.flushAsync(30)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        assert.equal(modalItem.open, true)
+        const checkCebolinha = adminPage.document
+            .querySelectorAll('#pdvItemFichaTecnica input[type="checkbox"]')
+            .find((c) => String(c.value || '').toLowerCase().includes('cebolinha'))
+        assert.ok(checkCebolinha && checkCebolinha.checked === true)
+        checkCebolinha.checked = false
+        await checkCebolinha.dispatchEvent({ type: 'change', target: checkCebolinha })
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        // Item 2: Yakisoba + obs livre
+        await adminPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await adminPage.flushAsync(30)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await adminPage.setInput('#pdvItemObsLivre', 'Molhos separados')
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        // Item 3: Coca-Cola -> e remove 1 item antes de fechar
+        await adminPage.setInput('#pdvBuscaItem', 'Coca-Cola')
+        await adminPage.flushAsync(30)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        const linhasComanda = adminPage.document.querySelectorAll('#pdvListaComanda .pdv__comanda__linha')
+        assert.equal(linhasComanda.length, 3)
+        await linhasComanda[2].querySelector('.pdv__comanda__remover').click()
+        assert.equal(adminPage.document.querySelectorAll('#pdvListaComanda .pdv__comanda__linha').length, 2)
+
+        // Direita: Pesquisa cliente por número não encontrado -> Cadastrar "<numero>" pré-preenche telefone sem senha
+        await adminPage.document.querySelector('#btnPdvModoPesquisaCliente').click()
+        await adminPage.setInput('#pdvBuscaCliente', '55997778899')
+        await adminPage.flushAsync(280)
+        await adminPage.document.querySelector('#btnPdvCadastrarTermo').click()
+        assert.equal(modalNovoCli.open, true)
+        assert.equal(modalNovoCli.querySelectorAll('input[type="password"]').length, 0)
+        assert.equal(adminPage.document.querySelector('#pdvCadTelefone').value, '(55) 99777-8899')
+
+        // Testa pilha ESC: fecha modalNovoCli -> volta modalCriar; depois abre modalItem -> ESC fecha modalItem -> ESC fecha modalCriar -> ESC sai do PDV para Dashboard
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(modalNovoCli.open, false)
+        assert.equal(modalCriar.open, true)
+
+        await adminPage.setInput('#pdvBuscaItem', 'Temaki')
+        await adminPage.flushAsync(30)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        assert.equal(modalItem.open, true)
+
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(modalItem.open, false)
+        assert.equal(modalCriar.open, true)
+
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(modalCriar.open, false)
+        assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), true)
+
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), false)
+        assert.equal(adminPage.document.querySelector('#aba_dashboard').hidden, false)
+    })
+
+    it('T-FE-06: #modalPedido da aba Pedidos permite adicionar 3 itens com notas individuais, remover 1 e editar itens em PUT /pedidos/:id', async () => {
+        const cpfAdmin = gerarCpfValido(75)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Modal Multi',
+            password: 'SenhaAdminFe06!',
+            cpf: cpfAdmin,
+            phone: '27999006677',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Modal Multi' }) },
+        })
+        await adminPage.flushAsync(80)
+
+        await adminPage.document.querySelectorAll('.admin__tab').find((b) => b.dataset.aba === 'pedidos').click()
+        await adminPage.document.querySelector('#btnNovoPedido').click()
+        assert.equal(adminPage.document.querySelector('#modalPedido').open, true)
+
+        await adminPage.setInput('#pedidoCustomerId', String(adminId))
+        await adminPage.setInput('#pedidoOrderType', 'pickup')
+
+        // Adiciona 3 itens no #modalPedido e remove 1
+        for (const row of [
+            { id: '1', qty: '1', note: 'Sem cebolinha' },
+            { id: '2', qty: '1', note: 'Sem shoyo' },
+            { id: '5', qty: '2', note: 'Com gelo' },
+        ]) {
+            await adminPage.setInput('#pedidoMenuItemId', row.id)
+            await adminPage.setInput('#pedidoQuantity', row.qty)
+            await adminPage.setInput('#pedidoItemNote', row.note)
+            await adminPage.document.querySelector('#btnAdicionarItemModalPedido').click()
+        }
+        const itensLista = adminPage.document.querySelectorAll('#listaItensModalPedido .admin__modal__item__row')
+        assert.equal(itensLista.length, 3)
+        await itensLista[2].querySelector('button').click()
+        assert.equal(adminPage.document.querySelectorAll('#listaItensModalPedido .admin__modal__item__row').length, 2)
+
+        await adminPage.submitForm('#formPedido')
+        await adminPage.flushAsync(100)
+        const created = mockServer.state.orders[mockServer.state.orders.length - 1]
+        assert.equal(created.order_items.length, 2)
+        assert.equal(created.order_items[0].notes, 'Sem cebolinha')
+        assert.equal(created.order_items[1].notes, 'Sem shoyo')
+
+        // Abre Edição no pedido criado e adiciona 3º item
+        const card = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${created.id}`))
+        const btnEditar = card.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Editar')
+        await btnEditar.click()
+        assert.equal(adminPage.document.querySelectorAll('#listaItensModalPedido .admin__modal__item__row').length, 2)
+
+        await adminPage.setInput('#pedidoMenuItemId', '3')
+        await adminPage.setInput('#pedidoQuantity', '1')
+        await adminPage.setInput('#pedidoItemNote', 'Sem gergelim')
+        await adminPage.document.querySelector('#btnAdicionarItemModalPedido').click()
+        await adminPage.submitForm('#formPedido')
+        await adminPage.flushAsync(100)
+
+        const updated = mockServer.state.orders.find((o) => o.id === created.id)
+        assert.equal(updated.order_items.length, 3)
+        assert.equal(updated.order_items[2].notes, 'Sem gergelim')
+    })
+
+    it('T-FE-07: cadastro.html detecta conta soft do PDV sem vazar PII, pré-preenche nome/endereço após OTP no WhatsApp e tolera bot 503', async () => {
+        const softId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: softId,
+            name: 'Patrícia Soft PDV',
+            password: null,
+            cpf: null,
+            phone: '55998811223',
+            address: 'Rua das Palmeiras, 404 - Centro, Vitória/ES',
+            role: 'user',
+        })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: softId,
+            name: 'Casa',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua das Palmeiras',
+            numero_casa: '404',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: 'Casa amarela',
+        })
+
+        const cadPage = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        assert.equal(cadPage.document.querySelector('#blocoAtivacaoSoft').hidden, true)
+
+        // Digitar número soft exibe aviso sem mostrar nome/endereço ainda
+        await cadPage.setInput('#telefone', '(55) 99881-1223')
+        await cadPage.flushAsync(250)
+        assert.equal(cadPage.document.querySelector('#blocoAtivacaoSoft').hidden, false)
+        assert.equal(cadPage.document.querySelector('#nome').value, '')
+        assert.equal(cadPage.document.querySelector('#rua').value, '')
+
+        // Bot offline -> 503 amigável sem bloquear preenchimento manual
+        mockServer.state.botReady = false
+        await cadPage.document.querySelector('#btnEnviarOtpSoft').click()
+        await cadPage.flushAsync(60)
+        assert.equal(
+            cadPage.document.querySelector('#mensagemSoftCadastro').textContent,
+            'Serviço de envio de código via WhatsApp indisponível no momento. Tente novamente em instantes.'
+        )
+
+        // Bot online -> envia código e ao confirmar carrega nome e endereço completos
+        mockServer.state.botReady = true
+        await cadPage.document.querySelector('#btnEnviarOtpSoft').click()
+        await cadPage.flushAsync(80)
+        assert.equal(cadPage.document.querySelector('#blocoCodigoSoft').hidden, false)
+        const otpValido = mockServer.state.lastOtpByPhone['55998811223']
+        assert.ok(/^\d{6}$/.test(otpValido))
+
+        await cadPage.setInput('#inputCodigoSoft', otpValido)
+        await cadPage.document.querySelector('#btnValidarOtpSoft').click()
+        await cadPage.flushAsync(80)
+        assert.equal(cadPage.document.querySelector('#nome').value, 'Patrícia Soft PDV')
+        assert.equal(cadPage.document.querySelector('#rua').value, 'Rua das Palmeiras')
+        assert.equal(cadPage.document.querySelector('#numero').value, '404')
+        assert.equal(cadPage.document.querySelector('#bairro').value, 'Centro')
+        assert.equal(cadPage.document.querySelector('#cidade').value, 'Vitória')
+
+        // Completa CPF e senha e finaliza cadastro mantendo mesmo ID e sem duplicar endereço
+        await cadPage.setInput('#cpf', gerarCpfValido(76))
+        await cadPage.setInput('#senha', 'SenhaPatySoft123!')
+        await cadPage.setInput('#crie__senha', 'SenhaPatySoft123!')
+        await cadPage.submitForm('#formCadastro')
+        await cadPage.flushAsync(120)
+
+        assert.equal(mockServer.state.addresses.filter((a) => a.customer_id === softId).length, 1)
+        assert.equal(cadPage.redirects.at(-1), 'cardapio.html')
     })
 })

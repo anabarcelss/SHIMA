@@ -787,4 +787,72 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         const storedUser = JSON.parse(adminPage.localStorage.getItem('shima_usuario'))
         assert.deepEqual(Object.keys(storedUser).sort(), ['id', 'name'])
     })
+
+    it('SEC-011: blindagem anti-XSS nos modais Consumer do PDV (ingredientes/cliente/notas por item) e zero PII antes de OTP em cadastro.html', async () => {
+        const cpfAdmin = gerarCpfValido(79)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin SEC011',
+            password: 'SenhaAdminSec011!',
+            cpf: cpfAdmin,
+            phone: '27999008899',
+            role: 'admin',
+        })
+        const menuXssId = mockServer.state.nextMenuId++
+        mockServer.state.menuItems.push({
+            id: menuXssId,
+            name: 'Prato XSS <img src=x onerror="window.xssItem=1">',
+            category: 'Combos Individuais',
+            price: 49.0,
+            quantity: 10,
+            stock: 5,
+            ingredients: '<script>window.xssIng=1</script>, Salmão',
+            images: [],
+        })
+        const custXssId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: custXssId,
+            name: 'Cliente <img src=x onerror="window.xssCust=1">',
+            password: null,
+            cpf: null,
+            phone: '55991112200',
+            role: 'user',
+        })
+
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC011' }) },
+        })
+        await adminPage.flushAsync(80)
+
+        await adminPage.document.querySelector('#tabPdv').click()
+        await adminPage.document.querySelector('#btnPdvCriarPedido').click()
+        await adminPage.setInput('#pdvBuscaItem', 'Prato XSS')
+        await adminPage.flushAsync(40)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+
+        assert.equal(adminPage.context.window.xssItem, undefined)
+        assert.equal(adminPage.context.window.xssIng, undefined)
+        await adminPage.setInput('#pdvItemObsLivre', '<img src=x onerror="window.xssNota=1">')
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
+        assert.equal(adminPage.context.window.xssNota, undefined)
+
+        await adminPage.document.querySelector('#btnPdvModoPesquisaCliente').click()
+        await adminPage.setInput('#pdvBuscaCliente', '55991112200')
+        await adminPage.flushAsync(280)
+        assert.equal(adminPage.context.window.xssCust, undefined)
+        assert.equal(adminPage.document.querySelector('#modalPdvCriarPedido')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#modalPdvItem')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#modalPdvNovoCliente')._innerHTMLWrites, 0)
+
+        // cadastro.html com telefone de cliente soft não expõe nome em nenhum elemento antes do OTP
+        const cadPage = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        await cadPage.setInput('#telefone', '55991112200')
+        await cadPage.flushAsync(250)
+        assert.equal(cadPage.document.querySelector('#blocoAtivacaoSoft').textContent.includes('xssCust'), false)
+        assert.equal(cadPage.document.querySelector('#nome').value, '')
+    })
 })

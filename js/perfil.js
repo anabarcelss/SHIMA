@@ -486,7 +486,8 @@ function montarResumoItensEObservacoes(pedido) {
         for (const oi of pedido.order_items) {
             const menu = oi.menuItem || {}
             const nome = menu.name || `Item #${oi.menu_item_id}`
-            partesItens.push(`${oi.quantity || 1}x ${nome}`)
+            const obsTexto = oi.notes ? ` (${oi.notes})` : ''
+            partesItens.push(`${oi.quantity || 1}x ${nome}${obsTexto}`)
         }
     } else if (pedido.Menu_item && pedido.Menu_item.name) {
         partesItens.push(pedido.Menu_item.name)

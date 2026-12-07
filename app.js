@@ -30,11 +30,21 @@ const REFERENCIA = document.querySelector('#referencia')
 const BTN_SUBMIT = FORM_CADASTRO ? FORM_CADASTRO.querySelector('button[type="submit"]') : null
 const MENSAGEM = document.querySelector('#mensagemCadastro')
 const LINK_LOGIN = document.querySelector('#linkLoginCadastro') || document.querySelector('.login__cadastro a')
+const BLOCO_ATIVACAO_SOFT = document.querySelector('#blocoAtivacaoSoft')
+const BTN_ENVIAR_OTP_SOFT = document.querySelector('#btnEnviarOtpSoft')
+const BLOCO_CODIGO_SOFT = document.querySelector('#blocoCodigoSoft')
+const INPUT_CODIGO_SOFT = document.querySelector('#inputCodigoSoft')
+const BTN_VALIDAR_OTP_SOFT = document.querySelector('#btnValidarOtpSoft')
+const MENSAGEM_SOFT_CADASTRO = document.querySelector('#mensagemSoftCadastro')
 
 let enviando = false
 let ultimoCepConsultado = ''
 let requisicaoCepSeq = 0
 let semNumeroAtivo = false
+let ultimoTelefoneChecadoSoft = ''
+let sequenciaCheckSoft = 0
+let enviandoOtpSoft = false
+let timerCheckSoft = null
 
 function obterRedirectValidadoUrl() {
     if (!window.location || typeof window.location.search !== 'string' || !window.location.search) {
@@ -101,10 +111,133 @@ async function buscarCep(cepLimpo) {
     }
 }
 
+function mostrarMensagemSoft(texto, tipo) {
+    if (!MENSAGEM_SOFT_CADASTRO) return
+    MENSAGEM_SOFT_CADASTRO.textContent = texto || ''
+    MENSAGEM_SOFT_CADASTRO.classList.remove('erro', 'sucesso')
+    if (tipo) {
+        MENSAGEM_SOFT_CADASTRO.classList.add(tipo)
+    }
+}
+
+async function verificarContaSoftPorTelefone(telefoneLimpo) {
+    if (!BLOCO_ATIVACAO_SOFT || enviando) return
+    if (telefoneLimpo.length < 10 || telefoneLimpo.length > 11) {
+        ultimoTelefoneChecadoSoft = ''
+        BLOCO_ATIVACAO_SOFT.hidden = true
+        if (BLOCO_CODIGO_SOFT) BLOCO_CODIGO_SOFT.hidden = true
+        mostrarMensagemSoft('', null)
+        return
+    }
+    if (telefoneLimpo === ultimoTelefoneChecadoSoft) return
+
+    const seqAtual = ++sequenciaCheckSoft
+    const res = await requisicaoApi('/auth/soft-account/check', {
+        method: 'POST',
+        body: { phone: telefoneLimpo },
+    })
+    if (seqAtual !== sequenciaCheckSoft) return
+    const atual = TELEFONE ? normalizarTelefone(TELEFONE.value) : ''
+    if (atual !== telefoneLimpo) return
+
+    ultimoTelefoneChecadoSoft = telefoneLimpo
+    const achouSoft = Boolean(res.ok && res.dados && res.dados.hasSoftAccount === true)
+    BLOCO_ATIVACAO_SOFT.hidden = !achouSoft
+    if (!achouSoft && BLOCO_CODIGO_SOFT) {
+        BLOCO_CODIGO_SOFT.hidden = true
+    }
+}
+
+async function solicitarOtpSoftCadastro() {
+    if (enviandoOtpSoft) return
+    const fone = normalizarTelefone(TELEFONE ? TELEFONE.value : '')
+    if (fone.length < 10 || fone.length > 11) {
+        mostrarMensagemSoft('Informe um telefone válido com DDD.', 'erro')
+        return
+    }
+    enviandoOtpSoft = true
+    if (BTN_ENVIAR_OTP_SOFT) BTN_ENVIAR_OTP_SOFT.disabled = true
+    mostrarMensagemSoft('', null)
+
+    try {
+        const res = await requisicaoApi('/auth/soft-account/request-otp', {
+            method: 'POST',
+            body: { phone: fone },
+        })
+        if (!res.ok) {
+            mostrarMensagemSoft(
+                res.erro || 'Não foi possível enviar o código no WhatsApp. Você pode preencher seus dados manualmente.',
+                'erro'
+            )
+            return
+        }
+        if (BLOCO_CODIGO_SOFT) BLOCO_CODIGO_SOFT.hidden = false
+        mostrarMensagemSoft('Código enviado para o seu WhatsApp! Informe os 6 dígitos abaixo.', 'sucesso')
+    } finally {
+        enviandoOtpSoft = false
+        if (BTN_ENVIAR_OTP_SOFT) BTN_ENVIAR_OTP_SOFT.disabled = false
+    }
+}
+
+async function validarOtpSoftCadastro() {
+    if (enviandoOtpSoft) return
+    const fone = normalizarTelefone(TELEFONE ? TELEFONE.value : '')
+    const code = limparDigitos(INPUT_CODIGO_SOFT ? INPUT_CODIGO_SOFT.value : '').slice(0, 6)
+    if (code.length !== 6) {
+        mostrarMensagemSoft('Informe o código de 6 dígitos enviado no WhatsApp.', 'erro')
+        return
+    }
+    enviandoOtpSoft = true
+    if (BTN_VALIDAR_OTP_SOFT) BTN_VALIDAR_OTP_SOFT.disabled = true
+    mostrarMensagemSoft('', null)
+
+    try {
+        const res = await requisicaoApi('/auth/soft-account/verify-otp', {
+            method: 'POST',
+            body: { phone: fone, code },
+        })
+        if (!res.ok || !res.dados || !res.dados.prefill) {
+            mostrarMensagemSoft(res.erro || 'Código inválido ou expirado. Solicite um novo código.', 'erro')
+            return
+        }
+
+        const prefill = res.dados.prefill
+        if (NOME && prefill.name) NOME.value = String(prefill.name)
+        if (prefill.address && typeof prefill.address === 'object') {
+            const addr = prefill.address
+            if (CEP && addr.CEP) CEP.value = mascaraCep(addr.CEP)
+            if (ESTADO && addr.estado) ESTADO.value = String(addr.estado).toUpperCase()
+            if (RUA && addr.rua) RUA.value = String(addr.rua)
+            if (NUMERO && addr.numero_casa) NUMERO.value = String(addr.numero_casa)
+            if (BAIRRO && addr.bairro) BAIRRO.value = String(addr.bairro)
+            if (CIDADE && addr.cidade) CIDADE.value = String(addr.cidade)
+            if (REFERENCIA && addr.referencia) REFERENCIA.value = String(addr.referencia)
+        }
+        mostrarMensagemSoft('Dados carregados! Agora informe apenas seu CPF e crie sua senha.', 'sucesso')
+    } finally {
+        enviandoOtpSoft = false
+        if (BTN_VALIDAR_OTP_SOFT) BTN_VALIDAR_OTP_SOFT.disabled = false
+    }
+}
+
 if (TELEFONE) {
     TELEFONE.addEventListener('input', () => {
         TELEFONE.value = mascaraTelefone(TELEFONE.value)
+        const limpo = normalizarTelefone(TELEFONE.value)
+        if (timerCheckSoft) clearTimeout(timerCheckSoft)
+        timerCheckSoft = setTimeout(() => verificarContaSoftPorTelefone(limpo), 120)
     })
+}
+if (INPUT_CODIGO_SOFT) {
+    INPUT_CODIGO_SOFT.addEventListener('input', () => {
+        INPUT_CODIGO_SOFT.value = limparDigitos(INPUT_CODIGO_SOFT.value).slice(0, 6)
+    })
+}
+if (BTN_ENVIAR_OTP_SOFT) {
+    BTN_ENVIAR_OTP_SOFT.addEventListener('click', solicitarOtpSoftCadastro)
+}
+if (BTN_VALIDAR_OTP_SOFT) {
+    BTN_VALIDAR_OTP_SOFT.addEventListener('click', validarOtpSoftCadastro)
 }
 
 if (CPF) {
@@ -154,8 +287,13 @@ function lerCampoTexto(elemento) {
 async function cadastroCliente(evento) {
     if (evento) evento.preventDefault()
     if (enviando) return
-    // Invalida qualquer consulta ViaCEP em voo para que não sobrescreva erros do cadastro
+    // Invalida qualquer consulta ViaCEP ou detecção de conta soft pendente/em voo após submissão
     requisicaoCepSeq += 1
+    if (timerCheckSoft) {
+        clearTimeout(timerCheckSoft)
+        timerCheckSoft = null
+    }
+    sequenciaCheckSoft += 1
 
     const nome = lerCampoTexto(NOME)
     const telefone = normalizarTelefone(TELEFONE ? TELEFONE.value : '')

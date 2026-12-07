@@ -210,6 +210,10 @@ class MockElement {
         this.focused = true
     }
 
+    scrollIntoView() {
+        this._scrolledIntoView = true
+    }
+
     reset() {
         const limpar = (node) => {
             for (const child of node.children) {
@@ -524,6 +528,9 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
 
     const document = {
         listeners: new Map(),
+        get body() {
+            return root.querySelector('body')
+        },
         querySelector(selector) {
             return root.querySelector(selector)
         },

@@ -3321,15 +3321,17 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await adminPage.document.querySelector('#btnFecharModalPedido').click()
         assert.equal(adminPage.document.querySelector('#modalPedido').open, false)
 
-        // Na aba PDV, item com stock <= 0 aparece marcado como Indisponível e disabled, sem entrar na comanda
+        // No modal de criação do PDV, dropdown de busca marca item com stock <= 0 como Indisponível e disabled
         await adminPage.document.querySelector('#tabPdv').click()
         await adminPage.flushAsync(80)
-        const cardEsgotado = adminPage.document
-            .querySelectorAll('#pdvGradeItens .pdv__item__card')
-            .find((c) => c.textContent.includes('Combo Esgotado REG056'))
-        assert.ok(cardEsgotado && cardEsgotado.textContent.includes('Indisponível'))
-        const btnAdd = cardEsgotado.querySelector('button')
-        assert.equal(btnAdd.disabled, true)
+        await adminPage.document.querySelector('#btnPdvCriarPedido').click()
+        await adminPage.setInput('#pdvBuscaItem', 'Esgotado REG056')
+        await adminPage.flushAsync(40)
+        const btnEsgotado = adminPage.document
+            .querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')
+            .find((b) => b.textContent.includes('Combo Esgotado REG056'))
+        assert.ok(btnEsgotado && btnEsgotado.textContent.includes('Indisponível'))
+        assert.equal(btnEsgotado.disabled, true)
     })
 
     it('REG-057: normalização preserva DDD 55 tanto no cadastro silencioso do PDV quanto no modal OTP de login', async () => {
@@ -3350,5 +3352,53 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(forgotReq)
         const sentBody = typeof forgotReq.body === 'string' ? JSON.parse(forgotReq.body) : forgotReq.body
         assert.equal(sentBody.phone, '55998877665')
+    })
+
+    it('REG-058: Ficha Técnica do #modalPdvItem gera "Sem <ingrediente>" ao desmarcar e ENTER adiciona à comanda', async () => {
+        const cpfAdmin = gerarCpfValido(78)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG058',
+            password: 'SenhaAdminReg058!',
+            cpf: cpfAdmin,
+            phone: '27999007788',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG058' }) },
+        })
+        await adminPage.flushAsync(80)
+
+        await adminPage.document.querySelector('#tabPdv').click()
+        await adminPage.document.querySelector('#btnPdvCriarPedido').click()
+        await adminPage.setInput('#pdvBuscaItem', 'Temaki')
+        await adminPage.flushAsync(30)
+        await adminPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+
+        const checks = adminPage.document.querySelectorAll('#pdvItemFichaTecnica input[type="checkbox"]')
+        assert.ok(checks.length >= 2)
+        const primeiroNome = checks[0].value
+        checks[0].checked = false
+        await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Enter' })
+
+        assert.equal(adminPage.document.querySelector('#modalPdvItem').open, false)
+        const txtComanda = adminPage.document.querySelector('#pdvListaComanda').textContent
+        assert.ok(txtComanda.includes(`Sem ${primeiroNome}`), `Comanda deveria conter retirada "Sem ${primeiroNome}"`)
+    })
+
+    it('REG-059: admin.html possui modais Consumer com .admin__modal centralizado e cadastro.html possui #blocoAtivacaoSoft', () => {
+        const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
+        assert.ok(adminHtml.includes('id="modalPdvCriarPedido" class="admin__modal'))
+        assert.ok(adminHtml.includes('id="modalPdvItem" class="admin__modal'))
+        assert.ok(adminHtml.includes('id="modalPdvNovoCliente" class="admin__modal'))
+        assert.ok(adminHtml.includes('id="listaItensModalPedido"'))
+
+        const cadHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/cadastro.html'), 'utf8')
+        assert.ok(cadHtml.includes('id="blocoAtivacaoSoft"'))
+        assert.ok(cadHtml.includes('id="inputCodigoSoft"'))
     })
 })

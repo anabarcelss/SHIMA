@@ -151,6 +151,37 @@ h3 {
     opacity: 0.75;
 }
 
+.cadastro__soft {
+    margin: 10px 0 14px;
+    padding: 12px;
+    border: 1px solid rgba(244, 223, 131, 0.45);
+    border-radius: 8px;
+    background-color: var(--cor-de-fundo);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.cadastro__soft__texto {
+    margin: 0;
+    font-family: Montserrat, sans-serif;
+    font-size: 13px;
+    color: var(--branco-destaque);
+}
+
+.cadastro__soft__acoes,
+.cadastro__soft__codigo {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.cadastro__soft__codigo input {
+    flex: 1;
+    min-width: 150px;
+}
+
 .bloco__dois {
     background-color: var(--cor-de-fundo-baloes);
     color: var(--branco-destaque);

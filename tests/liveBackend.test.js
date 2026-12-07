@@ -653,16 +653,30 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         await adminPage.flushAsync(250)
         await adminPage.document.querySelector('#tabPdv').click()
         await adminPage.flushAsync(200)
+        await adminPage.document.querySelector('#btnPdvCriarPedido').click()
 
-        const cardPrato = adminPage.document
-            .querySelectorAll('#pdvGradeItens .pdv__item__card')
-            .find((c) => !c.querySelector('button').disabled)
-        assert.ok(cardPrato)
-        await cardPrato.querySelector('button').click()
+        await adminPage.setInput('#pdvBuscaItem', prato.name.slice(0, 6))
+        await adminPage.flushAsync(80)
+        const itemDropdown = adminPage.document
+            .querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')
+            .find((b) => !b.disabled)
+        assert.ok(itemDropdown)
+        await itemDropdown.click()
+        await adminPage.setInput('#pdvItemObsLivre', 'Live sem gergelim')
+        await adminPage.document.querySelector('#btnPdvItemConfirmar').click()
 
-        await adminPage.document.querySelector('#btnPdvToggleNovoCliente').click()
-        await adminPage.setInput('#pdvNovoNome', `Silencioso Live ${sufixo}`)
-        await adminPage.setInput('#pdvNovoTelefone', foneSilencioso)
+        await adminPage.document.querySelector('#btnPdvAbrirNovoCliente').click()
+        await adminPage.setInput('#pdvCadNome', `Silencioso Live ${sufixo}`)
+        await adminPage.setInput('#pdvCadTelefone', foneSilencioso)
+        await adminPage.setInput('#pdvCadCep', '29010000')
+        await adminPage.flushAsync(120)
+        await adminPage.setInput('#pdvCadRua', 'Rua Live PDV')
+        await adminPage.setInput('#pdvCadNumero', '77')
+        await adminPage.setInput('#pdvCadBairro', 'Centro')
+        await adminPage.setInput('#pdvCadCidade', 'Vitória')
+        await adminPage.submitForm('#formPdvNovoCliente')
+        await adminPage.flushAsync(300)
+
         await adminPage.setInput('#pdvModalidade', 'pickup')
         await adminPage.setInput('#pdvPagamento', 'Pix')
         await adminPage.document.querySelector('#btnPdvFinalizar').click()
@@ -676,10 +690,12 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
 
         const pedidoPdvDb = await dataSource.Order.findOne({
             where: { customer_id: clienteSilenciosoDb.id },
+            include: [{ model: dataSource.Order_item, as: 'order_items' }],
             order: [['id', 'DESC']],
         })
         assert.ok(pedidoPdvDb)
         assert.equal(pedidoPdvDb.origin, 'pdv')
+        assert.equal(pedidoPdvDb.order_items[0].notes, 'Live sem gergelim')
         createdOrderIds.push(pedidoPdvDb.id)
 
         // Cliente tenta logar antes de ativar -> 401 uniforme
@@ -690,32 +706,44 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         await preLoginPage.flushAsync(250)
         assert.ok(preLoginPage.document.querySelector('#mensagemLogin').textContent.includes('Dados de acesso inválidos'))
 
-        // Cliente faz upgrade em cadastro.html mantendo mesmo ID
+        // T-LIVE-06: cadastro.html detecta conta soft sem PII, valida OTP e pré-preenche nome/endereço do PDV antes do upgrade
         const cadPage = loadHtmlPage('html/cadastro.html', { apiUrl: liveUrl })
-        await cadPage.setInput('#nome', `Ativado Live ${sufixo}`)
         await cadPage.setInput('#telefone', foneSilencioso)
+        await cadPage.flushAsync(300)
+        assert.equal(cadPage.document.querySelector('#blocoAtivacaoSoft').hidden, false)
+        assert.equal(cadPage.document.querySelector('#nome').value, '')
+
+        const otpCodeLive = String(Math.floor(100000 + Math.random() * 900000))
+        const otpHashLive = require('node:crypto').createHash('sha256').update(otpCodeLive).digest('hex')
+        await clienteSilenciosoDb.update({
+            reset_code_hash: otpHashLive,
+            reset_expires_at: new Date(Date.now() + 10 * 60 * 1000),
+            reset_attempts: 0,
+        })
+        await cadPage.setInput('#inputCodigoSoft', otpCodeLive)
+        await cadPage.document.querySelector('#btnValidarOtpSoft').click()
+        await cadPage.flushAsync(250)
+        assert.equal(cadPage.document.querySelector('#nome').value, `Silencioso Live ${sufixo}`)
+        assert.equal(cadPage.document.querySelector('#rua').value, 'Rua Live PDV')
+
         await cadPage.setInput('#cpf', cpfUpgrade)
         await cadPage.setInput('#senha', 'SenhaUpgradeLive123!')
         await cadPage.setInput('#crie__senha', 'SenhaUpgradeLive123!')
-        await cadPage.setInput('#cep', '29010000')
-        await cadPage.setInput('#rua', 'Rua Live Upgrade')
-        await cadPage.setInput('#numero', '77')
-        await cadPage.setInput('#bairro', 'Centro')
-        await cadPage.setInput('#cidade', 'Vitória')
-        await cadPage.setInput('#referencia', 'Loja')
         await cadPage.submitForm('#formCadastro')
         await cadPage.flushAsync(350)
 
         const tokenUpgrade = cadPage.cookieJar.get('shima_access_token')
         assert.ok(tokenUpgrade)
 
-        // Cliente acessa perfil.html e enxerga o pedido antigo feito no PDV
+        // Cliente acessa perfil.html e enxerga o pedido antigo feito no PDV com observação do item
         const perfilPage = loadHtmlPage('html/perfil.html', {
             apiUrl: liveUrl,
             initialCookies: { shima_access_token: tokenUpgrade },
-            initialStorage: { shima_usuario: JSON.stringify({ id: clienteSilenciosoDb.id, name: `Ativado Live ${sufixo}` }) },
+            initialStorage: { shima_usuario: JSON.stringify({ id: clienteSilenciosoDb.id, name: `Silencioso Live ${sufixo}` }) },
         })
         await perfilPage.flushAsync(250)
-        assert.ok(perfilPage.document.querySelector('#listaPedidosPerfil').textContent.includes(`#${pedidoPdvDb.id}`))
+        const perfilPedidosTxt = perfilPage.document.querySelector('#listaPedidosPerfil').textContent
+        assert.ok(perfilPedidosTxt.includes(`#${pedidoPdvDb.id}`))
+        assert.ok(perfilPedidosTxt.includes('Live sem gergelim'))
     })
 })

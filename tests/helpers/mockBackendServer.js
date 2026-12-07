@@ -617,19 +617,30 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
 
                 if (existingByPhone && (existingByPhone.password === null || existingByPhone.password === undefined)) {
-                    const novoEndereco = {
-                        id: state.nextAddressId++,
-                        customer_id: existingByPhone.id,
-                        name: address.name || 'Principal',
-                        CEP: cleanCep,
-                        estado: String(address.estado || '').trim().toUpperCase(),
-                        rua: String(address.rua || '').trim(),
-                        numero_casa: String(address.numero_casa || '').trim(),
-                        bairro: String(address.bairro || '').trim(),
-                        cidade: String(address.cidade || '').trim(),
-                        referencia: address.referencia ?? null,
+                    const existAddr = state.addresses.find(
+                        (a) =>
+                            a.customer_id === existingByPhone.id &&
+                            String(a.CEP || '') === cleanCep &&
+                            String(a.numero_casa || '').trim().toLowerCase() === String(address.numero_casa || '').trim().toLowerCase() &&
+                            String(a.rua || '').trim().toLowerCase() === String(address.rua || '').trim().toLowerCase() &&
+                            String(a.cidade || '').trim().toLowerCase() === String(address.cidade || '').trim().toLowerCase()
+                    )
+                    let novoEndereco = existAddr
+                    if (!novoEndereco) {
+                        novoEndereco = {
+                            id: state.nextAddressId++,
+                            customer_id: existingByPhone.id,
+                            name: address.name || 'Principal',
+                            CEP: cleanCep,
+                            estado: String(address.estado || '').trim().toUpperCase(),
+                            rua: String(address.rua || '').trim(),
+                            numero_casa: String(address.numero_casa || '').trim(),
+                            bairro: String(address.bairro || '').trim(),
+                            cidade: String(address.cidade || '').trim(),
+                            referencia: address.referencia ?? null,
+                        }
+                        state.addresses.push(novoEndereco)
                     }
-                    state.addresses.push(novoEndereco)
                     existingByPhone.name = String(name).trim()
                     existingByPhone.password = password
                     existingByPhone.cpf = cleanCpf
@@ -1473,10 +1484,19 @@ async function createMockBackendServer(initialOptions = {}) {
                     const subtotal = Number((precoUnit * qtd).toFixed(2))
                     totalCalculado = Number((totalCalculado + subtotal).toFixed(2))
                     itensSalvos.push({
+                        id: itensSalvos.length + 1,
                         menu_item_id: Number(menu.id),
                         quantity: qtd,
                         unit_price: precoUnit,
                         subtotal,
+                        notes: typeof item.notes === 'string' && item.notes.trim() ? item.notes.trim().slice(0, 255) : null,
+                        menuItem: {
+                            id: menu.id,
+                            name: menu.name,
+                            category: menu.category,
+                            ingredients: menu.ingredients || null,
+                            price: precoUnit,
+                        },
                     })
                 }
 
@@ -1988,6 +2008,48 @@ async function createMockBackendServer(initialOptions = {}) {
                         if (nextPayload.total_amount === undefined) {
                             const prevFee = Number(prevOrder.delivery_fee || 0)
                             nextPayload.total_amount = Number(Math.max(0.01, Number(prevOrder.total_amount || 0) - prevFee + nextFee).toFixed(2))
+                        }
+                    }
+                    if (Array.isArray(nextPayload.order_items) && nextPayload.order_items.length > 0) {
+                        const nextItemsReq = nextPayload.order_items
+                        delete nextPayload.order_items
+                        const oldItems = Array.isArray(prevOrder.order_items) ? prevOrder.order_items : []
+                        const oldSubtotal = oldItems.reduce((s, r) => s + Number(r.subtotal || 0), 0)
+                        let newSubtotal = 0
+                        const nextItemsBuilt = []
+                        for (const reqIt of nextItemsReq) {
+                            const menu = state.menuItems.find((m) => m.id === Number(reqIt.menu_item_id))
+                            if (!menu) {
+                                sendJson(res, 400, { msg: 'Item do cardápio não encontrado', status: 400 })
+                                return
+                            }
+                            const qty = Number(reqIt.quantity || 1)
+                            const unitPrice = Number(menu.price || 0)
+                            const sub = Number((unitPrice * qty).toFixed(2))
+                            newSubtotal = Number((newSubtotal + sub).toFixed(2))
+                            nextItemsBuilt.push({
+                                id: nextItemsBuilt.length + 1,
+                                menu_item_id: Number(menu.id),
+                                quantity: qty,
+                                unit_price: unitPrice,
+                                subtotal: sub,
+                                notes: typeof reqIt.notes === 'string' && reqIt.notes.trim() ? reqIt.notes.trim().slice(0, 255) : null,
+                                menuItem: {
+                                    id: menu.id,
+                                    name: menu.name,
+                                    category: menu.category,
+                                    ingredients: menu.ingredients || null,
+                                    price: unitPrice,
+                                },
+                            })
+                        }
+                        nextPayload.order_items = nextItemsBuilt
+                        nextPayload.order_items_id = nextItemsBuilt[0].menu_item_id
+                        if (body.total_amount === undefined) {
+                            const baseTotal = nextPayload.total_amount !== undefined ? Number(nextPayload.total_amount) : Number(prevOrder.total_amount || 0)
+                            nextPayload.total_amount = oldItems.length > 0
+                                ? Number(Math.max(0.01, baseTotal - oldSubtotal + newSubtotal).toFixed(2))
+                                : Number(Math.max(0.01, newSubtotal + Number(nextPayload.delivery_fee !== undefined ? nextPayload.delivery_fee : (prevOrder.delivery_fee || 0))).toFixed(2))
                         }
                     }
                     state.orders[idx] = { ...prevOrder, ...nextPayload }
@@ -2864,6 +2926,177 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                 }
                 sendJson(res, 200, { msg: 'Senha redefinida com sucesso! Faça login com sua nova senha.' })
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/admin/customers/soft') {
+                if (!requireAdmin()) return
+                const nameClean = String(body && body.name ? body.name : '').trim()
+                const phoneClean = normalizePhone(body && body.phone)
+                if (nameClean.length < 2) {
+                    sendJson(res, 400, { msg: 'Nome inválido: informe entre 2 e 120 caracteres com letras', status: 400 })
+                    return
+                }
+                if (!isValidPhone(phoneClean)) {
+                    sendJson(res, 400, { msg: 'Número de telefone inválido', status: 400 })
+                    return
+                }
+                if (state.users.some((u) => u.phone === phoneClean)) {
+                    sendJson(res, 400, { msg: 'Telefone já cadastrado', status: 400 })
+                    return
+                }
+                let cpfClean = null
+                if (body && body.cpf) {
+                    cpfClean = cleanDigits(body.cpf)
+                    if (!isValidCpf(cpfClean)) {
+                        sendJson(res, 400, { msg: 'CPF inválido', status: 400 })
+                        return
+                    }
+                    if (state.users.some((u) => u.cpf && u.cpf === cpfClean)) {
+                        sendJson(res, 400, { msg: 'CPF já cadastrado', status: 400 })
+                        return
+                    }
+                }
+                let savedAddr = null
+                const newCustId = state.nextId++
+                if (body && body.address && typeof body.address === 'object') {
+                    const rawAddr = body.address
+                    const cleanCep = cleanDigits(rawAddr.CEP ?? rawAddr.cep)
+                    const viaMock = CEP_MOCK_CATALOG[cleanCep] || null
+                    savedAddr = {
+                        id: state.nextAddressId++,
+                        customer_id: newCustId,
+                        name: rawAddr.name ? String(rawAddr.name) : 'Principal',
+                        CEP: cleanCep,
+                        estado: String(rawAddr.estado || (viaMock ? viaMock.estado : 'ES')).toUpperCase(),
+                        rua: String(rawAddr.rua || (viaMock ? viaMock.rua : '')),
+                        numero_casa: String(rawAddr.numero_casa || 'S/N'),
+                        bairro: String(rawAddr.bairro || (viaMock ? viaMock.bairro : '')),
+                        cidade: String(rawAddr.cidade || (viaMock ? viaMock.cidade : '')),
+                        referencia: rawAddr.referencia || null,
+                    }
+                    state.addresses.push(savedAddr)
+                }
+                const novoCliente = {
+                    id: newCustId,
+                    name: nameClean,
+                    password: null,
+                    cpf: cpfClean,
+                    phone: phoneClean,
+                    address: savedAddr ? `${savedAddr.rua}, ${savedAddr.numero_casa} - ${savedAddr.bairro}, ${savedAddr.cidade}/${savedAddr.estado}` : null,
+                    role: 'user',
+                    addresses: savedAddr ? [savedAddr] : [],
+                }
+                state.users.push(novoCliente)
+                const { password: _pw, reset_code_hash: _rc, ...pubCust } = novoCliente
+                sendJson(res, 201, {
+                    msg: 'Cliente cadastrado com sucesso no PDV.',
+                    customer: pubCust,
+                    addresses: savedAddr ? [savedAddr] : [],
+                })
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/auth/soft-account/check') {
+                const phoneClean = normalizePhone(body && body.phone)
+                if (!isValidPhone(phoneClean)) {
+                    sendJson(res, 400, { msg: 'Número de telefone inválido', status: 400 })
+                    return
+                }
+                const found = state.users.find((u) => u.phone === phoneClean)
+                const hasSoftAccount = Boolean(found && (found.password === null || found.password === undefined))
+                sendJson(res, 200, { hasSoftAccount })
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/auth/soft-account/request-otp') {
+                const phoneClean = normalizePhone(body && body.phone)
+                if (!isValidPhone(phoneClean)) {
+                    sendJson(res, 400, { msg: 'Número de telefone inválido', status: 400 })
+                    return
+                }
+                const lastReq = state.otpCooldowns.get(phoneClean) || 0
+                if (Date.now() - lastReq < 60000) {
+                    sendJson(res, 429, { msg: 'Aguarde 60 segundos antes de solicitar um novo código.', status: 429 })
+                    return
+                }
+                if (!state.botReady) {
+                    sendJson(res, 503, {
+                        msg: 'Serviço de envio de código via WhatsApp indisponível no momento. Tente novamente em instantes.',
+                        status: 503,
+                    })
+                    return
+                }
+                state.otpCooldowns.set(phoneClean, Date.now())
+                const found = state.users.find((u) => u.phone === phoneClean && (u.password === null || u.password === undefined))
+                if (found) {
+                    const code = String(crypto.randomInt(100000, 1000000))
+                    found.reset_code_hash = hashRefreshToken(code)
+                    found.reset_expires_at = Date.now() + 10 * 60 * 1000
+                    found.reset_attempts = 0
+                    found.reset_requested_at = Date.now()
+                    state.lastOtpByPhone[phoneClean] = code
+                    state.sentTexts.push({
+                        phone: phoneClean,
+                        text: `Seu código para ativar sua conta Shimã Sushi é: ${code}.`,
+                    })
+                }
+                sendJson(res, 200, {
+                    msg: 'Se existir um cadastro rápido para este número, você receberá um código no WhatsApp.',
+                })
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/auth/soft-account/verify-otp') {
+                const phoneClean = normalizePhone(body && body.phone)
+                const code = String(body && body.code ? body.code : '').trim()
+                if (!isValidPhone(phoneClean)) {
+                    sendJson(res, 400, { msg: 'Número de telefone inválido', status: 400 })
+                    return
+                }
+                if (!/^\d{6}$/.test(code)) {
+                    sendJson(res, 400, { msg: 'Informe o código de 6 dígitos enviado no WhatsApp', status: 400 })
+                    return
+                }
+                const found = state.users.find((u) => u.phone === phoneClean && (u.password === null || u.password === undefined))
+                if (!found || !found.reset_code_hash || !found.reset_expires_at || Date.now() > found.reset_expires_at || (found.reset_attempts || 0) >= 5) {
+                    sendJson(res, 400, { msg: 'Código inválido ou expirado. Solicite um novo código.', status: 400 })
+                    return
+                }
+                if (hashRefreshToken(code) !== found.reset_code_hash) {
+                    found.reset_attempts = (found.reset_attempts || 0) + 1
+                    if (found.reset_attempts >= 5) {
+                        found.reset_code_hash = null
+                        found.reset_expires_at = null
+                    }
+                    sendJson(res, 400, { msg: 'Código inválido ou expirado. Solicite um novo código.', status: 400 })
+                    return
+                }
+                found.reset_code_hash = null
+                found.reset_expires_at = null
+                found.reset_attempts = 0
+                found.reset_requested_at = null
+                const userAddrs = state.addresses.filter((a) => a.customer_id === found.id)
+                const latestAddr = userAddrs.length > 0 ? userAddrs[userAddrs.length - 1] : null
+                sendJson(res, 200, {
+                    msg: 'Código confirmado.',
+                    prefill: {
+                        name: found.name,
+                        phone: found.phone,
+                        address: latestAddr
+                            ? {
+                                  name: latestAddr.name,
+                                  CEP: latestAddr.CEP,
+                                  estado: latestAddr.estado,
+                                  rua: latestAddr.rua,
+                                  numero_casa: latestAddr.numero_casa,
+                                  bairro: latestAddr.bairro,
+                                  cidade: latestAddr.cidade,
+                                  referencia: latestAddr.referencia,
+                              }
+                            : null,
+                    },
+                })
                 return
             }
 

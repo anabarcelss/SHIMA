@@ -225,6 +225,22 @@
             'Horário de fechamento não pode ser igual ao de abertura.',
         'Máximo de 5 turnos por dia':
             'Informe no máximo 5 turnos por dia.',
+        'Dados para cadastro de cliente no PDV inválidos':
+            'Revise os dados informados para cadastrar o cliente.',
+        'Formato inválido para o endereço do cliente':
+            'Revise os campos do endereço do cliente.',
+        'Observação do item inválida':
+            'Revise a observação informada no item.',
+        'Observação do item inválida: máximo de 255 caracteres':
+            'A observação do item deve ter no máximo 255 caracteres.',
+        'Item do cardápio não encontrado':
+            'Um ou mais itens selecionados não foram encontrados no cardápio.',
+        'Não é possível alterar os itens de um pedido cancelado':
+            'Não é possível alterar os itens de um pedido cancelado.',
+        'CEP sem logradouro ou bairro completo; preencha rua, bairro, cidade e estado':
+            'Informe rua, bairro, cidade e estado completos.',
+        'Informe um número de telefone válido com DDD':
+            'Informe um número de telefone válido com DDD.',
     }
 
     // Espelha localhost vs 127.0.0.1 em dev e força HTTPS em domínios externos de produção

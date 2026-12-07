@@ -152,7 +152,7 @@ SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-054 / SEC-001..SEC-009
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-059 / SEC-001..SEC-011
 ├── .github/
 │   └── workflows/
 │       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)
@@ -186,13 +186,13 @@ SHIMA/
 ├── html/
 │   ├── index.html            # Página inicial + botão "Pedir agora" / menu usuário + seção fixa "SABORES DA CASA" + favicon
 │   ├── login.html            # Login por WhatsApp ou CPF com suporte a ?redirect= e modal OTP ("Esqueci minha senha / Ativar conta")
-│   ├── cadastro.html         # Cadastro visual do GitHub + ViaCEP (#es oculto) + auto-login (suporta upgrade de conta silenciosa PDV)
+│   ├── cadastro.html         # Cadastro visual do GitHub + ViaCEP (#es oculto) + auto-login (suporta detecção e pré-preenchimento OTP de conta silenciosa PDV em #blocoAtivacaoSoft)
 │   ├── cardapio.html         # Cardápio dinâmico com aba Promoções, itens indisponíveis, #hash e Monte seu Combo
 │   ├── carrinho.html         # Revisão dos itens do carrinho sem innerHTML
 │   ├── pagamento.html        # Pagamento (Dinheiro/Cartão auto-aceito vs Pix + bloco de encomenda com loja fechada)
 │   ├── perfil.html           # Perfil do cliente (logo + Voltar, leitura/edição, Pedidos, Favoritos e Endereços com modal)
 │   ├── relatar-erro.html     # Tela de relato de feedback de erro em modo desenvolvimento
-│   └── admin.html            # Painel Administrativo com status da loja, Dashboard, aba PDV, Pedidos (badges origem/WhatsApp + Reenviar), Horários (turnos semanais), CRUDs e modais <dialog>
+│   └── admin.html            # Painel Administrativo com status da loja, Dashboard, PDV tela cheia estilo Consumer (3 modais: #modalPdvCriarPedido, #modalPdvItem, #modalPdvNovoCliente), Pedidos (multi-item no #modalPedido + badges origem/WhatsApp + Reenviar), Horários (turnos semanais), CRUDs e modais <dialog>
 ├── js/
 │   ├── api.js                # Config da API, máscaras, normalização +55/0055/055 (DDD 55), sessão 15 min + /refresh + /logout, anti-Open Redirect, erros seguros
 │   ├── login.js              # Alternância WhatsApp/CPF, rememberMe, envio do POST /login e fluxo OTP em 2 etapas (#modalRecuperarSenha)
@@ -200,17 +200,17 @@ SHIMA/
 │   ├── cardapio.js           # Consumo seguro de /menu e /units, Promoções, bloqueio stock <= 0, ativação por #hash e adicionais
 │   ├── carrinho.js           # Renderização segura do carrinho via createElement/textContent
 │   ├── pagamento.js          # Envio autenticado POST /pedidos, fluxo Dinheiro/Cartão vs Pix e envio de encomenda (403 RESTAURANT_CLOSED)
-│   ├── perfil.js             # Perfil do cliente em leitura/edição, modal de endereços ViaCEP, favoritos (Pedir novamente) e pedidos
+│   ├── perfil.js             # Perfil do cliente em leitura/edição, modal de endereços ViaCEP, favoritos (Pedir novamente) e pedidos (incluindo order_items[].notes)
 │   ├── relatar-erro.js       # Envio e edição de relatos de erro e perfil de aparelho em modo desenvolvimento
-│   └── admin.js              # Guarda admin + status da loja + Dashboard + aba PDV (busca itens/units/adicionais, cliente silencioso + CEP) + aba Horários (multi-turno semanal) + Pedidos (origem, whatsapp_status, Reenviar WhatsApp) + modais <dialog> e busca Full-Text
+│   └── admin.js              # Guarda admin + status da loja + Dashboard + PDV tela cheia estilo Consumer (3 modais, Ficha Técnica -> "Sem <ingrediente>", dropdown, cadastro soft POST /admin/customers/soft, pilha ESC + Enter) + #modalPedido multi-item + aba Horários + Pedidos + busca Full-Text
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
-    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (22 testes, incluindo T-FE-01..T-FE-04)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-057 (57 testes)
-    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-010, 10 testes)
+    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (25 testes, incluindo T-FE-01..T-FE-07)
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-059 (59 testes)
+    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-011, 11 testes)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
-    ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (5 testes, incluindo T-LIVE-05)
+    ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (5 testes, incluindo T-LIVE-05 e fluxo T-LIVE-06)
     └── helpers/
         ├── domSandbox.js     # Sandbox DOM leve em `node:vm` com Cookie Jar HttpOnly e fetch real
         └── mockBackendServer.js # Servidor HTTP local espelhando CORS/Helmet/JWT/refresh/cardápio/loja/horários/PDV/OTP/bot
@@ -228,9 +228,9 @@ SHIMA/
 | `/addresses` e `/addresses/:id` | `GET / POST / PUT / DELETE` | `Authorization: Bearer <token>` | `200/201` endereços do cliente (com `name`) ou todos (admin) |
 | `/cep/:cep` | `GET` | Pública | `200 { CEP, cep, rua, bairro, cidade, estado, delivery }` ou `400/404` |
 | `/store/status` e `/store/schedule` | `GET / PUT` | `GET` público; `PUT /store/status` e `PUT /store/schedule` admin JWT (`{ is_open, closed_message? }` / `{ auto_schedule_enabled, business_hours }`) | `200 { is_open, closed_message, auto_schedule_enabled, business_hours, manual_override_active, next_transition_at }` |
-| `/admin/customers/search` | `GET` | `Authorization: Bearer <token>` (apenas `admin`); `?q=<termo>` | `200` lista de clientes compatíveis sem expor `password`/`cpf` |
+| `/admin/customers/search` e `/admin/customers/soft` | `GET / POST` | `Authorization: Bearer <token>` (apenas `admin`); `GET ?q=<termo>` e `POST { name, phone, cpf?, address? }` | `200` lista de clientes compatíveis sem expor `password`/`cpf`; `201 { customer, addresses }` ao cadastrar cliente soft no PDV |
 | `/admin/orders/:id/resend-whatsapp` | `POST` | `Authorization: Bearer <token>` (apenas `admin`); `{ type?: 'confirmation'|'dispatch' }` | `200 { msg, orderId, whatsapp_status: 'sent' }` ou `400`/`503` (com mensagem clara quando bot desconectado) |
-| `/auth/forgot-password` e `/auth/reset-password` | `POST` | Públicas (`inputValidator` + rate limit OTP) | `200` envio de código de 6 dígitos no WhatsApp (`forgot-password`) e redefinição/ativação de senha (`reset-password`) |
+| `/auth/forgot-password`, `/auth/reset-password` e `/auth/soft-account/*` | `POST` | Públicas (`inputValidator` + rate limit OTP) | `forgot-password`/`reset-password`: OTP e redefinição de senha; `/auth/soft-account/check` (`{ hasSoftAccount }`), `request-otp` e `verify-otp` (`{ prefill: { name, address } }`) |
 | `/menu` e `/menu/:id` | `GET / POST / PUT / DELETE` | `GET` público (`?featured=true`, `?search=`, `?q=`); `POST/PUT/DELETE` admin JWT | `200/201` pratos do cardápio (incluindo `Promoções`, `stock`, `is_featured`) com imagens e busca Full-Text/`#ID` |
 | `/menu/:id/images` e `/menu-images/:id` | `GET / POST / PUT / DELETE` | `GET` público; escrita admin JWT (`POST /menu/:id/images/upload` aceita binário JPG/PNG/WEBP/AVIF até 5MB com validação de magic bytes e `?is_primary=true`, servindo em `/uploads/menu/...`) | `200/201` gestão de imagens, upload e `is_primary` |
 | `/units` e `/units/:id` | `GET / POST / PUT / DELETE` | `GET` público; `POST/PUT/DELETE` admin JWT | `200/201` peças unitárias (`Monte seu Combo`), expondo `quantity_step` (`5` para Hot, `1` para demais) |

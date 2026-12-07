@@ -40,7 +40,7 @@
         <div class="login__form__opcoes">
             <input type="checkbox" id="manter">
             <label for="manter">Manter conectado</label>
-            <a href="#">Esqueci minha senha</a>
+            <button type="button" id="btnEsqueciSenha" class="login__link__otp">Esqueci minha senha / Ativar conta</button>
         </div>
         <p id="mensagemLogin" class="mensagem__form" role="alert" aria-live="polite"></p>
         <button type="submit" class="container__botao_cardapio">Entrar e ir para o
@@ -50,6 +50,40 @@
         <p>Primeira vez pedindo no Shima?</p>
         <a href="cadastro.html" id="linkCadastro">Criar minha conta agora</a>
     </div>
+    <dialog id="modalRecuperarSenha" class="modal__otp" aria-labelledby="tituloModalOtp">
+        <div class="modal__otp__conteudo">
+            <div class="modal__otp__topo">
+                <h2 id="tituloModalOtp">Recuperar senha ou ativar conta</h2>
+                <button type="button" id="btnFecharModalOtp" class="modal__otp__fechar" aria-label="Fechar janela">&times;</button>
+            </div>
+            <p class="modal__otp__subtitulo">Enviaremos um código de 6 dígitos para o seu WhatsApp cadastrado.</p>
+            <p id="mensagemOtp" class="mensagem__form" role="alert" aria-live="polite"></p>
+
+            <div id="etapaOtpTelefone">
+                <form id="formOtpTelefone" class="modal__otp__form">
+                    <label for="otpTelefone">WhatsApp com DDD *</label>
+                    <input type="text" id="otpTelefone" inputmode="numeric" placeholder="(00) 00000-0000" maxlength="20" required>
+                    <button type="submit" id="btnEnviarOtp" class="container__botao_cardapio">Enviar código no WhatsApp</button>
+                </form>
+            </div>
+
+            <div id="etapaOtpCodigo" hidden>
+                <form id="formOtpCodigo" class="modal__otp__form">
+                    <label for="otpCodigo">Código de 6 dígitos *</label>
+                    <input type="text" id="otpCodigo" inputmode="numeric" placeholder="000000" maxlength="6" autocomplete="one-time-code" required>
+                    <label for="otpNovaSenha">Nova senha (mínimo 8 caracteres) *</label>
+                    <input type="password" id="otpNovaSenha" placeholder="Digite a nova senha" maxlength="72" autocomplete="new-password" required>
+                    <label for="otpConfirmarSenha">Confirmar nova senha *</label>
+                    <input type="password" id="otpConfirmarSenha" placeholder="Repita a nova senha" maxlength="72" autocomplete="new-password" required>
+                    <button type="submit" id="btnConfirmarOtp" class="container__botao_cardapio">Redefinir senha</button>
+                    <div class="modal__otp__acoes">
+                        <button type="button" id="btnReenviarOtp" class="modal__otp__secundario">Reenviar código</button>
+                        <button type="button" id="btnVoltarOtp" class="modal__otp__secundario">Alterar WhatsApp</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </dialog>
     <footer>
         <div class="footer__login">
             <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="Logo Shima">

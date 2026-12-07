@@ -75,11 +75,13 @@
 
             <nav class="admin__tabs" aria-label="Módulos administrativos">
                 <button type="button" class="admin__tab ativa" data-aba="dashboard" id="tabDashboard">Dashboard</button>
+                <button type="button" class="admin__tab" data-aba="pdv" id="tabPdv">PDV</button>
                 <button type="button" class="admin__tab" data-aba="pedidos">Pedidos</button>
                 <button type="button" class="admin__tab" data-aba="cardapio">Cardápio e Imagens</button>
                 <button type="button" class="admin__tab" data-aba="unidades">Peças Unitárias</button>
                 <button type="button" class="admin__tab" data-aba="clientes">Clientes</button>
                 <button type="button" class="admin__tab" data-aba="enderecos">Endereços</button>
+                <button type="button" class="admin__tab" data-aba="horarios" id="tabHorarios">Horários</button>
                 <button type="button" class="admin__tab" data-aba="relatos" id="tabRelatos" hidden>Relatos de Erro</button>
             </nav>
 
@@ -738,6 +740,183 @@
                 </dialog>
 
                 <div id="listaEnderecos" class="admin__lista"></div>
+            </section>
+
+            <!-- ABA PDV (BALCÃO / WHATSAPP) -->
+            <section id="aba_pdv" class="admin__painel" hidden>
+                <div class="admin__barra">
+                    <h3>Ponto de Venda (PDV)</h3>
+                </div>
+
+                <div class="pdv__layout">
+                    <div class="pdv__catalogo">
+                        <div class="pdv__topo__catalogo">
+                            <input type="text" id="pdvBuscaItem" maxlength="120" placeholder="Buscar prato ou peça unitária..." aria-label="Buscar item no PDV">
+                            <div id="pdvCategorias" class="pdv__categorias" role="group" aria-label="Categorias do PDV"></div>
+                        </div>
+
+                        <div id="pdvGradeItens" class="pdv__grade"></div>
+
+                        <div class="pdv__secao__adicionais">
+                            <h4>Adicionais</h4>
+                            <div id="pdvBlocoAdicionais" class="pdv__adicionais"></div>
+                        </div>
+                    </div>
+
+                    <aside class="pdv__lateral">
+                        <div class="admin__form pdv__bloco">
+                            <h4>Cliente</h4>
+                            <div class="pdv__cliente__busca">
+                                <input type="text" id="pdvBuscaCliente" maxlength="120" placeholder="Buscar por nome ou WhatsApp..." aria-label="Buscar cliente por nome ou telefone">
+                                <button type="button" id="btnPdvToggleNovoCliente" class="admin__btn">+ Cadastrar cliente</button>
+                            </div>
+                            <div id="pdvResultadosCliente" class="admin__sugestoes" hidden></div>
+                            <div id="pdvClienteSelecionado" class="pdv__cliente__selecionado" hidden></div>
+
+                            <div id="pdvFormNovoCliente" class="pdv__novo__cliente" hidden>
+                                <label>
+                                    Nome do cliente *
+                                    <input type="text" id="pdvNovoNome" maxlength="120" placeholder="Nome completo ou apelido">
+                                </label>
+                                <label>
+                                    WhatsApp com DDD *
+                                    <input type="text" id="pdvNovoTelefone" inputmode="numeric" maxlength="20" placeholder="(00) 00000-0000">
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="admin__form pdv__bloco">
+                            <h4>Comanda</h4>
+                            <div id="pdvListaComanda" class="pdv__comanda"></div>
+                            <label>
+                                Observações do pedido
+                                <textarea id="pdvObservacoes" rows="2" maxlength="1000" placeholder="Ex: Sem gengibre, sem cebolinha..."></textarea>
+                            </label>
+                        </div>
+
+                        <div class="admin__form pdv__bloco">
+                            <h4>Fechamento</h4>
+                            <label>
+                                Modalidade *
+                                <select id="pdvModalidade">
+                                    <option value="delivery">Delivery (Entrega)</option>
+                                    <option value="pickup">Retirada no balcão</option>
+                                    <option value="dine_in">Consumo na mesa</option>
+                                </select>
+                            </label>
+
+                            <div id="pdvGrupoEntrega" class="pdv__grupo__entrega">
+                                <label>
+                                    Endereço salvo do cliente (opcional)
+                                    <select id="pdvSelectEndereco">
+                                        <option value="">Informar novo endereço abaixo</option>
+                                    </select>
+                                </label>
+                                <div class="pdv__grid__endereco">
+                                    <label>
+                                        CEP *
+                                        <input type="text" id="pdvCep" inputmode="numeric" maxlength="9" placeholder="00000-000">
+                                    </label>
+                                    <input type="hidden" id="pdvEstado" value="ES">
+                                    <label>
+                                        Número *
+                                        <input type="text" id="pdvNumero" maxlength="30" placeholder="Ex: 120">
+                                    </label>
+                                </div>
+                                <button type="button" id="btnPdvSemNumero" class="admin__btn">Sem número (S/N)</button>
+                                <label>
+                                    Rua *
+                                    <input type="text" id="pdvRua" maxlength="120" placeholder="Nome da rua">
+                                </label>
+                                <div class="pdv__grid__endereco">
+                                    <label>
+                                        Bairro *
+                                        <input type="text" id="pdvBairro" maxlength="80" placeholder="Bairro">
+                                    </label>
+                                    <label>
+                                        Cidade *
+                                        <input type="text" id="pdvCidade" maxlength="80" placeholder="Cidade">
+                                    </label>
+                                </div>
+                                <label>
+                                    Referência
+                                    <input type="text" id="pdvReferencia" maxlength="120" placeholder="Ponto de referência">
+                                </label>
+                                <p id="pdvTaxaInfo" class="admin__card__texto"></p>
+                                <label>
+                                    Taxa de entrega manual (opcional, R$)
+                                    <input type="text" id="pdvTaxaManual" inputmode="decimal" placeholder="Automática pelo bairro">
+                                </label>
+                            </div>
+
+                            <div id="pdvGrupoMesa" hidden>
+                                <label>
+                                    Número da mesa *
+                                    <input type="text" id="pdvMesa" maxlength="20" placeholder="Ex: 04">
+                                </label>
+                            </div>
+
+                            <label>
+                                Forma de pagamento *
+                                <select id="pdvPagamento">
+                                    <option value="Pix">Pix</option>
+                                    <option value="Dinheiro">Dinheiro</option>
+                                    <option value="Cartão Crédito">Cartão Crédito</option>
+                                    <option value="Cartão Débito">Cartão Débito</option>
+                                    <option value="Cartão Crédito e Débito">Cartão Crédito e Débito</option>
+                                    <option value="Voucher">Voucher</option>
+                                </select>
+                            </label>
+
+                            <label class="admin__check">
+                                <input type="checkbox" id="pdvPixConfirmado" checked>
+                                Pagamento já confirmado (inicia como Confirmado)
+                            </label>
+
+                            <label>
+                                Troco para (R$ — apenas Dinheiro)
+                                <input type="text" id="pdvTrocoPara" inputmode="decimal" placeholder="Ex: 200">
+                            </label>
+
+                            <label class="admin__check">
+                                <input type="checkbox" id="pdvEncomenda">
+                                Pedido para encomenda (horário futuro)
+                            </label>
+
+                            <label>
+                                Horário / detalhe da encomenda
+                                <input type="text" id="pdvEncomendaNota" maxlength="255" placeholder="Ex: Entregar às 20:00">
+                            </label>
+
+                            <p class="pdv__total__linha">
+                                <span>Total estimado:</span>
+                                <strong id="pdvTotalPreview">R$ 0,00</strong>
+                            </p>
+                            <p id="mensagemPdv" class="mensagem__form" role="alert" aria-live="polite"></p>
+                            <button type="button" id="btnPdvFinalizar" class="container__botao_cardapio">Finalizar Pedido</button>
+                        </div>
+                    </aside>
+                </div>
+            </section>
+
+            <!-- ABA HORÁRIOS -->
+            <section id="aba_horarios" class="admin__painel" hidden>
+                <div class="admin__barra">
+                    <h3>Horários de Funcionamento</h3>
+                </div>
+
+                <div class="admin__form">
+                    <label class="admin__check">
+                        <input type="checkbox" id="checkHorarioAutomatico" checked>
+                        Ativar abertura e fechamento automáticos (Horário de Brasília)
+                    </label>
+                    <p class="admin__card__texto">Configure os dias abertos e adicione um ou mais turnos por dia. Para turnos que passam da meia-noite, informe o fechamento menor que a abertura (ex.: 18:30 até 00:30).</p>
+                    <div id="listaHorariosSemana" class="horarios__lista"></div>
+                    <p id="mensagemHorarios" class="mensagem__form" role="alert" aria-live="polite"></p>
+                    <div class="admin__form__acoes">
+                        <button type="button" id="btnSalvarHorarios" class="container__botao_cardapio">Salvar horários</button>
+                    </div>
+                </div>
             </section>
 
             <!-- ABA RELATOS DE ERRO (DEV) -->

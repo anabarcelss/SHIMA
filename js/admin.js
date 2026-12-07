@@ -34,6 +34,48 @@ const BOTOES_ABAS = document.querySelectorAll('.admin__tab')
 const PAINEIS_ABAS = document.querySelectorAll('.admin__painel')
 const BTN_SAIR = document.querySelector('#btnMenuSair')
 
+const PDV_BUSCA_ITEM = document.querySelector('#pdvBuscaItem')
+const PDV_CATEGORIAS = document.querySelector('#pdvCategorias')
+const PDV_GRADE_ITENS = document.querySelector('#pdvGradeItens')
+const PDV_BLOCO_ADICIONAIS = document.querySelector('#pdvBlocoAdicionais')
+const PDV_BUSCA_CLIENTE = document.querySelector('#pdvBuscaCliente')
+const PDV_RESULTADOS_CLIENTE = document.querySelector('#pdvResultadosCliente')
+const PDV_CLIENTE_SELECIONADO = document.querySelector('#pdvClienteSelecionado')
+const BTN_PDV_TOGGLE_NOVO_CLIENTE = document.querySelector('#btnPdvToggleNovoCliente')
+const PDV_FORM_NOVO_CLIENTE = document.querySelector('#pdvFormNovoCliente')
+const PDV_NOVO_NOME = document.querySelector('#pdvNovoNome')
+const PDV_NOVO_TELEFONE = document.querySelector('#pdvNovoTelefone')
+const PDV_LISTA_COMANDA = document.querySelector('#pdvListaComanda')
+const PDV_OBSERVACOES = document.querySelector('#pdvObservacoes')
+const PDV_MODALIDADE = document.querySelector('#pdvModalidade')
+const PDV_GRUPO_ENTREGA = document.querySelector('#pdvGrupoEntrega')
+const PDV_SELECT_ENDERECO = document.querySelector('#pdvSelectEndereco')
+const PDV_CEP = document.querySelector('#pdvCep')
+const PDV_ESTADO = document.querySelector('#pdvEstado')
+const PDV_RUA = document.querySelector('#pdvRua')
+const PDV_NUMERO = document.querySelector('#pdvNumero')
+const BTN_PDV_SEM_NUMERO = document.querySelector('#btnPdvSemNumero')
+const PDV_BAIRRO = document.querySelector('#pdvBairro')
+const PDV_CIDADE = document.querySelector('#pdvCidade')
+const PDV_REFERENCIA = document.querySelector('#pdvReferencia')
+const PDV_TAXA_INFO = document.querySelector('#pdvTaxaInfo')
+const PDV_TAXA_MANUAL = document.querySelector('#pdvTaxaManual')
+const PDV_GRUPO_MESA = document.querySelector('#pdvGrupoMesa')
+const PDV_MESA = document.querySelector('#pdvMesa')
+const PDV_PAGAMENTO = document.querySelector('#pdvPagamento')
+const PDV_PIX_CONFIRMADO = document.querySelector('#pdvPixConfirmado')
+const PDV_TROCO_PARA = document.querySelector('#pdvTrocoPara')
+const PDV_ENCOMENDA = document.querySelector('#pdvEncomenda')
+const PDV_ENCOMENDA_NOTA = document.querySelector('#pdvEncomendaNota')
+const PDV_TOTAL_PREVIEW = document.querySelector('#pdvTotalPreview')
+const MENSAGEM_PDV = document.querySelector('#mensagemPdv')
+const BTN_PDV_FINALIZAR = document.querySelector('#btnPdvFinalizar')
+
+const CHECK_HORARIO_AUTOMATICO = document.querySelector('#checkHorarioAutomatico')
+const LISTA_HORARIOS_SEMANA = document.querySelector('#listaHorariosSemana')
+const MENSAGEM_HORARIOS = document.querySelector('#mensagemHorarios')
+const BTN_SALVAR_HORARIOS = document.querySelector('#btnSalvarHorarios')
+
 const FILTRO_PERIODO_DASHBOARD = document.querySelector('#filtroPeriodoDashboard')
 const FILTRO_DATA_DASHBOARD = document.querySelector('#filtroDataDashboard')
 const BTN_RECARREGAR_DASHBOARD = document.querySelector('#btnRecarregarDashboard')
@@ -213,8 +255,44 @@ const LISTA_RELATOS = document.querySelector('#listaRelatos')
 const DEBOUNCE_BUSCA_MS = 400
 const DEBOUNCE_CARDAPIO_MS = 550
 
+const ADICIONAIS_PDV = [
+    { name: 'Molho tarê', price: 3.0 },
+    { name: 'Molho shoyo', price: 3.0 },
+    { name: 'Gengibre', price: 4.0 },
+    { name: 'Wasabi', price: 4.0 },
+    { name: 'Cream cheese', price: 1.0 },
+    { name: 'Açúcar mascavo', price: 1.0 },
+    { name: 'Alho-poró', price: 1.0 },
+    { name: 'Cenoura frita', price: 1.0 },
+    { name: 'Gambei', price: 1.0 },
+    { name: 'Geleia de morango', price: 1.0 },
+    { name: 'Geleia de pimenta', price: 1.0 },
+]
+
+const DIAS_SEMANA_HORARIOS = [
+    { dia: '0', nome: 'Domingo' },
+    { dia: '1', nome: 'Segunda-feira' },
+    { dia: '2', nome: 'Terça-feira' },
+    { dia: '3', nome: 'Quarta-feira' },
+    { dia: '4', nome: 'Quinta-feira' },
+    { dia: '5', nome: 'Sexta-feira' },
+    { dia: '6', nome: 'Sábado' },
+]
+
+function criarGradeHorariosPadrao() {
+    const grade = {}
+    for (const item of DIAS_SEMANA_HORARIOS) {
+        grade[item.dia] = {
+            enabled: true,
+            shifts: [{ open: '18:30', close: '22:30' }],
+        }
+    }
+    return grade
+}
+
 let pedidosEmCache = []
 let menuItemsEmCache = []
+let unidadesEmCache = []
 let relatosEmCache = []
 let filtroImagemPorPrato = null
 let lojaAberta = true
@@ -223,15 +301,31 @@ let sequenciaCepCliente = 0
 let sequenciaCepEndereco = 0
 let sequenciaCepEditCliente = 0
 let sequenciaCepEditEndereco = 0
+let sequenciaCepPdv = 0
 let sequenciaBuscaPedidos = 0
 let sequenciaBuscaClientes = 0
 let sequenciaBuscaCardapioPedido = 0
+let sequenciaBuscaClientePdv = 0
 let timerBuscaPedidos = null
 let timerBuscaClientes = null
 let timerBuscaCardapioPedido = null
+let timerBuscaClientePdv = null
 let totalPedidoEditadoManualmente = false
 let totalOriginalEdicaoPedido = null
 let taxaOriginalEdicaoPedido = 0
+
+let categoriaPdvAtual = 'Todas'
+let comandaPdvItens = []
+let adicionaisPdvSelecionados = []
+let clientePdvSelecionado = null
+let novoClientePdvAberto = false
+let taxaEntregaPdvCalculada = 0
+let taxaEntregaACombinarPdv = false
+let enviandoPdv = false
+let salvandoHorarios = false
+let horarioAutomaticoAtivo = true
+let gradeHorariosAtual = criarGradeHorariosPadrao()
+const reenviandoWhatsAppIds = new Set()
 
 function mostrarMensagemElemento(elemento, texto, tipo) {
     if (!elemento) return
@@ -382,6 +476,16 @@ async function carregarStatusLoja() {
     const res = await requisicaoApi('/store/status', { method: 'GET' })
     if (!res.ok || !res.dados) return
     atualizarUiStatusLoja(res.dados.is_open !== false)
+    if (res.dados.auto_schedule_enabled !== undefined) {
+        horarioAutomaticoAtivo = Boolean(res.dados.auto_schedule_enabled)
+        if (CHECK_HORARIO_AUTOMATICO) {
+            CHECK_HORARIO_AUTOMATICO.checked = horarioAutomaticoAtivo
+        }
+    }
+    if (res.dados.business_hours && typeof res.dados.business_hours === 'object') {
+        gradeHorariosAtual = normalizarGradeHorariosEstado(res.dados.business_hours)
+    }
+    renderizarHorariosSemana()
 }
 
 const COLUNAS_POR_PAPEL = {
@@ -1034,6 +1138,24 @@ function renderizarPedidos() {
             const rotuloPrint2 = ehEntrega ? 'Motoboy OK' : (ehConsumoLocal ? 'Mesa OK' : 'Balcão OK')
             topo.appendChild(criarTexto('span', rotuloPrint2, 'admin__badge admin__badge--saiu'))
         }
+        let rotuloOrigem = 'Site'
+        if (pedido.origin === 'pdv') {
+            rotuloOrigem = 'PDV'
+        } else if (pedido.origin === 'whatsapp') {
+            rotuloOrigem = 'WhatsApp'
+        }
+        topo.appendChild(criarTexto('span', rotuloOrigem, 'admin__badge admin__badge--origem'))
+
+        let rotuloWa = 'WhatsApp Pendente'
+        let classeWa = 'admin__badge admin__badge--pendente'
+        if (pedido.whatsapp_status === 'sent') {
+            rotuloWa = 'WhatsApp Enviado'
+            classeWa = 'admin__badge admin__badge--confirmado'
+        } else if (pedido.whatsapp_status === 'failed') {
+            rotuloWa = 'WhatsApp Falhou'
+            classeWa = 'admin__badge admin__badge--cancelado'
+        }
+        topo.appendChild(criarTexto('span', rotuloWa, classeWa))
         topo.appendChild(criarTexto('span', String(pedido.status || 'Pendente'), classeBadgeStatus(pedido.status)))
         card.appendChild(topo)
 
@@ -1082,6 +1204,9 @@ function renderizarPedidos() {
         }
         if (pedido.last_print_error) {
             card.appendChild(criarTexto('p', `Último erro de impressão: ${pedido.last_print_error}`, 'admin__card__erro'))
+        }
+        if (pedido.whatsapp_error) {
+            card.appendChild(criarTexto('p', `Erro WhatsApp: ${pedido.whatsapp_error}`, 'admin__card__erro'))
         }
 
         let inputMotoboyRapido = null
@@ -1167,6 +1292,50 @@ function renderizarPedidos() {
                     )
                 })
             )
+        }
+
+        if (pedido.status !== 'Cancelado') {
+            const btnReenviarWa = document.createElement('button')
+            btnReenviarWa.type = 'button'
+            btnReenviarWa.className = 'admin__btn'
+            btnReenviarWa.textContent = 'Reenviar WhatsApp'
+            btnReenviarWa.addEventListener('click', async (evento) => {
+                if (evento && typeof evento.stopPropagation === 'function') {
+                    evento.stopPropagation()
+                }
+                if (reenviandoWhatsAppIds.has(pedido.id) || btnReenviarWa.disabled) return
+                reenviandoWhatsAppIds.add(pedido.id)
+                btnReenviarWa.disabled = true
+                mostrarMensagemAdmin('', null)
+
+                const tipoNotif = pedido.status === 'Saiu para entrega' || pedido.status === 'Entregue'
+                    ? 'dispatch'
+                    : 'confirmation'
+
+                try {
+                    const res = await requisicaoApi(`/admin/orders/${pedido.id}/resend-whatsapp`, {
+                        method: 'POST',
+                        comAuth: true,
+                        body: { type: tipoNotif },
+                    })
+                    if (!res.ok) {
+                        mostrarMensagemAdmin(
+                            res.erro || 'Não foi possível reenviar a notificação no WhatsApp.',
+                            'erro'
+                        )
+                    } else {
+                        mostrarMensagemAdmin(
+                            `WhatsApp do pedido #${pedido.id} reenviado com sucesso.`,
+                            'sucesso'
+                        )
+                    }
+                    await carregarPedidos()
+                } finally {
+                    reenviandoWhatsAppIds.delete(pedido.id)
+                    btnReenviarWa.disabled = false
+                }
+            })
+            acoes.appendChild(btnReenviarWa)
         }
 
         acoes.appendChild(criarBotaoAcao('Editar', '', () => preencherFormularioPedido(pedido)))
@@ -1343,6 +1512,8 @@ async function carregarMenuItems() {
     }
     menuItemsEmCache = extrairLista(res.dados)
     renderizarMenuItems(menuItemsEmCache)
+    renderizarCategoriasPdv()
+    renderizarCatalogoPdv()
 }
 
 function renderizarMenuImages(imagens) {
@@ -1468,7 +1639,9 @@ async function carregarUnidades() {
         mostrarMensagemAdmin(res.erro || 'Não foi possível carregar as peças unitárias.', 'erro')
         return
     }
-    renderizarUnidades(extrairLista(res.dados))
+    unidadesEmCache = extrairLista(res.dados)
+    renderizarUnidades(unidadesEmCache)
+    renderizarCatalogoPdv()
 }
 
 function abrirModalEditarCliente(cliente) {
@@ -2324,7 +2497,7 @@ if (FORM_UNIDADE) {
 
 async function buscarCepAdmin(cepBruto, campos, chaveAlvo, elementoMensagemErro) {
     const cepLimpo = limparDigitos(cepBruto)
-    if (cepLimpo.length !== 8) return
+    if (cepLimpo.length !== 8) return null
 
     let reqAtual = 0
     if (chaveAlvo === true || chaveAlvo === 'cliente') {
@@ -2333,6 +2506,8 @@ async function buscarCepAdmin(cepBruto, campos, chaveAlvo, elementoMensagemErro)
         reqAtual = ++sequenciaCepEditCliente
     } else if (chaveAlvo === 'editEndereco') {
         reqAtual = ++sequenciaCepEditEndereco
+    } else if (chaveAlvo === 'pdv') {
+        reqAtual = ++sequenciaCepPdv
     } else {
         reqAtual = ++sequenciaCepEndereco
     }
@@ -2345,9 +2520,11 @@ async function buscarCepAdmin(cepBruto, campos, chaveAlvo, elementoMensagemErro)
         sequenciaAtual = sequenciaCepEditCliente
     } else if (chaveAlvo === 'editEndereco') {
         sequenciaAtual = sequenciaCepEditEndereco
+    } else if (chaveAlvo === 'pdv') {
+        sequenciaAtual = sequenciaCepPdv
     }
-    if (reqAtual !== sequenciaAtual) return
-    if (campos.cep && limparDigitos(campos.cep.value) !== cepLimpo) return
+    if (reqAtual !== sequenciaAtual) return null
+    if (campos.cep && limparDigitos(campos.cep.value) !== cepLimpo) return null
 
     const destinoMensagem = elementoMensagemErro || MENSAGEM_ADMIN
     if (!res.ok || !res.dados) {
@@ -2356,7 +2533,7 @@ async function buscarCepAdmin(cepBruto, campos, chaveAlvo, elementoMensagemErro)
             res.erro || 'CEP não encontrado. Preencha o endereço manualmente.',
             'erro'
         )
-        return
+        return null
     }
 
     if (campos.estado) campos.estado.value = String(res.dados.estado || '').toUpperCase()
@@ -2364,6 +2541,7 @@ async function buscarCepAdmin(cepBruto, campos, chaveAlvo, elementoMensagemErro)
     if (campos.bairro) campos.bairro.value = String(res.dados.bairro || '')
     if (campos.cidade) campos.cidade.value = String(res.dados.cidade || '')
     mostrarMensagemElemento(destinoMensagem, '', null)
+    return res.dados
 }
 
 if (INPUT_CLIENTE_CPF) {
@@ -2702,6 +2880,878 @@ if (FORM_EDITAR_ENDERECO) {
     })
 }
 
+function obterPassoUnit(unit) {
+    if (Number(unit.quantity_step) === 5 || String(unit.category || '').toLowerCase() === 'hot') {
+        return 5
+    }
+    return 1
+}
+
+function atualizarVisibilidadeModalidadePdv() {
+    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+    if (PDV_GRUPO_ENTREGA) {
+        PDV_GRUPO_ENTREGA.hidden = modalidade !== 'delivery'
+    }
+    if (PDV_GRUPO_MESA) {
+        PDV_GRUPO_MESA.hidden = modalidade !== 'dine_in'
+    }
+    atualizarPreviewTotalPdv()
+}
+
+function atualizarResumoClientePdv() {
+    if (!PDV_CLIENTE_SELECIONADO) return
+    PDV_CLIENTE_SELECIONADO.replaceChildren()
+    if (!clientePdvSelecionado) {
+        PDV_CLIENTE_SELECIONADO.hidden = true
+        return
+    }
+
+    const fone = clientePdvSelecionado.phone ? mascaraTelefone(clientePdvSelecionado.phone) : 'Sem telefone'
+    PDV_CLIENTE_SELECIONADO.appendChild(
+        criarTexto('span', `Cliente selecionado: ${clientePdvSelecionado.name || 'Cliente'} (${fone})`, 'admin__card__texto')
+    )
+    const btnLimpar = document.createElement('button')
+    btnLimpar.type = 'button'
+    btnLimpar.className = 'admin__btn'
+    btnLimpar.textContent = 'Trocar cliente'
+    btnLimpar.addEventListener('click', () => {
+        clientePdvSelecionado = null
+        atualizarResumoClientePdv()
+        preencherSelectEnderecosPdv([])
+    })
+    PDV_CLIENTE_SELECIONADO.appendChild(btnLimpar)
+    PDV_CLIENTE_SELECIONADO.hidden = false
+}
+
+function preencherSelectEnderecosPdv(enderecos) {
+    if (!PDV_SELECT_ENDERECO) return
+    PDV_SELECT_ENDERECO.replaceChildren()
+    const optPadrao = document.createElement('option')
+    optPadrao.value = ''
+    optPadrao.textContent = 'Informar novo endereço abaixo'
+    PDV_SELECT_ENDERECO.appendChild(optPadrao)
+
+    const lista = Array.isArray(enderecos) ? enderecos : []
+    for (const end of lista) {
+        const opt = document.createElement('option')
+        opt.value = String(end.id)
+        const nomeLabel = end.name ? `${end.name}: ` : ''
+        opt.textContent = `${nomeLabel}${end.rua || ''}, ${end.numero_casa || 'S/N'} — ${end.bairro || ''}`
+        PDV_SELECT_ENDERECO.appendChild(opt)
+    }
+}
+
+function calcularTaxaManualPdv() {
+    const bruto = lerTexto(PDV_TAXA_MANUAL).replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.')
+    if (!bruto) return undefined
+    const num = Number(bruto)
+    return Number.isFinite(num) && num >= 0 ? num : NaN
+}
+
+function atualizarPreviewTotalPdv() {
+    if (!PDV_TOTAL_PREVIEW) return
+    let subtotal = 0
+    for (const item of comandaPdvItens) {
+        subtotal += Number(item.price || 0) * Number(item.quantity || 0)
+    }
+    for (const addon of adicionaisPdvSelecionados) {
+        subtotal += Number(addon.price || 0) * Number(addon.quantity || 0)
+    }
+
+    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+    let taxa = 0
+    if (modalidade === 'delivery') {
+        const manual = calcularTaxaManualPdv()
+        if (manual !== undefined && Number.isFinite(manual)) {
+            taxa = manual
+        } else if (!taxaEntregaACombinarPdv) {
+            taxa = taxaEntregaPdvCalculada
+        }
+    }
+    PDV_TOTAL_PREVIEW.textContent = formatarMoeda(subtotal + taxa)
+}
+
+function renderizarComandaPdv() {
+    if (!PDV_LISTA_COMANDA) return
+    PDV_LISTA_COMANDA.replaceChildren()
+
+    if (comandaPdvItens.length === 0 && adicionaisPdvSelecionados.length === 0) {
+        PDV_LISTA_COMANDA.appendChild(criarTexto('p', 'Nenhum item adicionado à comanda.', 'admin__vazio'))
+        atualizarPreviewTotalPdv()
+        return
+    }
+
+    comandaPdvItens.forEach((item, idx) => {
+        const linha = document.createElement('div')
+        linha.className = 'pdv__comanda__linha'
+
+        const info = document.createElement('div')
+        info.className = 'pdv__comanda__info'
+        info.appendChild(
+            criarTexto(
+                'strong',
+                `${item.quantity}x ${item.name} — ${formatarMoeda(Number(item.price) * Number(item.quantity))}`
+            )
+        )
+        linha.appendChild(info)
+
+        const controles = document.createElement('div')
+        controles.className = 'pdv__comanda__controles'
+
+        const btnMenos = document.createElement('button')
+        btnMenos.type = 'button'
+        btnMenos.className = 'admin__btn'
+        btnMenos.textContent = '-'
+        btnMenos.addEventListener('click', () => {
+            item.quantity -= item.step
+            if (item.quantity <= 0) {
+                comandaPdvItens.splice(idx, 1)
+            }
+            renderizarComandaPdv()
+        })
+
+        const btnMais = document.createElement('button')
+        btnMais.type = 'button'
+        btnMais.className = 'admin__btn'
+        btnMais.textContent = '+'
+        btnMais.addEventListener('click', () => {
+            if (item.tipo === 'menu' && item.stock !== null && item.quantity + item.step > item.stock) {
+                mostrarMensagemElemento(
+                    MENSAGEM_PDV,
+                    `Estoque máximo disponível para ${item.name}: ${item.stock}.`,
+                    'erro'
+                )
+                return
+            }
+            item.quantity += item.step
+            renderizarComandaPdv()
+        })
+
+        controles.appendChild(btnMenos)
+        controles.appendChild(btnMais)
+        linha.appendChild(controles)
+        PDV_LISTA_COMANDA.appendChild(linha)
+    })
+
+    adicionaisPdvSelecionados.forEach((addon, idx) => {
+        const linha = document.createElement('div')
+        linha.className = 'pdv__comanda__linha pdv__comanda__linha--addon'
+
+        linha.appendChild(
+            criarTexto(
+                'span',
+                `+ ${addon.quantity}x ${addon.name} (${formatarMoeda(Number(addon.price) * Number(addon.quantity))})`
+            )
+        )
+
+        const btnRemover = document.createElement('button')
+        btnRemover.type = 'button'
+        btnRemover.className = 'admin__btn admin__btn--perigo'
+        btnRemover.textContent = 'Remover'
+        btnRemover.addEventListener('click', () => {
+            if (addon.quantity > 1) {
+                addon.quantity -= 1
+            } else {
+                adicionaisPdvSelecionados.splice(idx, 1)
+            }
+            renderizarComandaPdv()
+        })
+        linha.appendChild(btnRemover)
+        PDV_LISTA_COMANDA.appendChild(linha)
+    })
+
+    atualizarPreviewTotalPdv()
+}
+
+function adicionarItemComandaPdv(origemTipo, item) {
+    if (origemTipo === 'menu' && item.stock != null && Number(item.stock) <= 0) {
+        return
+    }
+    const idNum = Number(item.id)
+    const passo = origemTipo === 'unit' ? obterPassoUnit(item) : 1
+    const estoqueNum = item.stock != null && Number.isFinite(Number(item.stock)) ? Number(item.stock) : null
+    const existente = comandaPdvItens.find((c) => c.tipo === origemTipo && c.id === idNum)
+
+    if (existente) {
+        if (origemTipo === 'menu' && estoqueNum !== null && existente.quantity + passo > estoqueNum) {
+            mostrarMensagemElemento(MENSAGEM_PDV, `Estoque insuficiente para ${item.name}.`, 'erro')
+            return
+        }
+        existente.quantity += passo
+    } else {
+        comandaPdvItens.push({
+            tipo: origemTipo,
+            id: idNum,
+            name: String(item.name || 'Item'),
+            price: Number(item.price || 0),
+            step: passo,
+            stock: estoqueNum,
+            quantity: passo,
+        })
+    }
+    mostrarMensagemElemento(MENSAGEM_PDV, '', null)
+    renderizarComandaPdv()
+}
+
+function renderizarAdicionaisPdv() {
+    if (!PDV_BLOCO_ADICIONAIS) return
+    PDV_BLOCO_ADICIONAIS.replaceChildren()
+    for (const addon of ADICIONAIS_PDV) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'admin__btn'
+        btn.textContent = `${addon.name} (+${formatarMoeda(addon.price)})`
+        btn.addEventListener('click', () => {
+            const existente = adicionaisPdvSelecionados.find((a) => a.name === addon.name)
+            if (existente) {
+                existente.quantity += 1
+            } else {
+                adicionaisPdvSelecionados.push({ name: addon.name, price: addon.price, quantity: 1 })
+            }
+            renderizarComandaPdv()
+        })
+        PDV_BLOCO_ADICIONAIS.appendChild(btn)
+    }
+}
+
+function renderizarCategoriasPdv() {
+    if (!PDV_CATEGORIAS) return
+    PDV_CATEGORIAS.replaceChildren()
+    const categorias = ['Todas']
+    for (const item of menuItemsEmCache) {
+        const cat = String(item.category || '').trim()
+        if (cat && !categorias.includes(cat)) {
+            categorias.push(cat)
+        }
+    }
+    categorias.push('Monte seu Combo (Peças)')
+
+    for (const cat of categorias) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = categoriaPdvAtual === cat ? 'admin__btn admin__btn--destaque' : 'admin__btn'
+        btn.textContent = cat
+        btn.addEventListener('click', () => {
+            categoriaPdvAtual = cat
+            renderizarCategoriasPdv()
+            renderizarCatalogoPdv()
+        })
+        PDV_CATEGORIAS.appendChild(btn)
+    }
+}
+
+function criarCardCatalogoPdv(origemTipo, item) {
+    const card = document.createElement('article')
+    card.className = 'admin__card pdv__item__card'
+
+    const esgotado = origemTipo === 'menu' && item.stock != null && Number(item.stock) <= 0
+    card.appendChild(criarTexto('h4', String(item.name || 'Item'), 'admin__card__titulo'))
+
+    const sub = origemTipo === 'unit'
+        ? `${item.category || 'Peça'} — Passo ${obterPassoUnit(item)} un.`
+        : `${item.category || 'Cardápio'} — ${esgotado ? 'Indisponível' : `Estoque: ${item.stock != null ? item.stock : '-'}`}`
+    card.appendChild(criarTexto('p', sub, 'admin__card__texto'))
+    card.appendChild(criarTexto('p', formatarMoeda(item.price), 'pdv__item__preco'))
+
+    const btnAdd = document.createElement('button')
+    btnAdd.type = 'button'
+    btnAdd.className = esgotado ? 'admin__btn' : 'admin__btn admin__btn--destaque'
+    btnAdd.textContent = esgotado ? 'Indisponível' : '+ Adicionar'
+    btnAdd.disabled = esgotado
+    btnAdd.addEventListener('click', () => {
+        if (btnAdd.disabled || esgotado) return
+        adicionarItemComandaPdv(origemTipo, item)
+    })
+    card.appendChild(btnAdd)
+    return card
+}
+
+function renderizarCatalogoPdv() {
+    if (!PDV_GRADE_ITENS) return
+    PDV_GRADE_ITENS.replaceChildren()
+    const termo = lerTexto(PDV_BUSCA_ITEM).toLowerCase()
+
+    const listaExibicao = []
+    if (categoriaPdvAtual === 'Monte seu Combo (Peças)') {
+        for (const u of unidadesEmCache) {
+            const texto = `${u.name || ''} ${u.category || ''}`.toLowerCase()
+            if (!termo || texto.includes(termo)) {
+                listaExibicao.push({ origemTipo: 'unit', item: u })
+            }
+        }
+    } else {
+        for (const m of menuItemsEmCache) {
+            if (categoriaPdvAtual !== 'Todas' && String(m.category || '').trim() !== categoriaPdvAtual) {
+                continue
+            }
+            const texto = `${m.name || ''} ${m.category || ''} ${m.ingredients || ''}`.toLowerCase()
+            if (!termo || texto.includes(termo)) {
+                listaExibicao.push({ origemTipo: 'menu', item: m })
+            }
+        }
+        if (categoriaPdvAtual === 'Todas' && termo) {
+            for (const u of unidadesEmCache) {
+                const texto = `${u.name || ''} ${u.category || ''}`.toLowerCase()
+                if (texto.includes(termo)) {
+                    listaExibicao.push({ origemTipo: 'unit', item: u })
+                }
+            }
+        }
+    }
+
+    if (listaExibicao.length === 0) {
+        PDV_GRADE_ITENS.appendChild(criarTexto('p', 'Nenhum item encontrado para este filtro.', 'admin__vazio'))
+        return
+    }
+
+    for (const entry of listaExibicao) {
+        PDV_GRADE_ITENS.appendChild(criarCardCatalogoPdv(entry.origemTipo, entry.item))
+    }
+}
+
+async function buscarClientesPdv() {
+    if (!PDV_RESULTADOS_CLIENTE) return
+    const termo = lerTexto(PDV_BUSCA_CLIENTE)
+    if (!termo) {
+        PDV_RESULTADOS_CLIENTE.replaceChildren()
+        PDV_RESULTADOS_CLIENTE.hidden = true
+        return
+    }
+
+    const seqAtual = ++sequenciaBuscaClientePdv
+    const res = await requisicaoApi(`/admin/customers/search?q=${encodeURIComponent(termo)}`, {
+        method: 'GET',
+        comAuth: true,
+    })
+    if (seqAtual !== sequenciaBuscaClientePdv) return
+
+    PDV_RESULTADOS_CLIENTE.replaceChildren()
+    const lista = res.ok ? extrairLista(res.dados) : []
+    if (lista.length === 0) {
+        PDV_RESULTADOS_CLIENTE.appendChild(
+            criarTexto('p', 'Nenhum cliente encontrado. Use "+ Cadastrar cliente".', 'admin__sugestao__vazia')
+        )
+        PDV_RESULTADOS_CLIENTE.hidden = false
+        return
+    }
+
+    for (const cli of lista) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'admin__sugestao__item'
+        const fone = cli.phone ? mascaraTelefone(cli.phone) : 'Sem telefone'
+        btn.textContent = `${cli.name || 'Cliente'} — ${fone}`
+        btn.addEventListener('click', () => {
+            clientePdvSelecionado = cli
+            novoClientePdvAberto = false
+            if (PDV_FORM_NOVO_CLIENTE) PDV_FORM_NOVO_CLIENTE.hidden = true
+            PDV_RESULTADOS_CLIENTE.replaceChildren()
+            PDV_RESULTADOS_CLIENTE.hidden = true
+            atualizarResumoClientePdv()
+            preencherSelectEnderecosPdv(cli.addresses || [])
+        })
+        PDV_RESULTADOS_CLIENTE.appendChild(btn)
+    }
+    PDV_RESULTADOS_CLIENTE.hidden = false
+}
+
+async function consultarCepPdv() {
+    if (!PDV_CEP) return
+    const camposCepPdv = {
+        cep: PDV_CEP,
+        estado: PDV_ESTADO,
+        rua: PDV_RUA,
+        bairro: PDV_BAIRRO,
+        cidade: PDV_CIDADE,
+    }
+    const dadosCep = await buscarCepAdmin(PDV_CEP.value, camposCepPdv, 'pdv', MENSAGEM_PDV)
+    if (!dadosCep) return
+
+    if (dadosCep.delivery && dadosCep.delivery.to_be_arranged) {
+        taxaEntregaPdvCalculada = 0
+        taxaEntregaACombinarPdv = true
+        if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = 'Taxa de entrega: A combinar para este endereço.'
+    } else if (dadosCep.delivery && dadosCep.delivery.fee !== undefined && dadosCep.delivery.fee !== null) {
+        taxaEntregaPdvCalculada = Number(dadosCep.delivery.fee) || 0
+        taxaEntregaACombinarPdv = false
+        if (PDV_TAXA_INFO) {
+            PDV_TAXA_INFO.textContent = `Taxa de entrega calculada: ${formatarMoeda(taxaEntregaPdvCalculada)}`
+        }
+    } else {
+        taxaEntregaPdvCalculada = 0
+        taxaEntregaACombinarPdv = false
+        if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = ''
+    }
+    atualizarPreviewTotalPdv()
+}
+
+function resetarFormularioPdv() {
+    comandaPdvItens = []
+    adicionaisPdvSelecionados = []
+    clientePdvSelecionado = null
+    novoClientePdvAberto = false
+    taxaEntregaPdvCalculada = 0
+    taxaEntregaACombinarPdv = false
+
+    if (PDV_FORM_NOVO_CLIENTE) PDV_FORM_NOVO_CLIENTE.hidden = true
+    if (PDV_NOVO_NOME) PDV_NOVO_NOME.value = ''
+    if (PDV_NOVO_TELEFONE) PDV_NOVO_TELEFONE.value = ''
+    if (PDV_BUSCA_CLIENTE) PDV_BUSCA_CLIENTE.value = ''
+    if (PDV_RESULTADOS_CLIENTE) {
+        PDV_RESULTADOS_CLIENTE.replaceChildren()
+        PDV_RESULTADOS_CLIENTE.hidden = true
+    }
+    if (PDV_OBSERVACOES) PDV_OBSERVACOES.value = ''
+    if (PDV_CEP) PDV_CEP.value = ''
+    if (PDV_RUA) PDV_RUA.value = ''
+    if (PDV_NUMERO) PDV_NUMERO.value = ''
+    if (PDV_BAIRRO) PDV_BAIRRO.value = ''
+    if (PDV_CIDADE) PDV_CIDADE.value = ''
+    if (PDV_REFERENCIA) PDV_REFERENCIA.value = ''
+    if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = ''
+    if (PDV_TAXA_MANUAL) PDV_TAXA_MANUAL.value = ''
+    if (PDV_MESA) PDV_MESA.value = ''
+    if (PDV_TROCO_PARA) PDV_TROCO_PARA.value = ''
+    if (PDV_ENCOMENDA) PDV_ENCOMENDA.checked = false
+    if (PDV_ENCOMENDA_NOTA) PDV_ENCOMENDA_NOTA.value = ''
+    preencherSelectEnderecosPdv([])
+    atualizarResumoClientePdv()
+    renderizarComandaPdv()
+}
+
+async function finalizarPedidoPdv() {
+    if (enviandoPdv || (BTN_PDV_FINALIZAR && BTN_PDV_FINALIZAR.disabled)) return
+    mostrarMensagemElemento(MENSAGEM_PDV, '', null)
+
+    if (comandaPdvItens.length === 0) {
+        mostrarMensagemElemento(MENSAGEM_PDV, 'Adicione ao menos um item à comanda do PDV.', 'erro')
+        return
+    }
+
+    const orderItems = comandaPdvItens
+        .filter((i) => i.tipo === 'menu')
+        .map((i) => ({ menu_item_id: i.id, quantity: i.quantity }))
+    const unitItems = comandaPdvItens
+        .filter((i) => i.tipo === 'unit')
+        .map((i) => ({ unit_id: i.id, quantity: i.quantity }))
+
+    let customerPayload = null
+    if (!clientePdvSelecionado) {
+        const novoNome = lerTexto(PDV_NOVO_NOME)
+        const novoFone = normalizarTelefone(PDV_NOVO_TELEFONE ? PDV_NOVO_TELEFONE.value : '')
+        if (!novoNome || novoFone.length < 10) {
+            mostrarMensagemElemento(
+                MENSAGEM_PDV,
+                'Selecione um cliente ou informe nome e WhatsApp válidos em "+ Cadastrar cliente".',
+                'erro'
+            )
+            return
+        }
+        customerPayload = { name: novoNome, phone: novoFone }
+    }
+
+    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+    const pagamento = PDV_PAGAMENTO ? PDV_PAGAMENTO.value : 'Pix'
+    const encomendaAtiva = Boolean(PDV_ENCOMENDA && PDV_ENCOMENDA.checked)
+    const pixConfirmado = Boolean(PDV_PIX_CONFIRMADO && PDV_PIX_CONFIRMADO.checked)
+
+    const corpo = {
+        origin: 'pdv',
+        order_type: modalidade,
+        payment_method: pagamento,
+        status: encomendaAtiva || (pagamento === 'Pix' && !pixConfirmado) ? 'Pendente' : 'Confirmado',
+    }
+
+    if (orderItems.length > 0) {
+        corpo.order_items = orderItems
+    }
+    if (unitItems.length > 0) {
+        corpo.unit_items = unitItems
+    }
+
+    if (adicionaisPdvSelecionados.length > 0) {
+        corpo.addons = adicionaisPdvSelecionados.map((a) => ({ name: a.name, quantity: a.quantity }))
+    }
+    const obsTexto = lerTexto(PDV_OBSERVACOES)
+    if (obsTexto) corpo.notes = obsTexto
+
+    if (clientePdvSelecionado) {
+        corpo.customer_id = Number(clientePdvSelecionado.id)
+    } else {
+        corpo.customer = customerPayload
+    }
+
+    if (modalidade === 'dine_in') {
+        const mesa = lerTexto(PDV_MESA)
+        if (!mesa) {
+            mostrarMensagemElemento(MENSAGEM_PDV, 'Informe o número da mesa.', 'erro')
+            return
+        }
+        corpo.table_number = mesa
+    } else if (modalidade === 'delivery') {
+        const addressIdSelecionado = PDV_SELECT_ENDERECO ? Number(PDV_SELECT_ENDERECO.value) : 0
+        if (Number.isInteger(addressIdSelecionado) && addressIdSelecionado > 0) {
+            corpo.address_id = addressIdSelecionado
+        } else {
+            const cepLimpo = limparDigitos(PDV_CEP ? PDV_CEP.value : '')
+            const rua = lerTexto(PDV_RUA)
+            const numeroCasa = lerTexto(PDV_NUMERO) || 'S/N'
+            const bairro = lerTexto(PDV_BAIRRO)
+            const cidade = lerTexto(PDV_CIDADE)
+            const estado = lerTexto(PDV_ESTADO).toUpperCase() || 'ES'
+            const referencia = lerTexto(PDV_REFERENCIA)
+            if (cepLimpo.length !== 8 && !rua) {
+                mostrarMensagemElemento(
+                    MENSAGEM_PDV,
+                    'Informe o CEP ou o endereço completo para entrega.',
+                    'erro'
+                )
+                return
+            }
+            const enderecoData = { numero_casa: numeroCasa, estado }
+            if (cepLimpo.length === 8) enderecoData.CEP = cepLimpo
+            if (rua) enderecoData.rua = rua
+            if (bairro) enderecoData.bairro = bairro
+            if (cidade) enderecoData.cidade = cidade
+            if (referencia) enderecoData.referencia = referencia
+            corpo.delivery_address_data = enderecoData
+        }
+
+        const taxaManual = calcularTaxaManualPdv()
+        if (Number.isNaN(taxaManual)) {
+            mostrarMensagemElemento(MENSAGEM_PDV, 'Informe uma taxa de entrega válida.', 'erro')
+            return
+        }
+        if (taxaManual !== undefined) {
+            corpo.delivery_fee = taxaManual
+        }
+    }
+
+    if (pagamento === 'Dinheiro') {
+        const trocoBruto = lerTexto(PDV_TROCO_PARA).replace(',', '.')
+        if (trocoBruto) {
+            const trocoNum = Number(trocoBruto)
+            if (!Number.isFinite(trocoNum) || trocoNum <= 0) {
+                mostrarMensagemElemento(MENSAGEM_PDV, 'Informe um valor válido para o troco.', 'erro')
+                return
+            }
+            corpo.change_for = trocoNum
+        }
+    }
+
+    if (encomendaAtiva) {
+        corpo.is_preorder = true
+        const notaEnc = lerTexto(PDV_ENCOMENDA_NOTA)
+        if (notaEnc) corpo.preorder_note = notaEnc
+    }
+
+    enviandoPdv = true
+    if (BTN_PDV_FINALIZAR) BTN_PDV_FINALIZAR.disabled = true
+
+    try {
+        const res = await requisicaoApi('/pedidos', {
+            method: 'POST',
+            comAuth: true,
+            body: corpo,
+        })
+        if (!res.ok || !res.dados) {
+            mostrarMensagemElemento(MENSAGEM_PDV, res.erro || 'Não foi possível finalizar o pedido no PDV.', 'erro')
+            return
+        }
+        const idNovo = res.dados.id
+        resetarFormularioPdv()
+        mostrarMensagemElemento(MENSAGEM_PDV, `Pedido #${idNovo} criado com sucesso pelo PDV!`, 'sucesso')
+        await Promise.all([carregarPedidos(), carregarDashboard(), carregarMenuItems(), carregarClientes()])
+    } finally {
+        enviandoPdv = false
+        if (BTN_PDV_FINALIZAR) BTN_PDV_FINALIZAR.disabled = false
+    }
+}
+
+function normalizarGradeHorariosEstado(bruto) {
+    const padrao = criarGradeHorariosPadrao()
+    if (!bruto || typeof bruto !== 'object') return padrao
+    for (const item of DIAS_SEMANA_HORARIOS) {
+        const entrada = bruto[item.dia]
+        if (!entrada || typeof entrada !== 'object') continue
+        const turnosBrutos = Array.isArray(entrada.shifts) ? entrada.shifts : []
+        const turnosLimpos = turnosBrutos
+            .filter((t) => t && typeof t === 'object')
+            .slice(0, 5)
+            .map((t) => ({
+                open: String(t.open || '18:30'),
+                close: String(t.close || '22:30'),
+            }))
+        padrao[item.dia] = {
+            enabled: Boolean(entrada.enabled),
+            shifts: turnosLimpos,
+        }
+    }
+    return padrao
+}
+
+function lerHorariosDoDom() {
+    if (!LISTA_HORARIOS_SEMANA) return normalizarGradeHorariosEstado(gradeHorariosAtual)
+    const linhasDias = LISTA_HORARIOS_SEMANA.querySelectorAll('.horarios__dia')
+    if (linhasDias.length === 0) return normalizarGradeHorariosEstado(gradeHorariosAtual)
+
+    const grade = {}
+    for (const linha of linhasDias) {
+        const dia = String(linha.dataset.dia || '')
+        if (!dia) continue
+        const checkAtivo = linha.querySelector('.horarios__dia__ativo')
+        const rowsTurnos = linha.querySelectorAll('.horarios__turno')
+        const shifts = []
+        for (const rowTurno of rowsTurnos) {
+            const inputOpen = rowTurno.querySelector('.horarios__input__open')
+            const inputClose = rowTurno.querySelector('.horarios__input__close')
+            shifts.push({
+                open: inputOpen ? String(inputOpen.value || '').trim() : '18:30',
+                close: inputClose ? String(inputClose.value || '').trim() : '22:30',
+            })
+        }
+        grade[dia] = {
+            enabled: Boolean(checkAtivo && checkAtivo.checked),
+            shifts,
+        }
+    }
+    return normalizarGradeHorariosEstado(grade)
+}
+
+function criarLinhaTurnoHorario(turno, listaTurnos) {
+    const rowTurno = document.createElement('div')
+    rowTurno.className = 'horarios__turno'
+
+    const lblAbre = document.createElement('label')
+    lblAbre.appendChild(document.createTextNode('Abre '))
+    const inputOpen = document.createElement('input')
+    inputOpen.type = 'time'
+    inputOpen.className = 'horarios__input__open'
+    inputOpen.value = turno.open || '18:30'
+    lblAbre.appendChild(inputOpen)
+
+    const lblFecha = document.createElement('label')
+    lblFecha.appendChild(document.createTextNode('Fecha '))
+    const inputClose = document.createElement('input')
+    inputClose.type = 'time'
+    inputClose.className = 'horarios__input__close'
+    inputClose.value = turno.close || '22:30'
+    lblFecha.appendChild(inputClose)
+
+    const btnRemover = document.createElement('button')
+    btnRemover.type = 'button'
+    btnRemover.className = 'admin__btn admin__btn--perigo'
+    btnRemover.textContent = 'Remover turno'
+    btnRemover.addEventListener('click', () => {
+        if (listaTurnos && rowTurno.parentNode === listaTurnos) {
+            listaTurnos.removeChild(rowTurno)
+        }
+        gradeHorariosAtual = lerHorariosDoDom()
+    })
+
+    rowTurno.appendChild(lblAbre)
+    rowTurno.appendChild(lblFecha)
+    rowTurno.appendChild(btnRemover)
+    return rowTurno
+}
+
+function renderizarHorariosSemana() {
+    if (!LISTA_HORARIOS_SEMANA) return
+    LISTA_HORARIOS_SEMANA.replaceChildren()
+
+    for (const item of DIAS_SEMANA_HORARIOS) {
+        const configDia = gradeHorariosAtual[item.dia] || {
+            enabled: true,
+            shifts: [{ open: '18:30', close: '22:30' }],
+        }
+        const linhaDia = document.createElement('div')
+        linhaDia.className = 'admin__card horarios__dia'
+        linhaDia.dataset.dia = item.dia
+        linhaDia.setAttribute('data-dia', item.dia)
+
+        const topoDia = document.createElement('div')
+        topoDia.className = 'horarios__dia__topo'
+
+        const labelAtivo = document.createElement('label')
+        labelAtivo.className = 'admin__check'
+        const checkAtivo = document.createElement('input')
+        checkAtivo.type = 'checkbox'
+        checkAtivo.className = 'horarios__dia__ativo'
+        checkAtivo.checked = Boolean(configDia.enabled)
+
+        const listaTurnos = document.createElement('div')
+        listaTurnos.className = 'horarios__turnos'
+
+        checkAtivo.addEventListener('change', () => {
+            if (checkAtivo.checked && listaTurnos.querySelectorAll('.horarios__turno').length === 0) {
+                listaTurnos.appendChild(criarLinhaTurnoHorario({ open: '18:30', close: '22:30' }, listaTurnos))
+            }
+            gradeHorariosAtual = lerHorariosDoDom()
+        })
+        labelAtivo.appendChild(checkAtivo)
+        labelAtivo.appendChild(document.createTextNode(` ${item.nome}`))
+        topoDia.appendChild(labelAtivo)
+
+        const btnAdd = document.createElement('button')
+        btnAdd.type = 'button'
+        btnAdd.className = 'admin__btn horarios__btn__add'
+        btnAdd.textContent = '+ Adicionar turno'
+        btnAdd.addEventListener('click', () => {
+            if (listaTurnos.querySelectorAll('.horarios__turno').length >= 5) {
+                mostrarMensagemElemento(MENSAGEM_HORARIOS, 'Informe no máximo 5 turnos por dia.', 'erro')
+                return
+            }
+            listaTurnos.appendChild(criarLinhaTurnoHorario({ open: '11:00', close: '14:30' }, listaTurnos))
+            gradeHorariosAtual = lerHorariosDoDom()
+        })
+        topoDia.appendChild(btnAdd)
+        linhaDia.appendChild(topoDia)
+
+        for (const turno of configDia.shifts) {
+            listaTurnos.appendChild(criarLinhaTurnoHorario(turno, listaTurnos))
+        }
+        linhaDia.appendChild(listaTurnos)
+        LISTA_HORARIOS_SEMANA.appendChild(linhaDia)
+    }
+}
+
+async function salvarHorariosFuncionamento() {
+    if (salvandoHorarios || (BTN_SALVAR_HORARIOS && BTN_SALVAR_HORARIOS.disabled)) return
+    mostrarMensagemElemento(MENSAGEM_HORARIOS, '', null)
+
+    const gradeAtualizada = lerHorariosDoDom()
+    const autoAtivo = CHECK_HORARIO_AUTOMATICO ? Boolean(CHECK_HORARIO_AUTOMATICO.checked) : true
+
+    for (const item of DIAS_SEMANA_HORARIOS) {
+        const cfgDia = gradeAtualizada[item.dia]
+        if (cfgDia.enabled && cfgDia.shifts.length === 0) {
+            mostrarMensagemElemento(
+                MENSAGEM_HORARIOS,
+                'Adicione ao menos um turno para cada dia marcado como aberto.',
+                'erro'
+            )
+            return
+        }
+        for (const turno of cfgDia.shifts) {
+            if (!turno.open || !turno.close) {
+                mostrarMensagemElemento(MENSAGEM_HORARIOS, 'Revise os dias e horários informados antes de salvar.', 'erro')
+                return
+            }
+            if (turno.open === turno.close) {
+                mostrarMensagemElemento(
+                    MENSAGEM_HORARIOS,
+                    'Horário de fechamento não pode ser igual ao de abertura.',
+                    'erro'
+                )
+                return
+            }
+        }
+    }
+
+    salvandoHorarios = true
+    if (BTN_SALVAR_HORARIOS) BTN_SALVAR_HORARIOS.disabled = true
+
+    try {
+        const res = await requisicaoApi('/store/schedule', {
+            method: 'PUT',
+            comAuth: true,
+            body: {
+                auto_schedule_enabled: autoAtivo,
+                business_hours: gradeAtualizada,
+            },
+        })
+        if (!res.ok || !res.dados) {
+            mostrarMensagemElemento(
+                MENSAGEM_HORARIOS,
+                res.erro || 'Não foi possível salvar os horários de funcionamento.',
+                'erro'
+            )
+            return
+        }
+        horarioAutomaticoAtivo = Boolean(res.dados.auto_schedule_enabled)
+        gradeHorariosAtual = normalizarGradeHorariosEstado(res.dados.business_hours || gradeAtualizada)
+        if (res.dados.is_open !== undefined) {
+            atualizarUiStatusLoja(res.dados.is_open)
+        }
+        renderizarHorariosSemana()
+        mostrarMensagemElemento(MENSAGEM_HORARIOS, 'Horários de funcionamento salvos com sucesso.', 'sucesso')
+    } finally {
+        salvandoHorarios = false
+        if (BTN_SALVAR_HORARIOS) BTN_SALVAR_HORARIOS.disabled = false
+    }
+}
+
+if (PDV_BUSCA_ITEM) {
+    PDV_BUSCA_ITEM.addEventListener('input', renderizarCatalogoPdv)
+}
+if (PDV_BUSCA_CLIENTE) {
+    PDV_BUSCA_CLIENTE.addEventListener('input', () => {
+        if (timerBuscaClientePdv) clearTimeout(timerBuscaClientePdv)
+        timerBuscaClientePdv = setTimeout(buscarClientesPdv, 180)
+    })
+}
+if (BTN_PDV_TOGGLE_NOVO_CLIENTE) {
+    BTN_PDV_TOGGLE_NOVO_CLIENTE.addEventListener('click', () => {
+        novoClientePdvAberto = !novoClientePdvAberto
+        if (PDV_FORM_NOVO_CLIENTE) {
+            PDV_FORM_NOVO_CLIENTE.hidden = !novoClientePdvAberto
+        }
+        if (novoClientePdvAberto && clientePdvSelecionado) {
+            clientePdvSelecionado = null
+            atualizarResumoClientePdv()
+            preencherSelectEnderecosPdv([])
+        }
+    })
+}
+if (PDV_NOVO_TELEFONE) {
+    PDV_NOVO_TELEFONE.addEventListener('input', () => {
+        PDV_NOVO_TELEFONE.value = mascaraTelefone(PDV_NOVO_TELEFONE.value)
+    })
+}
+if (PDV_MODALIDADE) {
+    PDV_MODALIDADE.addEventListener('change', atualizarVisibilidadeModalidadePdv)
+    PDV_MODALIDADE.addEventListener('input', atualizarVisibilidadeModalidadePdv)
+}
+if (PDV_SELECT_ENDERECO) {
+    PDV_SELECT_ENDERECO.addEventListener('change', () => {
+        if (!clientePdvSelecionado || !Array.isArray(clientePdvSelecionado.addresses)) return
+        const end = clientePdvSelecionado.addresses.find((a) => String(a.id) === String(PDV_SELECT_ENDERECO.value))
+        if (!end) return
+        if (PDV_CEP) PDV_CEP.value = mascaraCep(end.CEP || '')
+        if (PDV_ESTADO) PDV_ESTADO.value = String(end.estado || 'ES').toUpperCase()
+        if (PDV_RUA) PDV_RUA.value = String(end.rua || '')
+        if (PDV_NUMERO) PDV_NUMERO.value = String(end.numero_casa || '')
+        if (PDV_BAIRRO) PDV_BAIRRO.value = String(end.bairro || '')
+        if (PDV_CIDADE) PDV_CIDADE.value = String(end.cidade || '')
+        if (PDV_REFERENCIA) PDV_REFERENCIA.value = String(end.referencia || '')
+        if (limparDigitos(end.CEP || '').length === 8) {
+            consultarCepPdv()
+        }
+    })
+}
+if (PDV_CEP) {
+    PDV_CEP.addEventListener('input', () => {
+        PDV_CEP.value = mascaraCep(PDV_CEP.value)
+        if (limparDigitos(PDV_CEP.value).length === 8) {
+            consultarCepPdv()
+        }
+    })
+}
+if (BTN_PDV_SEM_NUMERO && PDV_NUMERO) {
+    BTN_PDV_SEM_NUMERO.addEventListener('click', () => {
+        PDV_NUMERO.value = 'S/N'
+    })
+}
+if (PDV_TAXA_MANUAL) {
+    PDV_TAXA_MANUAL.addEventListener('input', atualizarPreviewTotalPdv)
+}
+if (BTN_PDV_FINALIZAR) {
+    BTN_PDV_FINALIZAR.addEventListener('click', finalizarPedidoPdv)
+}
+if (BTN_SALVAR_HORARIOS) {
+    BTN_SALVAR_HORARIOS.addEventListener('click', salvarHorariosFuncionamento)
+}
+
 if (BTN_SAIR) {
     BTN_SAIR.addEventListener('click', () => {
         bloquearPainel('Sessão encerrada. Entre com uma conta de administrador para continuar.')
@@ -2787,6 +3837,10 @@ async function verificarAcessoAdmin() {
     if (relatosAtivos) {
         tarefas.push(carregarRelatos())
     }
+    renderizarAdicionaisPdv()
+    renderizarComandaPdv()
+    atualizarVisibilidadeModalidadePdv()
+    renderizarHorariosSemana()
     await Promise.all(tarefas)
 }
 

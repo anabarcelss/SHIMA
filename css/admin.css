@@ -849,3 +849,175 @@
 #adminConteudo .admin__campo__taxa .admin__btn {
     align-self: flex-start;
 }
+
+#adminConteudo .admin__badge--origem {
+    border: 1px solid rgba(244, 223, 131, 0.55);
+    background-color: rgba(168, 130, 66, 0.2);
+    color: var(--branco-destaque);
+}
+
+#adminConteudo .pdv__layout {
+    display: grid;
+    grid-template-columns: minmax(0, 65%) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+}
+
+#adminConteudo .pdv__catalogo,
+#adminConteudo .pdv__lateral {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+#adminConteudo .pdv__topo__catalogo {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+#adminConteudo .pdv__categorias,
+#adminConteudo .pdv__adicionais {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+#adminConteudo .pdv__grade {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 12px;
+    max-height: 460px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+#adminConteudo .pdv__item__card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+#adminConteudo .pdv__item__preco {
+    margin: 0;
+    font-family: Poppins, sans-serif;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--dourado-texto);
+}
+
+#adminConteudo .pdv__bloco {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+#adminConteudo .pdv__cliente__busca {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+#adminConteudo .pdv__cliente__busca input {
+    flex: 1;
+    min-width: 170px;
+}
+
+#adminConteudo .pdv__cliente__selecionado {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid rgba(244, 223, 131, 0.45);
+    border-radius: 6px;
+}
+
+#adminConteudo .pdv__novo__cliente,
+#adminConteudo .pdv__grupo__entrega {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+#adminConteudo .pdv__grid__endereco {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+#adminConteudo .pdv__comanda {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+#adminConteudo .pdv__comanda__linha {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid rgba(244, 223, 131, 0.35);
+    border-radius: 6px;
+}
+
+#adminConteudo .pdv__comanda__controles {
+    display: flex;
+    gap: 6px;
+}
+
+#adminConteudo .pdv__total__linha {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: Poppins, sans-serif;
+    font-size: 1.05rem;
+    color: var(--branco-destaque);
+    margin: 4px 0;
+}
+
+#adminConteudo .pdv__total__linha strong {
+    color: var(--dourado-texto);
+}
+
+#adminConteudo .horarios__lista {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 14px 0;
+}
+
+#adminConteudo .horarios__dia__topo {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+#adminConteudo .horarios__turnos {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+#adminConteudo .horarios__turno {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+@media (max-width: 900px) {
+    #adminConteudo .pdv__layout {
+        grid-template-columns: 1fr;
+    }
+
+    #adminConteudo .pdv__grid__endereco {
+        grid-template-columns: 1fr;
+    }
+}

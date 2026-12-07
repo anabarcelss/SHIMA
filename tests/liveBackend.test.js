@@ -615,4 +615,107 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         await adminPage.flushAsync(250)
         assert.equal(adminPage.document.querySelector('#modalConfigImpressora').open, false)
     })
+
+    it('T-LIVE-05: Admin cria pedido PDV silencioso -> cliente tenta logar (401) -> faz upgrade em cadastro.html -> vê pedido PDV em perfil.html', async () => {
+        const sufixo = `${Date.now().toString().slice(-6)}`
+        const foneSilencioso = `5599${sufixo.slice(0, 5)}12`.slice(0, 11)
+        const cpfUpgrade = gerarCpfValido(81)
+        const adminCpf = gerarCpfValido(82)
+
+        const adminUser = await dataSource.Customer.create({
+            name: `Admin Live PDV ${sufixo}`,
+            password: await EncryptPassword('AdminLivePdv123!'),
+            cpf: adminCpf,
+            address: 'Rua Admin Live, 1',
+            phone: `2798${sufixo.slice(0, 5)}99`.slice(0, 11),
+            role: 'admin',
+        })
+        createdCustomerIds.push(adminUser.id)
+
+        const prato = await dataSource.Menu_item.findOne({ order: [['id', 'ASC']] })
+        assert.ok(prato, 'Deve existir ao menos um item no cardápio MySQL')
+
+        // Login real como admin via login.html
+        const adminLoginPage = loadHtmlPage('html/login.html', { apiUrl: liveUrl })
+        await adminLoginPage.setInput('#identificador', adminUser.phone)
+        await adminLoginPage.setInput('#senha', 'AdminLivePdv123!')
+        await adminLoginPage.submitForm('#formLogin')
+        await adminLoginPage.flushAsync(250)
+        const tokenAdmin = adminLoginPage.cookieJar.get('shima_access_token')
+        assert.ok(tokenAdmin)
+
+        // Admin abre admin.html, entra na aba PDV e lança pedido para cliente inédito
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: liveUrl,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminUser.id, name: adminUser.name }) },
+        })
+        await adminPage.flushAsync(250)
+        await adminPage.document.querySelector('#tabPdv').click()
+        await adminPage.flushAsync(200)
+
+        const cardPrato = adminPage.document
+            .querySelectorAll('#pdvGradeItens .pdv__item__card')
+            .find((c) => !c.querySelector('button').disabled)
+        assert.ok(cardPrato)
+        await cardPrato.querySelector('button').click()
+
+        await adminPage.document.querySelector('#btnPdvToggleNovoCliente').click()
+        await adminPage.setInput('#pdvNovoNome', `Silencioso Live ${sufixo}`)
+        await adminPage.setInput('#pdvNovoTelefone', foneSilencioso)
+        await adminPage.setInput('#pdvModalidade', 'pickup')
+        await adminPage.setInput('#pdvPagamento', 'Pix')
+        await adminPage.document.querySelector('#btnPdvFinalizar').click()
+        await adminPage.flushAsync(400)
+
+        const clienteSilenciosoDb = await dataSource.Customer.findOne({ where: { phone: foneSilencioso } })
+        assert.ok(clienteSilenciosoDb)
+        assert.equal(clienteSilenciosoDb.password, null)
+        assert.equal(clienteSilenciosoDb.cpf, null)
+        createdCustomerIds.push(clienteSilenciosoDb.id)
+
+        const pedidoPdvDb = await dataSource.Order.findOne({
+            where: { customer_id: clienteSilenciosoDb.id },
+            order: [['id', 'DESC']],
+        })
+        assert.ok(pedidoPdvDb)
+        assert.equal(pedidoPdvDb.origin, 'pdv')
+        createdOrderIds.push(pedidoPdvDb.id)
+
+        // Cliente tenta logar antes de ativar -> 401 uniforme
+        const preLoginPage = loadHtmlPage('html/login.html', { apiUrl: liveUrl })
+        await preLoginPage.setInput('#identificador', foneSilencioso)
+        await preLoginPage.setInput('#senha', 'QualquerSenha123!')
+        await preLoginPage.submitForm('#formLogin')
+        await preLoginPage.flushAsync(250)
+        assert.ok(preLoginPage.document.querySelector('#mensagemLogin').textContent.includes('Dados de acesso inválidos'))
+
+        // Cliente faz upgrade em cadastro.html mantendo mesmo ID
+        const cadPage = loadHtmlPage('html/cadastro.html', { apiUrl: liveUrl })
+        await cadPage.setInput('#nome', `Ativado Live ${sufixo}`)
+        await cadPage.setInput('#telefone', foneSilencioso)
+        await cadPage.setInput('#cpf', cpfUpgrade)
+        await cadPage.setInput('#senha', 'SenhaUpgradeLive123!')
+        await cadPage.setInput('#crie__senha', 'SenhaUpgradeLive123!')
+        await cadPage.setInput('#cep', '29010000')
+        await cadPage.setInput('#rua', 'Rua Live Upgrade')
+        await cadPage.setInput('#numero', '77')
+        await cadPage.setInput('#bairro', 'Centro')
+        await cadPage.setInput('#cidade', 'Vitória')
+        await cadPage.setInput('#referencia', 'Loja')
+        await cadPage.submitForm('#formCadastro')
+        await cadPage.flushAsync(350)
+
+        const tokenUpgrade = cadPage.cookieJar.get('shima_access_token')
+        assert.ok(tokenUpgrade)
+
+        // Cliente acessa perfil.html e enxerga o pedido antigo feito no PDV
+        const perfilPage = loadHtmlPage('html/perfil.html', {
+            apiUrl: liveUrl,
+            initialCookies: { shima_access_token: tokenUpgrade },
+            initialStorage: { shima_usuario: JSON.stringify({ id: clienteSilenciosoDb.id, name: `Ativado Live ${sufixo}` }) },
+        })
+        await perfilPage.flushAsync(250)
+        assert.ok(perfilPage.document.querySelector('#listaPedidosPerfil').textContent.includes(`#${pedidoPdvDb.id}`))
+    })
 })

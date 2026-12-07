@@ -1341,7 +1341,7 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await adminPage.flushAsync(60)
         assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
         assert.equal(adminPage.document.querySelector('#nomeUsuario').textContent, nomeLongo)
-        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 7)
+        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 9)
         const cardsMenuAdmin = adminPage.document.querySelectorAll('#listaMenuItems .admin__card')
         assert.ok(cardsMenuAdmin.length > 0)
         assert.equal(cardsMenuAdmin[0]._innerHTMLWrites, 0)
@@ -3279,5 +3279,76 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             assert.equal(avisoMenu.hidden, true)
             assert.equal(avisoMenu.textContent, '')
         }
+    })
+
+    it('REG-056: coexistência intacta de #modalPedido com a aba PDV e bloqueio de clique em itens com stock <= 0 no PDV', async () => {
+        const cpfAdmin = gerarCpfValido(72)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG056',
+            password: 'SenhaAdminReg056!',
+            cpf: cpfAdmin,
+            phone: '27999003344',
+            address: 'Rua Reg, 56',
+            role: 'admin',
+        })
+        const itemEsgotadoId = mockServer.state.nextMenuId++
+        mockServer.state.menuItems.push({
+            id: itemEsgotadoId,
+            name: 'Combo Esgotado REG056',
+            category: 'Combos Simples',
+            price: 60.0,
+            quantity: 12,
+            stock: 0,
+            ingredients: 'Salmão',
+            images: [],
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG056' }) },
+        })
+        await adminPage.flushAsync(80)
+
+        // #btnNovoPedido e #modalPedido continuam funcionando na aba Pedidos
+        const tabPedidos = adminPage.document.querySelectorAll('.admin__tab').find((b) => b.dataset.aba === 'pedidos')
+        await tabPedidos.click()
+        await adminPage.document.querySelector('#btnNovoPedido').click()
+        assert.equal(adminPage.document.querySelector('#modalPedido').open, true)
+        await adminPage.document.querySelector('#btnFecharModalPedido').click()
+        assert.equal(adminPage.document.querySelector('#modalPedido').open, false)
+
+        // Na aba PDV, item com stock <= 0 aparece marcado como Indisponível e disabled, sem entrar na comanda
+        await adminPage.document.querySelector('#tabPdv').click()
+        await adminPage.flushAsync(80)
+        const cardEsgotado = adminPage.document
+            .querySelectorAll('#pdvGradeItens .pdv__item__card')
+            .find((c) => c.textContent.includes('Combo Esgotado REG056'))
+        assert.ok(cardEsgotado && cardEsgotado.textContent.includes('Indisponível'))
+        const btnAdd = cardEsgotado.querySelector('button')
+        assert.equal(btnAdd.disabled, true)
+    })
+
+    it('REG-057: normalização preserva DDD 55 tanto no cadastro silencioso do PDV quanto no modal OTP de login', async () => {
+        const pageLogin = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        const api = pageLogin.context.window.SHIMA_API
+        assert.equal(api.normalizarTelefone('+55 (55) 99887-7665'), '55998877665')
+        assert.equal(api.normalizarTelefone('005527988460527'), '27988460527')
+        assert.equal(api.normalizarTelefone('05527988460527'), '27988460527')
+
+        await pageLogin.document.querySelector('#btnEsqueciSenha').click()
+        await pageLogin.setInput('#otpTelefone', '+55 (55) 99887-7665')
+        assert.equal(pageLogin.document.querySelector('#otpTelefone').value, '(55) 99887-7665')
+        await pageLogin.submitForm('#formOtpTelefone')
+        await pageLogin.flushAsync(60)
+        const forgotReq = mockServer.state.requests
+            .filter((r) => r.path === '/auth/forgot-password')
+            .at(-1)
+        assert.ok(forgotReq)
+        const sentBody = typeof forgotReq.body === 'string' ? JSON.parse(forgotReq.body) : forgotReq.body
+        assert.equal(sentBody.phone, '55998877665')
     })
 })

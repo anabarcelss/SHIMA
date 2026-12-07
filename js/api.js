@@ -165,6 +165,66 @@
             'A impressora demorou para responder. Verifique o cabo ou a rede da impressora.',
         'Falha ao imprimir comanda na impressora térmica.':
             'Não foi possível concluir a impressão da comanda.',
+        'Dados inválidos para cadastro rápido de cliente no PDV':
+            'Informe nome e telefone válidos para cadastrar o cliente no PDV.',
+        'Nome e telefone válidos são obrigatórios para cadastrar cliente pelo PDV':
+            'Informe nome e telefone válidos para cadastrar o cliente no PDV.',
+        'Origem do pedido inválida. Opções permitidas: site, pdv, whatsapp':
+            'Origem do pedido inválida.',
+        'Tipo de reenvio WhatsApp inválido. Opções permitidas: confirmation, dispatch':
+            'Tipo de notificação WhatsApp inválido.',
+        'Apenas administradores podem usar opções de PDV':
+            'Apenas administradores podem registrar pedidos pelo PDV.',
+        'Não foi possível localizar ou cadastrar o cliente para este pedido':
+            'Não foi possível identificar ou cadastrar o cliente do pedido.',
+        'Bot desconectado. Verifique a leitura do QR Code no container bot.':
+            'Bot desconectado. Verifique a leitura do QR Code no container bot.',
+        'Serviço de envio de código via WhatsApp indisponível no momento. Tente novamente em instantes.':
+            'Serviço de envio de código via WhatsApp indisponível no momento. Tente novamente em instantes.',
+        'Falha ao enviar mensagem pelo WhatsApp.':
+            'Não foi possível enviar a mensagem pelo WhatsApp no momento.',
+        'Informe um telefone válido com DDD para recuperar ou ativar sua conta.':
+            'Informe um telefone válido com DDD para recuperar ou ativar sua conta.',
+        'Aguarde 60 segundos antes de solicitar um novo código.':
+            'Aguarde 60 segundos antes de solicitar um novo código.',
+        'Telefone inválido para redefinição de senha.':
+            'Informe um telefone válido com DDD.',
+        'Informe o código de 6 dígitos enviado no WhatsApp.':
+            'Informe o código de 6 dígitos enviado no WhatsApp.',
+        'A nova senha deve ter no mínimo 8 caracteres.':
+            'A nova senha deve ter no mínimo 8 caracteres.',
+        'Confirmação de senha não confere.':
+            'A confirmação de senha não confere.',
+        'Código expirado ou inválido. Solicite um novo código pelo WhatsApp.':
+            'Código expirado ou inválido. Solicite um novo código pelo WhatsApp.',
+        'Limite de tentativas excedido. Solicite um novo código pelo WhatsApp.':
+            'Limite de tentativas excedido. Solicite um novo código pelo WhatsApp.',
+        'Telefone já cadastrado com senha ativa. Use o login ou recupere sua senha.':
+            'Este telefone já possui uma conta ativa. Faça login ou recupere sua senha.',
+        'CPF já cadastrado para outro cliente.':
+            'Este CPF já está cadastrado em outra conta.',
+        'Campo auto_schedule_enabled deve ser booleano (true ou false)':
+            'Informe corretamente se o horário automático está ativo.',
+        'Configuração de horários semanal inválida':
+            'Revise os dias e horários informados antes de salvar.',
+        'Turnos de funcionamento não podem se sobrepor no mesmo dia':
+            'Os turnos do mesmo dia não podem se sobrepor.',
+        'Acesso negado: recurso exclusivo para administradores.':
+            'Acesso negado: recurso exclusivo para administradores.',
+        'Código inválido ou expirado. Solicite um novo código.':
+            'Código inválido ou expirado. Solicite um novo código.',
+        'Informe o código de 6 dígitos enviado no WhatsApp':
+            'Informe o código de 6 dígitos enviado no WhatsApp.',
+        'Não é possível reenviar WhatsApp para um pedido cancelado.':
+            'Não é possível reenviar WhatsApp para um pedido cancelado.',
+        'Adicione ao menos um turno para cada dia marcado como aberto':
+            'Adicione ao menos um turno para cada dia marcado como aberto.',
+        'Existem turnos com horários sobrepostos no mesmo dia':
+            'Existem turnos com horários sobrepostos no mesmo dia.',
+        'Horário de fechamento não pode ser igual ao de abertura':
+            'Horário de fechamento não pode ser igual ao de abertura.',
+        'Máximo de 5 turnos por dia':
+            'Informe no máximo 5 turnos por dia.',
     }
 
     // Espelha localhost vs 127.0.0.1 em dev e força HTTPS em domínios externos de produção
@@ -250,10 +310,14 @@
         return String(valor || '').replace(/\D/g, '')
     }
 
-    // Normaliza DDI 55 e zero à esquerda do DDD sem cortar o DDD 55 do RS
+    // Normaliza prefixos internacionais (+55 / 0055 / 055) e zero à esquerda sem cortar o DDD 55 do RS
     function normalizarTelefone(valor) {
         let digitos = limparDigitos(valor)
-        if ((digitos.length === 13 || digitos.length === 14) && digitos.startsWith('550')) {
+        if (digitos.startsWith('0055') && digitos.length >= 14) {
+            digitos = digitos.slice(4)
+        } else if (digitos.startsWith('055') && digitos.length >= 13) {
+            digitos = digitos.slice(3)
+        } else if ((digitos.length === 13 || digitos.length === 14) && digitos.startsWith('550')) {
             digitos = digitos.slice(3)
         } else if ((digitos.length === 12 || digitos.length === 13) && digitos.startsWith('55')) {
             digitos = digitos.slice(2)
@@ -504,6 +568,12 @@
                 }
                 return 'O restaurante está fechado no momento. Você pode fazer uma encomenda, sujeita à confirmação do restaurante.'
             }
+            if (dados && typeof dados.msg === 'string') {
+                const msgLimpa = dados.msg.trim()
+                if (Object.prototype.hasOwnProperty.call(MENSAGENS_VALIDACAO_SEGURAS, msgLimpa)) {
+                    return MENSAGENS_VALIDACAO_SEGURAS[msgLimpa]
+                }
+            }
             return 'Não foi possível concluir esta ação. Faça login novamente.'
         }
         if (status === 404) {
@@ -519,6 +589,12 @@
             return 'Os dados informados são muito longos. Revise os campos e tente novamente.'
         }
         if (status === 429) {
+            if (dados && typeof dados.msg === 'string') {
+                const msgLimpa = dados.msg.trim()
+                if (Object.prototype.hasOwnProperty.call(MENSAGENS_VALIDACAO_SEGURAS, msgLimpa)) {
+                    return MENSAGENS_VALIDACAO_SEGURAS[msgLimpa]
+                }
+            }
             const resetHeader = headers ? headers.get('RateLimit-Reset') : null
             const segundos = calcularSegundosReset(resetHeader)
             if (!segundos) {

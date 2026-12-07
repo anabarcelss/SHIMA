@@ -720,4 +720,71 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         assert.ok(listaText.includes('<script>window.pwn=1</script>'))
         assert.equal(adminPage.context.window.pwn, undefined)
     })
+
+    it('SEC-010: auditoria anti-XSS, CSP e zero vazamento técnico nas mensagens do PDV, WhatsApp e OTP', async () => {
+        const mensagensNovas = [
+            'Acesso negado: recurso exclusivo para administradores.',
+            'Código inválido ou expirado. Solicite um novo código.',
+            'Aguarde 60 segundos antes de solicitar um novo código.',
+            'Informe o código de 6 dígitos enviado no WhatsApp',
+            'Bot desconectado. Verifique a leitura do QR Code no container bot.',
+            'Serviço de envio de código via WhatsApp indisponível no momento. Tente novamente em instantes.',
+            'Não é possível reenviar WhatsApp para um pedido cancelado.',
+            'Adicione ao menos um turno para cada dia marcado como aberto',
+            'Existem turnos com horários sobrepostos no mesmo dia',
+            'Horário de fechamento não pode ser igual ao de abertura',
+        ]
+
+        const loginPage = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        const api = loginPage.context.window.SHIMA_API
+        for (const bruta of mensagensNovas) {
+            const statusTeste = bruta.includes('Bot desconectado') || bruta.includes('indisponível')
+                ? 503
+                : (bruta.includes('60 segundos') ? 429 : (bruta.includes('Acesso negado') ? 403 : 400))
+            const amigavel = api.obterMensagemErroSegura(statusTeste, { msg: bruta })
+            assertSemVazamentoTecnico(amigavel)
+            assert.notEqual(amigavel, 'Serviço temporariamente indisponível. Tente novamente em instantes.')
+        }
+
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin SEC010',
+            password: 'SenhaSec010Admin!',
+            cpf: gerarCpfValido(77),
+            phone: '27988001122',
+            address: 'Rua Segura, 10',
+            role: 'admin',
+        })
+        mockServer.state.orders.push({
+            id: 995,
+            customer_id: adminId,
+            order_items_id: 1,
+            total_amount: 49.9,
+            status: 'Confirmado',
+            origin: 'pdv',
+            whatsapp_status: 'failed',
+            whatsapp_error: '<img src=x onerror="window.xssWa=1">',
+            payment_method: 'Dinheiro',
+            order_date: new Date().toISOString(),
+            order_items: [],
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC010' }) },
+        })
+        await adminPage.flushAsync(80)
+        await adminPage.document.querySelectorAll('.admin__tab').find((b) => b.dataset.aba === 'pedidos').click()
+        await adminPage.flushAsync(60)
+        const listaText = adminPage.document.querySelector('#listaPedidos').textContent
+        assert.ok(listaText.includes('<img src=x onerror="window.xssWa=1">'))
+        assert.equal(adminPage.context.window.xssWa, undefined)
+        assert.equal(adminPage.document.querySelector('#listaPedidos')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#aba_pdv')._innerHTMLWrites, 0)
+        assert.equal(adminPage.document.querySelector('#aba_horarios')._innerHTMLWrites, 0)
+        const storedUser = JSON.parse(adminPage.localStorage.getItem('shima_usuario'))
+        assert.deepEqual(Object.keys(storedUser).sort(), ['id', 'name'])
+    })
 })

@@ -363,6 +363,9 @@ async function createMockBackendServer(initialOptions = {}) {
         orders: [],
         sentOrders: [],
         sentDispatches: [],
+        sentTexts: [],
+        otpCooldowns: new Map(),
+        lastOtpByPhone: {},
         deviceProfiles: [],
         errorReports: [],
         errorReportsEnabled:
@@ -371,6 +374,16 @@ async function createMockBackendServer(initialOptions = {}) {
                 : true,
         storeOpen: initialOptions.storeOpen !== undefined ? Boolean(initialOptions.storeOpen) : true,
         storeClosedMessage: initialOptions.storeClosedMessage || null,
+        autoScheduleEnabled: initialOptions.autoScheduleEnabled !== undefined ? Boolean(initialOptions.autoScheduleEnabled) : true,
+        businessHours: initialOptions.businessHours || {
+            '0': { enabled: true, shifts: [{ open: '18:30', close: '22:30' }] },
+            '1': { enabled: true, shifts: [{ open: '18:30', close: '22:30' }] },
+            '2': { enabled: true, shifts: [{ open: '18:30', close: '22:30' }] },
+            '3': { enabled: true, shifts: [{ open: '18:30', close: '22:30' }] },
+            '4': { enabled: true, shifts: [{ open: '18:30', close: '22:30' }] },
+            '5': { enabled: true, shifts: [{ open: '18:30', close: '22:30' }] },
+            '6': { enabled: true, shifts: [{ open: '18:30', close: '22:30' }] },
+        },
         botReady: initialOptions.botReady !== undefined ? Boolean(initialOptions.botReady) : true,
         printerOnline: initialOptions.printerOnline !== undefined ? Boolean(initialOptions.printerOnline) : true,
         printerMode: initialOptions.printerMode || 'mock',
@@ -592,12 +605,38 @@ async function createMockBackendServer(initialOptions = {}) {
                     })
                     return
                 }
-                if (state.users.some((u) => u.cpf === cleanCpf)) {
+                const existingByCpf = state.users.find((u) => u.cpf && u.cpf === cleanCpf)
+                const existingByPhone = state.users.find((u) => u.phone === cleanPhone)
+                if (existingByPhone && existingByPhone.password !== null && existingByPhone.password !== undefined) {
+                    sendJson(res, 400, { msg: 'Telefone já cadastrado', status: 400 })
+                    return
+                }
+                if (existingByCpf && (!existingByPhone || existingByCpf.id !== existingByPhone.id)) {
                     sendJson(res, 400, { msg: 'CPF já cadastrado', status: 400 })
                     return
                 }
-                if (state.users.some((u) => u.phone === cleanPhone)) {
-                    sendJson(res, 400, { msg: 'Telefone já cadastrado', status: 400 })
+
+                if (existingByPhone && (existingByPhone.password === null || existingByPhone.password === undefined)) {
+                    const novoEndereco = {
+                        id: state.nextAddressId++,
+                        customer_id: existingByPhone.id,
+                        name: address.name || 'Principal',
+                        CEP: cleanCep,
+                        estado: String(address.estado || '').trim().toUpperCase(),
+                        rua: String(address.rua || '').trim(),
+                        numero_casa: String(address.numero_casa || '').trim(),
+                        bairro: String(address.bairro || '').trim(),
+                        cidade: String(address.cidade || '').trim(),
+                        referencia: address.referencia ?? null,
+                    }
+                    state.addresses.push(novoEndereco)
+                    existingByPhone.name = String(name).trim()
+                    existingByPhone.password = password
+                    existingByPhone.cpf = cleanCpf
+                    existingByPhone.address = `${novoEndereco.rua}, ${novoEndereco.numero_casa} - ${novoEndereco.bairro}, ${novoEndereco.cidade}/${novoEndereco.estado}`
+                    existingByPhone.addresses = state.addresses.filter((a) => a.customer_id === existingByPhone.id)
+                    const { password: _pwUp, reset_code_hash: _rc, reset_expires_at: _re, reset_attempts: _ra, reset_requested_at: _rr, ...publicUpgraded } = existingByPhone
+                    sendJson(res, 201, { msg: 'Usuário criado com sucesso', user: publicUpgraded, upgraded: true })
                     return
                 }
 
@@ -605,6 +644,7 @@ async function createMockBackendServer(initialOptions = {}) {
                 const novoEndereco = {
                     id: state.nextAddressId++,
                     customer_id: novoUserId,
+                    name: address.name || 'Principal',
                     CEP: cleanCep,
                     estado: String(address.estado || '').trim().toUpperCase(),
                     rua: String(address.rua || '').trim(),
@@ -1329,16 +1369,49 @@ async function createMockBackendServer(initialOptions = {}) {
                 return
             }
 
-            if (req.method === 'POST' && cleanPath === '/pedidos') {
+                if (req.method === 'POST' && cleanPath === '/pedidos') {
                 const authUser = requireAuth()
                 if (!authUser) return
-                const targetCustomerId =
-                    authUser.role === 'admin' && body.customer_id !== undefined
-                        ? Number(body.customer_id)
-                        : authUser.id
+                const hasPdvOnlyFields =
+                    Boolean(body.customer) ||
+                    Boolean(body.delivery_address_data) ||
+                    (body.origin !== undefined && String(body.origin).toLowerCase() !== 'site')
+                if (authUser.role !== 'admin' && hasPdvOnlyFields) {
+                    sendJson(res, 403, { msg: 'Acesso negado: recurso exclusivo para administradores.', status: 403 })
+                    return
+                }
                 if (authUser.role !== 'admin' && body.customer_id !== undefined && Number(body.customer_id) !== authUser.id) {
                     sendJson(res, 403, { msg: 'Acesso negado.', status: 403 })
                     return
+                }
+
+                let targetCustomerId =
+                    authUser.role === 'admin' && body.customer_id !== undefined
+                        ? Number(body.customer_id)
+                        : authUser.id
+
+                if (authUser.role === 'admin' && body.customer && body.customer_id === undefined) {
+                    const custName = String(body.customer.name || '').trim()
+                    const custPhone = normalizePhone(body.customer.phone || '')
+                    if (!custName || custName.length < 2 || !isValidPhone(custPhone)) {
+                        sendJson(res, 400, { msg: 'Dados do cliente inválidos para o pedido.', status: 400 })
+                        return
+                    }
+                    let existingSilent = state.users.find((u) => u.phone === custPhone)
+                    if (!existingSilent) {
+                        existingSilent = {
+                            id: state.nextId++,
+                            name: custName,
+                            password: null,
+                            cpf: null,
+                            phone: custPhone,
+                            address: null,
+                            role: 'user',
+                            addresses: [],
+                        }
+                        state.users.push(existingSilent)
+                    }
+                    targetCustomerId = existingSilent.id
                 }
                 const isPreorder = body.is_preorder === true
                 if (!state.storeOpen && authUser.role !== 'admin' && !isPreorder) {
@@ -1477,7 +1550,8 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
 
                 const hasAddressIdInput = body.address_id !== undefined && body.address_id !== null
-                if (hasExplicitType && resolvedOrderType === 'delivery' && !hasAddressIdInput) {
+                const hasInlineAddressInput = authUser.role === 'admin' && body.delivery_address_data && typeof body.delivery_address_data === 'object'
+                if (hasExplicitType && resolvedOrderType === 'delivery' && !hasAddressIdInput && !hasInlineAddressInput) {
                     sendJson(res, 400, { msg: 'Selecione um endereço de entrega para pedidos de Delivery', status: 400 })
                     return
                 }
@@ -1491,11 +1565,39 @@ async function createMockBackendServer(initialOptions = {}) {
                         ? String(body.table_number).trim().slice(0, 20)
                         : null
 
-                if (resolvedOrderType === 'delivery' && hasAddressIdInput) {
-                    const selectedAddress = state.addresses.find((a) => a.id === Number(body.address_id))
-                    if (!selectedAddress || Number(selectedAddress.customer_id) !== Number(targetCustomerId)) {
-                        sendJson(res, 403, { msg: 'Acesso negado: endereço não pertence ao cliente.', status: 403 })
-                        return
+                if (resolvedOrderType === 'delivery' && (hasAddressIdInput || hasInlineAddressInput)) {
+                    let selectedAddress = null
+                    if (hasAddressIdInput) {
+                        selectedAddress = state.addresses.find((a) => a.id === Number(body.address_id))
+                        if (!selectedAddress || Number(selectedAddress.customer_id) !== Number(targetCustomerId)) {
+                            sendJson(res, 403, { msg: 'Acesso negado: endereço não pertence ao cliente.', status: 403 })
+                            return
+                        }
+                    } else {
+                        const inline = body.delivery_address_data
+                        const cleanCep = cleanDigits(inline.CEP ?? inline.cep)
+                        const viaMock = CEP_MOCK_CATALOG[cleanCep] || null
+                        selectedAddress = {
+                            id: state.nextAddressId++,
+                            customer_id: targetCustomerId,
+                            name: inline.name || 'Principal',
+                            CEP: cleanCep,
+                            estado: String(inline.estado || (viaMock ? viaMock.estado : 'ES')).trim().toUpperCase(),
+                            rua: String(inline.rua || (viaMock ? viaMock.rua : '')).trim(),
+                            numero_casa: String(inline.numero_casa || '').trim(),
+                            bairro: String(inline.bairro || (viaMock ? viaMock.bairro : '')).trim(),
+                            cidade: String(inline.cidade || (viaMock ? viaMock.cidade : '')).trim(),
+                            referencia: inline.referencia || null,
+                        }
+                        if (!cleanCep || !selectedAddress.rua || !selectedAddress.numero_casa || !selectedAddress.bairro || !selectedAddress.cidade) {
+                            sendJson(res, 400, { msg: 'Todos os campos obrigatórios do endereço (CEP, estado, rua, numero_casa, bairro, cidade) devem ser informados', status: 400 })
+                            return
+                        }
+                        state.addresses.push(selectedAddress)
+                        const ownerUser = state.users.find((u) => u.id === targetCustomerId)
+                        if (ownerUser) {
+                            ownerUser.address = `${selectedAddress.rua}, ${selectedAddress.numero_casa} - ${selectedAddress.bairro}, ${selectedAddress.cidade}/${selectedAddress.estado}`
+                        }
                     }
                     resolvedAddressId = Number(selectedAddress.id)
                     const refPart = selectedAddress.referencia ? ` (${selectedAddress.referencia})` : ''
@@ -1555,6 +1657,18 @@ async function createMockBackendServer(initialOptions = {}) {
                         ? new Date(Date.now() + state.printerConfig.default_delivery_minutes * 60 * 1000).toISOString()
                         : null
 
+                const resolvedOrigin = authUser.role === 'admin' && body.origin ? String(body.origin).toLowerCase() : 'site'
+                let whatsappStatus = 'pending'
+                let whatsappError = null
+                if (statusInicial === 'Confirmado') {
+                    if (state.botReady) {
+                        whatsappStatus = 'sent'
+                    } else {
+                        whatsappStatus = 'failed'
+                        whatsappError = 'Bot desconectado. Verifique a leitura do QR Code no container bot.'
+                    }
+                }
+
                 const novoPedido = {
                     id: state.nextOrderId++,
                     customer_id: targetCustomerId,
@@ -1567,6 +1681,9 @@ async function createMockBackendServer(initialOptions = {}) {
                     order_type: resolvedOrderType,
                     table_number: resolvedTableNumber,
                     status: statusInicial,
+                    origin: resolvedOrigin,
+                    whatsapp_status: whatsappStatus,
+                    whatsapp_error: whatsappError,
                     payment_method: metodo,
                     notes: body.notes ?? null,
                     is_preorder: isPreorder,
@@ -1636,6 +1753,11 @@ async function createMockBackendServer(initialOptions = {}) {
                 const periodSum = mkBucket()
                 const payMap = new Map()
                 const comboMap = new Map()
+                const originSummary = {
+                    site: { count: 0, total: 0 },
+                    pdv: { count: 0, total: 0 },
+                    whatsapp: { count: 0, total: 0 },
+                }
 
                 const accBucket = (b, order) => {
                     if (order.status === 'Cancelado') {
@@ -1669,6 +1791,10 @@ async function createMockBackendServer(initialOptions = {}) {
                     pEntry.count += 1
                     pEntry.total = roundMoneyMock(pEntry.total + Number(order.total_amount || 0))
                     payMap.set(metodo, pEntry)
+
+                    const origKey = originSummary[order.origin] ? order.origin : 'site'
+                    originSummary[origKey].count += 1
+                    originSummary[origKey].total = roundMoneyMock(originSummary[origKey].total + Number(order.total_amount || 0))
 
                     const orderItems = Array.isArray(order.order_items) ? order.order_items : []
                     const seenInOrder = new Set()
@@ -1715,6 +1841,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     period: { filter: effectivePeriod, label: filterLabel, start_date_brt: startStr, end_date_brt: endStr, ...periodSum },
                     payment_methods: paymentMethods,
                     popular_combos: popularCombos,
+                    origins: originSummary,
                 })
                 return
             }
@@ -2275,12 +2402,16 @@ async function createMockBackendServer(initialOptions = {}) {
                 return
             }
 
-            // GET /store/status e PUT /store/status
+            // GET /store/status, PUT /store/status e PUT /store/schedule
             if (cleanPath === '/store/status') {
                 if (req.method === 'GET') {
                     sendJson(res, 200, {
                         is_open: Boolean(state.storeOpen),
                         closed_message: state.storeClosedMessage || null,
+                        auto_schedule_enabled: Boolean(state.autoScheduleEnabled),
+                        business_hours: state.businessHours,
+                        manual_override_active: false,
+                        next_transition_at: null,
                     })
                     return
                 }
@@ -2292,15 +2423,49 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                     state.storeOpen = body.is_open
                     if (body.closed_message !== undefined) {
-                        state.storeClosedMessage = body.closed_message ? String(body.closed_message).trim() : null
+                        state.storeClosedMessage = body.closed_message
                     }
                     sendJson(res, 200, {
-                        msg: state.storeOpen ? 'Restaurante aberto para pedidos.' : 'Restaurante fechado.',
                         is_open: Boolean(state.storeOpen),
                         closed_message: state.storeClosedMessage || null,
+                        auto_schedule_enabled: Boolean(state.autoScheduleEnabled),
+                        business_hours: state.businessHours,
+                        manual_override_active: Boolean(state.autoScheduleEnabled),
+                        next_transition_at: null,
                     })
                     return
                 }
+            }
+
+            if (cleanPath === '/store/schedule' && req.method === 'PUT') {
+                if (!requireAdmin()) return
+                if (!body || typeof body.auto_schedule_enabled !== 'boolean' || !body.business_hours || typeof body.business_hours !== 'object') {
+                    sendJson(res, 400, { msg: 'Dados da grade de horários inválidos', status: 400 })
+                    return
+                }
+                for (let d = 0; d < 7; d += 1) {
+                    const dia = body.business_hours[String(d)]
+                    if (!dia || typeof dia.enabled !== 'boolean' || !Array.isArray(dia.shifts)) {
+                        sendJson(res, 400, { msg: 'Informe todos os dias da semana corretamente na grade de horários', status: 400 })
+                        return
+                    }
+                    if (dia.enabled && dia.shifts.length === 0) {
+                        sendJson(res, 400, { msg: 'Adicione ao menos um turno para cada dia marcado como aberto', status: 400 })
+                        return
+                    }
+                }
+                state.autoScheduleEnabled = body.auto_schedule_enabled
+                state.businessHours = body.business_hours
+                sendJson(res, 200, {
+                    msg: 'Horários de funcionamento atualizados com sucesso.',
+                    is_open: Boolean(state.storeOpen),
+                    closed_message: state.storeClosedMessage || null,
+                    auto_schedule_enabled: Boolean(state.autoScheduleEnabled),
+                    business_hours: state.businessHours,
+                    manual_override_active: false,
+                    next_transition_at: null,
+                })
+                return
             }
 
             // GET /app-config
@@ -2537,6 +2702,169 @@ async function createMockBackendServer(initialOptions = {}) {
                         return
                     }
                 }
+            }
+
+            if (req.method === 'GET' && cleanPath === '/admin/customers/search') {
+                if (!requireAdmin()) return
+                const parsedSearchUrl = new URL(req.url || '/admin/customers/search', 'http://localhost')
+                const q = String(parsedSearchUrl.searchParams.get('q') ?? parsedSearchUrl.searchParams.get('search') ?? '').trim()
+                if (!q || q.length > 120) {
+                    sendJson(res, 400, { msg: 'Filtro search inválido: informe entre 1 e 120 caracteres válidos', status: 400 })
+                    return
+                }
+                const qDigits = cleanDigits(q)
+                const qNormPhone = normalizePhone(q)
+                const qLower = q.toLowerCase()
+                const matches = state.users
+                    .filter((u) => {
+                        const nameLower = String(u.name || '').toLowerCase()
+                        const phoneStr = String(u.phone || '')
+                        if (qLower.length >= 2 && nameLower.includes(qLower)) return true
+                        if (qDigits.length >= 3 && (phoneStr.includes(qDigits) || (qNormPhone && phoneStr.includes(qNormPhone)))) return true
+                        return false
+                    })
+                    .slice(0, 20)
+                    .map((u) => ({
+                        id: u.id,
+                        name: u.name,
+                        phone: u.phone,
+                        address: u.address || null,
+                        has_password: Boolean(u.password),
+                        addresses: state.addresses.filter((a) => a.customer_id === u.id),
+                    }))
+                sendJson(res, 200, matches)
+                return
+            }
+
+            const resendWaMatch = cleanPath.match(/^\/admin\/orders\/(\d+)\/resend-whatsapp$/)
+            if (req.method === 'POST' && resendWaMatch) {
+                if (!requireAdmin()) return
+                const orderId = Number(resendWaMatch[1])
+                const order = state.orders.find((o) => o.id === orderId)
+                if (!order) {
+                    sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
+                    return
+                }
+                if (order.status === 'Cancelado') {
+                    sendJson(res, 400, { msg: 'Não é possível reenviar WhatsApp para um pedido cancelado.', status: 400 })
+                    return
+                }
+                if (!state.botReady) {
+                    const msgOff = 'Bot desconectado. Verifique a leitura do QR Code no container bot.'
+                    order.whatsapp_status = 'failed'
+                    order.whatsapp_error = msgOff
+                    sendJson(res, 503, {
+                        msg: msgOff,
+                        status: 503,
+                        whatsapp_status: 'failed',
+                        whatsapp_error: msgOff,
+                    })
+                    return
+                }
+                order.whatsapp_status = 'sent'
+                order.whatsapp_error = null
+                const owner = state.users.find((u) => u.id === order.customer_id)
+                const typeChosen = (body && body.type) || ((order.status === 'Saiu para entrega' || order.status === 'Entregue') ? 'dispatch' : 'confirmation')
+                if (typeChosen === 'dispatch') {
+                    state.sentDispatches.push({ orderId: order.id, phone: owner ? owner.phone : null })
+                } else {
+                    state.sentOrders.push({ orderId: order.id, phone: owner ? owner.phone : null, status: order.status })
+                }
+                sendJson(res, 200, {
+                    msg: 'Mensagem de WhatsApp reenviada com sucesso.',
+                    orderId: order.id,
+                    type: typeChosen,
+                    whatsapp_status: 'sent',
+                    whatsapp_error: null,
+                })
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/auth/forgot-password') {
+                const phoneClean = normalizePhone(body.phone)
+                if (!isValidPhone(phoneClean)) {
+                    sendJson(res, 400, { msg: 'Número de telefone inválido', status: 400 })
+                    return
+                }
+                const lastReq = state.otpCooldowns.get(phoneClean) || 0
+                if (Date.now() - lastReq < 60000) {
+                    sendJson(res, 429, { msg: 'Aguarde 60 segundos antes de solicitar um novo código.', status: 429 })
+                    return
+                }
+                if (!state.botReady) {
+                    sendJson(res, 503, {
+                        msg: 'Serviço de envio de código via WhatsApp indisponível no momento. Tente novamente em instantes.',
+                        status: 503,
+                    })
+                    return
+                }
+                state.otpCooldowns.set(phoneClean, Date.now())
+                const found = state.users.find((u) => u.phone === phoneClean)
+                if (found) {
+                    const code = String(crypto.randomInt(100000, 1000000))
+                    found.reset_code_hash = hashRefreshToken(code)
+                    found.reset_expires_at = Date.now() + 10 * 60 * 1000
+                    found.reset_attempts = 0
+                    found.reset_requested_at = Date.now()
+                    state.lastOtpByPhone[phoneClean] = code
+                    state.sentTexts.push({
+                        phone: phoneClean,
+                        text: `Seu código de verificação Shimã Sushi é: ${code}. Válido por 10 minutos.`,
+                    })
+                }
+                sendJson(res, 200, {
+                    msg: 'Se o número estiver cadastrado, você receberá um código no WhatsApp.',
+                })
+                return
+            }
+
+            if (req.method === 'POST' && cleanPath === '/auth/reset-password') {
+                const phoneClean = normalizePhone(body.phone)
+                const code = String(body.code || '').trim()
+                const newPassword = String(body.newPassword || '')
+                const repeatPassword = body.repeatPassword
+                if (!isValidPhone(phoneClean)) {
+                    sendJson(res, 400, { msg: 'Número de telefone inválido', status: 400 })
+                    return
+                }
+                if (!/^\d{6}$/.test(code)) {
+                    sendJson(res, 400, { msg: 'Informe o código de 6 dígitos enviado no WhatsApp', status: 400 })
+                    return
+                }
+                if (newPassword.length < 8 || Buffer.byteLength(newPassword, 'utf8') > 72) {
+                    sendJson(res, 400, { msg: 'A senha deve ter entre 8 e 72 bytes/caracteres', status: 400 })
+                    return
+                }
+                if (repeatPassword !== undefined && repeatPassword !== newPassword) {
+                    sendJson(res, 400, { msg: 'As senhas não coincidem', status: 400 })
+                    return
+                }
+                const found = state.users.find((u) => u.phone === phoneClean)
+                if (!found || !found.reset_code_hash || !found.reset_expires_at || Date.now() > found.reset_expires_at || (found.reset_attempts || 0) >= 5) {
+                    sendJson(res, 400, { msg: 'Código inválido ou expirado. Solicite um novo código.', status: 400 })
+                    return
+                }
+                if (hashRefreshToken(code) !== found.reset_code_hash) {
+                    found.reset_attempts = (found.reset_attempts || 0) + 1
+                    if (found.reset_attempts >= 5) {
+                        found.reset_code_hash = null
+                        found.reset_expires_at = null
+                    }
+                    sendJson(res, 400, { msg: 'Código inválido ou expirado. Solicite um novo código.', status: 400 })
+                    return
+                }
+                found.password = newPassword
+                found.reset_code_hash = null
+                found.reset_expires_at = null
+                found.reset_attempts = 0
+                found.reset_requested_at = null
+                for (const rt of state.refreshTokens) {
+                    if (rt.userId === found.id && rt.revokedAt === null) {
+                        rt.revokedAt = Date.now()
+                    }
+                }
+                sendJson(res, 200, { msg: 'Senha redefinida com sucesso! Faça login com sua nova senha.' })
+                return
             }
 
             sendJson(res, 404, { msg: 'Página não encontrada', status: 404 })

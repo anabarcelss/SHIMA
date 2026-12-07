@@ -174,3 +174,104 @@ section:first-of-type h2 {
     padding: 10px 12px;
     border-radius: 6px;
 }
+
+.login__link__otp {
+    margin-left: auto;
+    background: none;
+    border: none;
+    padding: 0;
+    font-family: Montserrat;
+    font-size: 13px;
+    color: var(--dourado-texto);
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.modal__otp {
+    margin: auto;
+    width: calc(100% - 32px);
+    max-width: 440px;
+    border: 1px solid var(--dourado-texto);
+    border-radius: 10px;
+    padding: 24px;
+    background-color: var(--cor-de-fundo-baloes);
+    color: var(--branco-destaque);
+    box-sizing: border-box;
+}
+
+.modal__otp::backdrop {
+    background-color: rgba(0, 0, 0, 0.72);
+}
+
+.modal__otp__topo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.modal__otp__topo h2 {
+    margin: 0;
+    font-family: Poppins;
+    font-size: 18px;
+    color: var(--dourado-texto);
+}
+
+.modal__otp__fechar {
+    background: none;
+    border: 1px solid rgba(244, 223, 131, 0.45);
+    border-radius: 6px;
+    color: var(--branco-destaque);
+    font-size: 20px;
+    line-height: 1;
+    padding: 4px 10px;
+    cursor: pointer;
+}
+
+.modal__otp__subtitulo {
+    font-family: Montserrat;
+    font-size: 13px;
+    color: rgba(247, 245, 236, 0.85);
+    margin: 0 0 16px;
+}
+
+.modal__otp__form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.modal__otp__form label {
+    font-family: Poppins;
+    font-size: 13px;
+    color: var(--branco-destaque);
+}
+
+.modal__otp__form input {
+    padding: 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(244, 223, 131, 0.45);
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    font-family: Montserrat;
+    font-size: 14px;
+}
+
+.modal__otp__acoes {
+    display: flex;
+    gap: 10px;
+    justify-content: space-between;
+}
+
+.modal__otp__secundario {
+    flex: 1;
+    padding: 10px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(244, 223, 131, 0.45);
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    font-family: Poppins;
+    font-size: 13px;
+    cursor: pointer;
+}

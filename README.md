@@ -49,9 +49,12 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 
 - **Painel Administrativo ([html/admin.html](html/admin.html) + [js/admin.js](js/admin.js) + [css/admin.css](css/admin.css)):**
   - Acessível via link **Painel Admin** (`#linkMenuAdmin`) no menu do usuário quando `GET /users/:id` retorna `role === 'admin'` (mantido apenas em memória).
-  - Barra fixa no topo para **abrir/fechar o restaurante** (`GET/PUT /store/status`), bloqueando pedidos imediatos de clientes sem impedir o administrador de criar pedidos manualmente.
+  - Barra fixa no topo para **abrir/fechar o restaurante** (`GET/PUT /store/status`), bloqueando pedidos imediatos de clientes sem impedir o administrador de criar pedidos manualmente no modal ou no PDV.
   - Aba inicial **Dashboard** (`GET /pedidos/dashboard` com filtro por período ou data específica): mostra quantidade de pedidos do dia e do período, soma total/faturamento, ticket médio, pedidos pendentes e encomendas, breakdown por formas de pagamento e ranking dos combos mais populares (em HTML/CSS puro).
-  - CRUD completo integrado à API: **Pedidos** (inicia exibindo os pedidos do dia no Horário de Brasília com timestamp `Feito em: DD/MM/AAAA às HH:mm` e opção **"Mostrar pedidos históricos"**; busca unificada por nome do cliente ou `#ID` da comanda com debounce de `400ms` + submit imediato; filtros temporais por janela em horas — últimas `1h`, `2h`, `3h`, `6h`, `12h`, `24h` ou horas personalizadas cruzando a meia-noite — ou data específica; criação e edição de pedidos em modal `<dialog>` com busca de cardápio com debounce de `550ms` e opção para editar, adicionar ou retirar taxa de entrega, além de confirmar Pix/encomenda, cancelar, excluir, despachar por ID ou último pendente e configuração da impressora também em modal `<dialog>`), **Cardápio e Imagens** (formulário inline dedicado ao cadastro de novos pratos, clique direto no card ou em **Editar** para abrir modal `<dialog id="modalEditarMenuItem">`, categoria `Promoções`, botões **Indisponibilizar (zerar estoque)** / **Repor estoque (+10)** e upload direto de arquivo via celular/computador + URL), **Peças Unitárias**, **Clientes** (formulário inline exclusivo para cadastro com CEP via `GET /cep/:cep`, busca por nome ou `#ID` do pedido com debounce de `400ms` e edição em modal `<dialog id="modalEditarCliente">` acessível por cartão sem exibir senhas), **Endereços** (cadastro inline via `GET /cep/:cep` e edição em modal `<dialog id="modalEditarEndereco">`) e, no ambiente de desenvolvimento, **Relatos de Erro** (filtros por tipo/status, atualização para `Em análise`/`Resolvido` e exclusão).
+  - Nova aba **PDV (`#tabPdv`)** em duas colunas: catálogo instantâneo com filtro por categoria (incluindo `Monte seu Combo (Peças)` respeitando passo 5 nas peças Hot e bloqueando itens com `stock <= 0`), seleção rápida de adicionais canônicos, busca de clientes existentes (`GET /admin/customers/search`) ou cadastro silencioso inline (`+ Cadastrar cliente` com telefone normalizado preservando DDD `55`), preenchimento via ViaCEP e lançamento de pedidos com trava `enviando`.
+  - Nova aba **Horários (`#tabHorarios`)** para ativar/desativar abertura e fechamento automáticos em Brasília (padrão `18:30`–`22:30`), marcar quais dias da semana abrem ou fecham e adicionar/remover múltiplos turnos no mesmo dia (`PUT /store/schedule`).
+  - CRUD completo integrado à API: **Pedidos** (exibe badges de origem `PDV`/`Site`/`WhatsApp`, indicador visual `whatsapp_status` — Enviado/Pendente/Falhou — com erro operacional seguro, botão **Reenviar WhatsApp** com trava `enviando` em `POST /admin/orders/:id/resend-whatsapp`, filtros por período/data/busca/histórico, modais `<dialog>` de Pedido/Impressora), **Cardápio e Imagens**, **Peças Unitárias**, **Clientes**, **Endereços** e, em desenvolvimento, **Relatos de Erro**.
+  - Na tela de **Login** ([html/login.html](html/login.html) + [js/login.js](js/login.js)), fluxo de **Esqueci minha senha / Ativar conta** via WhatsApp (`<dialog id="modalRecuperarSenha">`) em 2 etapas com código OTP de 6 dígitos e ativação segura de clientes criados silenciosamente no PDV.
   - Layout responsivo calibrado para telefones (`<= 600px` / iPhone 12 `390px`): cabeçalho compacto em 1 linha, formulários em 1 coluna e abas/listas de registros com **scroll lateral interno** (`scroll-snap`) contido dentro da largura da primeira tela, sem rolagem horizontal da página.
 
 - **Relatar Feedback de Erro — Modo Dev ([html/relatar-erro.html](html/relatar-erro.html) + [js/relatar-erro.js](js/relatar-erro.js) + [css/relatar-erro.css](css/relatar-erro.css)):**
@@ -115,11 +118,11 @@ Requer apenas **Node.js** nativo:
 ```bash
 npm test                  # Roda integração + não-regressão + segurança/XSS + CI/CD + lint
 npm run lint              # Valida regra de require() sem path.resolve desnecessário
-npm run test:integration  # Roda apenas testes de integração (18 testes)
-npm run test:regression   # Roda apenas casos REG-001..REG-054 (54 testes)
-npm run test:security     # Roda auditoria e testes SEC-001..SEC-009 (9 testes)
+npm run test:integration  # Roda apenas testes de integração (22 testes, inclui T-FE-01..T-FE-04)
+npm run test:regression   # Roda apenas casos REG-001..REG-057 (57 testes)
+npm run test:security     # Roda auditoria e testes SEC-001..SEC-010 (10 testes)
 npm run test:cicd         # Roda testes da esteira CI/CD e tutorial de troca dev -> prod (7 testes)
-npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (4 testes)
+npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (5 testes, inclui T-LIVE-05)
 ```
 
 Detalhes completos em [tests.md](tests.md).

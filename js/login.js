@@ -160,3 +160,196 @@ async function fazerLogin(evento) {
 if (FORM_LOGIN) {
     FORM_LOGIN.addEventListener('submit', fazerLogin)
 }
+
+// Recuperação de senha / ativação de conta via código OTP no WhatsApp
+const BTN_ESQUECI_SENHA = document.querySelector('#btnEsqueciSenha')
+const MODAL_OTP = document.querySelector('#modalRecuperarSenha')
+const BTN_FECHAR_MODAL_OTP = document.querySelector('#btnFecharModalOtp')
+const MENSAGEM_OTP = document.querySelector('#mensagemOtp')
+const ETAPA_OTP_TELEFONE = document.querySelector('#etapaOtpTelefone')
+const ETAPA_OTP_CODIGO = document.querySelector('#etapaOtpCodigo')
+const FORM_OTP_TELEFONE = document.querySelector('#formOtpTelefone')
+const OTP_TELEFONE = document.querySelector('#otpTelefone')
+const BTN_ENVIAR_OTP = document.querySelector('#btnEnviarOtp')
+const FORM_OTP_CODIGO = document.querySelector('#formOtpCodigo')
+const OTP_CODIGO = document.querySelector('#otpCodigo')
+const OTP_NOVA_SENHA = document.querySelector('#otpNovaSenha')
+const OTP_CONFIRMAR_SENHA = document.querySelector('#otpConfirmarSenha')
+const BTN_CONFIRMAR_OTP = document.querySelector('#btnConfirmarOtp')
+const BTN_REENVIAR_OTP = document.querySelector('#btnReenviarOtp')
+const BTN_VOLTAR_OTP = document.querySelector('#btnVoltarOtp')
+
+let telefoneOtpAtual = ''
+let enviandoOtp = false
+
+function mostrarMensagemOtp(texto, tipo) {
+    if (!MENSAGEM_OTP) return
+    MENSAGEM_OTP.textContent = texto || ''
+    MENSAGEM_OTP.classList.remove('erro', 'sucesso')
+    if (tipo) {
+        MENSAGEM_OTP.classList.add(tipo)
+    }
+}
+
+function alternarEtapaOtp(etapa) {
+    const ehCodigo = etapa === 'codigo'
+    if (ETAPA_OTP_TELEFONE) ETAPA_OTP_TELEFONE.hidden = ehCodigo
+    if (ETAPA_OTP_CODIGO) ETAPA_OTP_CODIGO.hidden = !ehCodigo
+}
+
+function abrirModalOtp() {
+    if (!MODAL_OTP) return
+    mostrarMensagemOtp('', null)
+    alternarEtapaOtp('telefone')
+    if (OTP_TELEFONE && IDENTIFICADOR && tipoLogin === 'phone' && IDENTIFICADOR.value) {
+        OTP_TELEFONE.value = mascaraTelefone(IDENTIFICADOR.value)
+    }
+    if (typeof MODAL_OTP.showModal === 'function') {
+        MODAL_OTP.showModal()
+    } else {
+        MODAL_OTP.setAttribute('open', '')
+    }
+}
+
+function fecharModalOtp() {
+    if (!MODAL_OTP) return
+    if (typeof MODAL_OTP.close === 'function') {
+        MODAL_OTP.close()
+    } else {
+        MODAL_OTP.removeAttribute('open')
+    }
+}
+
+function travarBotoesOtp(ativo) {
+    enviandoOtp = ativo
+    if (BTN_ENVIAR_OTP) BTN_ENVIAR_OTP.disabled = ativo
+    if (BTN_REENVIAR_OTP) BTN_REENVIAR_OTP.disabled = ativo
+    if (BTN_CONFIRMAR_OTP) BTN_CONFIRMAR_OTP.disabled = ativo
+}
+
+async function enviarCodigoOtp(evento) {
+    if (evento) evento.preventDefault()
+    if (enviandoOtp) return
+
+    const valorBruto = OTP_TELEFONE ? OTP_TELEFONE.value : ''
+    const phone = normalizarTelefone(valorBruto)
+    if (phone.length < 10 || phone.length > 11) {
+        mostrarMensagemOtp('Informe um telefone válido com DDD para recuperar ou ativar sua conta.', 'erro')
+        return
+    }
+
+    travarBotoesOtp(true)
+    mostrarMensagemOtp('', null)
+
+    try {
+        const res = await requisicaoApi('/auth/forgot-password', {
+            method: 'POST',
+            body: { phone },
+        })
+
+        if (!res.ok) {
+            mostrarMensagemOtp(res.erro || 'Não foi possível enviar o código no WhatsApp.', 'erro')
+            return
+        }
+
+        telefoneOtpAtual = phone
+        alternarEtapaOtp('codigo')
+        mostrarMensagemOtp(
+            'Se existir uma conta vinculada a este número, você receberá um código de 6 dígitos no WhatsApp.',
+            'sucesso'
+        )
+    } finally {
+        travarBotoesOtp(false)
+    }
+}
+
+async function redefinirSenhaOtp(evento) {
+    if (evento) evento.preventDefault()
+    if (enviandoOtp) return
+
+    const phone = telefoneOtpAtual || normalizarTelefone(OTP_TELEFONE ? OTP_TELEFONE.value : '')
+    const code = limparDigitos(OTP_CODIGO ? OTP_CODIGO.value : '').slice(0, 6)
+    const password = OTP_NOVA_SENHA ? OTP_NOVA_SENHA.value : ''
+    const confirmPassword = OTP_CONFIRMAR_SENHA ? OTP_CONFIRMAR_SENHA.value : ''
+
+    if (code.length !== 6) {
+        mostrarMensagemOtp('Informe o código de 6 dígitos enviado no WhatsApp.', 'erro')
+        return
+    }
+    if (password.length < 8) {
+        mostrarMensagemOtp('A nova senha deve ter no mínimo 8 caracteres.', 'erro')
+        return
+    }
+    if (password !== confirmPassword) {
+        mostrarMensagemOtp('Confirmação de senha não confere.', 'erro')
+        return
+    }
+
+    travarBotoesOtp(true)
+    mostrarMensagemOtp('', null)
+
+    try {
+        const res = await requisicaoApi('/auth/reset-password', {
+            method: 'POST',
+            body: { phone, code, newPassword: password, repeatPassword: confirmPassword },
+        })
+
+        if (!res.ok) {
+            mostrarMensagemOtp(res.erro || 'Não foi possível redefinir a senha. Tente novamente.', 'erro')
+            return
+        }
+
+        if (OTP_CODIGO) OTP_CODIGO.value = ''
+        if (OTP_NOVA_SENHA) OTP_NOVA_SENHA.value = ''
+        if (OTP_CONFIRMAR_SENHA) OTP_CONFIRMAR_SENHA.value = ''
+
+        trocarTipoLogin('phone')
+        if (IDENTIFICADOR) {
+            IDENTIFICADOR.value = mascaraTelefone(phone)
+        }
+        mostrarMensagemOtp('Senha definida com sucesso! Entre com seu WhatsApp e nova senha.', 'sucesso')
+        fecharModalOtp()
+        mostrarMensagem('Senha definida com sucesso! Entre com seu WhatsApp e nova senha.', 'sucesso')
+    } finally {
+        travarBotoesOtp(false)
+    }
+}
+
+if (OTP_TELEFONE) {
+    OTP_TELEFONE.addEventListener('input', () => {
+        OTP_TELEFONE.value = mascaraTelefone(OTP_TELEFONE.value)
+    })
+}
+
+if (OTP_CODIGO) {
+    OTP_CODIGO.addEventListener('input', () => {
+        OTP_CODIGO.value = limparDigitos(OTP_CODIGO.value).slice(0, 6)
+    })
+}
+
+if (BTN_ESQUECI_SENHA) {
+    BTN_ESQUECI_SENHA.addEventListener('click', abrirModalOtp)
+}
+
+if (BTN_FECHAR_MODAL_OTP) {
+    BTN_FECHAR_MODAL_OTP.addEventListener('click', fecharModalOtp)
+}
+
+if (BTN_VOLTAR_OTP) {
+    BTN_VOLTAR_OTP.addEventListener('click', () => {
+        alternarEtapaOtp('telefone')
+        mostrarMensagemOtp('', null)
+    })
+}
+
+if (BTN_REENVIAR_OTP) {
+    BTN_REENVIAR_OTP.addEventListener('click', enviarCodigoOtp)
+}
+
+if (FORM_OTP_TELEFONE) {
+    FORM_OTP_TELEFONE.addEventListener('submit', enviarCodigoOtp)
+}
+
+if (FORM_OTP_CODIGO) {
+    FORM_OTP_CODIGO.addEventListener('submit', redefinirSenhaOtp)
+}

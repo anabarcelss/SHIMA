@@ -1692,4 +1692,322 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.ok(adminPage.document.querySelector('#tituloModalPedido').textContent.includes(`#${pedidoCriado.id}`))
         assert.equal(adminPage.document.querySelector('#pedidoId').value, String(pedidoCriado.id))
     })
+
+    it('T-FE-01: Aba PDV permite buscar itens/units (passo 5 Hot), adicionais, cadastrar cliente silencioso via CEP, enviar 1 pedido com trava enviando e exibir badge PDV', async () => {
+        const cpfAdmin = gerarCpfValido(70)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin PDV',
+            password: 'SenhaAdminPdv123!',
+            cpf: cpfAdmin,
+            phone: '27999001122',
+            address: 'Rua Central, 10',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin PDV' }) },
+        })
+        await adminPage.flushAsync(80)
+
+        // Abre a aba PDV
+        const tabPdv = adminPage.document.querySelector('#tabPdv')
+        assert.ok(tabPdv, 'Aba #tabPdv deve existir em admin.html')
+        await tabPdv.click()
+        await adminPage.flushAsync(80)
+        assert.equal(adminPage.document.querySelector('#aba_pdv').hidden, false)
+
+        // Filtra e adiciona 1 item de /menu
+        await adminPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await adminPage.flushAsync(40)
+        const cardsMenu = adminPage.document.querySelectorAll('#pdvGradeItens .pdv__item__card')
+        assert.ok(cardsMenu.length >= 1)
+        const btnAddYaki = cardsMenu[0].querySelector('button')
+        await btnAddYaki.click()
+
+        // Filtra "Monte seu Combo (Peças)" e adiciona peça Hot -> deve incrementar de 5 em 5
+        await adminPage.setInput('#pdvBuscaItem', '')
+        const btnCatUnits = adminPage.document
+            .querySelectorAll('#pdvCategorias button')
+            .find((b) => b.textContent.includes('Monte seu Combo'))
+        assert.ok(btnCatUnits, 'Filtro Monte seu Combo deve existir no PDV')
+        await btnCatUnits.click()
+        const cardsUnits = adminPage.document.querySelectorAll('#pdvGradeItens .pdv__item__card')
+        const hotCard = cardsUnits.find((c) => c.textContent.toLowerCase().includes('hot'))
+        assert.ok(hotCard, 'Deve listar peça Hot na categoria Monte seu Combo')
+        await hotCard.querySelector('button').click()
+        const comandaTexto = adminPage.document.querySelector('#pdvListaComanda').textContent
+        assert.ok(comandaTexto.includes('5x'), 'Peça Hot deve ser adicionada de 5 em 5 unidades')
+
+        // Adiciona adicional canônico
+        const btnAddonTare = adminPage.document
+            .querySelectorAll('#pdvBlocoAdicionais button')
+            .find((b) => b.textContent.includes('Molho tarê'))
+        assert.ok(btnAddonTare, 'Seletor de adicionais canônicos deve estar visível')
+        await btnAddonTare.click()
+
+        // Busca cliente inexistente e expande + Cadastrar cliente
+        await adminPage.setInput('#pdvBuscaCliente', 'ClienteNovoPDV')
+        await adminPage.flushAsync(360)
+        const btnToggleNovo = adminPage.document.querySelector('#btnPdvToggleNovoCliente')
+        await btnToggleNovo.click()
+        assert.equal(adminPage.document.querySelector('#pdvFormNovoCliente').hidden, false)
+
+        await adminPage.setInput('#pdvNovoNome', 'Carlos PDV Silencioso')
+        await adminPage.setInput('#pdvNovoTelefone', '(55) 99123-4567')
+
+        // Delivery + CEP (consulta GET /cep/:cep) + Dinheiro + Troco
+        await adminPage.setInput('#pdvModalidade', 'delivery')
+        assert.equal(adminPage.document.querySelector('#pdvGrupoEntrega').hidden, false)
+        await adminPage.setInput('#pdvCep', '29010000')
+        await adminPage.flushAsync(80)
+        assert.equal(adminPage.document.querySelector('#pdvRua').value, 'Rua Teste')
+        assert.equal(adminPage.document.querySelector('#pdvBairro').value, 'Centro')
+        await adminPage.setInput('#pdvNumero', '321')
+
+        await adminPage.setInput('#pdvPagamento', 'Dinheiro')
+        await adminPage.setInput('#pdvTrocoPara', '200')
+        await adminPage.setInput('#pdvObservacoes', 'Sem gengibre')
+
+        // Clique duplo simultâneo -> trava enviando permite apenas 1 POST /pedidos
+        const pedidosAntes = mockServer.state.orders.length
+        const btnFinalizar = adminPage.document.querySelector('#btnPdvFinalizar')
+        const p1 = btnFinalizar.click()
+        const p2 = btnFinalizar.click()
+        await Promise.all([p1, p2])
+        await adminPage.flushAsync(120)
+
+        assert.equal(mockServer.state.orders.length, pedidosAntes + 1)
+        const pedidoPdv = mockServer.state.orders[mockServer.state.orders.length - 1]
+        assert.equal(pedidoPdv.origin, 'pdv')
+        assert.equal(pedidoPdv.order_type, 'delivery')
+        assert.equal(pedidoPdv.delivery_fee, 10)
+        assert.equal(pedidoPdv.unit_items[0].quantity, 5)
+        assert.equal(pedidoPdv.addons[0].name, 'Molho tarê')
+        const silentUser = mockServer.state.users.find((u) => u.id === pedidoPdv.customer_id)
+        assert.ok(silentUser && silentUser.phone === '55991234567' && silentUser.password === null)
+
+        // Comanda limpa após sucesso e aba Pedidos mostra badge PDV
+        assert.equal(adminPage.document.querySelector('#pdvListaComanda').textContent.includes('Yakisoba'), false)
+        const tabPedidos = adminPage.document.querySelectorAll('.admin__tab').find((b) => b.dataset.aba === 'pedidos')
+        await tabPedidos.click()
+        await adminPage.flushAsync(80)
+        const cardPdv = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedidoPdv.id}`))
+        assert.ok(cardPdv && cardPdv.textContent.includes('PDV'))
+        assert.equal(adminPage.document.querySelector('#aba_pdv')._innerHTMLWrites, 0)
+    })
+
+    it('T-FE-02: Aba Pedidos exibe badges whatsapp_status e botão Reenviar WhatsApp com trava enviando (online e 503 offline)', async () => {
+        const cpfAdmin = gerarCpfValido(71)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin WA',
+            password: 'SenhaAdminWa123!',
+            cpf: cpfAdmin,
+            phone: '27999002233',
+            address: 'Rua WA, 1',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const pedFalhoId = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: pedFalhoId,
+            customer_id: adminId,
+            order_items_id: 1,
+            total_amount: 49.9,
+            status: 'Confirmado',
+            origin: 'pdv',
+            whatsapp_status: 'failed',
+            whatsapp_error: 'Bot desconectado. Verifique a leitura do QR Code no container bot.',
+            payment_method: 'Dinheiro',
+            order_date: new Date().toISOString(),
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9 }],
+        })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin WA' }) },
+        })
+        await adminPage.flushAsync(80)
+
+        const tabPedidos = adminPage.document.querySelectorAll('.admin__tab').find((b) => b.dataset.aba === 'pedidos')
+        await tabPedidos.click()
+        await adminPage.flushAsync(60)
+
+        const card = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedFalhoId}`))
+        assert.ok(card.textContent.includes('WhatsApp Falhou'))
+        assert.ok(card.textContent.includes('Bot desconectado. Verifique a leitura do QR Code no container bot.'))
+
+        // 1) Bot online + duplo clique -> apenas 1 POST /admin/orders/:id/resend-whatsapp -> badge vira WhatsApp Enviado
+        mockServer.state.botReady = true
+        const reqAntes = mockServer.state.requests.filter((r) => r.path.includes('resend-whatsapp')).length
+        const btnReenviar = card.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Reenviar WhatsApp')
+        assert.ok(btnReenviar)
+        const r1 = btnReenviar.click()
+        const r2 = btnReenviar.click()
+        await Promise.all([r1, r2])
+        await adminPage.flushAsync(100)
+
+        const reqDepois = mockServer.state.requests.filter((r) => r.path.includes('resend-whatsapp')).length
+        assert.equal(reqDepois, reqAntes + 1)
+        const cardAtualizado = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedFalhoId}`))
+        assert.ok(cardAtualizado.textContent.includes('WhatsApp Enviado'))
+
+        // 2) Bot offline -> 503 exibe mensagem operacional segura e atualiza badge para WhatsApp Falhou
+        mockServer.state.botReady = false
+        const btnReenviar2 = cardAtualizado.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Reenviar WhatsApp')
+        await btnReenviar2.click()
+        await adminPage.flushAsync(100)
+        assert.equal(
+            adminPage.document.querySelector('#mensagemAdmin').textContent,
+            'Bot desconectado. Verifique a leitura do QR Code no container bot.'
+        )
+        const cardPosFalha = adminPage.document
+            .querySelectorAll('#listaPedidos .admin__card')
+            .find((c) => c.textContent.includes(`Pedido #${pedFalhoId}`))
+        assert.ok(cardPosFalha.textContent.includes('WhatsApp Falhou'))
+    })
+
+    it('T-FE-03: Fluxo Esqueci minha senha / Ativar conta em 2 etapas no login.html (DDD 55, trava enviando, erro 503/429 e redefinição + login)', async () => {
+        mockServer.state.users.push({
+            id: mockServer.state.nextId++,
+            name: 'Cliente OTP Frontend',
+            password: null,
+            cpf: null,
+            phone: '55998877665',
+            role: 'user',
+        })
+
+        const loginPage = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        const btnAbrir = loginPage.document.querySelector('#btnEsqueciSenha')
+        const modalOtp = loginPage.document.querySelector('#modalRecuperarSenha')
+        assert.ok(btnAbrir && modalOtp)
+
+        await btnAbrir.click()
+        assert.equal(modalOtp.open, true)
+        assert.equal(loginPage.document.querySelector('#etapaOtpTelefone').hidden, false)
+        assert.equal(loginPage.document.querySelector('#etapaOtpCodigo').hidden, true)
+
+        // Bot offline -> 503 exibido com segurança na etapa 1
+        mockServer.state.botReady = false
+        await loginPage.setInput('#otpTelefone', '55998877665')
+        await loginPage.submitForm('#formOtpTelefone')
+        await loginPage.flushAsync(60)
+        assert.equal(
+            loginPage.document.querySelector('#mensagemOtp').textContent,
+            'Serviço de envio de código via WhatsApp indisponível no momento. Tente novamente em instantes.'
+        )
+        assert.equal(loginPage.document.querySelector('#etapaOtpCodigo').hidden, true)
+
+        // Bot online + duplo submit -> apenas 1 POST /auth/forgot-password e libera etapa 2
+        mockServer.state.botReady = true
+        const forgotAntes = mockServer.state.requests.filter((r) => r.path === '/auth/forgot-password').length
+        const s1 = loginPage.submitForm('#formOtpTelefone')
+        const s2 = loginPage.submitForm('#formOtpTelefone')
+        await Promise.all([s1, s2])
+        await loginPage.flushAsync(80)
+        const forgotDepois = mockServer.state.requests.filter((r) => r.path === '/auth/forgot-password').length
+        assert.equal(forgotDepois, forgotAntes + 1)
+        assert.equal(loginPage.document.querySelector('#etapaOtpCodigo').hidden, false)
+
+        // Código errado -> erro na etapa 2
+        const validOtp = mockServer.state.lastOtpByPhone['55998877665']
+        assert.ok(/^\d{6}$/.test(validOtp))
+        await loginPage.setInput('#otpCodigo', validOtp === '000000' ? '111111' : '000000')
+        await loginPage.setInput('#otpNovaSenha', 'SenhaAtivada123!')
+        await loginPage.setInput('#otpConfirmarSenha', 'SenhaAtivada123!')
+        await loginPage.submitForm('#formOtpCodigo')
+        await loginPage.flushAsync(60)
+        assert.equal(
+            loginPage.document.querySelector('#mensagemOtp').textContent,
+            'Código inválido ou expirado. Solicite um novo código.'
+        )
+        assert.equal(modalOtp.open, true)
+
+        // Código válido -> fecha modal, pré-preenche WhatsApp no login e permite entrar
+        await loginPage.setInput('#otpCodigo', validOtp)
+        await loginPage.submitForm('#formOtpCodigo')
+        await loginPage.flushAsync(80)
+        assert.equal(modalOtp.open, false)
+        assert.equal(loginPage.document.querySelector('#identificador').value, '(55) 99887-7665')
+
+        await loginPage.setInput('#senha', 'SenhaAtivada123!')
+        await loginPage.submitForm('#formLogin')
+        await loginPage.flushAsync(80)
+        assert.equal(loginPage.window.location.href.endsWith('cardapio.html'), true)
+    })
+
+    it('T-FE-04: Aba Horários permite fechar dia da semana, adicionar 2 turnos e salvar com trava enviando (PUT /store/schedule)', async () => {
+        const cpfAdmin = gerarCpfValido(73)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Horários',
+            password: 'SenhaAdminHor123!',
+            cpf: cpfAdmin,
+            phone: '27999004455',
+            address: 'Rua Horários, 1',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Horários' }) },
+        })
+        await adminPage.flushAsync(80)
+
+        const tabHorarios = adminPage.document.querySelector('#tabHorarios')
+        assert.ok(tabHorarios, 'Aba #tabHorarios deve existir em admin.html')
+        await tabHorarios.click()
+        await adminPage.flushAsync(60)
+        assert.equal(adminPage.document.querySelector('#aba_horarios').hidden, false)
+
+        // Desmarca Segunda-feira (dia '1') como fechada
+        const linhaSeg = adminPage.document.querySelector('.horarios__dia[data-dia="1"]')
+        assert.ok(linhaSeg)
+        const checkSeg = linhaSeg.querySelector('.horarios__dia__ativo')
+        checkSeg.checked = false
+        await checkSeg.dispatchEvent({ type: 'change' })
+
+        // Na Terça-feira (dia '2'), adiciona 2º turno (manhã 11:00 - 14:30 além do padrão 18:30 - 22:30)
+        const linhaTer = adminPage.document.querySelector('.horarios__dia[data-dia="2"]')
+        assert.ok(linhaTer)
+        const btnAddTer = linhaTer.querySelector('.horarios__btn__add')
+        await btnAddTer.click()
+
+        const turnosTer = linhaTer.querySelectorAll('.horarios__turno')
+        assert.equal(turnosTer.length, 2)
+        turnosTer[1].querySelector('.horarios__input__open').value = '11:00'
+        turnosTer[1].querySelector('.horarios__input__close').value = '14:30'
+
+        // Clique duplo simultâneo em Salvar -> apenas 1 PUT /store/schedule
+        const reqAntes = mockServer.state.requests.filter((r) => r.path === '/store/schedule').length
+        const btnSalvar = adminPage.document.querySelector('#btnSalvarHorarios')
+        const p1 = btnSalvar.click()
+        const p2 = btnSalvar.click()
+        await Promise.all([p1, p2])
+        await adminPage.flushAsync(80)
+
+        const reqsDepois = mockServer.state.requests.filter((r) => r.path === '/store/schedule')
+        assert.equal(reqsDepois.length, reqAntes + 1)
+        assert.equal(mockServer.state.businessHours['1'].enabled, false)
+        assert.equal(mockServer.state.businessHours['2'].shifts.length, 2)
+        assert.ok(adminPage.document.querySelector('#mensagemHorarios').textContent.includes('sucesso'))
+        assert.equal(adminPage.document.querySelector('#aba_horarios')._innerHTMLWrites, 0)
+    })
 })

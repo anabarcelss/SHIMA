@@ -125,11 +125,35 @@ h2 {
     align-items: center;
     box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.45);
 }
+.container__botao_cardapio:hover{
+
+      transform: translateY(-1px);
+  box-shadow:
+    0 0 8px rgba(255, 255, 255, 0.8),
+    0 0 8px rgba(255, 255, 255, 0.45);
+  animation: pulse-glow 1.8s infinite alternate;
+}
 
 .container__botao_cardapio span {
     color: var(--cor-de-fundo);
     font-size: 20px;
     line-height: 1;
+}
+.container__botao_cardapio:active {
+  transform: scale(0.95);
+  background-color: #1d4ed8;
+}
+@keyframes pulse-glow {
+  from {
+    box-shadow:
+      0 0 12px rgba(255, 255, 255, 0.7),
+      0 0 20px rgba(255, 255, 255, 0.35);
+  }
+  to {
+    box-shadow:
+      0 0 20px rgba(255, 255, 255, 0.95),
+      0 0 33px rgba(255, 255, 255, 0.6);
+  }
 }
 
 section:nth-of-type(2) {

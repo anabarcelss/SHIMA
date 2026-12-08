@@ -3511,4 +3511,31 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             'css/admin.css deve resetar footer dentro de .payment-modal'
         )
     })
+
+    it('REG-062: PDV v2 preserva barra #3c3c3c, Caixa, Mesas, QR SVG por <img>, cardapio/pagamento modo mesa sem login e zero document.createElementNS', () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const cardapioHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/cardapio.html'), 'utf8')
+        const pagamentoHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pagamento.html'), 'utf8')
+
+        for (const id of [
+            'id="pdvViewPedidos"',
+            'id="pdvViewCaixa"',
+            'id="pdvViewMesas"',
+            'id="pdvViewQr"',
+            'id="pdvViewComanda"',
+            'id="btnPdvNovoPedidoF2"',
+            'id="btnPdvEditarPedidoF6"',
+            'id="btnPdvCaixaStatusPill"',
+        ]) {
+            assert.ok(pdvHtml.includes(id), `html/pdv.html deve conter ${id}`)
+        }
+
+        assert.equal(pdvJs.includes('createElementNS'), false, 'js/pdv.js não deve usar document.createElementNS')
+        assert.ok(pdvJs.includes('reprint: false') || pdvJs.includes('reprint:false'), 'js/pdv.js F9 na comanda deve enviar reprint: false')
+        assert.ok(pdvCss.includes('@media print'), 'css/pdv.css deve definir @media print para placas de mesa')
+        assert.ok(cardapioHtml.includes('id="bannerMesaQr"'), 'cardapio.html deve possuir banner #bannerMesaQr')
+        assert.ok(pagamentoHtml.includes('id="secaoMesaCheckout"'), 'pagamento.html deve possuir #secaoMesaCheckout')
+    })
 })

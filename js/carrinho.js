@@ -193,9 +193,31 @@ if (BTN_LIMPAR_CARRINHO) {
     })
 }
 
-// Exige conta autenticada ao avançar para o pagamento, preservando o carrinho
+function obterMesaQrAtiva() {
+    try {
+        if (typeof sessionStorage === 'undefined') return null
+        const raw = sessionStorage.getItem('shima_mesa_qr')
+        if (!raw) return null
+        const parsed = JSON.parse(raw)
+        if (parsed && Number(parsed.table_number) >= 1 && parsed.table_token) {
+            return parsed
+        }
+        return null
+    } catch (_err) {
+        return null
+    }
+}
+
+// Exige conta autenticada ao avançar para o pagamento (exceto modo QR de mesa), preservando o carrinho
 if (BTN_IR_PAGAMENTO) {
     BTN_IR_PAGAMENTO.addEventListener('click', async (evento) => {
+        const mesaQr = obterMesaQrAtiva()
+        if (mesaQr) {
+            evento.preventDefault()
+            window.location.assign(`pagamento.html?mesa=${Number(mesaQr.table_number)}`)
+            return
+        }
+
         const token = buscarToken()
         const usuarioSalvo = buscarUsuarioSalvo()
         if ((token && !tokenExpirado(token)) || usuarioSalvo) {

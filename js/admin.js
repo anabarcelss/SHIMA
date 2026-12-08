@@ -4468,7 +4468,7 @@ async function finalizarPedidoPdv(opcoes = {}) {
             const resPrint = await requisicaoApi(`/pedidos/${Number(idNovo)}/imprimir`, {
                 method: 'POST',
                 comAuth: true,
-                body: { copyType: 'both' },
+                body: { ticketType: 'both', reprint: false },
             })
             if (!resPrint.ok) {
                 avisoImpressao = ` (Pedido salvo; impressão pendente: ${resPrint.erro || 'verifique a impressora.'})`
@@ -4953,16 +4953,19 @@ if (FORM_PDV_NOVO_CLIENTE) {
 
         const nome = lerTexto(PDV_CAD_NOME)
         const fone = normalizarTelefone(PDV_CAD_TELEFONE ? PDV_CAD_TELEFONE.value : '')
-        if (nome.length < 2 || fone.length < 10) {
+        if (nome.length < 2 || (fone && fone.length < 10)) {
             mostrarMensagemElemento(
                 MENSAGEM_MODAL_PDV_NOVO_CLIENTE,
-                'Informe nome completo (mínimo 2 letras) e WhatsApp válido com DDD.',
+                'Informe nome completo (mínimo 2 letras) e, se desejar informar WhatsApp, inclua DDD válido.',
                 'erro'
             )
             return
         }
 
-        const corpo = { name: nome, phone: fone }
+        const corpo = { name: nome }
+        if (fone) {
+            corpo.phone = fone
+        }
         const cpfLimpo = limparDigitos(PDV_CAD_CPF ? PDV_CAD_CPF.value : '')
         if (cpfLimpo) corpo.cpf = cpfLimpo
 

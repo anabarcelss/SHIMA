@@ -393,6 +393,13 @@ async function createMockBackendServer(initialOptions = {}) {
             printer_columns: 48,
         },
         sentPrints: [],
+        dispatchLocks: new Set(),
+        tableCount: initialOptions.tableCount ?? 10,
+        tableTokens: initialOptions.tableTokens || {},
+        cashRegisters: initialOptions.cashRegisters || [],
+        cashMovements: initialOptions.cashMovements || [],
+        nextCashRegisterId: 1,
+        nextCashMovementId: 1,
         nextOrderId: 1,
         nextMenuId: 100,
         nextUnitId: 100,
@@ -1376,6 +1383,22 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                 }
 
+                const tableFilterParam = (parsedUrl.searchParams.get('table_number') ?? parsedUrl.searchParams.get('mesa') ?? '').trim()
+                const orderTypeParam = (parsedUrl.searchParams.get('order_type') ?? '').trim().toLowerCase()
+                const paidParam = (parsedUrl.searchParams.get('paid') ?? parsedUrl.searchParams.get('pago') ?? '').trim().toLowerCase()
+
+                if (tableFilterParam) {
+                    list = list.filter((o) => String(o.table_number || '') === tableFilterParam)
+                }
+                if (orderTypeParam) {
+                    list = list.filter((o) => String(o.order_type || '') === orderTypeParam)
+                }
+                if (paidParam === 'true' || paidParam === '1') {
+                    list = list.filter((o) => o.paid !== false)
+                } else if (paidParam === 'false' || paidParam === '0') {
+                    list = list.filter((o) => o.paid === false)
+                }
+
                 sendJson(res, 200, list.map(enriquecerPedido))
                 return
             }
@@ -1403,12 +1426,16 @@ async function createMockBackendServer(initialOptions = {}) {
 
                 if (authUser.role === 'admin' && body.customer && body.customer_id === undefined) {
                     const custName = String(body.customer.name || '').trim()
-                    const custPhone = normalizePhone(body.customer.phone || '')
-                    if (!custName || custName.length < 2 || !isValidPhone(custPhone)) {
+                    const hasPhone =
+                        body.customer.phone !== undefined &&
+                        body.customer.phone !== null &&
+                        String(body.customer.phone).trim() !== ''
+                    const custPhone = hasPhone ? normalizePhone(body.customer.phone) : null
+                    if (!custName || custName.length < 2 || (hasPhone && !isValidPhone(custPhone))) {
                         sendJson(res, 400, { msg: 'Dados do cliente inválidos para o pedido.', status: 400 })
                         return
                     }
-                    let existingSilent = state.users.find((u) => u.phone === custPhone)
+                    let existingSilent = hasPhone ? state.users.find((u) => u.phone === custPhone) : null
                     if (!existingSilent) {
                         existingSilent = {
                             id: state.nextId++,
@@ -1423,6 +1450,15 @@ async function createMockBackendServer(initialOptions = {}) {
                         state.users.push(existingSilent)
                     }
                     targetCustomerId = existingSilent.id
+                }
+                if (authUser.role === 'admin' && body.require_open_cash_register === true) {
+                    if (!state.cashRegisters.some((r) => r.status === 'open')) {
+                        sendJson(res, 409, {
+                            msg: 'Caixa fechado. Abra o caixa antes de registrar recebimentos ou movimentações no PDV.',
+                            status: 409,
+                        })
+                        return
+                    }
                 }
                 const isPreorder = body.is_preorder === true
                 if (!state.storeOpen && authUser.role !== 'admin' && !isPreorder) {
@@ -1677,10 +1713,13 @@ async function createMockBackendServer(initialOptions = {}) {
                         ? new Date(Date.now() + state.printerConfig.default_delivery_minutes * 60 * 1000).toISOString()
                         : null
 
+                const targetUser = state.users.find((u) => u.id === targetCustomerId)
+                const hasTargetPhone = Boolean(targetUser && targetUser.phone)
+                const resolvedPaid = body.paid !== undefined ? Boolean(body.paid) : true
                 const resolvedOrigin = authUser.role === 'admin' && body.origin ? String(body.origin).toLowerCase() : 'site'
-                let whatsappStatus = 'pending'
+                let whatsappStatus = hasTargetPhone ? 'pending' : 'skipped'
                 let whatsappError = null
-                if (statusInicial === 'Confirmado') {
+                if (hasTargetPhone && statusInicial === 'Confirmado') {
                     if (state.botReady) {
                         whatsappStatus = 'sent'
                     } else {
@@ -1705,6 +1744,8 @@ async function createMockBackendServer(initialOptions = {}) {
                     whatsapp_status: whatsappStatus,
                     whatsapp_error: whatsappError,
                     payment_method: metodo,
+                    paid: resolvedPaid,
+                    paid_at: resolvedPaid ? new Date().toISOString() : null,
                     notes: body.notes ?? null,
                     is_preorder: isPreorder,
                     preorder_note: preorderNote,
@@ -1720,7 +1761,32 @@ async function createMockBackendServer(initialOptions = {}) {
                     addons: addonsSalvos,
                 }
                 state.orders.push(novoPedido)
+                if (resolvedPaid && statusInicial !== 'Cancelado') {
+                    const openReg = state.cashRegisters.find((r) => r.status === 'open')
+                    if (openReg) {
+                        const paymentsArr = Array.isArray(body.payments) && body.payments.length > 0 ? body.payments : [{ payment_method: metodo, amount: finalTotalAmount }]
+                        for (const p of paymentsArr) {
+                            const val = Number(p.amount || 0)
+                            if (val <= 0) continue
+                            state.cashMovements.push({
+                                id: state.nextCashMovementId++,
+                                cash_register_id: openReg.id,
+                                order_id: novoPedido.id,
+                                type: 'order_payment',
+                                direction: 'in',
+                                amount: Number(val.toFixed(2)),
+                                payment_method: p.payment_method || metodo,
+                                description: `Pedido #${novoPedido.id}`,
+                                is_reversed: false,
+                                created_by_name: authUser.name || 'Admin',
+                                createdAt: new Date().toISOString(),
+                            })
+                        }
+                    }
+                }
                 if (statusInicial === 'Confirmado' && state.printerOnline) {
+                    state.dispatchLocks.add(`${novoPedido.id}:print:kitchen`)
+                    state.dispatchLocks.add(`${novoPedido.id}:print:delivery`)
                     state.sentPrints.push(
                         { orderId: novoPedido.id, ticketType: 'kitchen', reprint: false },
                         { orderId: novoPedido.id, ticketType: 'delivery', reprint: false }
@@ -2054,12 +2120,35 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                     state.orders[idx] = { ...prevOrder, ...nextPayload }
                     if (body.status === 'Cancelado' && prevStatus !== 'Cancelado') {
+                        for (const mov of state.cashMovements) {
+                            if (Number(mov.order_id) === Number(orderId) && !mov.is_reversed) {
+                                mov.is_reversed = true
+                            }
+                        }
                         const itensPedido = Array.isArray(state.orders[idx].order_items) ? state.orders[idx].order_items : []
                         for (const oi of itensPedido) {
                             const menu = state.menuItems.find((m) => m.id === Number(oi.menu_item_id))
                             if (menu && typeof menu.stock === 'number') {
                                 menu.stock += Number(oi.quantity || 1)
                             }
+                        }
+                    } else if (nextPayload.paid === true && !prevOrder.paid && state.orders[idx].status !== 'Cancelado') {
+                        state.orders[idx].paid_at = new Date().toISOString()
+                        const openReg = state.cashRegisters.find((r) => r.status === 'open')
+                        if (openReg) {
+                            state.cashMovements.push({
+                                id: state.nextCashMovementId++,
+                                cash_register_id: openReg.id,
+                                order_id: orderId,
+                                type: 'order_payment',
+                                direction: 'in',
+                                amount: Number(state.orders[idx].total_amount || 0),
+                                payment_method: state.orders[idx].payment_method || 'Pix',
+                                description: `Pedido #${orderId}`,
+                                is_reversed: false,
+                                created_by_name: authUser.name || 'Admin',
+                                createdAt: new Date().toISOString(),
+                            })
                         }
                     }
                     const owner = state.users.find((u) => u.id === state.orders[idx].customer_id)
@@ -2454,13 +2543,487 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
                 const ticketType = body.ticketType || 'both'
                 const types = ticketType === 'both' ? ['kitchen', 'delivery'] : [ticketType]
+                const isManualReprint = body.reprint !== false
                 const nowIso = new Date().toISOString()
                 for (const t of types) {
+                    const lockKey = `${orderId}:print:${t}`
+                    if (!isManualReprint && state.dispatchLocks.has(lockKey)) {
+                        continue
+                    }
+                    state.dispatchLocks.add(lockKey)
                     if (t === 'kitchen') order.kitchen_printed_at = nowIso
                     if (t === 'delivery') order.delivery_printed_at = nowIso
-                    state.sentPrints.push({ orderId, ticketType: t, reprint: true, courier_name: order.courier_name || null })
+                    state.sentPrints.push({
+                        orderId,
+                        ticketType: t,
+                        reprint: isManualReprint,
+                        courier_name: order.courier_name || null,
+                    })
                 }
                 sendJson(res, 200, { msg: `Impressão enviada para pedido #${orderId}.`, orderId, ticketTypes: types })
+                return
+            }
+
+            // Mesas QR Code e Rotas Públicas de Mesa
+            const ensureMockTableTokens = () => {
+                const count = Math.min(Math.max(Number(state.tableCount || 10), 1), 50)
+                for (let i = 1; i <= count; i += 1) {
+                    const key = String(i)
+                    if (!state.tableTokens[key]) {
+                        state.tableTokens[key] = crypto.randomBytes(6).toString('hex')
+                    }
+                }
+                const tables = []
+                for (let i = 1; i <= count; i += 1) {
+                    const token = state.tableTokens[String(i)]
+                    tables.push({
+                        table_number: i,
+                        token,
+                        url: `https://shimaoriental.tech/html/cardapio.html?mesa=${i}&token=${token}`,
+                    })
+                }
+                return { table_count: count, tables }
+            }
+
+            if (cleanPath === '/store/tables') {
+                if (!requireAdmin()) return
+                if (req.method === 'GET') {
+                    sendJson(res, 200, ensureMockTableTokens())
+                    return
+                }
+                if (req.method === 'PUT') {
+                    const count = Number(body && body.table_count)
+                    if (!Number.isInteger(count) || count < 1 || count > 50) {
+                        sendJson(res, 400, { msg: 'table_count deve estar entre 1 e 50', status: 400 })
+                        return
+                    }
+                    state.tableCount = count
+                    const payload = ensureMockTableTokens()
+                    sendJson(res, 200, { msg: `Quantidade de mesas atualizada para ${count}.`, ...payload })
+                    return
+                }
+            }
+
+            const tableQrMatch = cleanPath.match(/^\/store\/tables\/(\d+)\/qr$/)
+            if (tableQrMatch && req.method === 'GET') {
+                if (!requireAdmin()) return
+                const num = Number(tableQrMatch[1])
+                const info = ensureMockTableTokens()
+                if (num < 1 || num > info.table_count) {
+                    sendJson(res, 404, { msg: `Mesa ${num} não encontrada.`, status: 404 })
+                    return
+                }
+                res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8' })
+                res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21" width="240" height="240"><rect width="100%" height="100%" fill="#ffffff"/><rect x="2" y="2" width="5" height="5" fill="#111827"/></svg>`)
+                return
+            }
+
+            const tableRegenMatch = cleanPath.match(/^\/store\/tables\/(\d+)\/regenerate-token$/)
+            if (tableRegenMatch && req.method === 'POST') {
+                if (!requireAdmin()) return
+                const num = Number(tableRegenMatch[1])
+                const info = ensureMockTableTokens()
+                if (num < 1 || num > info.table_count) {
+                    sendJson(res, 404, { msg: `Mesa ${num} não encontrada.`, status: 404 })
+                    return
+                }
+                const nextTok = crypto.randomBytes(6).toString('hex')
+                state.tableTokens[String(num)] = nextTok
+                sendJson(res, 200, {
+                    msg: `QR Code da Mesa ${num} regenerado com sucesso.`,
+                    table_number: num,
+                    token: nextTok,
+                    url: `https://shimaoriental.tech/html/cardapio.html?mesa=${num}&token=${nextTok}`,
+                })
+                return
+            }
+
+            const pubMesaMatch = cleanPath.match(/^\/public\/mesa\/(\d+)$/)
+            if (pubMesaMatch && req.method === 'GET') {
+                const num = Number(pubMesaMatch[1])
+                const parsedMesaUrl = new URL(req.url || '/', 'http://localhost')
+                const tok = parsedMesaUrl.searchParams.get('token') || ''
+                const info = ensureMockTableTokens()
+                if (num < 1 || num > info.table_count) {
+                    sendJson(res, 404, { msg: `Mesa ${num} não encontrada.`, status: 404 })
+                    return
+                }
+                if (!tok || tok !== state.tableTokens[String(num)]) {
+                    sendJson(res, 403, { msg: 'QR Code ou token da mesa inválido ou expirado.', status: 403 })
+                    return
+                }
+                sendJson(res, 200, {
+                    table_number: num,
+                    restaurant_open: Boolean(state.storeOpen),
+                    closed_message: state.storeClosedMessage || null,
+                })
+                return
+            }
+
+            if (cleanPath === '/pedidos/mesa' && req.method === 'POST') {
+                const tableNum = Number(body && body.table_number)
+                const tok = String((body && body.table_token) || '').trim()
+                const custName = String((body && (body.customer_name || body.name)) || '').trim()
+                const info = ensureMockTableTokens()
+                if (!Number.isInteger(tableNum) || tableNum < 1 || tableNum > info.table_count) {
+                    sendJson(res, 404, { msg: `Mesa ${tableNum} não encontrada.`, status: 404 })
+                    return
+                }
+                if (!tok || tok !== state.tableTokens[String(tableNum)]) {
+                    sendJson(res, 403, { msg: 'QR Code ou token da mesa inválido ou expirado.', status: 403 })
+                    return
+                }
+                if (!state.storeOpen) {
+                    sendJson(res, 403, {
+                        msg: state.storeClosedMessage || 'O restaurante está fechado no momento.',
+                        code: 'RESTAURANT_CLOSED',
+                        restaurant_open: false,
+                        status: 403,
+                    })
+                    return
+                }
+                if (custName.length < 2) {
+                    sendJson(res, 400, { msg: 'Informe seu nome para o pedido na mesa', status: 400 })
+                    return
+                }
+                const itensReq = Array.isArray(body.order_items) ? body.order_items : []
+                const itensSalvos = []
+                let totalCalc = 0
+                for (const item of itensReq) {
+                    const menu = state.menuItems.find((m) => m.id === Number(item.menu_item_id))
+                    if (!menu) {
+                        sendJson(res, 400, { msg: 'Item do cardápio não encontrado', status: 400 })
+                        return
+                    }
+                    const qtd = Number(item.quantity || 1)
+                    const unitPrice = Number(menu.price)
+                    const sub = Number((unitPrice * qtd).toFixed(2))
+                    totalCalc = Number((totalCalc + sub).toFixed(2))
+                    itensSalvos.push({
+                        id: itensSalvos.length + 1,
+                        menu_item_id: menu.id,
+                        quantity: qtd,
+                        unit_price: unitPrice,
+                        subtotal: sub,
+                        notes: item.notes || null,
+                        menuItem: { id: menu.id, name: menu.name, category: menu.category, price: unitPrice },
+                    })
+                }
+                if (totalCalc <= 0) {
+                    sendJson(res, 400, { msg: 'Informe ao menos um item para o pedido na mesa', status: 400 })
+                    return
+                }
+                const softCust = {
+                    id: state.nextId++,
+                    name: custName,
+                    password: null,
+                    cpf: null,
+                    phone: null,
+                    address: null,
+                    role: 'user',
+                    addresses: [],
+                }
+                state.users.push(softCust)
+                const novoPedidoMesa = {
+                    id: state.nextOrderId++,
+                    customer_id: softCust.id,
+                    address_id: null,
+                    order_items_id: itensSalvos.length > 0 ? itensSalvos[0].menu_item_id : null,
+                    total_amount: totalCalc,
+                    delivery_fee: 0,
+                    delivery_fee_to_be_arranged: false,
+                    delivery_address: null,
+                    order_type: 'dine_in',
+                    table_number: String(tableNum),
+                    status: 'Em preparo',
+                    origin: 'site',
+                    whatsapp_status: 'skipped',
+                    whatsapp_error: null,
+                    payment_method: 'Pix',
+                    paid: false,
+                    paid_at: null,
+                    notes: body.notes ?? null,
+                    is_preorder: false,
+                    order_date: new Date().toISOString(),
+                    order_items: itensSalvos,
+                    unit_items: [],
+                    addons: [],
+                }
+                state.orders.push(novoPedidoMesa)
+                sendJson(res, 201, enriquecerPedido(novoPedidoMesa))
+                return
+            }
+
+            const closeMesaMatch = cleanPath.match(/^\/pedidos\/mesa\/(\d+)\/fechar$/)
+            if (closeMesaMatch && req.method === 'POST') {
+                const authUser = requireAdmin()
+                if (!authUser) return
+                const tableNumStr = String(Number(closeMesaMatch[1]))
+                const openReg = state.cashRegisters.find((r) => r.status === 'open')
+                if (!openReg) {
+                    sendJson(res, 409, {
+                        msg: 'Caixa fechado. Abra o caixa antes de registrar recebimentos ou movimentações no PDV.',
+                        status: 409,
+                    })
+                    return
+                }
+                const openOrders = state.orders.filter(
+                    (o) =>
+                        o.order_type === 'dine_in' &&
+                        String(o.table_number || '') === tableNumStr &&
+                        o.paid === false &&
+                        o.status !== 'Cancelado'
+                )
+                if (openOrders.length === 0) {
+                    sendJson(res, 404, { msg: `Nenhum pedido em aberto encontrado para a Mesa ${tableNumStr}.`, status: 404 })
+                    return
+                }
+                const payMethod = (body && body.payment_method) || 'Pix'
+                const nowIso = new Date().toISOString()
+                let sumClosed = 0
+                const orderIds = []
+                for (const ord of openOrders) {
+                    ord.paid = true
+                    ord.paid_at = nowIso
+                    ord.status = 'Entregue'
+                    ord.payment_method = payMethod
+                    sumClosed = Number((sumClosed + Number(ord.total_amount || 0)).toFixed(2))
+                    orderIds.push(ord.id)
+                    state.cashMovements.push({
+                        id: state.nextCashMovementId++,
+                        cash_register_id: openReg.id,
+                        order_id: ord.id,
+                        type: 'order_payment',
+                        direction: 'in',
+                        amount: Number(ord.total_amount || 0),
+                        payment_method: payMethod,
+                        description: `Pedido #${ord.id}`,
+                        is_reversed: false,
+                        created_by_name: authUser.name || 'Admin',
+                        createdAt: nowIso,
+                    })
+                }
+                sendJson(res, 200, {
+                    msg: `Conta da Mesa ${tableNumStr} fechada com sucesso (${openOrders.length} pedido(s)).`,
+                    table_number: Number(tableNumStr),
+                    closed_count: openOrders.length,
+                    total_amount: sumClosed,
+                    order_ids: orderIds,
+                    payment_method: payMethod,
+                })
+                return
+            }
+
+            // Caixa do PDV (/cash-register/*)
+            const computeMockCashSummary = (reg) => {
+                const movs = state.cashMovements.filter((m) => Number(m.cash_register_id) === Number(reg.id))
+                const initBal = Number(Number(reg.initial_balance || 0).toFixed(2))
+                let cashIn = 0
+                let cashOut = 0
+                let allIn = 0
+                let allOut = 0
+                for (const m of movs) {
+                    if (m.is_reversed || m.type === 'initial') continue
+                    const amt = Number(m.amount || 0)
+                    const isCash = String(m.payment_method || 'Dinheiro').toLowerCase() === 'dinheiro'
+                    if (m.direction === 'in') {
+                        allIn = Number((allIn + amt).toFixed(2))
+                        if (isCash) cashIn = Number((cashIn + amt).toFixed(2))
+                    } else if (m.direction === 'out') {
+                        allOut = Number((allOut + amt).toFixed(2))
+                        if (isCash) cashOut = Number((cashOut + amt).toFixed(2))
+                    }
+                }
+                return {
+                    initial_balance: initBal,
+                    total_cash_in: cashIn,
+                    total_cash_out: cashOut,
+                    total_all_in: allIn,
+                    total_all_out: allOut,
+                    cash_balance: Number((initBal + cashIn - cashOut).toFixed(2)),
+                    total_balance: Number((initBal + allIn - allOut).toFixed(2)),
+                }
+            }
+
+            if (cleanPath === '/cash-register/current' && req.method === 'GET') {
+                if (!requireAdmin()) return
+                const parsedCashUrl = new URL(req.url || '/', 'http://localhost')
+                const includeReversed = parsedCashUrl.searchParams.get('include_reversed') === 'true'
+                const openReg = state.cashRegisters.find((r) => r.status === 'open') || null
+                if (!openReg) {
+                    sendJson(res, 200, {
+                        is_open: false,
+                        isOpen: false,
+                        cashRegister: null,
+                        movements: [],
+                        summary: {
+                            initial_balance: 0,
+                            total_cash_in: 0,
+                            total_cash_out: 0,
+                            total_all_in: 0,
+                            total_all_out: 0,
+                            cash_balance: 0,
+                            total_balance: 0,
+                        },
+                    })
+                    return
+                }
+                const movs = state.cashMovements.filter(
+                    (m) => Number(m.cash_register_id) === Number(openReg.id) && (includeReversed || !m.is_reversed)
+                )
+                sendJson(res, 200, {
+                    is_open: true,
+                    isOpen: true,
+                    cashRegister: openReg,
+                    movements: movs,
+                    summary: computeMockCashSummary(openReg),
+                })
+                return
+            }
+
+            if (cleanPath === '/cash-register/open' && req.method === 'POST') {
+                const authUser = requireAdmin()
+                if (!authUser) return
+                if (state.cashRegisters.some((r) => r.status === 'open')) {
+                    sendJson(res, 409, { msg: 'Já existe um caixa aberto no momento.', status: 409 })
+                    return
+                }
+                const initBal = Number(Number(body.initial_balance || 0).toFixed(2))
+                const nowIso = new Date().toISOString()
+                const reg = {
+                    id: state.nextCashRegisterId++,
+                    opened_by_id: authUser.id,
+                    opened_by_name: authUser.name || 'Admin',
+                    status: 'open',
+                    initial_balance: initBal,
+                    closing_cash_balance: null,
+                    closing_total_balance: null,
+                    notes: body.notes || null,
+                    opened_at: nowIso,
+                    closed_at: null,
+                }
+                state.cashRegisters.push(reg)
+                const initMov = {
+                    id: state.nextCashMovementId++,
+                    cash_register_id: reg.id,
+                    order_id: null,
+                    type: 'initial',
+                    direction: 'in',
+                    amount: initBal,
+                    payment_method: 'Dinheiro',
+                    description: 'SALDO INICIAL',
+                    is_reversed: false,
+                    created_by_name: authUser.name || 'Admin',
+                    createdAt: nowIso,
+                }
+                state.cashMovements.push(initMov)
+                sendJson(res, 201, {
+                    msg: 'Caixa aberto com sucesso.',
+                    is_open: true,
+                    isOpen: true,
+                    cashRegister: reg,
+                    movements: [initMov],
+                    summary: computeMockCashSummary(reg),
+                })
+                return
+            }
+
+            if (cleanPath === '/cash-register/close' && req.method === 'POST') {
+                if (!requireAdmin()) return
+                const openReg = state.cashRegisters.find((r) => r.status === 'open')
+                if (!openReg) {
+                    sendJson(res, 409, { msg: 'Não há nenhum caixa aberto para fechar.', status: 409 })
+                    return
+                }
+                const summary = computeMockCashSummary(openReg)
+                openReg.status = 'closed'
+                openReg.closed_at = new Date().toISOString()
+                openReg.closing_cash_balance = summary.cash_balance
+                openReg.closing_total_balance = summary.total_balance
+                sendJson(res, 200, { msg: 'Caixa fechado com sucesso.', cashRegister: openReg, summary })
+                return
+            }
+
+            if (cleanPath === '/cash-register/movements' && req.method === 'POST') {
+                const authUser = requireAdmin()
+                if (!authUser) return
+                const openReg = state.cashRegisters.find((r) => r.status === 'open')
+                if (!openReg) {
+                    sendJson(res, 409, { msg: 'Caixa fechado.', status: 409 })
+                    return
+                }
+                const dir = body.direction === 'out' ? 'out' : 'in'
+                const amt = Number(Number(body.amount || 0).toFixed(2))
+                if (amt <= 0) {
+                    sendJson(res, 400, { msg: 'Valor da movimentação inválido', status: 400 })
+                    return
+                }
+                const mov = {
+                    id: state.nextCashMovementId++,
+                    cash_register_id: openReg.id,
+                    order_id: null,
+                    type: dir === 'out' ? 'withdrawal' : 'supply',
+                    direction: dir,
+                    amount: amt,
+                    payment_method: body.payment_method || 'Dinheiro',
+                    description: String(body.description || '').trim() || (dir === 'out' ? 'Sangria' : 'Suprimento'),
+                    is_reversed: false,
+                    created_by_name: authUser.name || 'Admin',
+                    createdAt: new Date().toISOString(),
+                }
+                state.cashMovements.push(mov)
+                sendJson(res, 201, {
+                    msg: dir === 'in' ? 'Suprimento lançado no caixa.' : 'Sangria lançada no caixa.',
+                    movement: mov,
+                    summary: computeMockCashSummary(openReg),
+                    cashRegister: openReg,
+                })
+                return
+            }
+
+            const cashDelMatch = cleanPath.match(/^\/cash-register\/movements\/(\d+)$/)
+            if (cashDelMatch && req.method === 'DELETE') {
+                if (!requireAdmin()) return
+                const movId = Number(cashDelMatch[1])
+                const openReg = state.cashRegisters.find((r) => r.status === 'open')
+                if (!openReg) {
+                    sendJson(res, 409, { msg: 'Caixa fechado.', status: 409 })
+                    return
+                }
+                const idx = state.cashMovements.findIndex(
+                    (m) => Number(m.id) === movId && Number(m.cash_register_id) === Number(openReg.id)
+                )
+                if (idx === -1) {
+                    sendJson(res, 404, { msg: 'Lançamento não encontrado.', status: 404 })
+                    return
+                }
+                if (state.cashMovements[idx].type === 'initial') {
+                    sendJson(res, 400, { msg: 'Não é possível excluir o saldo inicial.', status: 400 })
+                    return
+                }
+                state.cashMovements.splice(idx, 1)
+                const movs = state.cashMovements.filter(
+                    (m) => Number(m.cash_register_id) === Number(openReg.id) && !m.is_reversed
+                )
+                sendJson(res, 200, {
+                    msg: 'Lançamento excluído.',
+                    is_open: true,
+                    isOpen: true,
+                    cashRegister: openReg,
+                    movements: movs,
+                    summary: computeMockCashSummary(openReg),
+                })
+                return
+            }
+
+            if (cleanPath === '/cash-register/history' && req.method === 'GET') {
+                if (!requireAdmin()) return
+                sendJson(res, 200, {
+                    data: [...state.cashRegisters].reverse(),
+                    total: state.cashRegisters.length,
+                    page: 1,
+                    limit: 20,
+                })
                 return
             }
 
@@ -2932,16 +3495,21 @@ async function createMockBackendServer(initialOptions = {}) {
             if (req.method === 'POST' && cleanPath === '/admin/customers/soft') {
                 if (!requireAdmin()) return
                 const nameClean = String(body && body.name ? body.name : '').trim()
-                const phoneClean = normalizePhone(body && body.phone)
+                const hasPhone =
+                    body &&
+                    body.phone !== undefined &&
+                    body.phone !== null &&
+                    String(body.phone).trim() !== ''
+                const phoneClean = hasPhone ? normalizePhone(body.phone) : null
                 if (nameClean.length < 2) {
                     sendJson(res, 400, { msg: 'Nome inválido: informe entre 2 e 120 caracteres com letras', status: 400 })
                     return
                 }
-                if (!isValidPhone(phoneClean)) {
+                if (hasPhone && !isValidPhone(phoneClean)) {
                     sendJson(res, 400, { msg: 'Número de telefone inválido', status: 400 })
                     return
                 }
-                if (state.users.some((u) => u.phone === phoneClean)) {
+                if (hasPhone && state.users.some((u) => u.phone === phoneClean)) {
                     sendJson(res, 400, { msg: 'Telefone já cadastrado', status: 400 })
                     return
                 }

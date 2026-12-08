@@ -1556,3 +1556,613 @@ dialog.payment-modal[open] {
         bottom: 8px;
     }
 }
+
+/* ================= PDV v2 — PEDIDOS DO DIA, CAIXA, MESAS E QR CODES ================= */
+
+.pdv-shell {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background-color: #6b6b6b;
+    overflow: hidden;
+}
+
+.pdv-topbar {
+    background-color: #3c3c3c;
+    color: #ffffff;
+    border-bottom: 1px solid #2b2b2b;
+    padding: 8px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+}
+
+.pdv-topbar__left,
+.pdv-topbar__right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.pdv-menu-wrap {
+    position: relative;
+}
+
+.btn-topbar-menu {
+    background-color: #2b2b2b;
+    color: #ffffff;
+    border: 1px solid #555555;
+    border-radius: 3px;
+    padding: 6px 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.pdv-dropdown {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    min-width: 220px;
+    background-color: #ffffff;
+    color: #222222;
+    border: 1px solid #9aa1aa;
+    border-radius: 3px;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+}
+
+.pdv-dropdown__item {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #eceff3;
+    padding: 9px 12px;
+    text-align: left;
+    cursor: pointer;
+    font-weight: 500;
+}
+
+.pdv-dropdown__item:hover,
+.pdv-dropdown__item.is-active {
+    background-color: #eaf3fc;
+    color: #1565c0;
+    font-weight: 700;
+}
+
+.pdv-dropdown__item--danger {
+    color: #b71c1c;
+    border-bottom: none;
+}
+
+.pdv-topbar-search input {
+    background-color: #4d4d4d;
+    color: #ffffff;
+    border: 1px solid #767676;
+    border-radius: 3px;
+    padding: 6px 10px;
+    width: 240px;
+}
+
+.pdv-topbar-search input::placeholder {
+    color: #d6dbe0;
+}
+
+.cash-pill {
+    border: 1px solid #2b2b2b;
+    border-radius: 3px;
+    padding: 6px 12px;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+    color: #ffffff;
+}
+
+.cash-pill.is-closed {
+    background-color: #a93226;
+}
+
+.cash-pill.is-open {
+    background-color: #1e8449;
+}
+
+.btn-topbar-action {
+    background-color: #4d4d4d;
+    color: #ffffff;
+    border: 1px solid #6f6f6f;
+    border-radius: 3px;
+    padding: 6px 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-topbar-action:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.btn-topbar-primary {
+    background-color: #1e88e5;
+    color: #ffffff;
+    border: 1px solid #1565c0;
+    border-radius: 3px;
+    padding: 6px 14px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.pdv-view {
+    flex: 1;
+    min-height: 0;
+    padding: 16px;
+    display: flex;
+    justify-content: center;
+    align-items: stretch;
+    overflow: hidden;
+}
+
+.pdv-card-window {
+    width: 100%;
+    max-width: 1240px;
+    background-color: #ffffff;
+    border: 1px solid #484848;
+    border-radius: 3px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.pdv-card-titlebar {
+    background-color: #f3f4f6;
+    border-bottom: 1px solid #dcdfe4;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.pdv-card-titlebar__left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.pdv-tag-muted {
+    background-color: #e4e7ec;
+    color: #333333;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.pdv-card-filters {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.pdv-filter-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pdv-filter-inline select,
+.pdv-input-compact,
+.caixa-mov-form select,
+.caixa-mov-form input {
+    border: 1px solid #9aa1aa;
+    border-radius: 3px;
+    padding: 5px 8px;
+    background-color: #ffffff;
+    color: #222222;
+}
+
+.pdv-input-compact {
+    width: 96px;
+}
+
+.pdv-table-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+.pdv-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.pdv-table th {
+    position: sticky;
+    top: 0;
+    background-color: #f8f9fa;
+    border-bottom: 1px solid #c9cfd8;
+    text-align: left;
+    padding: 8px 10px;
+    font-weight: 700;
+    color: #333333;
+}
+
+.pdv-table td {
+    border-bottom: 1px solid #e6e8ec;
+    padding: 8px 10px;
+    vertical-align: middle;
+}
+
+.pdv-table tbody tr {
+    cursor: pointer;
+}
+
+.pdv-table tbody tr:hover {
+    background-color: #f1f6fc;
+}
+
+.pdv-table tbody tr.is-selected {
+    background-color: #dbeafe;
+}
+
+.col-right {
+    text-align: right;
+}
+
+.badge-pago {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.badge-pago.is-sim {
+    background-color: #dff5e6;
+    color: #166534;
+}
+
+.badge-pago.is-nao {
+    background-color: #fee2e2;
+    color: #991b1b;
+}
+
+.pdv-card-footer {
+    background-color: #f3f4f6;
+    border-top: 1px solid #dcdfe4;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.pdv-footer-stats,
+.pdv-pagination {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+/* CAIXA FECHADO / ABERTO */
+.caixa-header {
+    padding: 10px 16px;
+    color: #ffffff;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.caixa-header.is-closed {
+    background-color: #b71c1c;
+}
+
+.caixa-header.is-open {
+    background-color: #1b8a3e;
+}
+
+.caixa-header__sub {
+    font-size: 12px;
+}
+
+.caixa-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    overflow: hidden;
+}
+
+.caixa-body--open {
+    grid-template-columns: 220px 1fr 270px;
+}
+
+.caixa-sidebar-dark {
+    background-color: #3a3a3a;
+    color: #ffffff;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.caixa-field-dark {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+}
+
+.caixa-field-dark input,
+.caixa-field-dark textarea {
+    background-color: #555555;
+    color: #ffffff;
+    border: 1px solid #767676;
+    border-radius: 3px;
+    padding: 7px 9px;
+}
+
+.btn-caixa-open {
+    margin-top: 6px;
+    padding: 10px 12px;
+    background-color: #1e88e5;
+    color: #ffffff;
+    border: 1px solid #1565c0;
+    border-radius: 3px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.caixa-empty-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 16px;
+    color: #555e68;
+}
+
+.caixa-meta-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.caixa-meta-label {
+    font-size: 12px;
+    color: #d6dbe0;
+}
+
+.caixa-meta-value {
+    font-size: 18px;
+    color: #ffffff;
+}
+
+.caixa-meta-obs,
+.caixa-meta-date {
+    font-size: 13px;
+    color: #ffffff;
+    word-break: break-word;
+}
+
+.caixa-center {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.caixa-toolbar {
+    padding: 8px 12px;
+    border-bottom: 1px solid #dcdfe4;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+}
+
+.caixa-mov-form {
+    padding: 10px 12px;
+    background-color: #f8fafc;
+    border-bottom: 1px solid #c9cfd8;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.caixa-summary-peach {
+    background-color: #fde4ce;
+    border-left: 1px solid #dcdfe4;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    color: #222222;
+}
+
+.caixa-sum-row,
+.caixa-sum-highlight {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13px;
+}
+
+.caixa-sum-highlight {
+    background-color: #fff6ed;
+    border: 1px solid #e7c29f;
+    border-radius: 3px;
+    padding: 8px 10px;
+    font-weight: 700;
+}
+
+.caixa-sum-divider {
+    border: none;
+    border-top: 1px solid #d4b08c;
+    margin: 4px 0;
+}
+
+.caixa-sum-heading {
+    font-weight: 700;
+    font-size: 12px;
+    color: #5a3e28;
+}
+
+.btn-danger-solid {
+    background-color: #c62828;
+    color: #ffffff;
+    border: 1px solid #8e0000;
+    border-radius: 3px;
+    padding: 7px 14px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+/* MAPA DE MESAS */
+.mesas-grid {
+    flex: 1;
+    overflow: auto;
+    padding: 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 14px;
+    align-content: start;
+}
+
+.mesa-card {
+    border: 2px solid #9aa1aa;
+    border-radius: 4px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background-color: #f8f9fa;
+}
+
+.mesa-card.is-free {
+    border-color: #2e8b57;
+    background-color: #f1fbf4;
+}
+
+.mesa-card.is-occupied {
+    border-color: #d97706;
+    background-color: #fffbeb;
+}
+
+.mesa-card__top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.mesa-card__actions {
+    display: flex;
+    gap: 6px;
+    margin-top: auto;
+}
+
+.mesa-legend {
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.mesa-legend--free {
+    background-color: #dff5e6;
+    color: #166534;
+}
+
+.mesa-legend--occupied {
+    background-color: #fef3c7;
+    color: #92400e;
+}
+
+/* CONFIG. MESAS & QR CODES */
+.qr-grid {
+    flex: 1;
+    overflow: auto;
+    padding: 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 14px;
+    align-content: start;
+}
+
+.qr-card {
+    border: 1px solid #c9cfd8;
+    border-radius: 4px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    background-color: #ffffff;
+    text-align: center;
+}
+
+.qr-card__img {
+    width: 150px;
+    height: 150px;
+    display: block;
+    border: 1px solid #e5e7eb;
+    background-color: #ffffff;
+}
+
+.qr-card__url {
+    font-size: 11px;
+    color: #555e68;
+    word-break: break-all;
+}
+
+.qr-card__actions {
+    display: flex;
+    gap: 6px;
+    width: 100%;
+    justify-content: center;
+}
+
+.pdv-fechar-mesa-resumo {
+    margin-bottom: 10px;
+}
+
+@media print {
+    html,
+    body,
+    .pdv-shell,
+    .pdv-view,
+    .pdv-card-window {
+        height: auto !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+        box-shadow: none !important;
+        border: none !important;
+    }
+
+    .pdv-topbar,
+    .pdv-no-print,
+    .qr-card__actions,
+    .qr-card__url {
+        display: none !important;
+    }
+
+    .qr-grid {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+    }
+
+    .qr-card {
+        break-inside: avoid;
+        border: 2px solid #222222;
+        padding: 16px;
+    }
+}

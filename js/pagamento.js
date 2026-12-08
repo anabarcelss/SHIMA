@@ -58,6 +58,18 @@ const MENSAGEM_WHATSAPP_BOT = document.querySelector('#mensagem_whatsapp_bot')
 const BTN_ACOMPANHAR_WHATSAPP = document.querySelector('#btn_acompanhar_whatsapp')
 const BTN_IR_WHATSAPP = document.querySelector('#btn_ir_whatsapp')
 
+const BANNER_MESA_PAGAMENTO = document.querySelector('#bannerMesaPagamento')
+const SECAO_ENTREGA_PAGAMENTO = document.querySelector('#secaoEntregaPagamento')
+const SECAO_FORMA_PAGAMENTO = document.querySelector('#secaoFormaPagamento')
+const SECAO_MESA_CHECKOUT = document.querySelector('#secaoMesaCheckout')
+const INPUT_NOME_CLIENTE_MESA = document.querySelector('#nomeClienteMesa')
+const INPUT_OBS_MESA_CLIENTE = document.querySelector('#obsMesaCliente')
+const MENSAGEM_MESA_PAGAMENTO = document.querySelector('#mensagemMesaPagamento')
+const BTN_CONFIRMAR_PEDIDO_MESA = document.querySelector('#btnConfirmarPedidoMesa')
+const CONFIRMACAO_MESA = document.querySelector('#confirmacaoMesa')
+const CONFIRMACAO_MESA_TEXTO = document.querySelector('#confirmacaoMesaTexto')
+const BTN_NOVO_PEDIDO_MESA = document.querySelector('#btnNovoPedidoMesa')
+
 let enviando = false
 let enviandoBot = false
 let salvandoNovoEndereco = false
@@ -66,6 +78,26 @@ let enderecosCliente = []
 let enderecoSelecionadoId = null
 let usuarioNaoAutenticado = false
 let sequenciaCepCheckout = 0
+
+function obterMesaQrCheckout() {
+    try {
+        if (typeof sessionStorage === 'undefined') return null
+        const raw = sessionStorage.getItem('shima_mesa_qr')
+        if (!raw) return null
+        const parsed = JSON.parse(raw)
+        if (parsed && Number(parsed.table_number) >= 1 && parsed.table_token) {
+            return {
+                table_number: Number(parsed.table_number),
+                table_token: String(parsed.table_token),
+            }
+        }
+        return null
+    } catch (_err) {
+        return null
+    }
+}
+
+const mesaQrCheckoutAtiva = obterMesaQrCheckout()
 
 function carregarCarrinho() {
     try {
@@ -135,6 +167,14 @@ function calcularPrecoUnitario(item) {
     }
     if (typeof item.precoTotal === 'number' || typeof item.precoTotal === 'string') {
         const num = Number(item.precoTotal)
+        return Number.isFinite(num) ? num : 0
+    }
+    if (typeof item.preco === 'number' || typeof item.preco === 'string') {
+        const num = Number(item.preco)
+        return Number.isFinite(num) ? num : 0
+    }
+    if (typeof item.precoBase === 'number' || typeof item.precoBase === 'string') {
+        const num = Number(item.precoBase)
         return Number.isFinite(num) ? num : 0
     }
     return 0
@@ -724,9 +764,85 @@ function carrinhoTemItensValidos(itens) {
     return orderItemsApi.length > 0 || unitItemsApi.length > 0
 }
 
-const promessaEnderecos = carrinhoTemItensValidos(carrinho)
-    ? carregarEnderecosCliente()
-    : Promise.resolve()
+const promessaEnderecos =
+    !mesaQrCheckoutAtiva && carrinhoTemItensValidos(carrinho)
+        ? carregarEnderecosCliente()
+        : Promise.resolve()
+
+function ativarModoCheckoutMesaQr() {
+    if (!mesaQrCheckoutAtiva) return
+    const numMesaPad = String(mesaQrCheckoutAtiva.table_number).padStart(2, '0')
+    if (BANNER_MESA_PAGAMENTO) {
+        BANNER_MESA_PAGAMENTO.textContent = `Você está pedindo na MESA ${numMesaPad} — o pagamento será feito no caixa ao final.`
+        BANNER_MESA_PAGAMENTO.hidden = false
+    }
+    if (SECAO_ENTREGA_PAGAMENTO) SECAO_ENTREGA_PAGAMENTO.hidden = true
+    if (SECAO_FORMA_PAGAMENTO) SECAO_FORMA_PAGAMENTO.hidden = true
+    if (FORM_PAGAMENTO) FORM_PAGAMENTO.hidden = true
+    if (LINHA_TAXA_ENTREGA) LINHA_TAXA_ENTREGA.hidden = true
+    if (SECAO_MESA_CHECKOUT) SECAO_MESA_CHECKOUT.hidden = false
+}
+
+async function enviarPedidoMesaQr() {
+    if (!mesaQrCheckoutAtiva || enviando || carrinho.length === 0) return
+    const nome = INPUT_NOME_CLIENTE_MESA ? INPUT_NOME_CLIENTE_MESA.value.trim() : ''
+    if (nome.length < 2) {
+        if (MENSAGEM_MESA_PAGAMENTO) {
+            MENSAGEM_MESA_PAGAMENTO.textContent = 'Informe seu nome para enviar o pedido na mesa.'
+            MENSAGEM_MESA_PAGAMENTO.className = 'mensagem__form erro'
+        }
+        return
+    }
+    const { orderItemsApi, unitItemsApi, addonsApi } = extrairItensApiDoCarrinho(carrinho)
+    if (orderItemsApi.length === 0 && unitItemsApi.length === 0) {
+        if (MENSAGEM_MESA_PAGAMENTO) {
+            MENSAGEM_MESA_PAGAMENTO.textContent = 'Adicione ao menos um item válido antes de enviar.'
+            MENSAGEM_MESA_PAGAMENTO.className = 'mensagem__form erro'
+        }
+        return
+    }
+
+    const obsCliente = INPUT_OBS_MESA_CLIENTE ? INPUT_OBS_MESA_CLIENTE.value.trim() : ''
+    const payload = {
+        table_number: mesaQrCheckoutAtiva.table_number,
+        table_token: mesaQrCheckoutAtiva.table_token,
+        customer_name: nome,
+        ...(orderItemsApi.length > 0 ? { order_items: orderItemsApi } : {}),
+        ...(unitItemsApi.length > 0 ? { unit_items: unitItemsApi } : {}),
+        ...(addonsApi.length > 0 ? { addons: addonsApi } : {}),
+        ...(obsCliente ? { notes: obsCliente } : {}),
+    }
+
+    enviando = true
+    if (BTN_CONFIRMAR_PEDIDO_MESA) BTN_CONFIRMAR_PEDIDO_MESA.disabled = true
+    if (MENSAGEM_MESA_PAGAMENTO) {
+        MENSAGEM_MESA_PAGAMENTO.textContent = ''
+        MENSAGEM_MESA_PAGAMENTO.className = 'mensagem__form'
+    }
+    try {
+        const res = await requisicaoApi('/pedidos/mesa', {
+            method: 'POST',
+            body: payload,
+        })
+        if (!res.ok || !res.dados) {
+            if (MENSAGEM_MESA_PAGAMENTO) {
+                MENSAGEM_MESA_PAGAMENTO.textContent = res.erro || 'Não foi possível enviar o pedido da mesa.'
+                MENSAGEM_MESA_PAGAMENTO.className = 'mensagem__form erro'
+            }
+            return
+        }
+        localStorage.removeItem(CHAVE_CARRINHO)
+        if (SECAO_MESA_CHECKOUT) SECAO_MESA_CHECKOUT.hidden = true
+        if (CONFIRMACAO_MESA) CONFIRMACAO_MESA.hidden = false
+        if (CONFIRMACAO_MESA_TEXTO) {
+            const numMesaPad = String(mesaQrCheckoutAtiva.table_number).padStart(2, '0')
+            CONFIRMACAO_MESA_TEXTO.textContent = `Pedido #${res.dados.id} enviado para a cozinha na MESA ${numMesaPad}. Quando desejar pedir mais itens, clique abaixo.`
+        }
+    } finally {
+        enviando = false
+        if (BTN_CONFIRMAR_PEDIDO_MESA) BTN_CONFIRMAR_PEDIDO_MESA.disabled = false
+    }
+}
 
 async function enviarPedido(comoEncomenda) {
     if (enviando || carrinho.length === 0) return
@@ -932,5 +1048,17 @@ if (BTN_CONFIRMAR_ENCOMENDA) {
     })
 }
 
+if (BTN_CONFIRMAR_PEDIDO_MESA) {
+    BTN_CONFIRMAR_PEDIDO_MESA.addEventListener('click', enviarPedidoMesaQr)
+}
+if (BTN_NOVO_PEDIDO_MESA && mesaQrCheckoutAtiva) {
+    BTN_NOVO_PEDIDO_MESA.addEventListener('click', () => {
+        window.location.assign(
+            `cardapio.html?mesa=${mesaQrCheckoutAtiva.table_number}&token=${encodeURIComponent(mesaQrCheckoutAtiva.table_token)}`
+        )
+    })
+}
+
 atualizarVisibilidadeModalidade()
+ativarModoCheckoutMesaQr()
 })();

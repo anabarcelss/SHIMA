@@ -546,3 +546,17 @@ dialog .contador button {
         height: 26px;
     }
 }
+
+.mesa__banner__qr {
+    margin: 0 auto 14px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    background-color: rgba(244, 223, 131, 0.16);
+    border: 1px solid var(--dourado-texto);
+    color: var(--dourado-texto);
+    font-family: Montserrat, sans-serif;
+    font-weight: 700;
+    font-size: 0.95rem;
+    text-align: center;
+    letter-spacing: 0.04em;
+}

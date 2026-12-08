@@ -165,6 +165,19 @@ class MockElement {
         return child
     }
 
+    append(...nodes) {
+        for (const node of nodes) {
+            if (node === null || node === undefined) continue
+            if (typeof node === 'string' || typeof node === 'number') {
+                const textEl = new MockElement('#text')
+                textEl.textContent = String(node)
+                this.appendChild(textEl)
+            } else {
+                this.appendChild(node)
+            }
+        }
+    }
+
     replaceChildren(...nodes) {
         this.children = []
         for (const node of nodes) {
@@ -511,6 +524,7 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
     const { root, scripts, metas } = parseHtmlTree(htmlSource)
 
     const localStorage = createMemoryStorage(options.initialStorage || {})
+    const sessionStorage = createMemoryStorage(options.initialSessionStorage || {})
     const cookieJar = options.cookieJar instanceof Map ? options.cookieJar : new Map()
     if (options.initialCookies && typeof options.initialCookies === 'object') {
         for (const [k, v] of Object.entries(options.initialCookies)) {
@@ -521,9 +535,17 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
     const fetchCalls = []
     const alerts = []
     const windowListeners = new Map()
-    const hostname = options.hostname || 'localhost'
-    const initialSearch = options.search ? String(options.search) : ''
-    const initialHash = options.hash ? String(options.hash) : ''
+    let parsedPageUrl = null
+    if (options.pageUrl) {
+        try {
+            parsedPageUrl = new URL(String(options.pageUrl))
+        } catch (_err) {
+            parsedPageUrl = null
+        }
+    }
+    const hostname = options.hostname || (parsedPageUrl ? parsedPageUrl.hostname : 'localhost')
+    const initialSearch = options.search ? String(options.search) : (parsedPageUrl ? parsedPageUrl.search : '')
+    const initialHash = options.hash ? String(options.hash) : (parsedPageUrl ? parsedPageUrl.hash : '')
 
     let attachNodeMethods = null
 
@@ -659,6 +681,7 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
         window: windowObj,
         document,
         localStorage,
+        sessionStorage,
         fetch: wrappedFetch,
         alert: (msg) => alerts.push(String(msg)),
         console: options.console || { log() {}, warn() {}, error() {} },
@@ -706,6 +729,7 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
         document,
         window: windowObj,
         localStorage,
+        sessionStorage,
         cookieJar,
         redirects,
         fetchCalls,

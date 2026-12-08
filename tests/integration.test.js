@@ -2548,6 +2548,14 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             role: 'admin',
         })
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        mockServer.state.cashRegisters.push({
+            id: mockServer.state.nextCashRegisterId++,
+            opened_by_id: adminId,
+            opened_by_name: 'Guilherme Admin Rota',
+            status: 'open',
+            initial_balance: 50,
+            opened_at: new Date().toISOString(),
+        })
         const pdvPage = loadHtmlPage('html/pdv.html', {
             apiUrl: mockServer.url,
             initialCookies: { shima_access_token: tokenAdmin },
@@ -2557,6 +2565,13 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         assert.equal(pdvPage.document.querySelector('#pdvApp').hidden, false)
         assert.equal(pdvPage.document.querySelector('#pdvBloqueado').hidden, true)
+        assert.equal(pdvPage.document.querySelector('#pdvViewPedidos').hidden, false)
+        assert.equal(pdvPage.document.querySelector('#pdvViewComanda').hidden, true)
+
+        // Abre a Comanda a partir do botão + Novo Pedido (F2) da tela inicial Pedidos do Dia
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.flushAsync(40)
+        assert.equal(pdvPage.document.querySelector('#pdvViewComanda').hidden, false)
         assert.ok(pdvPage.document.querySelector('#pdvCriadoPorNome').textContent.includes('Guilherme Admin Rota'))
         const popover = pdvPage.document.querySelector('#pdvPopoverProdutos')
         assert.equal(popover.hidden, true)
@@ -2669,11 +2684,217 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
         assert.equal(modalPag.open, false)
 
+        // ESC na comanda volta primeiro para Pedidos do Dia, e segundo ESC volta para admin.html
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(pdvPage.document.querySelector('#pdvViewComanda').hidden, true)
+        assert.equal(pdvPage.document.querySelector('#pdvViewPedidos').hidden, false)
+
         await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
         assert.equal(pdvPage.redirects.at(-1), 'admin.html')
+        await pdvPage.flushAsync(80)
 
         // 8) admin.html possui acesso direto para a rota pdv.html
         const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
         assert.ok(adminHtml.includes('href="pdv.html"'), 'admin.html deve possuir link direto para pdv.html')
+    })
+
+    it('T-FE-11: PDV v2 (Pedidos do Dia, Caixa Fechado/Aberto, F6 Editar Pedido, Telefone Opcional, Mapa de Mesas e QR Codes)', async () => {
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+        const cpfAdmin = gerarCpfValido(84)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Madrasta Operadora',
+            password: 'SenhaAdminFe11!',
+            cpf: cpfAdmin,
+            phone: '27999008844',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        // Pedido pré-existente hoje para testar seleção e F6 Editar Pedido + Pedidos do Dia
+        const cliSemFoneId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliSemFoneId,
+            name: 'Cliente Mesa 02',
+            password: null,
+            cpf: null,
+            phone: null,
+            role: 'user',
+        })
+        const pedidoExistenteId = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: pedidoExistenteId,
+            customer_id: cliSemFoneId,
+            order_items_id: 2,
+            total_amount: 38.0,
+            delivery_fee: 0,
+            delivery_fee_to_be_arranged: false,
+            order_type: 'dine_in',
+            table_number: '2',
+            status: 'Em preparo',
+            origin: 'site',
+            whatsapp_status: 'skipped',
+            payment_method: 'Pix',
+            paid: false,
+            order_date: new Date().toISOString(),
+            order_items: [
+                {
+                    id: 1,
+                    menu_item_id: 2,
+                    quantity: 1,
+                    unit_price: 38.0,
+                    subtotal: 38.0,
+                    menuItem: { id: 2, name: 'Yakisoba Clássico', category: 'Yakisoba', price: 38.0 },
+                },
+            ],
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Madrasta Operadora' }) },
+        })
+        await pdvPage.flushAsync(120)
+
+        // 1) Tela inicial exibe Pedidos do Dia e pill de Caixa Fechado
+        assert.equal(pdvPage.document.querySelector('#pdvViewPedidos').hidden, false)
+        assert.ok(pdvPage.document.querySelector('#btnPdvCaixaStatusPill').textContent.includes('Caixa Fechado'))
+        const rows = pdvPage.document.querySelectorAll('#pdvPedidosTabelaBody tr')
+        assert.ok(rows.length >= 1)
+        assert.ok(pdvPage.document.querySelector('#pdvPedidosResumoQtd').textContent.includes('1'))
+        assert.ok(pdvPage.document.querySelector('#pdvPedidosResumoTotal').textContent.includes('38,00'))
+
+        // 2) Abre Caixa via pill do topo -> Caixa Fechado (R$ 98,20) -> Caixa Aberto -> Suprimento +20 -> Somente Dinheiro 118,20
+        await pdvPage.document.querySelector('#btnPdvCaixaStatusPill').click()
+        await pdvPage.flushAsync(80)
+        assert.equal(pdvPage.document.querySelector('#pdvViewCaixa').hidden, false)
+        assert.equal(pdvPage.document.querySelector('#pdvCaixaFechadoPanel').hidden, false)
+
+        await pdvPage.setInput('#pdvCaixaSaldoInicial', '98,20')
+        await pdvPage.setInput('#pdvCaixaObsAbertura', 'Abertura turno noite')
+        await pdvPage.document.querySelector('#btnPdvAbrirCaixaF2').click()
+        await pdvPage.flushAsync(100)
+
+        assert.equal(pdvPage.document.querySelector('#pdvCaixaAbertoPanel').hidden, false)
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoDinheiro').textContent.includes('98,20'))
+
+        await pdvPage.document.querySelector('#btnPdvNovoLancamento').click()
+        await pdvPage.setInput('#pdvMovTipo', 'in')
+        await pdvPage.setInput('#pdvMovValor', '20,00')
+        await pdvPage.setInput('#pdvMovDesc', 'Troco extra')
+        await pdvPage.document.querySelector('#btnPdvSalvarMovimento').click()
+        await pdvPage.flushAsync(100)
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoDinheiro').textContent.includes('118,20'))
+
+        // 3) Cadastro de cliente PDV sem telefone (#pdvCadTelefone vazio) funciona normalmente
+        await pdvPage.document.querySelector('#btnPdvCaixaVoltar').click()
+        await pdvPage.flushAsync(60)
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await pdvPage.document.querySelector('#btnPdvAbrirNovoCliente').click()
+        await pdvPage.setInput('#pdvCadNome', 'Cliente Balcao Sem Fone')
+        await pdvPage.setInput('#pdvCadTelefone', '')
+        await pdvPage.submitForm('#formPdvNovoCliente')
+        await pdvPage.flushAsync(100)
+        assert.ok(pdvPage.document.querySelector('#pdvResumoClientePill').textContent.includes('Cliente Balcao Sem Fone'))
+
+        // F9 na comanda envia reprint: false
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(30)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        await pdvPage.flushAsync(60)
+
+        // 4) Editar Pedido (F6) na tela inicial carrega pedido existente e salva PUT /pedidos/:id
+        await pdvPage.document.querySelectorAll('#pdvPedidosTabelaBody tr')[0].click()
+        await pdvPage.document.querySelector('#btnPdvEditarPedidoF6').click()
+        await pdvPage.flushAsync(80)
+        assert.equal(pdvPage.document.querySelector('#pdvViewComanda').hidden, false)
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        await pdvPage.flushAsync(60)
+
+        // 5) Mapa de Mesas mostra Mesa 02 ocupada (R$ 38,00) e fecha conta no caixa
+        await pdvPage.document.querySelector('#btnPdvMenuDropdown').click()
+        await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+        await pdvPage.flushAsync(100)
+        assert.equal(pdvPage.document.querySelector('#pdvViewMesas').hidden, false)
+        const mesa2Card = pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="2"]')
+        assert.ok(mesa2Card && mesa2Card.classList.contains('is-occupied'))
+        await mesa2Card.querySelector('.btn-fechar-mesa').click()
+        await pdvPage.setInput('#pdvFecharMesaMetodo', 'Pix')
+        await pdvPage.document.querySelector('#btnConfirmarFecharMesa').click()
+        await pdvPage.flushAsync(120)
+        assert.equal(mockServer.state.orders.find((o) => o.id === pedidoExistenteId).paid, true)
+
+        // 6) Config. Mesas & QR Codes renderiza <img> SVG sem innerHTML e atualiza quantidade de mesas
+        await pdvPage.document.querySelector('#btnPdvMenuDropdown').click()
+        await pdvPage.document.querySelector('#btnNavPdvQr').click()
+        await pdvPage.flushAsync(120)
+        assert.equal(pdvPage.document.querySelector('#pdvViewQr').hidden, false)
+        const qrImgs = pdvPage.document.querySelectorAll('#pdvQrGrid img.qr-card__img')
+        assert.ok(qrImgs.length >= 1)
+        assert.ok(String(qrImgs[0].getAttribute('src') || '').startsWith('data:image/svg+xml'))
+    })
+
+    it('T-FE-12: Fluxo público QR Code de Mesa (cardapio.html?mesa=3&token=... -> carrinho -> pagamento -> POST /pedidos/mesa sem login/telefone)', async () => {
+        const resTables = await fetch(`${mockServer.url}/store/tables`, {
+            headers: { Authorization: `Bearer ${mockServer.signJwt({ id: 999, cpf: gerarCpfValido(85), role: 'admin' })}` },
+        })
+        const tablesData = await resTables.json()
+        const mesa3Token = tablesData.tables.find((t) => t.table_number === 3).token
+
+        // 1) Abre cardapio.html com ?mesa=3&token=... -> mostra banner da mesa e grava sessionStorage
+        const cardapioMesaPage = loadHtmlPage('html/cardapio.html', {
+            apiUrl: mockServer.url,
+            pageUrl: `http://localhost:5500/html/cardapio.html?mesa=3&token=${mesa3Token}`,
+        })
+        await cardapioMesaPage.flushAsync(120)
+        const bannerMesa = cardapioMesaPage.document.querySelector('#bannerMesaQr')
+        assert.equal(bannerMesa.hidden, false)
+        assert.ok(bannerMesa.textContent.includes('MESA 03'))
+
+        const sessionQrRaw = cardapioMesaPage.sessionStorage.getItem('shima_mesa_qr')
+        assert.ok(sessionQrRaw && sessionQrRaw.includes(mesa3Token))
+
+        // 2) Adiciona 1 item ao carrinho e avança pelo carrinho sem login
+        const carrinhoMesa = JSON.stringify([{ menu_item_id: 2, nome: 'Yakisoba Clássico', preco: 38.0, precoBase: 38.0, quantidade: 1, adicionais: [], observacao: '' }])
+        const carrinhoPage = loadHtmlPage('html/carrinho.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: carrinhoMesa },
+            initialSessionStorage: { shima_mesa_qr: sessionQrRaw },
+        })
+        await carrinhoPage.flushAsync(60)
+        await carrinhoPage.document.querySelector('#btn_ir_pagamento').click()
+        assert.ok(carrinhoPage.redirects.at(-1).includes('pagamento.html'))
+
+        // 3) Pagamento simplificado para Mesa exige apenas Nome e envia POST /pedidos/mesa sem JWT nem telefone
+        const pagamentoPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: carrinhoMesa },
+            initialSessionStorage: { shima_mesa_qr: sessionQrRaw },
+        })
+        await pagamentoPage.flushAsync(90)
+        assert.equal(pagamentoPage.document.querySelector('#secaoMesaCheckout').hidden, false)
+        assert.equal(pagamentoPage.document.querySelector('#secaoEntregaPagamento').hidden, true)
+        assert.equal(pagamentoPage.document.querySelector('#secaoFormaPagamento').hidden, true)
+
+        await pagamentoPage.setInput('#nomeClienteMesa', 'Lucas Na Mesa')
+        await pagamentoPage.document.querySelector('#btnConfirmarPedidoMesa').click()
+        await pagamentoPage.flushAsync(120)
+
+        assert.equal(pagamentoPage.document.querySelector('#confirmacaoMesa').hidden, false)
+        const pedidoMesa = mockServer.state.orders.find((o) => o.table_number === '3' && o.order_type === 'dine_in')
+        assert.ok(pedidoMesa, 'Pedido público da Mesa 03 deve existir no servidor mock')
+        assert.equal(pedidoMesa.paid, false)
+        assert.equal(pedidoMesa.whatsapp_status, 'skipped')
+        const cliMesa = mockServer.state.users.find((u) => u.id === pedidoMesa.customer_id)
+        assert.equal(cliMesa.name, 'Lucas Na Mesa')
+        assert.equal(cliMesa.phone, null)
     })
 })

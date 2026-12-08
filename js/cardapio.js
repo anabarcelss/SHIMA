@@ -5,6 +5,9 @@
 const { API_URL, requisicaoApi } = window.SHIMA_API
 
 const CHAVE_CARRINHO = 'shima_carrinho'
+const CHAVE_MESA_QR = 'shima_mesa_qr'
+const BANNER_MESA_QR = document.querySelector('#bannerMesaQr')
+const ERRO_MESA_QR = document.querySelector('#erroMesaQr')
 const IMAGEM_PADRAO = '../img/image_combinado_tela_inicial.png'
 const IMAGEM_YAKISOBA = '../img/image_yakisoba.jpg'
 const IMAGEM_TEMAKI = '../img/image_temaki.png'
@@ -739,10 +742,74 @@ window.addEventListener('hashchange', () => {
     abrirSecao(obterSecaoDaUrl())
 })
 
+function obterMesaQrSalva() {
+    try {
+        if (typeof sessionStorage === 'undefined') return null
+        const raw = sessionStorage.getItem(CHAVE_MESA_QR)
+        if (!raw) return null
+        const parsed = JSON.parse(raw)
+        if (parsed && Number.isInteger(Number(parsed.table_number)) && parsed.table_token) {
+            return parsed
+        }
+        return null
+    } catch (_err) {
+        return null
+    }
+}
+
+async function inicializarContextoMesaQr() {
+    const search = window.location && typeof window.location.search === 'string' ? window.location.search : ''
+    const params = new URLSearchParams(search)
+    const mesaParam = params.get('mesa')
+    const tokenParam = params.get('token')
+    const mesaSalva = obterMesaQrSalva()
+
+    const tableNum = mesaParam ? Number(mesaParam) : (mesaSalva ? Number(mesaSalva.table_number) : 0)
+    const tableToken = tokenParam || (mesaSalva ? String(mesaSalva.table_token || '') : '')
+
+    if (!Number.isInteger(tableNum) || tableNum < 1 || !tableToken) {
+        return
+    }
+
+    const res = await requisicaoApi(`/public/mesa/${tableNum}?token=${encodeURIComponent(tableToken)}`, {
+        method: 'GET',
+    })
+    if (!res.ok || !res.dados) {
+        if (typeof sessionStorage !== 'undefined') {
+            sessionStorage.removeItem(CHAVE_MESA_QR)
+        }
+        if (BANNER_MESA_QR) BANNER_MESA_QR.hidden = true
+        mostrarAvisoCardapio(
+            ERRO_MESA_QR,
+            (res && res.erro) || 'QR Code da mesa inválido ou expirado. Solicite auxílio a um atendente.'
+        )
+        return
+    }
+
+    const payloadMesa = { table_number: Number(res.dados.table_number || tableNum), table_token: tableToken }
+    if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(CHAVE_MESA_QR, JSON.stringify(payloadMesa))
+    }
+
+    if (BANNER_MESA_QR) {
+        BANNER_MESA_QR.textContent = `Você está pedindo na MESA ${String(payloadMesa.table_number).padStart(2, '0')}`
+        BANNER_MESA_QR.hidden = false
+    }
+
+    if (res.dados.restaurant_open === false) {
+        mostrarAvisoCardapio(
+            ERRO_MESA_QR,
+            res.dados.closed_message || 'O restaurante está fechado para novos pedidos no momento.'
+        )
+    } else {
+        mostrarAvisoCardapio(ERRO_MESA_QR, '')
+    }
+}
+
 async function inicializarPagina() {
     atualizarBarraCarrinho()
     abrirSecao(obterSecaoDaUrl())
-    await Promise.allSettled([carregarCardapio(), carregarMonteSeuCombo()])
+    await Promise.allSettled([inicializarContextoMesaQr(), carregarCardapio(), carregarMonteSeuCombo()])
     if (LOADING_CARDAPIO) {
         LOADING_CARDAPIO.hidden = true
     }

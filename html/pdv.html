@@ -33,14 +33,280 @@
         </div>
     </section>
 
-    <main id="pdvApp" class="order-window" hidden>
+    <main id="pdvApp" class="pdv-shell" hidden>
+        <!-- BARRA SUPERIOR ESCURA DO PDV v2 -->
+        <header id="pdvTopbar" class="pdv-topbar">
+            <div class="pdv-topbar__left">
+                <div class="pdv-menu-wrap">
+                    <button type="button" id="btnPdvMenuDropdown" class="btn-topbar-menu" aria-haspopup="true" aria-expanded="false">
+                        Menu PDV &#9662;
+                    </button>
+                    <div id="pdvMenuDropdown" class="pdv-dropdown" hidden>
+                        <button type="button" id="btnNavPdvPedidos" class="pdv-dropdown__item is-active">Pedidos do Dia</button>
+                        <button type="button" id="btnNavPdvCaixa" class="pdv-dropdown__item">Abrir / Fechar Caixa</button>
+                        <button type="button" id="btnNavPdvMesas" class="pdv-dropdown__item">Mapa de Mesas</button>
+                        <button type="button" id="btnNavPdvQr" class="pdv-dropdown__item">Config. Mesas &amp; QR Codes</button>
+                        <button type="button" id="btnNavPdvAdmin" class="pdv-dropdown__item pdv-dropdown__item--danger">&larr; Painel Admin (ESC)</button>
+                    </div>
+                </div>
+
+                <div class="pdv-topbar-search">
+                    <input type="text" id="pdvPedidosBusca" maxlength="120" placeholder="Pesquisar cliente ou #pedido..." aria-label="Pesquisar pedidos do dia">
+                </div>
+
+                <button type="button" id="btnPdvCaixaStatusPill" class="cash-pill is-closed">
+                    Caixa Fechado
+                </button>
+            </div>
+
+            <div class="pdv-topbar__right">
+                <button type="button" id="btnPdvEditarPedidoF6" class="btn-topbar-action" disabled>
+                    Editar Pedido (F6)
+                </button>
+                <button type="button" id="btnPdvNovoPedidoF2" class="btn-topbar-primary">
+                    + Novo Pedido (F2)
+                </button>
+            </div>
+        </header>
+
+        <!-- TELA INICIAL CENTRALIZADA: PEDIDOS DO DIA -->
+        <section id="pdvViewPedidos" class="pdv-view" aria-label="Pedidos do Dia">
+            <div class="pdv-card-window">
+                <div class="pdv-card-titlebar">
+                    <div class="pdv-card-titlebar__left">
+                        <strong>Pedidos do Dia</strong>
+                        <span id="pdvPedidosPeriodoBadge" class="pdv-tag-muted">Hoje</span>
+                    </div>
+                    <div class="pdv-card-filters">
+                        <label class="pdv-filter-inline">
+                            <span>Período:</span>
+                            <select id="pdvPeriodoSelect" aria-label="Filtro de período dos pedidos">
+                                <option value="today">Hoje</option>
+                                <option value="hours">Últimas horas</option>
+                                <option value="date">Data específica</option>
+                            </select>
+                        </label>
+                        <input type="number" id="pdvHorasInput" min="1" max="72" value="6" class="pdv-input-compact" aria-label="Quantidade de horas" hidden>
+                        <input type="date" id="pdvDataInput" class="pdv-input-compact" aria-label="Data dos pedidos" hidden>
+                        <button type="button" id="btnPdvAtualizarPedidos" class="btn-secondary-solid">Atualizar</button>
+                    </div>
+                </div>
+
+                <p id="mensagemPdvPedidos" class="pdv-msg" role="alert" aria-live="polite"></p>
+
+                <div class="pdv-table-scroll">
+                    <table class="pdv-table">
+                        <thead>
+                            <tr>
+                                <th>Pedido</th>
+                                <th>Aberto em</th>
+                                <th>Cliente</th>
+                                <th>Tel / Mesa</th>
+                                <th>Tipo</th>
+                                <th>Status</th>
+                                <th>Pago?</th>
+                                <th>Itens</th>
+                                <th class="col-right">Total Final</th>
+                            </tr>
+                        </thead>
+                        <tbody id="pdvPedidosTabelaBody"></tbody>
+                    </table>
+                </div>
+
+                <footer class="pdv-card-footer">
+                    <div class="pdv-footer-stats">
+                        <span id="pdvPedidosResumoQtd" class="order-money">0 pedidos</span>
+                        <span id="pdvPedidosResumoTotal" class="order-money">Total: R$ 0,00</span>
+                    </div>
+                    <div class="pdv-pagination">
+                        <button type="button" id="btnPdvPagAnterior" class="btn-secondary-solid">&larr; Anterior</button>
+                        <span id="pdvPagIndicator" class="order-money">Página 1 de 1</span>
+                        <button type="button" id="btnPdvPagProxima" class="btn-secondary-solid">Próxima &rarr;</button>
+                        <button type="button" id="btnVoltarAdminTopo" class="btn-secondary-solid">&larr; Painel Admin (ESC)</button>
+                    </div>
+                </footer>
+            </div>
+        </section>
+
+        <!-- TELA DE CAIXA (ABERTO / FECHADO, SOMENTE DINHEIRO VS TUDO, SUPRIMENTO / SANGRIA) -->
+        <section id="pdvViewCaixa" class="pdv-view" aria-label="Controle de Caixa" hidden>
+            <div class="pdv-card-window pdv-caixa-window">
+                <div id="pdvCaixaHeaderBar" class="caixa-header is-closed">
+                    <strong id="pdvCaixaHeaderTitulo">Caixa Fechado</strong>
+                    <span id="pdvCaixaHeaderSub" class="caixa-header__sub">Nenhum turno aberto</span>
+                </div>
+
+                <p id="mensagemPdvCaixa" class="pdv-msg" role="alert" aria-live="polite"></p>
+
+                <!-- Estado FECHADO (Imagem 2) -->
+                <div id="pdvCaixaFechadoPanel" class="caixa-body caixa-body--closed">
+                    <aside class="caixa-sidebar-dark">
+                        <label class="caixa-field-dark">
+                            <span>Saldo inicial (dinheiro):</span>
+                            <input type="text" id="pdvCaixaSaldoInicial" inputmode="decimal" value="0,00" placeholder="0,00" class="submodal-input-dark order-money">
+                        </label>
+                        <label class="caixa-field-dark">
+                            <span>Observação:</span>
+                            <textarea id="pdvCaixaObsAbertura" rows="4" maxlength="255" placeholder="Turno, operador, troco inicial..." class="submodal-input-dark"></textarea>
+                        </label>
+                        <button type="button" id="btnPdvAbrirCaixaF2" class="btn-caixa-open">
+                            Abrir Caixa (F2)
+                        </button>
+                    </aside>
+                    <div class="caixa-empty-center">
+                        <p>Não há entradas ou saídas.</p>
+                        <p class="text-muted">(Caixa fechado.)</p>
+                    </div>
+                </div>
+
+                <!-- Estado ABERTO (Imagem 4) -->
+                <div id="pdvCaixaAbertoPanel" class="caixa-body caixa-body--open" hidden>
+                    <aside class="caixa-sidebar-dark">
+                        <div class="caixa-meta-block">
+                            <span class="caixa-meta-label">Saldo inicial (dinheiro):</span>
+                            <strong id="pdvCaixaInfoInicial" class="order-money caixa-meta-value">R$ 0,00</strong>
+                        </div>
+                        <div class="caixa-meta-block">
+                            <span class="caixa-meta-label">Observação:</span>
+                            <p id="pdvCaixaInfoObs" class="caixa-meta-obs">—</p>
+                        </div>
+                        <div class="caixa-meta-block">
+                            <span class="caixa-meta-label">Data / Hora de abertura:</span>
+                            <strong id="pdvCaixaInfoAbertura" class="caixa-meta-date">—</strong>
+                        </div>
+                    </aside>
+
+                    <div class="caixa-center">
+                        <div class="caixa-toolbar">
+                            <label class="order-check-inline">
+                                <input type="checkbox" id="pdvCaixaMostrarEstornados">
+                                <span>Exibir pagamentos estornados</span>
+                            </label>
+                            <button type="button" id="btnPdvNovoLancamento" class="btn-secondary-solid">
+                                + Adicionar Entrada / Saída
+                            </button>
+                        </div>
+
+                        <form id="formPdvMovimento" class="caixa-mov-form" hidden>
+                            <select id="pdvMovTipo" aria-label="Tipo de movimentação">
+                                <option value="in">Entrada (Suprimento)</option>
+                                <option value="out">Saída (Sangria)</option>
+                            </select>
+                            <input type="text" id="pdvMovValor" inputmode="decimal" placeholder="Valor R$" aria-label="Valor da movimentação" class="order-money">
+                            <input type="text" id="pdvMovDesc" maxlength="255" placeholder="Descrição (ex: Troco extra)" aria-label="Descrição da movimentação">
+                            <select id="pdvMovMetodo" aria-label="Forma de pagamento da movimentação">
+                                <option value="Dinheiro">Dinheiro</option>
+                                <option value="Pix">Pix</option>
+                            </select>
+                            <button type="button" id="btnPdvSalvarMovimento" class="btn-primary-solid">Salvar</button>
+                        </form>
+
+                        <div class="pdv-table-scroll">
+                            <table class="pdv-table">
+                                <thead>
+                                    <tr>
+                                        <th>Data / Hora</th>
+                                        <th>Descrição</th>
+                                        <th class="col-right">Entrada</th>
+                                        <th class="col-right">Saída</th>
+                                        <th>Forma Pagto.</th>
+                                        <th>Ações</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="pdvCaixaMovimentosBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <aside class="caixa-summary-peach">
+                        <div class="caixa-sum-row">
+                            <span>(+) SALDO INICIAL:</span>
+                            <strong id="pdvCaixaResumoInicial" class="order-money">R$ 0,00</strong>
+                        </div>
+                        <div class="caixa-sum-row">
+                            <span>(+) ENTRADAS NO CAIXA:</span>
+                            <strong id="pdvCaixaResumoEntradas" class="order-money">R$ 0,00</strong>
+                        </div>
+                        <div class="caixa-sum-row">
+                            <span>(-) SAÍDAS DO CAIXA:</span>
+                            <strong id="pdvCaixaResumoSaidas" class="order-money">R$ 0,00</strong>
+                        </div>
+                        <hr class="caixa-sum-divider">
+                        <p class="caixa-sum-heading">(=) SALDO FINAL</p>
+                        <div class="caixa-sum-highlight">
+                            <span>Somente Dinheiro:</span>
+                            <strong id="pdvCaixaResumoDinheiro" class="order-money">R$ 0,00</strong>
+                        </div>
+                        <div class="caixa-sum-highlight">
+                            <span>TUDO (Todas Formas):</span>
+                            <strong id="pdvCaixaResumoTudo" class="order-money">R$ 0,00</strong>
+                        </div>
+                    </aside>
+                </div>
+
+                <footer class="pdv-card-footer">
+                    <button type="button" id="btnPdvCaixaVoltar" class="btn-secondary-solid">&larr; Voltar aos Pedidos (ESC)</button>
+                    <button type="button" id="btnPdvFecharCaixaF3" class="btn-danger-solid" hidden>Fechar Caixa (F3)</button>
+                </footer>
+            </div>
+        </section>
+
+        <!-- MAPA DE MESAS -->
+        <section id="pdvViewMesas" class="pdv-view" aria-label="Mapa de Mesas" hidden>
+            <div class="pdv-card-window">
+                <div class="pdv-card-titlebar">
+                    <div class="pdv-card-titlebar__left">
+                        <strong>Mapa de Mesas</strong>
+                        <span class="mesa-legend mesa-legend--free">Livre</span>
+                        <span class="mesa-legend mesa-legend--occupied">Ocupada / Em Aberto</span>
+                    </div>
+                    <button type="button" id="btnPdvMesasAtualizar" class="btn-secondary-solid">Atualizar Mesas</button>
+                </div>
+
+                <p id="mensagemPdvMesas" class="pdv-msg" role="alert" aria-live="polite"></p>
+                <div id="pdvMesasGrid" class="mesas-grid"></div>
+
+                <footer class="pdv-card-footer">
+                    <button type="button" id="btnPdvMesasVoltar" class="btn-secondary-solid">&larr; Voltar aos Pedidos (ESC)</button>
+                </footer>
+            </div>
+        </section>
+
+        <!-- CONFIGURAÇÃO DE MESAS & QR CODES IMPRIMÍVEIS -->
+        <section id="pdvViewQr" class="pdv-view" aria-label="Configuração de Mesas e QR Codes" hidden>
+            <div class="pdv-card-window">
+                <div class="pdv-card-titlebar pdv-no-print">
+                    <div class="pdv-card-titlebar__left">
+                        <strong>Config. Mesas &amp; QR Codes</strong>
+                    </div>
+                    <form id="formPdvConfigMesas" class="pdv-card-filters">
+                        <label class="pdv-filter-inline">
+                            <span>Quantidade de Mesas:</span>
+                            <input type="number" id="pdvConfigQtdMesas" min="1" max="50" value="10" class="pdv-input-compact">
+                        </label>
+                        <button type="submit" id="btnPdvSalvarMesas" class="btn-primary-solid">Salvar Mesas</button>
+                        <button type="button" id="btnPdvImprimirPlacas" class="btn-secondary-solid">Imprimir Placas</button>
+                    </form>
+                </div>
+
+                <p id="mensagemPdvQr" class="pdv-msg pdv-no-print" role="alert" aria-live="polite"></p>
+                <div id="pdvQrGrid" class="qr-grid"></div>
+
+                <footer class="pdv-card-footer pdv-no-print">
+                    <button type="button" id="btnPdvQrVoltar" class="btn-secondary-solid">&larr; Voltar aos Pedidos (ESC)</button>
+                </footer>
+            </div>
+        </section>
+
+        <!-- TELA DA COMANDA (.order-window) -->
+        <section id="pdvViewComanda" class="order-window" aria-label="Comanda PDV" hidden>
         <div class="order-titlebar">
             <div class="order-titlebar__left">
-                <span>Mesa/Comanda — PDV Shima Sushi</span>
+                <span id="pdvComandaTituloTopo">Mesa/Comanda — PDV Shima Sushi</span>
                 <span id="pdvStatusLojaBadge" class="status-store-pill">Carregando status...</span>
             </div>
             <div class="order-titlebar__right">
-                <button type="button" id="btnVoltarAdminTopo" class="btn-titlebar-back">&larr; Painel Admin (ESC)</button>
+                <button type="button" id="btnVoltarComandaTopo" class="btn-titlebar-back">&larr; Pedidos do Dia (ESC)</button>
             </div>
         </div>
 
@@ -265,7 +531,7 @@
                         <input type="text" id="pdvCadNome" maxlength="120" placeholder="Nome completo">
                     </label>
                     <label class="field-col">
-                        WhatsApp *
+                        WhatsApp / Telefone (opcional)
                         <input type="text" id="pdvCadTelefone" maxlength="20" placeholder="(00) 00000-0000">
                     </label>
                     <label class="field-col">
@@ -664,6 +930,34 @@
                         </div>
                     </div>
                 </section>
+            </div>
+        </dialog>
+        </section>
+
+        <!-- MODAL FECHAR CONTA DE MESA -->
+        <dialog id="modalPdvFecharMesa" class="pdv-dialog" aria-labelledby="pdvFecharMesaTitulo">
+            <div class="dialog-topbar">
+                <span id="pdvFecharMesaTitulo">Fechar Conta da Mesa</span>
+                <button type="button" id="btnFecharModalPdvFecharMesa" class="dialog-close" aria-label="Fechar modal de fechamento da mesa">&times;</button>
+            </div>
+            <div class="dialog-card-body">
+                <p id="pdvFecharMesaResumo" class="pdv-fechar-mesa-resumo">Total em aberto: <strong id="pdvFecharMesaTotal" class="order-money">R$ 0,00</strong></p>
+                <label class="field-col">
+                    Forma de pagamento recebida
+                    <select id="pdvFecharMesaMetodo">
+                        <option value="Pix">Pix</option>
+                        <option value="Dinheiro">Dinheiro</option>
+                        <option value="Cartão Crédito">Cartão Crédito</option>
+                        <option value="Cartão Débito">Cartão Débito</option>
+                        <option value="Cartão Crédito e Débito">Cartão Crédito e Débito</option>
+                        <option value="Voucher">Voucher</option>
+                    </select>
+                </label>
+                <p id="mensagemFecharMesa" class="pdv-msg" role="alert" aria-live="polite"></p>
+                <div class="dialog-footer-between">
+                    <button type="button" id="btnCancelarFecharMesa" class="btn-secondary-solid">Cancelar (ESC)</button>
+                    <button type="button" id="btnConfirmarFecharMesa" class="btn-primary-solid">Confirmar Recebimento</button>
+                </div>
             </div>
         </dialog>
     </main>

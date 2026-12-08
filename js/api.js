@@ -228,6 +228,26 @@
             'Informe no máximo 5 turnos por dia.',
         'Dados para cadastro de cliente no PDV inválidos':
             'Revise os dados informados para cadastrar o cliente.',
+        'Caixa fechado. Abra o caixa antes de registrar recebimentos ou movimentações no PDV.':
+            'Caixa fechado. Abra o caixa antes de registrar recebimentos ou movimentações no PDV.',
+        'Já existe um caixa aberto no momento.':
+            'Já existe um caixa aberto no momento.',
+        'Não há nenhum caixa aberto para fechar.':
+            'Não há nenhum caixa aberto para fechar.',
+        'Não é possível excluir o saldo inicial de abertura do caixa.':
+            'Não é possível excluir o saldo inicial de abertura do caixa.',
+        'QR Code ou token da mesa inválido ou expirado.':
+            'QR Code da mesa inválido ou expirado. Escaneie o código da sua mesa novamente.',
+        'Informe seu nome para o pedido na mesa':
+            'Informe seu nome para enviar o pedido na mesa.',
+        'Informe ao menos um item para o pedido na mesa':
+            'Adicione ao menos um item antes de enviar o pedido.',
+        'table_count deve estar entre 1 e 50':
+            'Informe uma quantidade de mesas entre 1 e 50.',
+        'Token da mesa obrigatório':
+            'QR Code da mesa inválido. Escaneie novamente na mesa.',
+        'Token da mesa inválido':
+            'QR Code da mesa inválido. Escaneie novamente na mesa.',
         'Formato inválido para o endereço do cliente':
             'Revise os campos do endereço do cliente.',
         'Observação do item inválida':

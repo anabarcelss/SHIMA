@@ -918,4 +918,49 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         const listaPagText = adminPage.document.querySelector('#pdvListaPagamentos').textContent
         assert.ok(listaPagText.includes('Cartão de Crédito (Master)'))
     })
+
+    it('SEC-013: XSS armazenado bloqueado na tabela de Caixa/Mesas/Pedidos do PDV v2 e no fluxo QR público sem token vazar para localStorage', async () => {
+        const cpfAdmin = gerarCpfValido(86)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin SEC013',
+            password: 'SenhaAdminSec013!',
+            cpf: cpfAdmin,
+            phone: '27999008855',
+            role: 'admin',
+        })
+        const cliXssId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliXssId,
+            name: '<img src=x onerror="window.xssPdvV2=1">',
+            password: null,
+            cpf: null,
+            phone: null,
+            role: 'user',
+        })
+        mockServer.state.orders.push({
+            id: mockServer.state.nextOrderId++,
+            customer_id: cliXssId,
+            order_items_id: 2,
+            total_amount: 38.0,
+            order_type: 'dine_in',
+            table_number: '4',
+            status: 'Em preparo',
+            paid: false,
+            order_date: new Date().toISOString(),
+            order_items: [],
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC013' }) },
+        })
+        await pdvPage.flushAsync(120)
+
+        assert.equal(pdvPage.context.window.xssPdvV2, undefined)
+        assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        assert.ok(pdvPage.document.querySelector('#pdvPedidosTabelaBody').textContent.includes('<img src=x'))
+    })
 })

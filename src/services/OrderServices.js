@@ -143,6 +143,18 @@ function buildOrderListQueryOptions({ customerId = null, filters = {}, now = new
         andConditions.push({ id: Number(filters.orderId) });
     }
 
+    if (filters.tableNumber !== undefined && filters.tableNumber !== null && filters.tableNumber !== '') {
+        andConditions.push({ table_number: String(filters.tableNumber) });
+    }
+
+    if (filters.orderType) {
+        andConditions.push({ order_type: filters.orderType });
+    }
+
+    if (typeof filters.paid === 'boolean') {
+        andConditions.push({ paid: filters.paid });
+    }
+
     if (filters.customerName) {
         const nameCond = buildCustomerFullTextCondition(filters.customerName);
         andConditions.push(nameCond || { id: -1 });
@@ -213,6 +225,8 @@ class OrderServices extends Services {
                 'whatsapp_status',
                 'whatsapp_error',
                 'payment_method',
+                'paid',
+                'paid_at',
                 'notes',
                 'is_preorder',
                 'preorder_note',
@@ -239,6 +253,8 @@ class OrderServices extends Services {
                 'whatsapp_status',
                 'whatsapp_error',
                 'payment_method',
+                'paid',
+                'paid_at',
                 'notes',
                 'is_preorder',
                 'preorder_note',

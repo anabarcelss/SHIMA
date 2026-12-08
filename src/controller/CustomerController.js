@@ -804,12 +804,14 @@ class CustomerController extends Controller {
             const addressSummary = address ? formatAddressSummary(address) : null;
 
             const result = await dataSource.sequelize.transaction(async (transaction) => {
-                const existingPhone = await this.entityService.getCustomerByPhone(phone, {
-                    transaction,
-                    lock: transaction.LOCK.UPDATE,
-                });
-                if (existingPhone) {
-                    throw new RequisicaoIncorreta('Telefone já cadastrado');
+                if (phone) {
+                    const existingPhone = await this.entityService.getCustomerByPhone(phone, {
+                        transaction,
+                        lock: transaction.LOCK.UPDATE,
+                    });
+                    if (existingPhone) {
+                        throw new RequisicaoIncorreta('Telefone já cadastrado');
+                    }
                 }
 
                 if (cpf) {
@@ -825,7 +827,7 @@ class CustomerController extends Controller {
                 const createdCustomer = await this.entityService.createRegistry(
                     {
                         name,
-                        phone,
+                        phone: phone || null,
                         cpf: cpf || null,
                         password: null,
                         role: 'user',

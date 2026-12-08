@@ -2,7 +2,12 @@ const express = require('express');
 const StoreSettingController = require('../controller/StoreSettingController.js');
 const { tokenValidate } = require('../middlewares/jwToken.js');
 const { requireRole } = require('../middlewares/authorize.js');
-const { validateStoreStatusInput, validateStoreScheduleInput } = require('../middlewares/inputValidator.js');
+const {
+  validateStoreStatusInput,
+  validateStoreScheduleInput,
+  validateStoreTablesInput,
+  validateTableNumberParam,
+} = require('../middlewares/inputValidator.js');
 
 const routes = express.Router();
 const storeSettingController = new StoreSettingController();
@@ -21,6 +26,38 @@ routes.put(
   requireRole('admin'),
   validateStoreScheduleInput,
   (req, res, next) => storeSettingController.updateSchedule(req, res, next)
+);
+routes.get(
+  '/store/tables',
+  tokenValidate,
+  requireRole('admin'),
+  (req, res, next) => storeSettingController.getTables(req, res, next)
+);
+routes.put(
+  '/store/tables',
+  tokenValidate,
+  requireRole('admin'),
+  validateStoreTablesInput,
+  (req, res, next) => storeSettingController.updateTables(req, res, next)
+);
+routes.get(
+  '/store/tables/:number/qr',
+  tokenValidate,
+  requireRole('admin'),
+  validateTableNumberParam,
+  (req, res, next) => storeSettingController.getTableQr(req, res, next)
+);
+routes.post(
+  '/store/tables/:number/regenerate-token',
+  tokenValidate,
+  requireRole('admin'),
+  validateTableNumberParam,
+  (req, res, next) => storeSettingController.regenerateTableToken(req, res, next)
+);
+routes.get(
+  '/public/mesa/:number',
+  validateTableNumberParam,
+  (req, res, next) => storeSettingController.getPublicTableStatus(req, res, next)
 );
 
 module.exports = routes;

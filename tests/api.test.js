@@ -477,7 +477,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     expressKeys,
                     'As rotas documentadas no OpenAPI devem corresponder exatamente às rotas registradas no Express'
                 );
-                assert.equal(openApiKeys.length, 78);
+                assert.equal(openApiKeys.length, 91);
 
                 for (const [key, expressOp] of expressMap.entries()) {
                     const docOp = openApiMap.get(key);
@@ -4282,6 +4282,349 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                 }
                 if (combo) await dataSource.Menu_item.destroy({ where: { id: combo.id } }).catch(() => {});
                 if (yakisoba) await dataSource.Menu_item.destroy({ where: { id: yakisoba.id } }).catch(() => {});
+            }
+        });
+    });
+
+    describe('Mesas, QR Code Público, Telefone Opcional no PDV e Controle de Caixa MySQL', () => {
+        it('deve configurar quantidade de mesas, gerar SVG QR local, validar token e permitir múltiplos pedidos públicos na mesa só com nome', async () => {
+            const tempOrderIds = [];
+            const tempCustomerIds = [];
+            let prato = null;
+            const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+            const storeSvc = new StoreSettingServices();
+
+            try {
+                prato = await dataSource.Menu_item.create({
+                    name: 'Temaki Teste QR Mesa',
+                    category: 'Temaki',
+                    price: 29.5,
+                    quantity: 1,
+                    stock: 20,
+                });
+
+                // Usuário comum não pode configurar mesas -> 403
+                const forbiddenTables = await apiRequest('/store/tables', {
+                    method: 'PUT',
+                    token: userToken,
+                    body: { table_count: 8 },
+                });
+                assert.equal(forbiddenTables.status, 403);
+
+                // Admin configura 8 mesas (rejeitando 0 e 201)
+                const badZero = await apiRequest('/store/tables', {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { table_count: 0 },
+                });
+                assert.equal(badZero.status, 400);
+
+                const okTables = await apiRequest('/store/tables', {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { table_count: 8 },
+                });
+                assert.equal(okTables.status, 200);
+                assert.equal(okTables.data.table_count, 8);
+                assert.equal(okTables.data.tables.length, 8);
+
+                const mesa3 = okTables.data.tables.find((t) => t.table_number === 3);
+                assert.ok(mesa3 && mesa3.token && mesa3.token.length >= 8);
+
+                // SVG QR Code gerado localmente pelo backend
+                const qrRes = await fetch(`${baseUrl}/store/tables/3/qr`, {
+                    headers: { Authorization: `Bearer ${adminToken}` },
+                });
+                assert.equal(qrRes.status, 200);
+                assert.ok((qrRes.headers.get('content-type') || '').includes('image/svg+xml'));
+                const svgBody = await qrRes.text();
+                assert.ok(svgBody.includes('<svg') && svgBody.includes('<rect'));
+
+                // Validação pública de mesa e token
+                const pubOk = await apiRequest(`/public/mesa/3?token=${encodeURIComponent(mesa3.token)}`);
+                assert.equal(pubOk.status, 200);
+                assert.equal(pubOk.data.table_number, 3);
+                assert.equal(pubOk.data.restaurant_open, true);
+
+                const pubBadTok = await apiRequest('/public/mesa/3?token=invalido123');
+                assert.equal(pubBadTok.status, 403);
+
+                const pubOutRange = await apiRequest(`/public/mesa/99?token=${encodeURIComponent(mesa3.token)}`);
+                assert.equal(pubOutRange.status, 404);
+
+                // Pedido público na Mesa 3 (sem token JWT, sem telefone, apenas nome)
+                const ord1 = await apiRequest('/pedidos/mesa', {
+                    method: 'POST',
+                    body: {
+                        table_number: 3,
+                        table_token: mesa3.token,
+                        customer_name: 'João Mesa',
+                        order_items: [{ menu_item_id: prato.id, quantity: 1 }],
+                        notes: 'Sem cebolinha',
+                    },
+                });
+                assert.equal(ord1.status, 201);
+                tempOrderIds.push(ord1.data.id);
+                tempCustomerIds.push(ord1.data.customer_id);
+                assert.equal(ord1.data.order_type, 'dine_in');
+                assert.equal(ord1.data.table_number, '3');
+                assert.equal(ord1.data.paid, false);
+                assert.equal(ord1.data.status, 'Em preparo');
+                assert.equal(ord1.data.whatsapp_status, 'skipped');
+                assert.equal(Number(ord1.data.total_amount), 29.5);
+
+                const cust1 = await dataSource.Customer.findByPk(ord1.data.customer_id);
+                assert.equal(cust1.phone, null);
+                assert.equal(cust1.name, 'João Mesa');
+
+                // 2ª rodada na mesma Mesa 3 gera segundo pedido separado
+                const ord2 = await apiRequest('/pedidos/mesa', {
+                    method: 'POST',
+                    body: {
+                        table_number: 3,
+                        table_token: mesa3.token,
+                        customer_name: 'João Mesa',
+                        order_items: [{ menu_item_id: prato.id, quantity: 2 }],
+                    },
+                });
+                assert.equal(ord2.status, 201);
+                tempOrderIds.push(ord2.data.id);
+                if (ord2.data.customer_id !== ord1.data.customer_id) tempCustomerIds.push(ord2.data.customer_id);
+                assert.notEqual(ord2.data.id, ord1.data.id);
+                assert.equal(ord2.data.table_number, '3');
+                assert.equal(ord2.data.paid, false);
+
+                // Regenerar token invalida token antigo imediatamente
+                const regenRes = await apiRequest('/store/tables/3/regenerate-token', {
+                    method: 'POST',
+                    token: adminToken,
+                });
+                assert.equal(regenRes.status, 200);
+                assert.notEqual(regenRes.data.token, mesa3.token);
+
+                const rejectedOldToken = await apiRequest('/pedidos/mesa', {
+                    method: 'POST',
+                    body: {
+                        table_number: 3,
+                        table_token: mesa3.token,
+                        customer_name: 'Invasor',
+                        order_items: [{ menu_item_id: prato.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(rejectedOldToken.status, 403);
+
+                // Loja fechada bloqueia pedido público na mesa (403 RESTAURANT_CLOSED)
+                await storeSvc.updateStoreStatus({ is_open: false });
+                const closedRes = await apiRequest('/pedidos/mesa', {
+                    method: 'POST',
+                    body: {
+                        table_number: 3,
+                        table_token: regenRes.data.token,
+                        customer_name: 'João Tarde',
+                        order_items: [{ menu_item_id: prato.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(closedRes.status, 403);
+            } finally {
+                await storeSvc.updateStoreStatus({ is_open: true, closed_message: null }).catch(() => {});
+                await storeSvc.updateTablesConfig({ table_count: 10 }).catch(() => {});
+                if (tempOrderIds.length > 0) {
+                    await dataSource.Order.destroy({ where: { id: tempOrderIds } }).catch(() => {});
+                }
+                if (tempCustomerIds.length > 0) {
+                    await dataSource.Customer.destroy({ where: { id: tempCustomerIds } }).catch(() => {});
+                }
+                if (prato) {
+                    await dataSource.Menu_item.destroy({ where: { id: prato.id } }).catch(() => {});
+                }
+            }
+        });
+
+        it('deve aceitar cliente PDV apenas com Nome (telefone opcional sem colisão UNIQUE), controlar Caixa aberto/fechado e fechar Mesa agrupada', async () => {
+            const tempOrderIds = [];
+            const tempCustomerIds = [];
+            const tempCashIds = [];
+            let combo = null;
+
+            try {
+                combo = await dataSource.Menu_item.create({
+                    name: 'Combo Caixa PDV Teste',
+                    category: 'Combos Individuais',
+                    price: 50.0,
+                    quantity: 12,
+                    stock: 30,
+                });
+
+                // 1) Telefone opcional no PDV: dois clientes criados só com nome (phone: null)
+                const softA = await apiRequest('/admin/customers/soft', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { name: 'Balcão Sem Fone A' },
+                });
+                assert.equal(softA.status, 201);
+                tempCustomerIds.push(softA.data.customer.id);
+                assert.equal(softA.data.customer.phone, null);
+
+                const softB = await apiRequest('/admin/customers/soft', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { name: 'Balcão Sem Fone B' },
+                });
+                assert.equal(softB.status, 201);
+                tempCustomerIds.push(softB.data.customer.id);
+                assert.equal(softB.data.customer.phone, null);
+
+                // 2) Pedido em mesa sem pagamento em aberto
+                const tablesRes = await apiRequest('/store/tables', { method: 'GET', token: adminToken });
+                const mesa5Token = tablesRes.data.tables.find((t) => t.table_number === 5).token;
+                const ordMesaA = await apiRequest('/pedidos/mesa', {
+                    method: 'POST',
+                    body: {
+                        table_number: 5,
+                        table_token: mesa5Token,
+                        customer_name: 'Maria Mesa 5',
+                        order_items: [{ menu_item_id: combo.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(ordMesaA.status, 201);
+                tempOrderIds.push(ordMesaA.data.id);
+                tempCustomerIds.push(ordMesaA.data.customer_id);
+
+                // Garante estado inicial sem caixa aberto
+                const curBefore = await apiRequest('/cash-register/current', { method: 'GET', token: adminToken });
+                if (curBefore.data && curBefore.data.cashRegister) {
+                    await apiRequest('/cash-register/close', { method: 'POST', token: adminToken, body: {} });
+                }
+
+                // Tentar fechar mesa ou pagar PDV com caixa fechado -> 409
+                const blockedCloseTable = await apiRequest('/pedidos/mesa/5/fechar', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { payment_method: 'Dinheiro' },
+                });
+                assert.equal(blockedCloseTable.status, 409);
+
+                const blockedPdvPay = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        origin: 'pdv',
+                        require_open_cash_register: true,
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        status: 'Confirmado',
+                        customer: { name: 'Cliente Balcão Caixa Fechado' },
+                        order_items: [{ menu_item_id: combo.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(blockedPdvPay.status, 409);
+
+                // 3) Abre caixa com R$ 98,20
+                const openRes = await apiRequest('/cash-register/open', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { initial_balance: 98.2, notes: 'Abertura teste caixa' },
+                });
+                assert.equal(openRes.status, 201);
+                tempCashIds.push(openRes.data.cashRegister.id);
+                assert.equal(openRes.data.cashRegister.status, 'open');
+                assert.equal(Number(openRes.data.summary.cash_balance), 98.2);
+                assert.equal(Number(openRes.data.summary.total_balance), 98.2);
+
+                // Pedido PDV pago em Dinheiro (R$ 50) + cliente sem telefone -> entra no Caixa e skipped WhatsApp
+                const pdvPaidCash = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {
+                        origin: 'pdv',
+                        require_open_cash_register: true,
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        status: 'Confirmado',
+                        paid: true,
+                        customer: { name: 'Cliente Sem Fone Pagou' },
+                        order_items: [{ menu_item_id: combo.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(pdvPaidCash.status, 201);
+                tempOrderIds.push(pdvPaidCash.data.id);
+                tempCustomerIds.push(pdvPaidCash.data.customer_id);
+                assert.equal(pdvPaidCash.data.whatsapp_status, 'skipped');
+                assert.equal(pdvPaidCash.data.paid, true);
+
+                // Fecha Mesa 5 em Pix (R$ 50)
+                const closeMesa5 = await apiRequest('/pedidos/mesa/5/fechar', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { payment_method: 'Pix' },
+                });
+                assert.equal(closeMesa5.status, 200);
+                assert.equal(closeMesa5.data.closed_count, 1);
+
+                // Suprimento +20 Dinheiro e Sangria -15 Dinheiro
+                const supRes = await apiRequest('/cash-register/movements', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { direction: 'in', amount: 20, description: 'Troco extra', payment_method: 'Dinheiro' },
+                });
+                assert.equal(supRes.status, 201);
+                const sangriaRes = await apiRequest('/cash-register/movements', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { direction: 'out', amount: 15, description: 'Pagamento gelo', payment_method: 'Dinheiro' },
+                });
+                assert.equal(sangriaRes.status, 201);
+
+                // Saldos: Somente Dinheiro = 98.20 + 50 + 20 - 15 = 153.20; TUDO = 153.20 + 50 (Pix) = 203.20
+                const curRes = await apiRequest('/cash-register/current', { method: 'GET', token: adminToken });
+                assert.equal(curRes.status, 200);
+                assert.equal(Number(curRes.data.summary.cash_balance), 153.2);
+                assert.equal(Number(curRes.data.summary.total_balance), 203.2);
+
+                // Exclui suprimento manual -> Somente Dinheiro volta para 133.20
+                const delMovRes = await apiRequest(`/cash-register/movements/${supRes.data.movement.id}`, {
+                    method: 'DELETE',
+                    token: adminToken,
+                });
+                assert.equal(delMovRes.status, 200);
+                assert.equal(Number(delMovRes.data.summary.cash_balance), 133.2);
+
+                // Cancela pedido pdvPaidCash -> estorno no caixa -> Somente Dinheiro volta para 83.20
+                const cancelRes = await apiRequest(`/pedidos/${pdvPaidCash.data.id}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { status: 'Cancelado' },
+                });
+                assert.equal(cancelRes.status, 200);
+                const curAfterCancel = await apiRequest('/cash-register/current', { method: 'GET', token: adminToken });
+                assert.equal(Number(curAfterCancel.data.summary.cash_balance), 83.2);
+                assert.equal(Number(curAfterCancel.data.summary.total_balance), 133.2);
+
+                // Fecha caixa e valida histórico
+                const closeCashRes = await apiRequest('/cash-register/close', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: {},
+                });
+                assert.equal(closeCashRes.status, 200);
+                assert.equal(closeCashRes.data.cashRegister.status, 'closed');
+
+                const histRes = await apiRequest('/cash-register/history', { method: 'GET', token: adminToken });
+                assert.equal(histRes.status, 200);
+                assert.ok(histRes.data.data.some((r) => r.id === openRes.data.cashRegister.id));
+            } finally {
+                if (tempOrderIds.length > 0) {
+                    await dataSource.Order.destroy({ where: { id: tempOrderIds } }).catch(() => {});
+                }
+                if (tempCashIds.length > 0) {
+                    await dataSource.Cash_register.destroy({ where: { id: tempCashIds } }).catch(() => {});
+                }
+                if (tempCustomerIds.length > 0) {
+                    await dataSource.Customer.destroy({ where: { id: tempCustomerIds } }).catch(() => {});
+                }
+                if (combo) {
+                    await dataSource.Menu_item.destroy({ where: { id: combo.id } }).catch(() => {});
+                }
             }
         });
     });

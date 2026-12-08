@@ -1154,6 +1154,61 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         cleaned.origin = originClean;
     }
 
+    if (raw.paid !== undefined) {
+        if (typeof raw.paid !== 'boolean') {
+            return { error: 'Campo paid deve ser booleano (true ou false)' };
+        }
+        cleaned.paid = raw.paid;
+    }
+
+    if (raw.require_open_cash_register !== undefined) {
+        if (typeof raw.require_open_cash_register !== 'boolean') {
+            return { error: 'Campo require_open_cash_register deve ser booleano' };
+        }
+        cleaned.require_open_cash_register = raw.require_open_cash_register;
+    }
+
+    if (raw.payments !== undefined) {
+        if (!Array.isArray(raw.payments) || raw.payments.length === 0 || raw.payments.length > 20) {
+            return { error: 'Lista de pagamentos dividida inválida' };
+        }
+        const sanitizedPayments = [];
+        for (const p of raw.payments) {
+            if (!isPlainObject(p)) {
+                return { error: 'Item de pagamento inválido' };
+            }
+            const cleanP = stripDangerousKeys(p);
+            const rawMethod = cleanP.payment_method ?? cleanP.method;
+            const normMethod = normalizePaymentMethod(rawMethod);
+            if (!normMethod) {
+                return {
+                    error: `Forma de pagamento inválida. Opções permitidas: ${ALLOWED_PAYMENT_METHODS.join(', ')}`,
+                };
+            }
+            let amtCandidate = cleanP.amount;
+            if (typeof amtCandidate === 'string') {
+                amtCandidate = amtCandidate.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.');
+            }
+            const amt = parseValidNumber(amtCandidate);
+            if (Number.isNaN(amt) || amt <= 0 || amt > 100000) {
+                return { error: 'Valor do pagamento inválido' };
+            }
+            let pNotes = null;
+            if (cleanP.notes !== undefined && cleanP.notes !== null) {
+                if (typeof cleanP.notes !== 'string') {
+                    return { error: 'Observação do pagamento inválida' };
+                }
+                pNotes = sanitizeText(cleanP.notes).slice(0, 255) || null;
+            }
+            sanitizedPayments.push({
+                payment_method: normMethod,
+                amount: Number(amt.toFixed(2)),
+                ...(pNotes ? { notes: pNotes } : {}),
+            });
+        }
+        cleaned.payments = sanitizedPayments;
+    }
+
     if (requireAllCoreFields && raw.customer !== undefined) {
         if (!isPlainObject(raw.customer)) {
             return { error: 'Dados do cliente inválidos para o pedido.' };
@@ -1167,12 +1222,15 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         if (custNameErr) {
             return { error: custNameErr };
         }
-        if (typeof rawCust.phone !== 'string' && typeof rawCust.phone !== 'number') {
-            return { error: 'Número de telefone inválido' };
-        }
-        const custPhone = sanitizePhone(rawCust.phone);
-        if (!isValidBrazilPhone(custPhone)) {
-            return { error: 'Número de telefone inválido' };
+        let custPhone = null;
+        if (rawCust.phone !== undefined && rawCust.phone !== null && String(rawCust.phone).trim() !== '') {
+            if (typeof rawCust.phone !== 'string' && typeof rawCust.phone !== 'number') {
+                return { error: 'Número de telefone inválido' };
+            }
+            custPhone = sanitizePhone(rawCust.phone);
+            if (!isValidBrazilPhone(custPhone)) {
+                return { error: 'Número de telefone inválido' };
+            }
         }
         cleaned.customer = { name: custName, phone: custPhone };
     }
@@ -2697,6 +2755,13 @@ function validateManualPrintInput(req, res, next) {
         }
     }
 
+    if (raw.reprint !== undefined) {
+        if (typeof raw.reprint !== 'boolean') {
+            return next(new RequisicaoIncorreta('Campo reprint deve ser booleano'));
+        }
+        cleaned.reprint = raw.reprint;
+    }
+
     req.body = cleaned;
     return next();
 }
@@ -3118,6 +3183,29 @@ function validateOrderQuery(req, res, next) {
         return next(new RequisicaoIncorreta('Conflito entre os parâmetros include_history e scope'));
     }
 
+    const tableQueryResult = resolveAliasedOptionalQueryText(query, ['table_number', 'mesa'], {
+        maxLength: 20,
+        fieldLabel: 'table_number',
+    });
+    if (tableQueryResult.error) return next(new RequisicaoIncorreta(tableQueryResult.error));
+    if (tableQueryResult.present) {
+        filters.tableNumber = tableQueryResult.value;
+    }
+
+    if (query.order_type !== undefined && String(query.order_type).trim() !== '') {
+        const normalizedOrderType = normalizeOrderType(String(query.order_type));
+        if (!normalizedOrderType) {
+            return next(new RequisicaoIncorreta('Parâmetro order_type inválido'));
+        }
+        filters.orderType = normalizedOrderType;
+    }
+
+    const paidFilterResult = resolveAliasedOptionalBoolean(query, ['paid', 'pago'], 'paid');
+    if (paidFilterResult.error) return next(new RequisicaoIncorreta(paidFilterResult.error));
+    if (paidFilterResult.present) {
+        filters.paid = paidFilterResult.value;
+    }
+
     req.orderFilters = filters;
     return next();
 }
@@ -3292,12 +3380,15 @@ function validateCreateSoftCustomerInput(req, res, next) {
         return next(new RequisicaoIncorreta(nameErr));
     }
 
-    if (typeof raw.phone !== 'string' && typeof raw.phone !== 'number') {
-        return next(new RequisicaoIncorreta('Número de telefone inválido'));
-    }
-    const phone = sanitizePhone(raw.phone);
-    if (!isValidBrazilPhone(phone)) {
-        return next(new RequisicaoIncorreta('Número de telefone inválido'));
+    let phone = null;
+    if (raw.phone !== undefined && raw.phone !== null && String(raw.phone).trim() !== '') {
+        if (typeof raw.phone !== 'string' && typeof raw.phone !== 'number') {
+            return next(new RequisicaoIncorreta('Número de telefone inválido'));
+        }
+        phone = sanitizePhone(raw.phone);
+        if (!isValidBrazilPhone(phone)) {
+            return next(new RequisicaoIncorreta('Número de telefone inválido'));
+        }
     }
 
     const cleaned = { name, phone };
@@ -3367,6 +3458,292 @@ function validateSoftAccountVerifyOtpInput(req, res, next) {
         return next(new RequisicaoIncorreta('Informe o código de 6 dígitos enviado no WhatsApp'));
     }
     req.body = { phone, code };
+    return next();
+}
+
+const MAX_STORE_TABLE_COUNT = 50;
+
+// Valida configuração de quantidade de mesas para QR Code (PUT /store/tables)
+function validateStoreTablesInput(req, res, next) {
+    if (!isPlainObject(req.body) || req.body.table_count === undefined) {
+        return next(new RequisicaoIncorreta('Informe table_count entre 1 e 50'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    if (!isValidPositiveInt(raw.table_count)) {
+        return next(new RequisicaoIncorreta('table_count deve ser um número inteiro positivo entre 1 e 50'));
+    }
+    const count = Number(String(raw.table_count).trim());
+    if (count < 1 || count > MAX_STORE_TABLE_COUNT) {
+        return next(new RequisicaoIncorreta(`table_count deve estar entre 1 e ${MAX_STORE_TABLE_COUNT}`));
+    }
+    req.body = { table_count: count };
+    return next();
+}
+
+// Valida parâmetro :number de mesa na URL (inteiro positivo)
+function validateTableNumberParam(req, res, next) {
+    const raw = req.params && req.params.number;
+    if (!isValidPositiveInt(raw) || Number(String(raw).trim()) > 999) {
+        return next(new RequisicaoIncorreta('Número da mesa inválido'));
+    }
+    req.tableNumber = Number(String(raw).trim());
+    return next();
+}
+
+// Valida criação de pedido público via QR Code de mesa (POST /pedidos/mesa — sem login e sem telefone)
+function validatePublicTableOrderInput(req, res, next) {
+    if (!isPlainObject(req.body) || Object.keys(req.body).length === 0) {
+        return next(new RequisicaoIncorreta('Dados para pedido na mesa não fornecidos'));
+    }
+    const raw = stripDangerousKeys(req.body);
+
+    if (!isValidPositiveInt(raw.table_number) || Number(String(raw.table_number).trim()) > 999) {
+        return next(new RequisicaoIncorreta('Número da mesa inválido'));
+    }
+    const tableNumber = Number(String(raw.table_number).trim());
+
+    if (typeof raw.table_token !== 'string') {
+        return next(new RequisicaoIncorreta('Token da mesa obrigatório'));
+    }
+    const tableToken = sanitizeText(raw.table_token);
+    if (!tableToken || tableToken.length < 4 || tableToken.length > 120) {
+        return next(new RequisicaoIncorreta('Token da mesa inválido'));
+    }
+
+    const rawCustomerName = raw.customer_name !== undefined ? raw.customer_name : raw.name;
+    if (typeof rawCustomerName !== 'string') {
+        return next(new RequisicaoIncorreta('Informe seu nome para o pedido na mesa'));
+    }
+    const customerName = sanitizeText(rawCustomerName);
+    const nameErr = validateNameField(customerName);
+    if (nameErr) {
+        return next(new RequisicaoIncorreta(nameErr));
+    }
+
+    const cleaned = {
+        table_number: tableNumber,
+        table_token: tableToken,
+        customer_name: customerName,
+    };
+
+    if (raw.unit_items !== undefined) {
+        const { items: unitItems, error: unitError } = extractValidatedUnitItemsList(raw.unit_items);
+        if (unitError) return next(new RequisicaoIncorreta(unitError));
+        cleaned.unit_items = unitItems;
+    }
+
+    if (raw.addons !== undefined) {
+        const { items: addonsList, error: addonsError } = extractValidatedAddonsList(raw.addons);
+        if (addonsError) return next(new RequisicaoIncorreta(addonsError));
+        cleaned.addons = addonsList;
+    }
+
+    if (raw.order_items !== undefined) {
+        const { items, error } = extractValidatedOrderItemsList(raw.order_items);
+        if (error) return next(new RequisicaoIncorreta(error));
+        cleaned.order_items = items;
+        cleaned.order_items_id = items[0].menu_item_id;
+    } else if (raw.order_items_id !== undefined) {
+        if (!isValidPositiveInt(raw.order_items_id)) {
+            return next(new RequisicaoIncorreta('order_items_id deve ser um inteiro positivo'));
+        }
+        cleaned.order_items_id = Number(String(raw.order_items_id).trim());
+    } else if (!cleaned.unit_items || cleaned.unit_items.length === 0) {
+        return next(new RequisicaoIncorreta('Informe ao menos um item para o pedido na mesa'));
+    } else {
+        cleaned.order_items = [];
+        cleaned.order_items_id = null;
+    }
+
+    if (raw.notes !== undefined && raw.notes !== null) {
+        if (typeof raw.notes !== 'string') {
+            return next(new RequisicaoIncorreta('Formato inválido para observações'));
+        }
+        const notesSanitized = sanitizeText(raw.notes);
+        if (notesSanitized.length > 1000) {
+            return next(new RequisicaoIncorreta('Observações inválidas: máximo de 1000 caracteres'));
+        }
+        cleaned.notes = notesSanitized || null;
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Valida fechamento agrupado de mesa (POST /pedidos/mesa/:number/fechar)
+function validateCloseTableInput(req, res, next) {
+    const rawBody = req.body === undefined ? {} : req.body;
+    if (!isPlainObject(rawBody)) {
+        return next(new RequisicaoIncorreta('Dados para fechamento de mesa inválidos'));
+    }
+    const raw = stripDangerousKeys(rawBody);
+    const cleaned = {};
+
+    if (raw.payment_method !== undefined) {
+        const normalized = normalizePaymentMethod(raw.payment_method);
+        if (!normalized) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Forma de pagamento inválida. Opções permitidas: ${ALLOWED_PAYMENT_METHODS.join(', ')}`
+                )
+            );
+        }
+        cleaned.payment_method = normalized;
+    } else {
+        cleaned.payment_method = 'Pix';
+    }
+
+    if (raw.payments !== undefined) {
+        if (!Array.isArray(raw.payments) || raw.payments.length === 0 || raw.payments.length > 20) {
+            return next(new RequisicaoIncorreta('Lista de pagamentos dividida inválida'));
+        }
+        const sanitizedPayments = [];
+        for (const p of raw.payments) {
+            if (!isPlainObject(p)) {
+                return next(new RequisicaoIncorreta('Item de pagamento inválido'));
+            }
+            const cleanP = stripDangerousKeys(p);
+            const normMethod = normalizePaymentMethod(cleanP.payment_method ?? cleanP.method);
+            if (!normMethod) {
+                return next(
+                    new RequisicaoIncorreta(
+                        `Forma de pagamento inválida. Opções permitidas: ${ALLOWED_PAYMENT_METHODS.join(', ')}`
+                    )
+                );
+            }
+            let amtCandidate = cleanP.amount;
+            if (typeof amtCandidate === 'string') {
+                amtCandidate = amtCandidate.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.');
+            }
+            const amt = parseValidNumber(amtCandidate);
+            if (Number.isNaN(amt) || amt <= 0 || amt > 100000) {
+                return next(new RequisicaoIncorreta('Valor do pagamento inválido'));
+            }
+            sanitizedPayments.push({
+                payment_method: normMethod,
+                amount: Number(amt.toFixed(2)),
+                ...(typeof cleanP.notes === 'string' && sanitizeText(cleanP.notes)
+                    ? { notes: sanitizeText(cleanP.notes).slice(0, 255) }
+                    : {}),
+            });
+        }
+        cleaned.payments = sanitizedPayments;
+        if (sanitizedPayments.length === 1) {
+            cleaned.payment_method = sanitizedPayments[0].payment_method;
+        }
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Valida abertura de caixa (POST /cash-register/open)
+function validateOpenCashRegisterInput(req, res, next) {
+    const rawBody = req.body === undefined ? {} : req.body;
+    if (!isPlainObject(rawBody)) {
+        return next(new RequisicaoIncorreta('Dados para abertura do caixa inválidos'));
+    }
+    const raw = stripDangerousKeys(rawBody);
+
+    let initialCandidate = raw.initial_balance !== undefined ? raw.initial_balance : 0;
+    if (typeof initialCandidate === 'string') {
+        initialCandidate = initialCandidate.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.');
+    }
+    const parsedInitial = parseValidNumber(initialCandidate);
+    if (Number.isNaN(parsedInitial) || parsedInitial < 0 || parsedInitial > 1000000) {
+        return next(new RequisicaoIncorreta('Saldo inicial em dinheiro inválido (informe 0 ou mais)'));
+    }
+
+    const cleaned = {
+        initial_balance: Number(parsedInitial.toFixed(2)),
+    };
+
+    if (raw.notes !== undefined && raw.notes !== null) {
+        if (typeof raw.notes !== 'string') {
+            return next(new RequisicaoIncorreta('Formato inválido para observação'));
+        }
+        const sanitizedNotes = sanitizeText(raw.notes);
+        if (sanitizedNotes.length > 255) {
+            return next(new RequisicaoIncorreta('Observação inválida: máximo de 255 caracteres'));
+        }
+        cleaned.notes = sanitizedNotes || null;
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Valida fechamento de caixa (POST /cash-register/close)
+function validateCloseCashRegisterInput(req, res, next) {
+    const rawBody = req.body === undefined ? {} : req.body;
+    if (!isPlainObject(rawBody)) {
+        return next(new RequisicaoIncorreta('Dados para fechamento do caixa inválidos'));
+    }
+    const raw = stripDangerousKeys(rawBody);
+    const cleaned = {};
+
+    if (raw.notes !== undefined && raw.notes !== null) {
+        if (typeof raw.notes !== 'string') {
+            return next(new RequisicaoIncorreta('Formato inválido para observação'));
+        }
+        const sanitizedNotes = sanitizeText(raw.notes);
+        if (sanitizedNotes.length > 255) {
+            return next(new RequisicaoIncorreta('Observação inválida: máximo de 255 caracteres'));
+        }
+        cleaned.notes = sanitizedNotes || null;
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Valida movimentação manual de caixa (POST /cash-register/movements: suprimento ou sangria)
+function validateCashMovementInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Dados da movimentação de caixa inválidos'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    const dir = typeof raw.direction === 'string' ? sanitizeText(raw.direction).toLowerCase() : '';
+    if (dir !== 'in' && dir !== 'out') {
+        return next(new RequisicaoIncorreta('direction deve ser "in" (entrada/suprimento) ou "out" (saída/sangria)'));
+    }
+
+    let amtCandidate = raw.amount;
+    if (typeof amtCandidate === 'string') {
+        amtCandidate = amtCandidate.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.');
+    }
+    const parsedAmt = parseValidNumber(amtCandidate);
+    if (Number.isNaN(parsedAmt) || parsedAmt <= 0 || parsedAmt > 1000000) {
+        return next(new RequisicaoIncorreta('Valor da movimentação inválido: informe valor maior que zero'));
+    }
+
+    if (typeof raw.description !== 'string') {
+        return next(new RequisicaoIncorreta('Informe uma descrição para a movimentação'));
+    }
+    const description = sanitizeText(raw.description);
+    if (!description || description.length > 255) {
+        return next(new RequisicaoIncorreta('Descrição inválida: informe entre 1 e 255 caracteres'));
+    }
+
+    let paymentMethod = 'Dinheiro';
+    if (raw.payment_method !== undefined && raw.payment_method !== null && String(raw.payment_method).trim() !== '') {
+        const normalized = normalizePaymentMethod(raw.payment_method);
+        if (!normalized) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Forma de pagamento inválida. Opções permitidas: ${ALLOWED_PAYMENT_METHODS.join(', ')}`
+                )
+            );
+        }
+        paymentMethod = normalized;
+    }
+
+    req.body = {
+        direction: dir,
+        amount: Number(parsedAmt.toFixed(2)),
+        description,
+        payment_method: paymentMethod,
+    };
     return next();
 }
 
@@ -3445,4 +3822,11 @@ module.exports = {
     validateCreateErrorReportInput,
     validateUpdateErrorReportInput,
     validateErrorReportQuery,
+    validateStoreTablesInput,
+    validateTableNumberParam,
+    validatePublicTableOrderInput,
+    validateCloseTableInput,
+    validateOpenCashRegisterInput,
+    validateCloseCashRegisterInput,
+    validateCashMovementInput,
 };

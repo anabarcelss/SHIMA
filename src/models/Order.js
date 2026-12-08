@@ -27,7 +27,8 @@ const ALLOWED_ORDER_ORIGINS = [
 const ALLOWED_WHATSAPP_STATUSES = [
   'pending',
   'sent',
-  'failed'
+  'failed',
+  'skipped'
 ];
 
 module.exports = (sequelize, DataTypes) => {
@@ -192,6 +193,20 @@ module.exports = (sequelize, DataTypes) => {
     },
     last_print_error: {
       type: DataTypes.TEXT,
+      allowNull: true,
+      defaultValue: null
+    },
+    paid: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
+      get() {
+        const val = this.getDataValue('paid');
+        return val === undefined ? true : Boolean(val);
+      }
+    },
+    paid_at: {
+      type: DataTypes.DATE,
       allowNull: true,
       defaultValue: null
     }

@@ -2,6 +2,11 @@ const BaseError = require('../errors/BaseError.js');
 const NotFound = require('../errors/NotFound.js');
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
 const { createBotClient } = require('../cfg/botClient.js');
+const {
+    acquireDispatchLock,
+    markDispatchLockSent,
+    markDispatchLockFailed,
+} = require('./OrderDispatchLockServices.js');
 const dataSource = require('../models');
 
 const BOT_DISCONNECTED_MSG = 'Bot desconectado. Verifique a leitura do QR Code no container bot.';
@@ -78,6 +83,7 @@ async function dispatchOrderWhatsApp(orderOrId, messageType = 'auto', options = 
         throwOnError = false,
         waitReadyMs,
         extraData = {},
+        manual = false,
     } = options;
 
     const orderId =
@@ -87,7 +93,10 @@ async function dispatchOrderWhatsApp(orderOrId, messageType = 'auto', options = 
     }
 
     const order = await dataSource.Order.findByPk(orderId, {
-        attributes: ['id', 'status', 'courier_name', 'order_type'],
+        attributes: ['id', 'status', 'courier_name', 'order_type', 'whatsapp_status'],
+        include: dataSource.Customer
+            ? [{ model: dataSource.Customer, attributes: ['id', 'phone'] }]
+            : [],
     });
     if (!order) {
         throw new NotFound('Registro não encontrado');
@@ -96,7 +105,54 @@ async function dispatchOrderWhatsApp(orderOrId, messageType = 'auto', options = 
         throw new RequisicaoIncorreta('Não é possível reenviar WhatsApp para um pedido cancelado.');
     }
 
+    const customerPhone =
+        (order.Customer && order.Customer.phone ? String(order.Customer.phone).trim() : '') ||
+        (extraData && (extraData.phone || extraData.customerPhone || extraData.customer_phone)
+            ? String(extraData.phone || extraData.customerPhone || extraData.customer_phone).trim()
+            : '');
+
+    if (!customerPhone) {
+        await dataSource.Order.update(
+            { whatsapp_status: 'skipped', whatsapp_error: null },
+            { where: { id: order.id } }
+        ).catch(() => {});
+
+        if (throwOnError) {
+            throw new RequisicaoIncorreta('Cliente sem telefone cadastrado para envio no WhatsApp.');
+        }
+
+        return {
+            ok: true,
+            skipped: true,
+            orderId: order.id,
+            chatId: null,
+            messageType: resolveWhatsAppMessageType(order, messageType),
+            whatsapp_status: 'skipped',
+            whatsapp_error: null,
+        };
+    }
+
     const effectiveType = resolveWhatsAppMessageType(order, messageType);
+    const lockRes = await acquireDispatchLock(order.id, 'whatsapp', effectiveType, {
+        manual: Boolean(manual),
+    });
+
+    if (!lockRes.acquired) {
+        if (throwOnError && lockRes.reason === 'in_progress') {
+            throw new BaseError('Envio de WhatsApp já está em andamento para este pedido.', 409);
+        }
+        return {
+            ok: true,
+            deduplicated: true,
+            lockReason: lockRes.reason,
+            orderId: order.id,
+            chatId: null,
+            messageType: effectiveType,
+            whatsapp_status: order.whatsapp_status || 'sent',
+            whatsapp_error: null,
+        };
+    }
+
     const botClient = customBotClient || createBotClient({ waitReadyMs });
 
     try {
@@ -119,6 +175,7 @@ async function dispatchOrderWhatsApp(orderOrId, messageType = 'auto', options = 
             result = await botClient.sendCustomerOrder(order.id, extraData);
         }
 
+        await markDispatchLockSent(order.id, 'whatsapp', effectiveType);
         await dataSource.Order.update(
             {
                 whatsapp_status: 'sent',
@@ -137,6 +194,7 @@ async function dispatchOrderWhatsApp(orderOrId, messageType = 'auto', options = 
         };
     } catch (err) {
         const safeReason = sanitizeWhatsAppErrorReason(err);
+        await markDispatchLockFailed(order.id, 'whatsapp', effectiveType, safeReason).catch(() => {});
         await dataSource.Order.update(
             {
                 whatsapp_status: 'failed',

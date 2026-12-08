@@ -1,17 +1,25 @@
+const { Op } = require("sequelize");
 const Controller = require('./Controller.js');
 const OrderServices = require("../services/OrderServices.js");
 const CustomerServices = require("../services/CustomerServices.js");
 const AddressServices = require("../services/AddressServices.js");
 const DeliveryFeeServices = require("../services/DeliveryFeeServices.js");
 const StoreSettingServices = require("../services/StoreSettingServices.js");
+const { CashRegisterServices } = require("../services/CashRegisterServices.js");
 const { PrintServices } = require("../services/PrintServices.js");
 const {
     dispatchOrderWhatsApp,
     sanitizeWhatsAppErrorReason,
 } = require("../services/OrderWhatsAppServices.js");
+const {
+    acquireDispatchLock,
+    markDispatchLockSent,
+    markDispatchLockFailed,
+} = require("../services/OrderDispatchLockServices.js");
 const BaseError = require("../errors/BaseError.js");
 const NotFound = require("../errors/NotFound.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
+const StoreClosedError = require("../errors/StoreClosedError.js");
 const { loadAuthenticatedUser } = require("../middlewares/authorize.js");
 const {
     normalizePaymentMethod,
@@ -31,6 +39,7 @@ const customerServices = new CustomerServices();
 const addressServices = new AddressServices();
 const deliveryFeeServices = new DeliveryFeeServices();
 const storeSettingServices = new StoreSettingServices();
+const cashRegisterServices = new CashRegisterServices();
 const defaultPrintServices = new PrintServices({ orderServices, storeSettingServices });
 const AUTO_ACCEPTED_PAYMENT_METHODS = new Set([
     'Dinheiro',
@@ -46,6 +55,7 @@ class OrderController extends Controller {
         this.botClient = options.botClient || null;
         this.printServices = options.printServices || defaultPrintServices;
         this.storeSettingServices = options.storeSettingServices || storeSettingServices;
+        this.cashRegisterServices = options.cashRegisterServices || cashRegisterServices;
     }
 
     // Admin visualiza todos os pedidos (do dia atual por padrão ou conforme filtros); cliente comum visualiza apenas os próprios pedidos
@@ -226,15 +236,17 @@ class OrderController extends Controller {
             const createdOrderPayload = await dataSource.sequelize.transaction(async (transaction) => {
                 let customer = null;
                 if (inlineCustomerInput) {
-                    customer = await customerServices.getCustomerByPhone(inlineCustomerInput.phone, {
-                        transaction,
-                        lock: transaction.LOCK.UPDATE,
-                    });
+                    if (inlineCustomerInput.phone) {
+                        customer = await customerServices.getCustomerByPhone(inlineCustomerInput.phone, {
+                            transaction,
+                            lock: transaction.LOCK.UPDATE,
+                        });
+                    }
                     if (!customer) {
                         customer = await dataSource.Customer.create(
                             {
                                 name: inlineCustomerInput.name,
-                                phone: inlineCustomerInput.phone,
+                                phone: inlineCustomerInput.phone || null,
                                 password: null,
                                 cpf: null,
                                 address: null,
@@ -246,10 +258,15 @@ class OrderController extends Controller {
                     targetCustomerId = Number(customer.id);
                 } else {
                     customer = await dataSource.Customer.findByPk(targetCustomerId, {
-                        attributes: ['id'],
+                        attributes: ['id', 'phone'],
                         transaction,
                     });
                 }
+
+                if (authUser.role === 'admin' && req.body.require_open_cash_register === true) {
+                    await this.cashRegisterServices.requireOpenCashRegister({ transaction });
+                }
+
                 const lockedMenuItems =
                     uniqueMenuItemIds.length > 0
                         ? await dataSource.Menu_item.findAll({
@@ -535,6 +552,11 @@ class OrderController extends Controller {
                     resolvedEstimatedDeliveryAt = new Date(Date.now() + deliveryMinutes * 60 * 1000);
                 }
 
+                const resolvedPaid =
+                    req.body.paid !== undefined ? Boolean(req.body.paid) : true;
+                const resolvedPaidAt = resolvedPaid ? new Date() : null;
+                const hasCustomerPhone = Boolean(customer && customer.phone);
+
                 const newOrder = await this.entityService.createRegistry(
                     {
                         customer_id: targetCustomerId,
@@ -552,9 +574,11 @@ class OrderController extends Controller {
                         table_number: resolvedTableNumber,
                         status: initialStatus,
                         origin: resolvedOrigin,
-                        whatsapp_status: 'pending',
+                        whatsapp_status: hasCustomerPhone ? 'pending' : 'skipped',
                         whatsapp_error: null,
                         payment_method: resolvedPaymentMethod,
+                        paid: resolvedPaid,
+                        paid_at: resolvedPaidAt,
                         notes: resolvedNotes,
                         is_preorder: isPreorder,
                         preorder_note: preorderNote,
@@ -564,6 +588,15 @@ class OrderController extends Controller {
                     },
                     { transaction }
                 );
+
+                if (resolvedPaid && initialStatus !== 'Cancelado') {
+                    await this.cashRegisterServices.recordOrderPaymentsIfOpen({
+                        order: newOrder,
+                        payments: Array.isArray(req.body.payments) ? req.body.payments : null,
+                        createdByName: (authUser && authUser.name) || 'Admin',
+                        transaction,
+                    });
+                }
 
                 const createdItems =
                     orderItemPayloads.length > 0
@@ -655,6 +688,11 @@ class OrderController extends Controller {
             return next(new RequisicaoIncorreta());
         }
 
+        const requireOpenCash = updatePayload.require_open_cash_register === true;
+        const splitPayments = Array.isArray(updatePayload.payments) ? updatePayload.payments : null;
+        delete updatePayload.require_open_cash_register;
+        delete updatePayload.payments;
+
         const explicitTotalProvided = updatePayload.total_amount !== undefined;
         const requestedNextItems = Array.isArray(updatePayload.order_items) ? updatePayload.order_items : null;
         delete updatePayload.order_items;
@@ -673,6 +711,16 @@ class OrderController extends Controller {
                     throw new NotFound("Registro não encontrado");
                 }
                 previousStatus = existing.status;
+
+                if (requireOpenCash && updatePayload.paid === true) {
+                    await this.cashRegisterServices.requireOpenCashRegister({ transaction });
+                }
+
+                if (updatePayload.paid === true && !existing.paid) {
+                    updatePayload.paid_at = new Date();
+                } else if (updatePayload.paid === false) {
+                    updatePayload.paid_at = null;
+                }
 
                 if (
                     existing.status === 'Cancelado' &&
@@ -952,6 +1000,26 @@ class OrderController extends Controller {
                     updatePayload.total_amount !== undefined
                         ? Number(updatePayload.total_amount)
                         : Number(existing.total_amount || 0);
+
+                if (updatePayload.status === 'Cancelado' && previousStatus !== 'Cancelado') {
+                    await this.cashRegisterServices.reverseOrderMovements(id, { transaction });
+                } else if (
+                    updatePayload.paid === true &&
+                    !existing.paid &&
+                    (updatePayload.status || existing.status) !== 'Cancelado'
+                ) {
+                    await this.cashRegisterServices.recordOrderPaymentsIfOpen({
+                        order: {
+                            id,
+                            total_amount: updatedTotalAmountResult,
+                            payment_method: updatePayload.payment_method || existing.payment_method || 'Pix',
+                            paid: true,
+                        },
+                        payments: splitPayments,
+                        createdByName: (req.user && req.user.name) || 'Admin',
+                        transaction,
+                    });
+                }
             });
 
             const baseResponse = {
@@ -1019,14 +1087,53 @@ class OrderController extends Controller {
     }
 
     async _executeAdminDispatch(req, res, next, dispatchFn) {
+        const rawTargetId = req.params && req.params.id ? Number(req.params.id) : null;
+        let acquiredTargetId = null;
         try {
             await this._ensureAdmin(req);
+            const forceResend = Boolean(req.body && req.body.forceResend);
+            if (Number.isInteger(rawTargetId) && rawTargetId >= 1) {
+                const existingOrder = await dataSource.Order.findByPk(rawTargetId);
+                if (!existingOrder) {
+                    throw new NotFound('Pedido não encontrado');
+                }
+                if (existingOrder.status === 'Cancelado') {
+                    throw new RequisicaoIncorreta(
+                        `O pedido #${rawTargetId} está cancelado e não pode ser liberado para entrega.`
+                    );
+                }
+                if (
+                    (existingOrder.status === 'Saiu para entrega' ||
+                        existingOrder.status === 'Entregue') &&
+                    !forceResend
+                ) {
+                    throw new RequisicaoIncorreta(
+                        `O pedido #${rawTargetId} já foi liberado para entrega.`
+                    );
+                }
+                const lockRes = await acquireDispatchLock(rawTargetId, 'whatsapp', 'dispatch', {
+                    manual: forceResend,
+                });
+                if (!lockRes.acquired) {
+                    const releaseCheck = await this.entityService.releaseOrderForDelivery(rawTargetId);
+                    return res.status(200).json({
+                        msg: `Pedido #${rawTargetId} já possui envio de entrega registrado.`,
+                        orderId: rawTargetId,
+                        status: releaseCheck && releaseCheck.order ? releaseCheck.order.status : 'Saiu para entrega',
+                        skipped: true,
+                        reason: lockRes.reason,
+                    });
+                }
+                acquiredTargetId = rawTargetId;
+            }
             const botClient = this.botClient || createBotClient();
             const result = await dispatchFn(botClient);
-            if (result && result.orderId) {
+            const resolvedOrderId = (result && result.orderId) || acquiredTargetId;
+            if (resolvedOrderId) {
+                await markDispatchLockSent(resolvedOrderId, 'whatsapp', 'dispatch').catch(() => {});
                 await dataSource.Order.update(
                     { whatsapp_status: 'sent', whatsapp_error: null },
-                    { where: { id: result.orderId } }
+                    { where: { id: resolvedOrderId } }
                 ).catch(() => {});
             }
             return res.status(200).json({
@@ -1036,12 +1143,20 @@ class OrderController extends Controller {
                 chatId: result.chatId,
             });
         } catch (erro) {
-            const targetId = Number(req.params && req.params.id);
-            if (Number.isInteger(targetId) && targetId >= 1 && erro && erro.status >= 500) {
-                await dataSource.Order.update(
-                    { whatsapp_status: 'failed', whatsapp_error: sanitizeWhatsAppErrorReason(erro) },
-                    { where: { id: targetId } }
+            const targetId = acquiredTargetId || rawTargetId;
+            if (Number.isInteger(targetId) && targetId >= 1) {
+                await markDispatchLockFailed(
+                    targetId,
+                    'whatsapp',
+                    'dispatch',
+                    sanitizeWhatsAppErrorReason(erro)
                 ).catch(() => {});
+                if (erro && erro.status >= 500) {
+                    await dataSource.Order.update(
+                        { whatsapp_status: 'failed', whatsapp_error: sanitizeWhatsAppErrorReason(erro) },
+                        { where: { id: targetId } }
+                    ).catch(() => {});
+                }
             }
             return next(erro);
         }
@@ -1055,6 +1170,7 @@ class OrderController extends Controller {
             const messageType = (req.body && req.body.type) || 'auto';
             const result = await dispatchOrderWhatsApp(orderId, messageType, {
                 throwOnError: true,
+                manual: true,
                 botClient: this.botClient,
             });
             return res.status(200).json({
@@ -1064,6 +1180,421 @@ class OrderController extends Controller {
                 type: result.messageType,
                 whatsapp_status: result.whatsapp_status,
                 whatsapp_error: result.whatsapp_error,
+            });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Cria pedido público via QR Code de mesa (sem login JWT e sem telefone obrigatório)
+    async createPublicTableOrder(req, res, next) {
+        try {
+            const {
+                table_number,
+                table_token,
+                customer_name,
+                order_items,
+                order_items_id,
+                unit_items,
+                addons,
+                notes,
+            } = req.body;
+
+            const { table_number: verifiedTable, storeStatus } =
+                await this.storeSettingServices.verifyPublicTableToken(table_number, table_token);
+            if (!storeStatus || storeStatus.is_open !== true) {
+                return next(
+                    new StoreClosedError(
+                        (storeStatus && storeStatus.closed_message) ||
+                            StoreSettingServices.DEFAULT_CLOSED_MESSAGE
+                    )
+                );
+            }
+
+            let requestedItems = [];
+            if (Array.isArray(order_items) && order_items.length > 0) {
+                requestedItems = order_items.map((item) => ({
+                    menu_item_id: Number(item.menu_item_id),
+                    quantity: Number(item.quantity ?? 1),
+                    notes: item.notes || null,
+                }));
+            } else if (order_items_id !== undefined && order_items_id !== null) {
+                requestedItems = [
+                    {
+                        menu_item_id: Number(order_items_id),
+                        quantity: 1,
+                    },
+                ];
+            }
+
+            const requestedUnitItems = Array.isArray(unit_items)
+                ? unit_items.map((u) => ({
+                    unit_id: Number(u.unit_id),
+                    quantity: Number(u.quantity ?? 1),
+                }))
+                : [];
+
+            const requestedAddons = Array.isArray(addons)
+                ? addons
+                    .map((a) => {
+                        const canonical = resolveCanonicalAddon(a?.name);
+                        if (!canonical) return null;
+                        return {
+                            name: canonical.name,
+                            price: canonical.price,
+                            quantity: Number(a.quantity ?? 1),
+                        };
+                    })
+                    .filter(Boolean)
+                : [];
+
+            const qtyByMenuId = new Map();
+            for (const item of requestedItems) {
+                qtyByMenuId.set(
+                    item.menu_item_id,
+                    (qtyByMenuId.get(item.menu_item_id) || 0) + item.quantity
+                );
+            }
+            const uniqueMenuItemIds = Array.from(qtyByMenuId.keys()).sort((a, b) => a - b);
+
+            const qtyByUnitId = new Map();
+            for (const unit of requestedUnitItems) {
+                qtyByUnitId.set(
+                    unit.unit_id,
+                    (qtyByUnitId.get(unit.unit_id) || 0) + unit.quantity
+                );
+            }
+            const uniqueUnitIds = Array.from(qtyByUnitId.keys()).sort((a, b) => a - b);
+
+            const createdOrderPayload = await dataSource.sequelize.transaction(async (transaction) => {
+                const customer = await dataSource.Customer.create(
+                    {
+                        name: customer_name,
+                        phone: null,
+                        password: null,
+                        cpf: null,
+                        address: null,
+                        role: 'user',
+                    },
+                    { transaction }
+                );
+
+                const lockedMenuItems =
+                    uniqueMenuItemIds.length > 0
+                        ? await dataSource.Menu_item.findAll({
+                            where: { id: uniqueMenuItemIds },
+                            order: [['id', 'ASC']],
+                            lock: transaction.LOCK.UPDATE,
+                            transaction,
+                        })
+                        : [];
+
+                if (lockedMenuItems.length !== uniqueMenuItemIds.length) {
+                    throw new RequisicaoIncorreta('Item do cardápio não encontrado');
+                }
+
+                const loadedUnits =
+                    uniqueUnitIds.length > 0
+                        ? await dataSource.Unit.findAll({
+                            where: { id: uniqueUnitIds },
+                            order: [['id', 'ASC']],
+                            transaction,
+                        })
+                        : [];
+
+                if (loadedUnits.length !== uniqueUnitIds.length) {
+                    throw new RequisicaoIncorreta('Peça unitária do combo não encontrada');
+                }
+
+                const menuItemById = new Map(lockedMenuItems.map((item) => [Number(item.id), item]));
+                const unitById = new Map(loadedUnits.map((unit) => [Number(unit.id), unit]));
+
+                for (const [unitId, totalQty] of qtyByUnitId.entries()) {
+                    const unit = unitById.get(unitId);
+                    const requiredStep = getUnitQuantityStep(unit);
+                    if (requiredStep > 1 && totalQty % requiredStep !== 0) {
+                        throw new RequisicaoIncorreta(formatHotUnitStepError(unit.name, totalQty));
+                    }
+                }
+
+                for (const [menuId, totalQty] of qtyByMenuId.entries()) {
+                    const menuItem = menuItemById.get(menuId);
+                    if (
+                        menuItem.stock !== null &&
+                        menuItem.stock !== undefined &&
+                        Number(menuItem.stock) < totalQty
+                    ) {
+                        throw new RequisicaoIncorreta(
+                            `Estoque insuficiente para "${menuItem.name}". Disponível: ${menuItem.stock}, solicitado: ${totalQty}.`
+                        );
+                    }
+                }
+
+                for (const [menuId, totalQty] of qtyByMenuId.entries()) {
+                    const menuItem = menuItemById.get(menuId);
+                    if (menuItem.stock !== null && menuItem.stock !== undefined) {
+                        await menuItem.update(
+                            { stock: Number(menuItem.stock) - totalQty },
+                            { transaction }
+                        );
+                    }
+                }
+
+                let serverTotalAmount = 0;
+                const orderItemPayloads = [];
+                for (const reqItem of requestedItems) {
+                    const menuItem = menuItemById.get(reqItem.menu_item_id);
+                    const unitPrice = Number(Number(menuItem.price).toFixed(2));
+                    const subtotal = Number((unitPrice * reqItem.quantity).toFixed(2));
+                    serverTotalAmount = Number((serverTotalAmount + subtotal).toFixed(2));
+                    orderItemPayloads.push({
+                        menu_item_id: Number(menuItem.id),
+                        quantity: reqItem.quantity,
+                        unit_price: unitPrice,
+                        subtotal,
+                        notes: reqItem.notes || null,
+                    });
+                }
+
+                const resolvedUnitItems = [];
+                for (const reqUnit of requestedUnitItems) {
+                    const unit = unitById.get(reqUnit.unit_id);
+                    const unitPrice = Number(Number(unit.price).toFixed(2));
+                    const subtotal = Number((unitPrice * reqUnit.quantity).toFixed(2));
+                    serverTotalAmount = Number((serverTotalAmount + subtotal).toFixed(2));
+                    resolvedUnitItems.push({
+                        unit_id: Number(unit.id),
+                        name: unit.name,
+                        category: unit.category,
+                        quantity: reqUnit.quantity,
+                        unit_price: unitPrice,
+                        subtotal,
+                    });
+                }
+
+                const resolvedAddons = [];
+                for (const reqAddon of requestedAddons) {
+                    const unitPrice = Number(Number(reqAddon.price).toFixed(2));
+                    const subtotal = Number((unitPrice * reqAddon.quantity).toFixed(2));
+                    serverTotalAmount = Number((serverTotalAmount + subtotal).toFixed(2));
+                    resolvedAddons.push({
+                        name: reqAddon.name,
+                        quantity: reqAddon.quantity,
+                        unit_price: unitPrice,
+                        subtotal,
+                    });
+                }
+
+                if (serverTotalAmount <= 0) {
+                    throw new RequisicaoIncorreta('Valor total do pedido inválido');
+                }
+
+                let resolvedNotes = notes ?? null;
+                if (resolvedUnitItems.length > 0 || resolvedAddons.length > 0) {
+                    const autoParts = [];
+                    if (!resolvedNotes && resolvedUnitItems.length > 0) {
+                        autoParts.push(
+                            `Combo Personalizado (Peças: ${resolvedUnitItems.map((u) => `${u.quantity}x ${u.name}`).join(', ')})`
+                        );
+                    }
+                    if (resolvedAddons.length > 0) {
+                        const addonsText = `Adicionais: ${resolvedAddons.map((a) => `${a.quantity}x ${a.name}`).join(', ')}`;
+                        if (!resolvedNotes || !resolvedNotes.includes('Adicionais:')) {
+                            autoParts.push(addonsText);
+                        }
+                    }
+                    if (autoParts.length > 0) {
+                        resolvedNotes = (resolvedNotes ? `${resolvedNotes} | ${autoParts.join(' | ')}` : autoParts.join(' | ')).slice(0, 1000);
+                    }
+                }
+
+                const newOrder = await this.entityService.createRegistry(
+                    {
+                        customer_id: Number(customer.id),
+                        address_id: null,
+                        order_date: new Date(),
+                        order_items_id:
+                            requestedItems.length > 0
+                                ? Number(requestedItems[0].menu_item_id)
+                                : null,
+                        total_amount: serverTotalAmount,
+                        delivery_fee: 0,
+                        delivery_fee_to_be_arranged: false,
+                        delivery_address: null,
+                        order_type: 'dine_in',
+                        table_number: String(verifiedTable),
+                        status: 'Em preparo',
+                        origin: 'site',
+                        whatsapp_status: 'skipped',
+                        whatsapp_error: null,
+                        payment_method: 'Pix',
+                        paid: false,
+                        paid_at: null,
+                        notes: resolvedNotes,
+                        is_preorder: false,
+                        preorder_note: null,
+                        change_for: null,
+                        courier_name: null,
+                        estimated_delivery_at: null,
+                    },
+                    { transaction }
+                );
+
+                const createdItems =
+                    orderItemPayloads.length > 0
+                        ? await dataSource.Order_item.bulkCreate(
+                            orderItemPayloads.map((row) => ({ ...row, order_id: newOrder.id })),
+                            { transaction }
+                        )
+                        : [];
+
+                let persistedUnitItems = resolvedUnitItems;
+                if (resolvedUnitItems.length > 0 && typeof this.entityService.createOrderUnitItems === 'function') {
+                    const createdUnitItems = await this.entityService.createOrderUnitItems(
+                        resolvedUnitItems.map((u) => ({
+                            order_id: newOrder.id,
+                            unit_id: u.unit_id,
+                            name: u.name,
+                            category: u.category || null,
+                            quantity: u.quantity,
+                            unit_price: u.unit_price,
+                            subtotal: u.subtotal,
+                        })),
+                        { transaction }
+                    );
+                    persistedUnitItems = createdUnitItems.map((ui) =>
+                        typeof ui.toJSON === 'function' ? ui.toJSON() : ui
+                    );
+                }
+
+                return {
+                    ...newOrder.toJSON(),
+                    Customer: {
+                        id: customer.id,
+                        name: customer.name,
+                        phone: null,
+                    },
+                    order_items: createdItems.map((oi) => {
+                        const menu = menuItemById.get(Number(oi.menu_item_id));
+                        return {
+                            ...oi.toJSON(),
+                            menuItem: menu
+                                ? {
+                                    id: menu.id,
+                                    name: menu.name,
+                                    category: menu.category,
+                                    ingredients: menu.ingredients || null,
+                                    price: menu.price,
+                                }
+                                : null,
+                        };
+                    }),
+                    unit_items: persistedUnitItems,
+                    addons: resolvedAddons,
+                };
+            });
+
+            this._triggerAutoPrint(createdOrderPayload.id);
+            return res.status(201).json(createdOrderPayload);
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    // Fecha a conta agrupada de todos os pedidos em aberto da Mesa :number (requer caixa aberto)
+    async closeTableOrders(req, res, next) {
+        try {
+            const authUser = await this._ensureAdmin(req);
+            const tableNum = String(req.tableNumber);
+            const paymentMethod = (req.body && req.body.payment_method) || 'Pix';
+            const splitPayments =
+                req.body && Array.isArray(req.body.payments) && req.body.payments.length > 0
+                    ? req.body.payments
+                    : null;
+
+            const result = await dataSource.sequelize.transaction(async (transaction) => {
+                const openReg = await this.cashRegisterServices.requireOpenCashRegister({
+                    transaction,
+                    lock: true,
+                });
+
+                const openOrders = await dataSource.Order.findAll({
+                    where: {
+                        order_type: 'dine_in',
+                        table_number: tableNum,
+                        paid: false,
+                        status: { [Op.ne]: 'Cancelado' },
+                    },
+                    order: [['id', 'ASC']],
+                    lock: transaction.LOCK.UPDATE,
+                    transaction,
+                });
+
+                if (!openOrders || openOrders.length === 0) {
+                    throw new NotFound(`Nenhum pedido em aberto encontrado para a Mesa ${tableNum}.`);
+                }
+
+                const now = new Date();
+                let totalAmount = 0;
+                const orderIds = [];
+
+                for (const order of openOrders) {
+                    await order.update(
+                        {
+                            paid: true,
+                            paid_at: now,
+                            status: 'Entregue',
+                            payment_method: paymentMethod,
+                        },
+                        { transaction }
+                    );
+                    totalAmount = Number((totalAmount + Number(order.total_amount || 0)).toFixed(2));
+                    orderIds.push(Number(order.id));
+                }
+
+                if (splitPayments) {
+                    await this.cashRegisterServices.recordOrderPaymentsIfOpen({
+                        order: {
+                            id: openOrders[0].id,
+                            total_amount: totalAmount,
+                            payment_method: paymentMethod,
+                            paid: true,
+                        },
+                        payments: splitPayments,
+                        createdByName: authUser.name || 'Admin',
+                        transaction,
+                    });
+                } else {
+                    for (const order of openOrders) {
+                        await this.cashRegisterServices.recordOrderPaymentsIfOpen({
+                            order: {
+                                id: order.id,
+                                total_amount: Number(order.total_amount || 0),
+                                payment_method: paymentMethod,
+                                paid: true,
+                            },
+                            createdByName: authUser.name || 'Admin',
+                            transaction,
+                        });
+                    }
+                }
+
+                return {
+                    table_number: Number(tableNum),
+                    closed_count: openOrders.length,
+                    total_amount: totalAmount,
+                    order_ids: orderIds,
+                    payment_method: paymentMethod,
+                    cashRegisterId: Number(openReg.id),
+                };
+            });
+
+            const cashState = await this.cashRegisterServices.getCurrentState();
+            return res.status(200).json({
+                msg: `Conta da Mesa ${result.table_number} fechada com sucesso (${result.closed_count} pedido(s)).`,
+                ...result,
+                cashRegister: cashState.cashRegister,
+                summary: cashState.summary,
             });
         } catch (erro) {
             return next(erro);
@@ -1084,8 +1615,9 @@ class OrderController extends Controller {
 
     // Aciona o bot do WhatsApp para enviar os detalhes não-sensíveis do pedido ao cliente dono
     async trackOrderViaWhatsApp(req, res, next) {
+        let acquiredLock = false;
+        const orderId = Number(req.params.id);
         try {
-            const orderId = Number(req.params.id);
             const existing = await this.entityService.getOrderWithDetailsById(orderId);
             if (!existing) {
                 return next(new NotFound("Registro não encontrado"));
@@ -1093,9 +1625,22 @@ class OrderController extends Controller {
             if (existing.status === 'Cancelado') {
                 return next(new RequisicaoIncorreta(`O pedido #${orderId} está cancelado.`));
             }
+            const lockRes = await acquireDispatchLock(orderId, 'whatsapp', 'track', {
+                manual: false,
+            });
+            if (!lockRes.acquired) {
+                return res.status(200).json({
+                    msg: `Resumo do pedido #${orderId} já foi enviado anteriormente.`,
+                    orderId,
+                    skipped: true,
+                    reason: lockRes.reason,
+                });
+            }
+            acquiredLock = true;
             const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 1500;
             const botClient = this.botClient || createBotClient({ waitReadyMs: defaultWait });
             const result = await botClient.sendCustomerOrder(orderId, {});
+            await markDispatchLockSent(orderId, 'whatsapp', 'track').catch(() => {});
             await dataSource.Order.update(
                 { whatsapp_status: 'sent', whatsapp_error: null },
                 { where: { id: orderId } }
@@ -1106,7 +1651,14 @@ class OrderController extends Controller {
                 chatId: result.chatId,
             });
         } catch (erro) {
-            const orderId = Number(req.params.id);
+            if (acquiredLock && Number.isInteger(orderId) && orderId >= 1) {
+                await markDispatchLockFailed(
+                    orderId,
+                    'whatsapp',
+                    'track',
+                    sanitizeWhatsAppErrorReason(erro)
+                ).catch(() => {});
+            }
             if (Number.isInteger(orderId) && orderId >= 1 && erro && erro.status >= 500) {
                 await dataSource.Order.update(
                     { whatsapp_status: 'failed', whatsapp_error: sanitizeWhatsAppErrorReason(erro) },

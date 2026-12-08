@@ -140,4 +140,96 @@ module.exports = {
             },
         },
     },
+    '/store/tables': {
+        get: {
+            tags: ['Geral'],
+            summary: 'Listar configuração de mesas e URLs de QR Code (Admin)',
+            security: [{ bearerAuth: [] }],
+            responses: {
+                200: { description: 'Lista de mesas e tokens ativos.' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        put: {
+            tags: ['Geral'],
+            summary: 'Atualizar quantidade de mesas disponíveis (Admin)',
+            security: [{ bearerAuth: [] }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            required: ['table_count'],
+                            properties: {
+                                table_count: { type: 'integer', minimum: 1, maximum: 50, example: 10 },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                200: { description: 'Quantidade de mesas atualizada.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/store/tables/{number}/qr': {
+        get: {
+            tags: ['Geral'],
+            summary: 'Gerar imagem SVG do QR Code da mesa (Admin)',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                { name: 'number', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
+            ],
+            responses: {
+                200: {
+                    description: 'Imagem SVG do QR Code.',
+                    content: { 'image/svg+xml': { schema: { type: 'string' } } },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+            },
+        },
+    },
+    '/store/tables/{number}/regenerate-token': {
+        post: {
+            tags: ['Geral'],
+            summary: 'Regenerar token do QR Code da mesa (Admin)',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                { name: 'number', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
+            ],
+            responses: {
+                200: { description: 'Token da mesa regenerado.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+            },
+        },
+    },
+    '/public/mesa/{number}': {
+        get: {
+            tags: ['Geral'],
+            summary: 'Validar QR Code público da mesa e status do restaurante',
+            parameters: [
+                { name: 'number', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
+                { name: 'token', in: 'query', required: true, schema: { type: 'string' } },
+            ],
+            responses: {
+                200: { description: 'Mesa válida e status do restaurante retornado.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+            },
+        },
+    },
 };

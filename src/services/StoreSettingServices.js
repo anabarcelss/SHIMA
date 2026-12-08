@@ -1,5 +1,13 @@
+const crypto = require('node:crypto');
 const Services = require('./Services.js');
 const dataSource = require('../models');
+const BaseError = require('../errors/BaseError.js');
+const NotFound = require('../errors/NotFound.js');
+const {
+  generateTableToken,
+  buildTableQrSvg,
+  buildPublicTableUrl,
+} = require('../cfg/qrCodeSvg.js');
 const {
   DEFAULT_BUSINESS_HOURS,
   cloneDefaultBusinessHours,
@@ -7,6 +15,38 @@ const {
   isOpenBySchedule,
   computeNextTransition,
 } = require('../cfg/storeSchedule.js');
+
+const DEFAULT_TABLE_COUNT = 10;
+
+function safeTokenEquals(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length === 0 || bufA.length !== bufB.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function normalizeTableTokensMap(rawTokens) {
+  let parsed = rawTokens;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (_err) {
+      parsed = {};
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {};
+  }
+  const clean = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    if (typeof v === 'string' && v.trim()) {
+      clean[String(k)] = v.trim();
+    }
+  }
+  return clean;
+}
 
 const DEFAULT_CLOSED_MESSAGE =
   'O restaurante está fechado no momento. Você pode fazer uma encomenda, sujeita à confirmação do restaurante.';
@@ -68,6 +108,8 @@ class StoreSettingServices extends Services {
         'auto_schedule_enabled',
         'business_hours',
         'manual_override_until',
+        'table_count',
+        'table_tokens',
       ],
       updateFields: [
         'is_open',
@@ -78,6 +120,8 @@ class StoreSettingServices extends Services {
         'auto_schedule_enabled',
         'business_hours',
         'manual_override_until',
+        'table_count',
+        'table_tokens',
       ],
     });
   }
@@ -294,6 +338,121 @@ class StoreSettingServices extends Services {
       printer_paper_size_mm: String(record.printer_paper_size_mm || DEFAULT_PRINTER_PAPER_SIZE_MM),
       printer_columns: Number(record.printer_columns || DEFAULT_PRINTER_COLUMNS),
       updatedAt: record.updatedAt || null,
+    };
+  }
+
+  async _ensureTableTokens(record, count) {
+    const tokens = normalizeTableTokensMap(record.table_tokens);
+    let dirty = false;
+    for (let i = 1; i <= count; i += 1) {
+      const key = String(i);
+      if (!tokens[key] || tokens[key].length < 8) {
+        tokens[key] = generateTableToken();
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      await record.update({ table_tokens: tokens });
+    }
+    return tokens;
+  }
+
+  _formatTablesPayload(count, tokens, baseUrl) {
+    const tables = [];
+    for (let i = 1; i <= count; i += 1) {
+      const token = tokens[String(i)];
+      tables.push({
+        table_number: i,
+        token,
+        url: buildPublicTableUrl(i, token, baseUrl),
+      });
+    }
+    return {
+      table_count: count,
+      tables,
+    };
+  }
+
+  async getTablesConfig({ baseUrl } = {}) {
+    const record = await this._findOrCreateRecord();
+    const count = Math.min(
+      Math.max(Number(record.table_count || DEFAULT_TABLE_COUNT) || DEFAULT_TABLE_COUNT, 1),
+      50
+    );
+    const tokens = await this._ensureTableTokens(record, count);
+    return this._formatTablesPayload(count, tokens, baseUrl);
+  }
+
+  async updateTablesConfig({ table_count }, { baseUrl } = {}) {
+    const count = Number(table_count);
+    const record = await this._findOrCreateRecord();
+    await record.update({ table_count: count });
+    const tokens = await this._ensureTableTokens(record, count);
+    return this._formatTablesPayload(count, tokens, baseUrl);
+  }
+
+  async regenerateTableToken(tableNumber, { baseUrl } = {}) {
+    const num = Number(tableNumber);
+    const record = await this._findOrCreateRecord();
+    const count = Math.min(
+      Math.max(Number(record.table_count || DEFAULT_TABLE_COUNT) || DEFAULT_TABLE_COUNT, 1),
+      50
+    );
+    if (!Number.isInteger(num) || num < 1 || num > count) {
+      throw new NotFound(`Mesa ${num} não encontrada (total configurado: ${count}).`);
+    }
+    const tokens = await this._ensureTableTokens(record, count);
+    const nextToken = generateTableToken();
+    const updatedTokens = {
+      ...tokens,
+      [String(num)]: nextToken,
+    };
+    await record.update({ table_tokens: updatedTokens });
+    return {
+      table_number: num,
+      token: nextToken,
+      url: buildPublicTableUrl(num, nextToken, baseUrl),
+    };
+  }
+
+  async getTableQrSvg(tableNumber, { baseUrl } = {}) {
+    const num = Number(tableNumber);
+    const { table_count: count, tables } = await this.getTablesConfig({ baseUrl });
+    if (!Number.isInteger(num) || num < 1 || num > count) {
+      throw new NotFound(`Mesa ${num} não encontrada (total configurado: ${count}).`);
+    }
+    const target = tables.find((t) => Number(t.table_number) === num);
+    return buildTableQrSvg(target.url);
+  }
+
+  async verifyPublicTableToken(tableNumber, token) {
+    const num = Number(tableNumber);
+    const record = await this._findOrCreateRecord();
+    const count = Math.min(
+      Math.max(Number(record.table_count || DEFAULT_TABLE_COUNT) || DEFAULT_TABLE_COUNT, 1),
+      50
+    );
+    if (!Number.isInteger(num) || num < 1 || num > count) {
+      throw new NotFound(`Mesa ${num} não encontrada.`);
+    }
+    const tokens = await this._ensureTableTokens(record, count);
+    const expectedToken = tokens[String(num)];
+    if (!safeTokenEquals(token, expectedToken)) {
+      throw new BaseError('QR Code ou token da mesa inválido ou expirado.', 403);
+    }
+    const storeStatus = await this.getStoreStatus();
+    return {
+      table_number: num,
+      storeStatus,
+    };
+  }
+
+  async getPublicTableStatus(tableNumber, token) {
+    const { table_number, storeStatus } = await this.verifyPublicTableToken(tableNumber, token);
+    return {
+      table_number,
+      restaurant_open: Boolean(storeStatus.is_open),
+      closed_message: storeStatus.closed_message || null,
     };
   }
 }

@@ -9,6 +9,7 @@ const menuImagePaths = require('./paths/menuImagePaths.js');
 const unitPaths = require('./paths/unitPaths.js');
 const orderPaths = require('./paths/orderPaths.js');
 const errorReportPaths = require('./paths/errorReportPaths.js');
+const cashRegisterPaths = require('./paths/cashRegisterPaths.js');
 
 const swaggerSpec = {
     openapi: '3.0.3',
@@ -50,6 +51,7 @@ const swaggerSpec = {
         { name: 'Imagens do Cardápio', description: 'Gerenciamento de imagens e definição automática de imagem principal' },
         { name: 'Unidades', description: 'Consulta pública e administração das peças unitárias (Monte seu Combo)' },
         { name: 'Pedidos', description: 'Criação, consulta, manutenção e despacho de pedidos com notificação no WhatsApp' },
+        { name: 'Caixa', description: 'Controle de abertura, fechamento, suprimentos, sangrias e histórico de caixa do PDV' },
         { name: 'Impressão Térmica', description: 'Integração Socket.IO e HTTP com o agente local de impressão térmica ESC/POS' },
         { name: 'Relatos de Erro', description: 'Feedback de erros e perfil de dispositivo do cliente (ativo apenas em desenvolvimento)' },
     ],
@@ -62,6 +64,7 @@ const swaggerSpec = {
         ...menuImagePaths,
         ...unitPaths,
         ...orderPaths,
+        ...cashRegisterPaths,
         ...errorReportPaths,
     },
     components: {

@@ -628,13 +628,14 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
             assert.equal(dbSent.whatsapp_status, 'sent');
             assert.equal(dbSent.whatsapp_error, null);
 
-            // Desconectado -> throwOnError: false retorna failed e grava no banco sem lançar
+            // Desconectado -> throwOnError: false retorna failed e grava no banco sem lançar (manual: true para retestar após sucesso no mesmo pedido)
             const fakeClientOffline = {
                 getHealth: async () => ({ botReady: false }),
             };
             const softFail = await dispatchOrderWhatsApp(firstOrderId, 'confirmation', {
                 botClient: fakeClientOffline,
                 throwOnError: false,
+                manual: true,
             });
             assert.equal(softFail.ok, false);
             assert.equal(softFail.whatsapp_status, 'failed');
@@ -646,6 +647,7 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
                     dispatchOrderWhatsApp(firstOrderId, 'auto', {
                         botClient: fakeClientOffline,
                         throwOnError: true,
+                        manual: true,
                     }),
                 (err) => err.status === 503 && err.message === BOT_DISCONNECTED_MSG
             );

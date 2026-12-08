@@ -1,6 +1,77 @@
 // Especificação das rotas de pedidos e despacho para entrega
 
 module.exports = {
+    '/pedidos/mesa': {
+        post: {
+            tags: ['Pedidos'],
+            summary: 'Enviar pedido público na mesa via QR Code (sem login nem telefone)',
+            description:
+                'Permite que clientes sentados na mesa enviem pedidos diretamente informando apenas o nome (`customer_name`), `table_number` e `table_token` válido. Cria o pedido com `order_type: "dine_in"`, `paid: false`, `whatsapp_status: "skipped"` e aciona impressão automática.',
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            required: ['table_number', 'table_token', 'customer_name'],
+                            properties: {
+                                table_number: { type: 'integer', minimum: 1 },
+                                table_token: { type: 'string' },
+                                customer_name: { type: 'string', minLength: 2, maxLength: 120 },
+                                order_items: { type: 'array', items: { type: 'object' } },
+                                unit_items: { type: 'array', items: { type: 'object' } },
+                                addons: { type: 'array', items: { type: 'object' } },
+                                notes: { type: 'string', nullable: true, maxLength: 1000 },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                201: { description: 'Pedido na mesa registrado com sucesso.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/pedidos/mesa/{number}/fechar': {
+        post: {
+            tags: ['Pedidos'],
+            summary: 'Fechar a conta agrupada da mesa (Admin — exige caixa aberto)',
+            description:
+                'Liquida todos os pedidos em aberto (`paid: false`, `order_type: "dine_in"`) da mesa especificada, marca como pagos/entregues e lança a entrada no turno de caixa aberto.',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                { name: 'number', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
+            ],
+            requestBody: {
+                required: false,
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            properties: {
+                                payment_method: { type: 'string', example: 'Pix' },
+                                payments: { type: 'array', items: { type: 'object' } },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                200: { description: 'Conta da mesa fechada com sucesso.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                409: { $ref: '#/components/responses/Conflict' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
     '/pedidos/': {
         post: {
             tags: ['Pedidos'],

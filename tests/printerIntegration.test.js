@@ -516,4 +516,146 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
             await new Promise((r) => setTimeout(r, 40));
         }
     });
+
+    it('REG-065: trava atômica de impressão e unicidade de socket garantem apenas 1 Cozinha + 1 Motoboy (nunca 2+2), mesmo com F9 pós-auto-print ou 2 agentes na sala', async () => {
+        const lockRows = new Map();
+        const mockOrder = {
+            id: 965,
+            customer_id: 1,
+            order_date: new Date(),
+            order_items_id: 1,
+            total_amount: 30.0,
+            order_type: 'pickup',
+            payment_method: 'Dinheiro',
+            status: 'Confirmado',
+            paid: true,
+            kitchen_printed_at: null,
+            delivery_printed_at: null,
+            Customer: { id: 1, name: 'Cliente Reg065 Print', phone: null },
+            order_items: [
+                {
+                    id: 1,
+                    menu_item_id: 1,
+                    quantity: 1,
+                    unit_price: 30.0,
+                    subtotal: 30.0,
+                    menuItem: { id: 1, name: 'Item Reg065 Print', category: 'Temaki', price: 30.0 },
+                },
+            ],
+        };
+
+        const mockDb = {
+            sequelize: {
+                LOCK: { UPDATE: 'UPDATE' },
+                async transaction(fn) {
+                    return fn({ LOCK: { UPDATE: 'UPDATE' } });
+                },
+            },
+            Order: {
+                async findAll() {
+                    return [mockOrder];
+                },
+                async update(fields) {
+                    Object.assign(mockOrder, fields);
+                    return [1];
+                },
+            },
+            Order_dispatch_lock: {
+                async create(data) {
+                    if (lockRows.has(data.signature_hash)) {
+                        const dupErr = new Error('Duplicate signature_hash');
+                        dupErr.name = 'SequelizeUniqueConstraintError';
+                        throw dupErr;
+                    }
+                    const row = {
+                        ...data,
+                        id: lockRows.size + 1,
+                        async update(fields) {
+                            Object.assign(row, fields);
+                            return row;
+                        },
+                    };
+                    lockRows.set(data.signature_hash, row);
+                    return row;
+                },
+                async findOne({ where }) {
+                    return lockRows.get(where.signature_hash) || null;
+                },
+                async findAll({ where }) {
+                    return Array.from(lockRows.values()).filter(
+                        (r) =>
+                            Number(r.order_id) === Number(where.order_id) &&
+                            r.channel === where.channel
+                    );
+                },
+                async update(fields, { where }) {
+                    const row = lockRows.get(where.signature_hash);
+                    if (!row) return [0];
+                    Object.assign(row, fields);
+                    return [1];
+                },
+            },
+        };
+
+        await printSocket.closePrintSocket();
+        const httpSrv = http.createServer((_req, res) => {
+            res.writeHead(200);
+            res.end('ok');
+        });
+        await new Promise((resolve) => httpSrv.listen(0, '127.0.0.1', resolve));
+        const port = httpSrv.address().port;
+
+        let c1;
+        let c2;
+        try {
+            printSocket.initPrintSocket(httpSrv, { tokenResolver: () => 'tok_reg065' });
+            const receivedC1 = [];
+            const receivedC2 = [];
+            c1 = ioClient(`http://127.0.0.1:${port}`, { auth: { token: 'tok_reg065' }, transports: ['websocket'] });
+            c2 = ioClient(`http://127.0.0.1:${port}`, { auth: { token: 'tok_reg065' }, transports: ['websocket'] });
+            c1.on('print:job', (j) => receivedC1.push(j));
+            c2.on('print:job', (j) => receivedC2.push(j));
+            await new Promise((r) => setTimeout(r, 120));
+
+            const localPrintServices = new PrintServices({
+                orderServices: {
+                    async getOrderWithDetailsById(orderId) {
+                        return Number(orderId) === 965 ? mockOrder : null;
+                    },
+                },
+                storeSettingServices: {
+                    async getPrinterSettings() {
+                        return { default_delivery_minutes: 50, printer_paper_size_mm: '80', printer_columns: 48 };
+                    },
+                },
+                db: mockDb,
+            });
+            // Simula dois disparos concorrentes (auto-print + PDV F9 com reprint: false) + getPendingPrintJobs
+            await Promise.all([
+                localPrintServices.dispatchOrderPrintJobs(965, { ticketTypes: ['kitchen', 'delivery'], reprint: false }),
+                localPrintServices.dispatchOrderPrintJobs(965, { ticketTypes: ['kitchen', 'delivery'], reprint: false }),
+            ]);
+            await new Promise((r) => setTimeout(r, 120));
+
+            const totalJobsEmitted = receivedC1.length + receivedC2.length;
+            assert.equal(totalJobsEmitted, 2, `Esperava exatamente 2 jobs (1 kitchen + 1 delivery), recebeu ${totalJobsEmitted}`);
+            const types = [...receivedC1, ...receivedC2].map((j) => j.ticketType).sort();
+            assert.deepEqual(types, ['delivery', 'kitchen']);
+
+            // getPendingPrintJobs não deve retornar vias que já têm lock ativo
+            const pendingJobs = await localPrintServices.getPendingPrintJobs({ hoursWindow: 12 });
+            const pendingForOrder = pendingJobs.filter((j) => Number(j.order && j.order.id) === 965);
+            assert.equal(pendingForOrder.length, 0);
+
+            // Somente reimpressão manual (reprint: true) libera nova impressão
+            await localPrintServices.dispatchOrderPrintJobs(965, { ticketTypes: ['kitchen'], reprint: true });
+            await new Promise((r) => setTimeout(r, 80));
+            assert.equal(receivedC1.length + receivedC2.length, 3);
+        } finally {
+            if (c1) c1.disconnect();
+            if (c2) c2.disconnect();
+            await printSocket.closePrintSocket();
+            await new Promise((resolve) => httpSrv.close(resolve));
+        }
+    });
 });

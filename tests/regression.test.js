@@ -2620,16 +2620,16 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
     it('REG-027: phone UNIQUE (model/MySQL/SequelizeMeta), normalização DDI 55 sem afetar DDD 55 e login por CPF ou telefone', async () => {
         const { sanitizePhone } = require('../src/middlewares/inputValidator.js');
 
-        // 1) Model, coluna NOT NULL, índice UNIQUE e migration registrada em SequelizeMeta
+        // 1) Model, coluna anulável (para pedidos em mesa/PDV sem telefone obrigatório), índice UNIQUE e migration registrada em SequelizeMeta
         const phoneAttr = dataSource.Customer.rawAttributes.phone;
         assert.ok(phoneAttr, 'Model Customer deve declarar o atributo phone');
-        assert.equal(phoneAttr.allowNull, false);
+        assert.equal(phoneAttr.allowNull, true);
         assert.equal(phoneAttr.unique, true);
 
         const [cols] = await dataSource.sequelize.query('SHOW COLUMNS FROM customers');
         const phoneCol = cols.find((c) => c.Field === 'phone');
         assert.ok(phoneCol, 'Coluna phone deve existir em customers');
-        assert.equal(phoneCol.Null, 'NO');
+        assert.equal(phoneCol.Null, 'YES');
 
         const [indexes] = await dataSource.sequelize.query('SHOW INDEX FROM customers');
         const phoneUniqueIdx = indexes.find(
@@ -5142,7 +5142,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             swaggerSpec.paths['/pedidos/{id}/imprimir']?.post,
             'OpenAPI deve documentar POST /pedidos/{id}/imprimir'
         );
-        assert.equal(totalOps, 78, `OpenAPI deve documentar exatamente 78 operações, encontrou ${totalOps}`);
+        assert.equal(totalOps, 91, `OpenAPI deve documentar exatamente 91 operações, encontrou ${totalOps}`);
     });
 
     it('REG-049: tabela orders persiste order_type (delivery/pickup/dine_in) e table_number, exige endereço em delivery, zera taxa em pickup/dine_in e retorna delivery em /addresses?include_delivery_fee=true', async () => {
@@ -6809,6 +6809,106 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 assert.equal(rawStr.includes('999'), false);
             });
         } finally {
+            await dataSource.Customer.destroy({ where: { id: tempCust.id } }).catch(() => {});
+        }
+    });
+
+    it('REG-064: trava atômica por assinatura (order_dispatch_locks) bloqueia race condition duplicada no WhatsApp (retirada/confirmação) e libera apenas em erro ou reenvio manual', async () => {
+        const { dispatchOrderWhatsApp } = require('../src/services/OrderWhatsAppServices.js');
+        const tempCust = await dataSource.Customer.create({
+            name: 'Cliente Reg064 Retirada',
+            password: null,
+            cpf: null,
+            phone: '27998887766',
+            role: 'user',
+        });
+        const tempMenu = await dataSource.Menu_item.create({
+            name: 'Prato Reg064',
+            category: 'Temaki',
+            price: 35.0,
+            stock: 10,
+            quantity: 1,
+        });
+        const tempOrder = await dataSource.Order.create({
+            customer_id: tempCust.id,
+            order_date: new Date(),
+            order_items_id: tempMenu.id,
+            total_amount: 35.0,
+            order_type: 'pickup',
+            payment_method: 'Dinheiro',
+            status: 'Confirmado',
+            paid: true,
+        });
+
+        try {
+            let sendsConfirmation = 0;
+            let sendsDispatch = 0;
+            let failOnce = false;
+            const fakeBot = {
+                getHealth: async () => ({ botReady: true }),
+                sendCustomerOrder: async (orderId) => {
+                    if (failOnce) {
+                        const err = new Error('Bot indisponível temporariamente');
+                        err.status = 503;
+                        throw err;
+                    }
+                    sendsConfirmation += 1;
+                    await new Promise((r) => setTimeout(r, 25));
+                    return { orderId, chatId: '5527998887766@c.us' };
+                },
+                dispatchOrderForDelivery: async (orderId) => {
+                    sendsDispatch += 1;
+                    await new Promise((r) => setTimeout(r, 25));
+                    return { orderId, chatId: '5527998887766@c.us', status: 'Saiu para entrega' };
+                },
+            };
+
+            // 1) Duas chamadas concorrentes para confirmação automática -> exatamente 1 envio real
+            const [c1, c2] = await Promise.all([
+                dispatchOrderWhatsApp(tempOrder.id, 'confirmation', { botClient: fakeBot }),
+                dispatchOrderWhatsApp(tempOrder.id, 'confirmation', { botClient: fakeBot }),
+            ]);
+            assert.equal(sendsConfirmation, 1);
+            assert.ok(c1.deduplicated || c2.deduplicated);
+
+            // 2) Tentativa posterior automática continua bloqueada (já enviado 1x)
+            const c3 = await dispatchOrderWhatsApp(tempOrder.id, 'confirmation', { botClient: fakeBot });
+            assert.equal(sendsConfirmation, 1);
+            assert.equal(c3.deduplicated, true);
+
+            // 3) Se ocorreu erro na tentativa (dispatch failed), libera nova tentativa; após sucesso, bloqueia duplicação simultânea
+            failOnce = true;
+            await dispatchOrderWhatsApp(tempOrder.id, 'confirmation', { manual: true, botClient: fakeBot });
+            failOnce = false;
+            await dispatchOrderWhatsApp(tempOrder.id, 'confirmation', { manual: true, botClient: fakeBot });
+            assert.equal(sendsConfirmation, 2);
+
+            // 4) Race condition na liberação/retirada -> exatamente 1 dispatch
+            await Promise.all([
+                dispatchOrderWhatsApp(tempOrder.id, 'dispatch', { botClient: fakeBot }),
+                dispatchOrderWhatsApp(tempOrder.id, 'dispatch', { botClient: fakeBot }),
+            ]);
+            assert.equal(sendsDispatch, 1);
+
+            // 5) Race condition de trava de impressão diretamente no MySQL (Order_dispatch_locks sem deadlock InnoDB)
+            const { PrintServices } = require('../src/services/PrintServices.js');
+            let liveEmitted = 0;
+            const livePrintServices = new PrintServices({
+                printSocket: {
+                    emitPrintJob() {
+                        liveEmitted += 1;
+                        return true;
+                    },
+                },
+            });
+            await Promise.all([
+                livePrintServices.dispatchOrderPrintJobs(tempOrder.id, { ticketTypes: ['kitchen', 'delivery'], reprint: false }),
+                livePrintServices.dispatchOrderPrintJobs(tempOrder.id, { ticketTypes: ['kitchen', 'delivery'], reprint: false }),
+            ]);
+            assert.equal(liveEmitted, 2);
+        } finally {
+            await dataSource.Order.destroy({ where: { id: tempOrder.id } }).catch(() => {});
+            await dataSource.Menu_item.destroy({ where: { id: tempMenu.id } }).catch(() => {});
             await dataSource.Customer.destroy({ where: { id: tempCust.id } }).catch(() => {});
         }
     });

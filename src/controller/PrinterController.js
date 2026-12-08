@@ -95,7 +95,7 @@ class PrinterController {
 
             const dispatchResult = await this.printServices.dispatchOrderPrintJobs(orderId, {
                 ticketTypes,
-                reprint: true,
+                reprint: req.body.reprint !== false,
                 waitAckMs: 5000,
             });
 

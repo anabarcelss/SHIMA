@@ -53,7 +53,7 @@ module.exports = (sequelize, DataTypes) => {
     address: DataTypes.STRING,
     phone: {
       type: DataTypes.STRING(20),
-      allowNull: false,
+      allowNull: true,
       unique: true
     },
     // Define o papel padrão 'user' para novos clientes

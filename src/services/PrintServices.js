@@ -2,6 +2,12 @@ const { Op } = require('sequelize');
 const dataSource = require('../models');
 const printSocketModule = require('../cfg/printSocket.js');
 const { formatOrderDeliveryAddress } = require('../middlewares/inputValidator.js');
+const {
+    acquireDispatchLock,
+    markDispatchLockSent,
+    markDispatchLockFailed,
+    getLockedPrintTicketTypes,
+} = require('./OrderDispatchLockServices.js');
 
 const PAPER_PRESETS = Object.freeze({
     '80': 48,
@@ -250,6 +256,20 @@ class PrintServices {
         const results = [];
 
         for (const ticketType of ticketTypes) {
+            const lockRes = await acquireDispatchLock(order.id, 'print', ticketType, {
+                manual: Boolean(reprint),
+                db: this.db,
+            });
+            if (!lockRes.acquired) {
+                results.push({
+                    ticketType,
+                    deduplicated: true,
+                    ok: true,
+                    sent: false,
+                });
+                continue;
+            }
+
             const job = buildPrintJobPayload(order, {
                 ticketType,
                 reprint,
@@ -260,9 +280,26 @@ class PrintServices {
                 const outcome = await this.printSocket.emitPrintJobWithResult(job, {
                     timeoutMs: waitAckMs,
                 });
+                if (!outcome.ok) {
+                    const reason =
+                        (outcome.error && outcome.error.errorMessage) ||
+                        'Falha ou timeout na impressão';
+                    await markDispatchLockFailed(order.id, 'print', ticketType, reason, { db: this.db }).catch(() => {});
+                } else {
+                    await markDispatchLockSent(order.id, 'print', ticketType, { db: this.db }).catch(() => {});
+                }
                 results.push({ ticketType, jobId: job.jobId, ...outcome });
             } else {
                 const sent = this.printSocket.emitPrintJob(job);
+                if (!sent) {
+                    await markDispatchLockFailed(
+                        order.id,
+                        'print',
+                        ticketType,
+                        'Agente de impressão offline no momento.',
+                        { db: this.db }
+                    ).catch(() => {});
+                }
                 results.push({ ticketType, jobId: job.jobId, sent });
             }
         }
@@ -276,7 +313,8 @@ class PrintServices {
         const validDate = Number.isNaN(parsedAt.getTime()) ? new Date() : parsedAt;
 
         const updateFields = { last_print_error: null };
-        if (ticketType === 'kitchen') {
+        const normalizedType = ticketType === 'kitchen' ? 'kitchen' : 'delivery';
+        if (normalizedType === 'kitchen') {
             updateFields.kitchen_printed_at = validDate;
         } else {
             updateFields.delivery_printed_at = validDate;
@@ -285,18 +323,21 @@ class PrintServices {
         const [affected] = await this.db.Order.update(updateFields, {
             where: { id: Number(orderId) },
         });
+        await markDispatchLockSent(Number(orderId), 'print', normalizedType, { db: this.db }).catch(() => {});
         return affected > 0;
     }
 
     async recordOrderPrintError({ orderId, ticketType, errorMessage } = {}) {
         if (!orderId) return false;
-        const prefix = ticketType === 'kitchen' ? 'Cozinha' : 'Motoboy';
+        const normalizedType = ticketType === 'kitchen' ? 'kitchen' : 'delivery';
+        const prefix = normalizedType === 'kitchen' ? 'Cozinha' : 'Motoboy';
         const message = `[${prefix}] ${String(errorMessage || 'Erro desconhecido na impressão').slice(0, 500)}`;
 
         const [affected] = await this.db.Order.update(
             { last_print_error: message },
             { where: { id: Number(orderId) } }
         );
+        await markDispatchLockFailed(Number(orderId), 'print', normalizedType, message, { db: this.db }).catch(() => {});
         return affected > 0;
     }
 
@@ -357,7 +398,8 @@ class PrintServices {
         const paperConfig = resolvePaperConfig(settings);
         const jobs = [];
         for (const order of orders) {
-            if (!order.kitchen_printed_at) {
+            const lockedTypes = await getLockedPrintTicketTypes(order.id, { db: this.db });
+            if (!order.kitchen_printed_at && !lockedTypes.has('kitchen')) {
                 jobs.push(
                     buildPrintJobPayload(order, {
                         ticketType: 'kitchen',
@@ -366,7 +408,7 @@ class PrintServices {
                     })
                 );
             }
-            if (!order.delivery_printed_at) {
+            if (!order.delivery_printed_at && !lockedTypes.has('delivery')) {
                 jobs.push(
                     buildPrintJobPayload(order, {
                         ticketType: 'delivery',

@@ -158,16 +158,23 @@ function getPrintAgentStatus() {
     };
 }
 
+function getPrimaryPrintSocketId() {
+    const ids = Array.from(connectedAgents.keys());
+    return ids.length > 0 ? ids[ids.length - 1] : null;
+}
+
 function emitPrintJob(job) {
-    if (!ioInstance || connectedAgents.size === 0) {
+    const targetSocketId = getPrimaryPrintSocketId();
+    if (!ioInstance || !targetSocketId) {
         return false;
     }
-    ioInstance.to(PRINT_ROOM).emit('print:job', job);
+    ioInstance.to(targetSocketId).emit('print:job', job);
     return true;
 }
 
 function emitPrintJobWithResult(job, { timeoutMs = 5000 } = {}) {
-    if (!ioInstance || connectedAgents.size === 0) {
+    const targetSocketId = getPrimaryPrintSocketId();
+    if (!ioInstance || !targetSocketId) {
         return Promise.resolve({
             ok: false,
             offline: true,
@@ -196,7 +203,7 @@ function emitPrintJobWithResult(job, { timeoutMs = 5000 } = {}) {
         }
 
         pendingJobWaiters.set(jobId, { resolve, timer });
-        ioInstance.to(PRINT_ROOM).emit('print:job', job);
+        ioInstance.to(targetSocketId).emit('print:job', job);
     });
 }
 

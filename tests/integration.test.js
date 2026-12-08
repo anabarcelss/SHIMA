@@ -2897,4 +2897,164 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(cliMesa.name, 'Lucas Na Mesa')
         assert.equal(cliMesa.phone, null)
     })
+
+    it('T-FE-13: PDV Ribbon Shima: tema Claro/Escuro, filtros e lote em Pedidos, sub-abas/filtros/métodos no Caixa e Mesas em Andamento vs Livres', async () => {
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(91)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Ribbon PDV',
+            cpf: cpfAdmin,
+            phone: '5527999997700',
+            address: 'Rua Ribbon, 100',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente Delivery Ribbon',
+            cpf: null,
+            phone: '5527988881122',
+            address: 'Rua Entrega, 50',
+            role: 'user',
+        })
+
+        const orderDelivId = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: orderDelivId,
+            customer_id: cliId,
+            order_items_id: 2,
+            total_amount: 76.0,
+            order_type: 'delivery',
+            status: 'Em preparo',
+            origin: 'whatsapp',
+            payment_method: 'Pix',
+            paid: true,
+            order_date: new Date().toISOString(),
+            order_items: [
+                {
+                    id: 1,
+                    menu_item_id: 2,
+                    quantity: 2,
+                    unit_price: 38.0,
+                    subtotal: 76.0,
+                    menuItem: { id: 2, name: 'Yakisoba Clássico', category: 'Yakisoba', price: 38.0 },
+                },
+            ],
+        })
+
+        const orderMesaId = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: orderMesaId,
+            customer_id: cliId,
+            order_items_id: 2,
+            total_amount: 38.0,
+            order_type: 'dine_in',
+            table_number: '5',
+            status: 'Em preparo',
+            origin: 'pdv',
+            payment_method: 'Dinheiro',
+            paid: false,
+            order_date: new Date().toISOString(),
+            order_items: [
+                {
+                    id: 2,
+                    menu_item_id: 2,
+                    quantity: 1,
+                    unit_price: 38.0,
+                    subtotal: 38.0,
+                    menuItem: { id: 2, name: 'Yakisoba Clássico', category: 'Yakisoba', price: 38.0 },
+                },
+            ],
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Ribbon PDV' }) },
+        })
+        await pdvPage.flushAsync(140)
+
+        // 1) Alternador de Tema Claro / Escuro persiste apenas 'light'/'dark'
+        assert.equal(pdvPage.document.body.getAttribute('data-theme'), null)
+        await pdvPage.document.querySelector('#btnPdvAlternarTema').click()
+        assert.equal(pdvPage.document.body.getAttribute('data-theme'), 'light')
+        assert.equal(pdvPage.localStorage.getItem('shima_pdv_tema'), 'light')
+        assert.ok(pdvPage.document.querySelector('#pdvTemaLabel').textContent.includes('Tema Escuro'))
+
+        await pdvPage.document.querySelector('#btnPdvAlternarTema').click()
+        assert.equal(pdvPage.document.body.getAttribute('data-theme'), null)
+        assert.equal(pdvPage.localStorage.getItem('shima_pdv_tema'), 'dark')
+
+        // 2) Filtros em pílula por modalidade e finalização em lote em Pedidos / Delivery
+        await pdvPage.document.querySelector('#pdvFiltrosTipo [data-tipo="delivery"]').click()
+        const rowsDelivery = pdvPage.document.querySelectorAll('#pdvPedidosTabelaBody tr')
+        assert.ok(rowsDelivery.some((r) => Number(r.getAttribute('data-order-id')) === orderDelivId))
+        assert.equal(rowsDelivery.some((r) => Number(r.getAttribute('data-order-id')) === orderMesaId), false)
+
+        const rowDeliv = rowsDelivery.find((r) => Number(r.getAttribute('data-order-id')) === orderDelivId)
+        const chkRow = rowDeliv.querySelector('.pdv-row-check')
+        chkRow.checked = true
+        await chkRow.dispatchEvent({ type: 'change', target: chkRow })
+        assert.equal(pdvPage.document.querySelector('#btnPdvAcaoFinalizarLote').disabled, false)
+
+        await pdvPage.document.querySelector('#btnPdvAcaoFinalizarLote').click()
+        await pdvPage.flushAsync(120)
+        assert.equal(mockServer.state.orders.find((o) => o.id === orderDelivId).status, 'Entregue')
+
+        // 3) Caixa: abre caixa se necessário, lança suprimento rápido, filtra por forma, testa Balcão Livre e Histórico
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(100)
+        assert.equal(pdvPage.document.querySelector('#pdvViewCaixa').hidden, false)
+
+        if (!pdvPage.document.querySelector('#pdvCaixaFechadoPanel').hidden) {
+            await pdvPage.setInput('#pdvCaixaSaldoInicial', '100,00')
+            await pdvPage.document.querySelector('#btnPdvAbrirCaixaF2').click()
+            await pdvPage.flushAsync(100)
+        }
+
+        await pdvPage.document.querySelector('#btnPdvSuprimentoRapido').click()
+        assert.equal(pdvPage.document.querySelector('#formPdvMovimento').hidden, false)
+        assert.equal(pdvPage.document.querySelector('#pdvMovTipo').value, 'in')
+        await pdvPage.setInput('#pdvMovValor', '35,00')
+        await pdvPage.setInput('#pdvMovDesc', 'Suprimento Ribbon')
+        await pdvPage.setInput('#pdvMovMetodo', 'Pix')
+        await pdvPage.document.querySelector('#btnPdvSalvarMovimento').click()
+        await pdvPage.flushAsync(100)
+
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoMetodos').textContent.includes('Pix'))
+        await pdvPage.setInput('#pdvCaixaFiltroMetodo', 'Pix')
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaMovimentosBody').textContent.includes('Suprimento Ribbon'))
+        await pdvPage.setInput('#pdvCaixaFiltroMetodo', '')
+
+        await pdvPage.document.querySelector('#btnPdvCaixaTabBalcao').click()
+        assert.equal(pdvPage.document.querySelector('#pdvCaixaBalcaoPanel').hidden, false)
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaBalcaoStatus').textContent.includes('CAIXA LIVRE'))
+
+        await pdvPage.document.querySelector('#btnPdvCaixaTabHistorico').click()
+        await pdvPage.flushAsync(100)
+        assert.equal(pdvPage.document.querySelector('#pdvCaixaHistoricoPanel').hidden, false)
+        assert.ok(pdvPage.document.querySelectorAll('#pdvCaixaHistoricoBody tr').length >= 1)
+
+        // 4) Mesas / Comandas: separa Pedidos em Andamento vs Mesas Livres e filtra por pílula
+        await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+        await pdvPage.flushAsync(100)
+        assert.equal(pdvPage.document.querySelector('#pdvViewMesas').hidden, false)
+        assert.ok(pdvPage.document.querySelector('.mesas-grid-active [data-mesa="5"]'), 'Mesa 05 deve estar em andamento')
+        assert.ok(pdvPage.document.querySelectorAll('.mesas-grid-free .mesa-card.is-free').length >= 1)
+
+        await pdvPage.document.querySelector('#pdvMesasFiltros [data-filtro-mesa="free"]').click()
+        assert.equal(pdvPage.document.querySelector('.mesas-grid-active'), null)
+        assert.ok(pdvPage.document.querySelectorAll('.mesas-grid-free .mesa-card.is-free').length >= 1)
+
+        await pdvPage.document.querySelector('#btnPdvMesasNovoBalcao').click()
+        assert.equal(pdvPage.document.querySelector('#pdvViewComanda').hidden, false)
+        assert.equal(pdvPage.document.querySelector('#pdvModalidade').value, 'pickup')
+        assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+    })
 })

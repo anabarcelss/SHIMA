@@ -3538,4 +3538,52 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(cardapioHtml.includes('id="bannerMesaQr"'), 'cardapio.html deve possuir banner #bannerMesaQr')
         assert.ok(pagamentoHtml.includes('id="secaoMesaCheckout"'), 'pagamento.html deve possuir #secaoMesaCheckout')
     })
+
+    it('REG-063: PDV Ribbon Shima possui alternador Claro/Escuro, filtros em pílula, sub-abas do Caixa, ações em lote e zero style/innerHTML', () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+
+        assert.equal(pdvHtml.includes('style.css'), false, 'html/pdv.html não pode importar style.css')
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false, 'html/pdv.html não pode conter style= inline')
+        assert.equal(pdvJs.includes('createElementNS'), false, 'js/pdv.js não deve usar document.createElementNS')
+        assert.equal(/\.innerHTML\b/.test(pdvJs), false, 'js/pdv.js não deve usar innerHTML')
+
+        for (const id of [
+            'id="btnPdvAlternarTema"',
+            'id="pdvFiltrosTipo"',
+            'id="pdvFiltrosStatus"',
+            'id="pdvPedidosSelecionarTodos"',
+            'id="btnPdvAcaoDespachar"',
+            'id="btnPdvAcaoImprimir"',
+            'id="btnPdvAcaoFinalizarLote"',
+            'id="btnPdvCaixaTabAtual"',
+            'id="btnPdvCaixaTabBalcao"',
+            'id="btnPdvCaixaTabHistorico"',
+            'id="btnPdvSuprimentoRapido"',
+            'id="btnPdvSangriaRapida"',
+            'id="pdvCaixaBuscaMov"',
+            'id="pdvCaixaFiltroMetodo"',
+            'id="pdvCaixaResumoMetodos"',
+            'id="pdvMesasBusca"',
+            'id="pdvMesasFiltros"',
+            'id="btnPdvMesasNovoBalcao"',
+        ]) {
+            assert.ok(pdvHtml.includes(id), `html/pdv.html deve conter ${id}`)
+        }
+
+        for (const token of [
+            '--bg-workspace:',
+            '--shima-gold:',
+            '--bg-receipt:',
+            'html[data-theme="light"]',
+            'body[data-theme="light"]',
+            '.pdv-ribbon-bar',
+            '.caixa-balcao-screen',
+            '.mesas-grid-active',
+            '.mesas-grid-free',
+        ]) {
+            assert.ok(pdvCss.includes(token), `css/pdv.css deve definir ${token}`)
+        }
+    })
 })

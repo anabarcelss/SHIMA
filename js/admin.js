@@ -56,6 +56,7 @@ const PDV_SUBTOTAL_PREVIEW = document.querySelector('#pdvSubtotalPreview')
 const BTN_PDV_PRODUTOS_F3 = document.querySelector('#btnPdvProdutosF3')
 const BTN_PDV_VINCULAR_CLIENTE_F11 = document.querySelector('#btnPdvVincularClienteF11')
 const BTN_PDV_MAIS_OPCOES_F12 = document.querySelector('#btnPdvMaisOpcoesF12')
+const PDV_DETALHES_OPCOES = document.querySelector('#pdvDetalhesOpcoes')
 const PDV_BLOCO_TAXAS_MODALIDADE = document.querySelector('#pdvBlocoTaxasModalidade')
 const BTN_PDV_IMPRIMIR_F9 = document.querySelector('#btnPdvImprimirF9')
 const BTN_PDV_ABRIR_PAGAMENTO = document.querySelector('#btnPdvAbrirPagamento')
@@ -4751,7 +4752,14 @@ if (BTN_PDV_VINCULAR_CLIENTE_F11) {
 }
 if (BTN_PDV_MAIS_OPCOES_F12) {
     BTN_PDV_MAIS_OPCOES_F12.addEventListener('click', () => {
-        if (PDV_BLOCO_TAXAS_MODALIDADE && typeof PDV_BLOCO_TAXAS_MODALIDADE.scrollIntoView === 'function') {
+        if (PDV_DETALHES_OPCOES) {
+            PDV_DETALHES_OPCOES.open = !PDV_DETALHES_OPCOES.open
+        }
+        if (
+            (!PDV_DETALHES_OPCOES || PDV_DETALHES_OPCOES.open) &&
+            PDV_BLOCO_TAXAS_MODALIDADE &&
+            typeof PDV_BLOCO_TAXAS_MODALIDADE.scrollIntoView === 'function'
+        ) {
             PDV_BLOCO_TAXAS_MODALIDADE.scrollIntoView({ block: 'nearest' })
         }
     })
@@ -4793,6 +4801,9 @@ if (BTN_PDV_PAGAMENTO_TAXAS_F10) {
     BTN_PDV_PAGAMENTO_TAXAS_F10.addEventListener('click', () => {
         fecharSubmodalPagamentoPdv()
         fecharModalAdmin(MODAL_PDV_PAGAMENTO)
+        if (PDV_DETALHES_OPCOES) {
+            PDV_DETALHES_OPCOES.open = true
+        }
         if (PDV_MODALIDADE && typeof PDV_MODALIDADE.focus === 'function') {
             PDV_MODALIDADE.focus()
         }

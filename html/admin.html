@@ -800,12 +800,12 @@
                             <div class="pdv__busca__bloco">
                                 <div class="order-header__search-row">
                                     <div class="search-box">
-                                        <span class="search-box__icon" aria-hidden="true">🔍</span>
+                                        <svg class="order-icon-svg order-icon-svg--muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.35-4.35"></path></svg>
                                         <input type="text" id="pdvBuscaItem" maxlength="120" placeholder="Buscar Produto..." aria-label="Buscar item do cardápio no PDV">
                                     </div>
                                     <button type="button" id="btnPdvProdutosF3" class="btn-products">
-                                        <span class="icon-basket" aria-hidden="true">🧺</span>
-                                        <span>Produtos (F3)</span>
+                                        <svg class="order-icon-svg icon-basket" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 10h14l-1.5 9h-11L5 10z"></path><path d="M8 10l4-6 4 6"></path><path d="M10 14v2M14 14v2"></path></svg>
+                                        <span><strong>Produtos</strong> (F3)</span>
                                     </button>
                                 </div>
                                 <div id="pdvCategorias" class="pdv__categorias" role="group" aria-label="Categorias do PDV"></div>
@@ -851,7 +851,9 @@
                                     <div id="pdvClienteSelecionado" class="pdv__cliente__selecionado" hidden></div>
                                 </div>
 
-                                <div id="pdvBlocoTaxasModalidade" class="order-sidebar__panel">
+                                <details id="pdvDetalhesOpcoes" class="order-sidebar__details">
+                                    <summary class="order-sidebar__summary">Modalidade, Entrega e Pagamento Rápido</summary>
+                                    <div id="pdvBlocoTaxasModalidade" class="order-sidebar__panel">
                                     <div class="pdv__grid__fechamento">
                                         <label>
                                             Modalidade *
@@ -946,17 +948,18 @@
                                     </label>
 
                                     <button type="button" id="btnPdvFinalizar" class="order-btn-secondary">Finalizar Pedido Rápido</button>
-                                </div>
+                                    </div>
+                                </details>
                             </div>
 
                             <div class="order-sidebar__links">
                                 <button type="button" id="btnPdvVincularClienteF11" class="order-link-btn">
-                                    <span class="order-link-btn__icon" aria-hidden="true">👤</span>
-                                    <span>Vincular Cliente (F11)</span>
+                                    <svg class="order-icon-svg order-link-btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M5 20c0-3.5 3.1-6 7-6s7 2.5 7 6"></path></svg>
+                                    <span><strong>Vincular Cliente</strong> (F11)</span>
                                 </button>
                                 <button type="button" id="btnPdvMaisOpcoesF12" class="order-link-btn">
-                                    <span class="order-link-btn__icon" aria-hidden="true">☰</span>
-                                    <span>Mais Opções (F12)</span>
+                                    <svg class="order-icon-svg order-link-btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"></path></svg>
+                                    <span><strong>Mais Opções</strong> (F12)</span>
                                 </button>
                             </div>
                         </aside>
@@ -988,14 +991,20 @@
 
                     <footer class="order-footer">
                         <div class="order-footer__left">
-                            <button type="button" id="btnFecharModalPdvCriarPedido" class="order-btn-back">&lt; Voltar (ESC)</button>
+                            <button type="button" id="btnFecharModalPdvCriarPedido" class="order-btn-back">
+                                <svg class="order-icon-svg order-icon-svg--primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg>
+                                <span><strong>Voltar</strong> (ESC)</span>
+                            </button>
                         </div>
                         <div class="order-footer__right">
                             <button type="button" id="btnPdvImprimirF9" class="order-btn-print">
-                                <span class="order-btn-print__icon" aria-hidden="true">🖨</span>
-                                <span>Imprimir (F9)</span>
+                                <svg class="order-icon-svg order-btn-print__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 9V3h12v6"></path><rect x="4" y="9" width="16" height="8" rx="1"></rect><path d="M6 17h12v4H6z"></path></svg>
+                                <span><strong>Imprimir</strong> (F9)</span>
                             </button>
-                            <button type="button" id="btnPdvAbrirPagamento" class="btn-payment">PAGAMENTO (F5)</button>
+                            <button type="button" id="btnPdvAbrirPagamento" class="btn-payment">
+                                <svg class="order-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="1"></rect><circle cx="12" cy="12" r="2.5"></circle></svg>
+                                <span><strong>PAGAMENTO</strong> <span class="btn-payment__fkey">(F5)</span></span>
+                            </button>
                         </div>
                     </footer>
                 </dialog>
@@ -1012,7 +1021,10 @@
                             <div class="payment-summary__header">
                                 <h5>Conferir e Dividir</h5>
                                 <div class="payment-summary__toolbar">
-                                    <button type="button" id="btnPdvSelecionarDividir" class="payment-link-underline">Selecionar para Dividir</button>
+                                    <button type="button" id="btnPdvSelecionarDividir" class="payment-link-underline">
+                                        <svg class="order-icon-svg order-icon-svg--success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="1"></rect><path d="M7 10h10M7 14h6"></path></svg>
+                                        <span>Selecionar para Dividir</span>
+                                    </button>
                                     <label class="payment-check-dark">
                                         <input type="checkbox" id="pdvPagamentoMostrarObs" checked>
                                         <span>Mostrar Observações</span>
@@ -1035,46 +1047,53 @@
                             </div>
 
                             <div class="payment-summary__footer">
-                                <button type="button" id="btnPdvPagamentoTaxasF10" class="payment-dark-action">Taxas e Descontos (F10)</button>
-                                <button type="button" id="btnPdvPagamentoImprimirF6" class="payment-dark-action">Imprimir (F6)</button>
+                                <button type="button" id="btnPdvPagamentoTaxasF10" class="payment-dark-action">
+                                    <svg class="order-icon-svg order-icon-svg--primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"></rect><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M16 15h0"></path></svg>
+                                    <span><strong>Taxas e Descontos</strong> (F10)</span>
+                                </button>
+                                <button type="button" id="btnPdvPagamentoImprimirF6" class="payment-dark-action">
+                                    <svg class="order-icon-svg order-icon-svg--primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 9V3h12v6"></path><rect x="4" y="9" width="16" height="8" rx="1"></rect><path d="M6 17h12v4H6z"></path></svg>
+                                    <span><strong>Imprimir</strong> (F6)</span>
+                                </button>
                             </div>
                         </section>
 
                         <section class="payment-controls">
                             <div id="pdvPagamentoClienteFaixa" class="payment-client-banner">Nenhum Cliente Selecionado.</div>
 
+                            <h5 class="payment-section-title">Pagamentos</h5>
                             <div id="pdvMetodosGrid" class="payment-methods-grid">
                                 <button type="button" class="payment-method-btn" data-metodo="dinheiro" data-atalho="a">
-                                    <span class="method-icon" aria-hidden="true">💵</span>
-                                    <span>A - Dinheiro</span>
+                                    <svg class="method-icon method-icon--dinheiro" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="1.5"></rect><circle cx="12" cy="12" r="2.5"></circle></svg>
+                                    <span><strong>A</strong> - Dinheiro</span>
                                 </button>
                                 <button type="button" class="payment-method-btn" data-metodo="debito" data-atalho="b">
-                                    <span class="method-icon" aria-hidden="true">💳</span>
-                                    <span>B - Débito</span>
+                                    <svg class="method-icon method-icon--debito" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><path d="M2 10h20"></path></svg>
+                                    <span><strong>B</strong> - Débito</span>
                                 </button>
                                 <button type="button" class="payment-method-btn" data-metodo="credito" data-atalho="c">
-                                    <span class="method-icon" aria-hidden="true">💳</span>
-                                    <span>C - Crédito</span>
+                                    <svg class="method-icon method-icon--credito" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><path d="M2 10h20"></path><circle cx="17" cy="15" r="1.5" fill="currentColor"></circle></svg>
+                                    <span><strong>C</strong> - Crédito</span>
                                 </button>
                                 <button type="button" class="payment-method-btn" data-metodo="pix" data-atalho="p">
-                                    <span class="method-icon" aria-hidden="true">❖</span>
-                                    <span>P - Pix</span>
+                                    <svg class="method-icon method-icon--pix" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l9 9-9 9-9-9 9-9z"></path></svg>
+                                    <span><strong>P</strong> - Pix</span>
                                 </button>
                                 <button type="button" class="payment-method-btn" data-metodo="vale_refeicao" data-atalho="d">
-                                    <span class="method-icon" aria-hidden="true">🍽</span>
-                                    <span>D - V. Refeição</span>
+                                    <svg class="method-icon method-icon--refeicao" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="19" r="1.5"></circle><circle cx="17" cy="19" r="1.5"></circle><path d="M3 4h2l2.5 11h10l2-7H7"></path></svg>
+                                    <span><strong>D</strong> - V. Refeição</span>
                                 </button>
                                 <button type="button" class="payment-method-btn" data-metodo="vale_alimentacao" data-atalho="e">
-                                    <span class="method-icon" aria-hidden="true">🛒</span>
-                                    <span>E - V. Aliment.</span>
+                                    <svg class="method-icon method-icon--alimentacao" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 10h16v3a3 3 0 01-3 3H7a3 3 0 01-3-3v-3z"></path><path d="M5 10c0-3 3-5 7-5s7 2 7 5"></path></svg>
+                                    <span><strong>E</strong> - V. Aliment.</span>
                                 </button>
                                 <button type="button" class="payment-method-btn" data-metodo="fiado" data-atalho="f">
-                                    <span class="method-icon" aria-hidden="true">📝</span>
-                                    <span>F - Fiado</span>
+                                    <svg class="method-icon method-icon--fiado" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><path d="M12 8v8M9.5 10.5c0-1 1-1.5 2.5-1.5s2.5.5 2.5 1.5-1 1.5-2.5 1.5-2.5.5-2.5 1.5 1 1.5 2.5 1.5"></path></svg>
+                                    <span><strong>F</strong> - Fiado</span>
                                 </button>
                                 <button type="button" class="payment-method-btn" data-metodo="outros" data-atalho="o">
-                                    <span class="method-icon" aria-hidden="true">⚙</span>
-                                    <span>O - Outros</span>
+                                    <svg class="method-icon method-icon--outros" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9" opacity="0.2"></circle><circle cx="8" cy="12" r="1.4"></circle><circle cx="12" cy="12" r="1.4"></circle><circle cx="16" cy="12" r="1.4"></circle></svg>
+                                    <span><strong>O</strong> - Outros</span>
                                 </button>
                             </div>
 
@@ -1092,9 +1111,18 @@
                             <p id="mensagemModalPdvPagamento" class="mensagem__form" role="alert" aria-live="polite"></p>
 
                             <footer class="payment-footer">
-                                <button type="button" id="btnPdvPagamentoVoltar" class="order-btn-back">&lt; Voltar</button>
-                                <button type="button" id="btnPdvPagamentoFinalizar" class="btn-finish">Finalizar (F7)</button>
-                                <button type="button" id="btnPdvPagamentoFinalizarImprimir" class="btn-finish">Finalizar e Imprimir (F9)</button>
+                                <button type="button" id="btnPdvPagamentoVoltar" class="order-btn-back">
+                                    <svg class="order-icon-svg order-icon-svg--primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg>
+                                    <span><strong>Voltar</strong></span>
+                                </button>
+                                <button type="button" id="btnPdvPagamentoFinalizar" class="btn-finish">
+                                    <svg class="order-icon-svg finish-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 13l4 4L19 7"></path></svg>
+                                    <span>Finalizar (F7)</span>
+                                </button>
+                                <button type="button" id="btnPdvPagamentoFinalizarImprimir" class="btn-finish">
+                                    <svg class="order-icon-svg finish-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 13l4 4L19 7"></path></svg>
+                                    <span>Finalizar e Imprimir (F9)</span>
+                                </button>
                             </footer>
 
                             <!-- TELA 3: SUB-MODAL DE LANÇAMENTO -->
@@ -1129,10 +1157,22 @@
                                     <p class="payment-submodal__card-title">Selecione a Bandeira</p>
                                     <div class="payment-card-grid">
                                         <div class="payment-brands-grid">
-                                            <button type="button" class="btn-card-brand" data-bandeira="Visa">[V] Visa</button>
-                                            <button type="button" class="btn-card-brand" data-bandeira="Amex">[X] Amex</button>
-                                            <button type="button" class="btn-card-brand" data-bandeira="Master">[M] Master</button>
-                                            <button type="button" class="btn-card-brand" data-bandeira="Outra">[S] Outra</button>
+                                            <button type="button" class="btn-card-brand" data-bandeira="Visa">
+                                                <span class="brand-badge brand-badge--visa">VISA</span>
+                                                <span><strong>[V]</strong> Visa</span>
+                                            </button>
+                                            <button type="button" class="btn-card-brand" data-bandeira="Amex">
+                                                <span class="brand-badge brand-badge--amex">AMEX</span>
+                                                <span><strong>[X]</strong> Amex</span>
+                                            </button>
+                                            <button type="button" class="btn-card-brand" data-bandeira="Master">
+                                                <span class="brand-badge brand-badge--master">MC</span>
+                                                <span><strong>[M]</strong> Master</span>
+                                            </button>
+                                            <button type="button" class="btn-card-brand" data-bandeira="Outra">
+                                                <span class="brand-badge brand-badge--outra">•••</span>
+                                                <span><strong>[S]</strong> Outra</span>
+                                            </button>
                                         </div>
                                         <div class="payment-card-fields">
                                             <div class="payment-card-field">
@@ -1161,8 +1201,14 @@
                                 <p id="mensagemSubmodalPagamento" class="mensagem__form" role="alert" aria-live="polite"></p>
 
                                 <div class="payment-submodal__footer">
-                                    <button type="button" id="btnPdvSubmodalVoltar" class="payment-dark-btn">&lt; Voltar (ESC)</button>
-                                    <button type="button" id="btnPdvSubmodalSalvar" class="payment-dark-btn payment-dark-btn--save">✓ Salvar (ENTER)</button>
+                                    <button type="button" id="btnPdvSubmodalVoltar" class="payment-dark-btn">
+                                        <svg class="order-icon-svg order-icon-svg--primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg>
+                                        <span><strong>Voltar</strong> (ESC)</span>
+                                    </button>
+                                    <button type="button" id="btnPdvSubmodalSalvar" class="payment-dark-btn payment-dark-btn--save">
+                                        <svg class="order-icon-svg order-icon-svg--primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 13l4 4L19 7"></path></svg>
+                                        <span><strong>Salvar</strong> (ENTER)</span>
+                                    </button>
                                 </div>
                             </div>
                         </section>

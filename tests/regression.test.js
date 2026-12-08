@@ -3458,4 +3458,57 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal((adminHtml.match(/class="payment-method-btn"/g) || []).length, 8)
         assert.equal((adminHtml.match(/class="btn-cash-bill"/g) || []).length, 6)
     })
+
+    it('REG-061: Rota dedicada html/pdv.html isola CSS 100vw x 100vh sem style.css, sem style inline, e admin.css neutraliza vazamento de header/footer', () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const adminCss = fs.readFileSync(path.join(ROOT_DIR, 'css/admin.css'), 'utf8')
+
+        // html/pdv.html não importa style.css e usa somente css/pdv.css + zero style= inline
+        assert.equal(pdvHtml.includes('style.css'), false, 'html/pdv.html não pode importar css/style.css')
+        assert.ok(pdvHtml.includes('../css/pdv.css'), 'html/pdv.html deve importar ../css/pdv.css')
+        assert.ok(pdvHtml.includes('../js/api.js'), 'html/pdv.html deve importar ../js/api.js')
+        assert.ok(pdvHtml.includes('../js/pdv.js'), 'html/pdv.html deve importar ../js/pdv.js')
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false, 'html/pdv.html não pode conter atributos style= inline')
+
+        for (const idEsperado of [
+            'id="pdvApp"',
+            'id="pdvPopoverProdutos"',
+            'id="modalPdvItem"',
+            'id="modalPdvCliente"',
+            'id="modalPdvNovoCliente"',
+            'id="modalPdvOpcoes"',
+            'id="modalPdvPagamento"',
+            'id="pdvSubmodalPagamento"',
+        ]) {
+            assert.ok(pdvHtml.includes(idEsperado), `html/pdv.html deve conter ${idEsperado}`)
+        }
+
+        // css/pdv.css define tokens, tela cheia 100vw x 100vh e estados Consumer
+        for (const token of ['--bg-surface:', '--bg-dark:', '--color-finish-ready:', '--font-mono:']) {
+            assert.ok(pdvCss.includes(token), `css/pdv.css deve definir ${token}`)
+        }
+        assert.ok(pdvCss.includes('width: 100vw'), 'css/pdv.css deve ocupar 100vw')
+        assert.ok(pdvCss.includes('height: 100vh'), 'css/pdv.css deve ocupar 100vh')
+        assert.ok(pdvCss.includes('font-variant-numeric: tabular-nums'), 'css/pdv.css deve usar tabular-nums')
+        assert.ok(pdvCss.includes('.payment-modal.is-paid'), 'css/pdv.css deve definir .payment-modal.is-paid')
+        assert.ok(
+            pdvCss.includes('.payment-entry-submodal.is-open'),
+            'css/pdv.css deve definir .payment-entry-submodal.is-open'
+        )
+
+        // css/admin.css neutraliza vazamento global de header/footer do style.css dentro dos modais Consumer
+        assert.ok(
+            adminCss.includes('#adminConteudo .order-window header'),
+            'css/admin.css deve resetar header dentro de .order-window'
+        )
+        assert.ok(
+            adminCss.includes('#adminConteudo .order-window footer'),
+            'css/admin.css deve resetar footer dentro de .order-window'
+        )
+        assert.ok(
+            adminCss.includes('#adminConteudo .payment-modal footer'),
+            'css/admin.css deve resetar footer dentro de .payment-modal'
+        )
+    })
 })

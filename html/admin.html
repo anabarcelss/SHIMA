@@ -68,7 +68,10 @@
                     <span id="statusLojaBadge" class="admin__badge admin__badge--confirmado">Restaurante Aberto</span>
                     <span id="statusLojaTexto" class="admin__card__texto">Recebendo pedidos normalmente.</span>
                 </div>
-                <button type="button" id="btnAlternarStatusLoja" class="container__botao container__botao--secundario">Fechar restaurante</button>
+                <div class="admin__barra__acoes">
+                    <a href="pdv.html" id="linkAbrirPdvRota" class="container__botao">Abrir PDV (Tela Cheia)</a>
+                    <button type="button" id="btnAlternarStatusLoja" class="container__botao container__botao--secundario">Fechar restaurante</button>
+                </div>
             </div>
 
             <p id="mensagemAdmin" class="mensagem__form" role="alert" aria-live="polite"></p>
@@ -756,6 +759,7 @@
             <section id="aba_pdv" class="admin__painel pdv__workspace" hidden>
                 <div class="pdv__topbar">
                     <div class="pdv__topbar__esq">
+                        <a href="pdv.html" id="linkAbrirPdvAba" class="container__botao container__botao--secundario">Abrir em Tela Cheia</a>
                         <button type="button" id="btnPdvCriarPedido" class="container__botao_cardapio pdv__btn__criar">+ Criar Pedido</button>
                         <select id="pdvFiltroModalidade" class="pdv__filtro__modalidade" aria-label="Filtrar pedidos ativos do dia por modalidade">
                             <option value="all">Todas as modalidades</option>

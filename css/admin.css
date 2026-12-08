@@ -2387,6 +2387,46 @@ body.modo-pdv-ativo #aba_pdv {
     gap: 10px;
 }
 
+/* Neutraliza vazamento de regras globais de header/footer do style.css dentro dos modais Consumer */
+#adminConteudo .order-window header {
+    position: static;
+    height: auto;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    box-sizing: border-box;
+    background-color: var(--bg-surface);
+}
+
+#adminConteudo .order-window footer {
+    position: static;
+    height: auto;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    background-color: var(--bg-surface);
+    border-top: 1px solid var(--border-light);
+    font-family: var(--font-ui);
+}
+
+#adminConteudo .payment-modal footer {
+    position: static;
+    height: auto;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 8px 0 0;
+    box-sizing: border-box;
+    background-color: var(--bg-surface);
+    border-top: 1px solid var(--border-light);
+    font-family: var(--font-ui);
+}
+
 @media (max-width: 900px) {
     #adminConteudo .pdv__workspace__corpo,
     #adminConteudo .order-window .order-body,

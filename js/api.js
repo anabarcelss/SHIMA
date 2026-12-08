@@ -15,6 +15,7 @@
         'carrinho.html',
         'pagamento.html',
         'admin.html',
+        'pdv.html',
         'relatar-erro.html',
         'perfil.html',
     ]

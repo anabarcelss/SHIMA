@@ -96,7 +96,7 @@ O código deste projeto precisa ser **fácil de ler, entender e manter por desen
   - Proibido `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, `new Function` e URLs com esquema `javascript:`.
   - Proibido `<script>` inline ou handlers inline (`onclick=`, `onerror=`, etc.) nos arquivos `.html`.
 - **Anti-Open Redirect:**
-  - Qualquer parâmetro `?redirect=` usado após login/cadastro passa por `validarDestinoRelativo` / `resolverRedirecionamentoSeguro` em `js/api.js`, aceitando exclusivamente páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`, `relatar-erro.html`, `perfil.html`) com `#ancora` opcional alfanumérica (`^[a-zA-Z0-9_-]+$`).
+  - Qualquer parâmetro `?redirect=` usado após login/cadastro passa por `validarDestinoRelativo` / `resolverRedirecionamentoSeguro` em `js/api.js`, aceitando exclusivamente páginas internas permitidas (`index.html`, `cardapio.html`, `carrinho.html`, `pagamento.html`, `admin.html`, `pdv.html`, `relatar-erro.html`, `perfil.html`) com `#ancora` opcional alfanumérica (`^[a-zA-Z0-9_-]+$`).
 - **CSP e Referrer:** todas as páginas em `html/` devem conter `<meta http-equiv="Content-Security-Policy" ...>` (com `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, sem `'unsafe-inline'`, sem `'unsafe-eval'`, sem wildcard `*` e sem `frame-ancestors` dentro de `<meta>`) e `<meta name="referrer" content="no-referrer">`.
 - **Links externos:** todo `<a target="_blank">` (e links externos para WhatsApp) deve incluir `rel="noopener noreferrer"`.
 - **Validação de entradas e origem:**
@@ -152,7 +152,7 @@ SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-060 / SEC-001..SEC-012
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-061 / SEC-001..SEC-012
 ├── .github/
 │   └── workflows/
 │       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)
@@ -182,6 +182,7 @@ SHIMA/
 │   ├── carrinho.css          # Estilos da página do carrinho
 │   ├── pagamento.css         # Estilos da tela de pagamento, bloco de encomenda (loja fechada) e modal de confirmação
 │   ├── perfil.css            # Estilos da tela de perfil do cliente (dados, endereços, favoritos e pedidos)
+│   ├── pdv.css               # Estilos 100% isolados (100vw x 100vh) da rota dedicada do PDV estilo Consumer sem style.css
 │   └── admin.css             # Estilos do painel administrativo isolados da Home, Dashboard, status da loja, abas e listas mobile
 ├── html/
 │   ├── index.html            # Página inicial + botão "Pedir agora" / menu usuário + seção fixa "SABORES DA CASA" + favicon
@@ -192,7 +193,8 @@ SHIMA/
 │   ├── pagamento.html        # Pagamento (Dinheiro/Cartão auto-aceito vs Pix + bloco de encomenda com loja fechada)
 │   ├── perfil.html           # Perfil do cliente (logo + Voltar, leitura/edição, Pedidos, Favoritos e Endereços com modal)
 │   ├── relatar-erro.html     # Tela de relato de feedback de erro em modo desenvolvimento
-│   └── admin.html            # Painel Administrativo com status da loja, Dashboard, PDV tela cheia estilo Consumer (3 telas/modais CSS puro: .order-window, .payment-modal, .payment-entry-submodal + #modalPdvItem/#modalPdvNovoCliente), Pedidos (multi-item no #modalPedido + badges origem/WhatsApp + Reenviar), Horários (turnos semanais), CRUDs e modais <dialog>
+│   ├── pdv.html              # Rota dedicada em tela cheia (100vw x 100vh) do PDV Consumer (.order-window + popover F3 + Ficha Técnica + Cliente Soft F11 + Opções F12 + Pagamento F5/Sub-modal), retornando para admin.html no ESC
+│   └── admin.html            # Painel Administrativo com botão "Abrir PDV (Tela Cheia)" (pdv.html), status da loja, Dashboard, aba PDV, Pedidos (multi-item no #modalPedido + badges origem/WhatsApp + Reenviar), Horários (turnos semanais), CRUDs e modais <dialog>
 ├── js/
 │   ├── api.js                # Config da API, máscaras, normalização +55/0055/055 (DDD 55), sessão 15 min + /refresh + /logout, anti-Open Redirect, erros seguros
 │   ├── login.js              # Alternância WhatsApp/CPF, rememberMe, envio do POST /login e fluxo OTP em 2 etapas (#modalRecuperarSenha)
@@ -202,12 +204,13 @@ SHIMA/
 │   ├── pagamento.js          # Envio autenticado POST /pedidos, fluxo Dinheiro/Cartão vs Pix e envio de encomenda (403 RESTAURANT_CLOSED)
 │   ├── perfil.js             # Perfil do cliente em leitura/edição, modal de endereços ViaCEP, favoritos (Pedir novamente) e pedidos (incluindo order_items[].notes)
 │   ├── relatar-erro.js       # Envio e edição de relatos de erro e perfil de aparelho em modo desenvolvimento
+│   ├── pdv.js                # Guard admin + fluxo completo da rota dedicada PDV (/html/pdv.html) com retorno via ESC para admin.html
 │   └── admin.js              # Guarda admin + status da loja + Dashboard + PDV tela cheia estilo Consumer (3 modais, Ficha Técnica -> "Sem <ingrediente>", dropdown, cadastro soft POST /admin/customers/soft, pilha ESC + Enter) + #modalPedido multi-item + aba Horários + Pedidos + busca Full-Text
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
-    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (27 testes, incluindo T-FE-01..T-FE-09)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-060 (60 testes)
+    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (28 testes, incluindo T-FE-01..T-FE-10)
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-061 (61 testes)
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-012, 12 testes)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (5 testes, incluindo T-LIVE-05 e fluxo T-LIVE-06)
@@ -246,7 +249,7 @@ SHIMA/
 
 | Ação | Comando |
 |---|---|
-| Checar sintaxe JS | `node --check app.js js/api.js js/login.js js/sessao.js js/cardapio.js js/carrinho.js js/pagamento.js js/admin.js js/relatar-erro.js js/perfil.js` |
+| Checar sintaxe JS | `node --check app.js js/api.js js/login.js js/sessao.js js/cardapio.js js/carrinho.js js/pagamento.js js/admin.js js/pdv.js js/relatar-erro.js js/perfil.js` |
 | Rodar todos os testes automatizados | `npm test` |
 | Rodar verificação de lint (`require()`) | `npm run lint` |
 | Rodar apenas integração | `npm run test:integration` |

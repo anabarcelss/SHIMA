@@ -1,0 +1,2151 @@
+"use strict";
+
+// Rota dedicada do PDV em tela cheia (/html/pdv.html) sem dependência de style.css/admin.js
+(function () {
+const {
+    CHAVE_USUARIO,
+    ehIdPositivo,
+    limparDigitos,
+    normalizarTelefone,
+    mascaraTelefone,
+    mascaraCpf,
+    mascaraCep,
+    buscarToken,
+    buscarUsuarioSalvo,
+    limparSessao,
+    tokenExpirado,
+    lerPayloadToken,
+    renovarToken,
+    requisicaoApi,
+} = window.SHIMA_API
+
+const PDV_CARREGANDO = document.querySelector('#pdvCarregando')
+const PDV_BLOQUEADO = document.querySelector('#pdvBloqueado')
+const MENSAGEM_BLOQUEIO = document.querySelector('#mensagemBloqueioPdv')
+const PDV_APP = document.querySelector('#pdvApp')
+
+const PDV_STATUS_LOJA_BADGE = document.querySelector('#pdvStatusLojaBadge')
+const BTN_VOLTAR_ADMIN_TOPO = document.querySelector('#btnVoltarAdminTopo')
+const BTN_VOLTAR_ADMIN_ESC = document.querySelector('#btnVoltarAdminEsc')
+
+const PDV_NUMERO_MESA_HEADER = document.querySelector('#pdvNumeroMesaHeader')
+const PDV_HORA_INICIO_COMANDA = document.querySelector('#pdvHoraInicioComanda')
+const PDV_BUSCA_ITEM = document.querySelector('#pdvBuscaItem')
+const BTN_PDV_PRODUTOS_F3 = document.querySelector('#btnPdvProdutosF3')
+const PDV_POPOVER_PRODUTOS = document.querySelector('#pdvPopoverProdutos')
+const BTN_FECHAR_POPOVER_PRODUTOS = document.querySelector('#btnFecharPopoverProdutos')
+const PDV_CATEGORIAS = document.querySelector('#pdvCategorias')
+const PDV_DROPDOWN_ITENS = document.querySelector('#pdvDropdownItens')
+
+const PDV_CRIADO_POR_NOME = document.querySelector('#pdvCriadoPorNome')
+const PDV_CRIADO_POR_SELECT = document.querySelector('#pdvCriadoPorSelect')
+const PDV_OBSERVACOES = document.querySelector('#pdvObservacoes')
+const PDV_BLOQUEAR_PEDIDO = document.querySelector('#pdvBloquearPedido')
+const PDV_RESUMO_CLIENTE_PILL = document.querySelector('#pdvResumoClientePill')
+const PDV_RESUMO_ENTREGA_PILL = document.querySelector('#pdvResumoEntregaPill')
+const BTN_PDV_VINCULAR_CLIENTE_F11 = document.querySelector('#btnPdvVincularClienteF11')
+const BTN_PDV_MAIS_OPCOES_F12 = document.querySelector('#btnPdvMaisOpcoesF12')
+
+const PDV_TITULO_ITENS_PEDIDO = document.querySelector('#pdvTituloItensPedido')
+const PDV_EXIBICAO_COMPLETA = document.querySelector('#pdvExibicaoCompleta')
+const PDV_LISTA_COMANDA = document.querySelector('#pdvListaComanda')
+const PDV_SUBTOTAL_PREVIEW = document.querySelector('#pdvSubtotalPreview')
+const PDV_LINHA_TAXA_PREVIEW = document.querySelector('#pdvLinhaTaxaPreview')
+const PDV_TAXA_PREVIEW = document.querySelector('#pdvTaxaPreview')
+const PDV_TOTAL_PREVIEW = document.querySelector('#pdvTotalPreview')
+const MENSAGEM_PDV = document.querySelector('#mensagemPdv')
+const BTN_PDV_IMPRIMIR_F9 = document.querySelector('#btnPdvImprimirF9')
+const BTN_PDV_ABRIR_PAGAMENTO = document.querySelector('#btnPdvAbrirPagamento')
+
+const MODAL_PDV_ITEM = document.querySelector('#modalPdvItem')
+const BTN_FECHAR_MODAL_PDV_ITEM = document.querySelector('#btnFecharModalPdvItem')
+const PDV_ITEM_NOME = document.querySelector('#pdvItemNome')
+const BTN_PDV_ITEM_MENOS = document.querySelector('#btnPdvItemMenos')
+const PDV_ITEM_QTD = document.querySelector('#pdvItemQtd')
+const BTN_PDV_ITEM_MAIS = document.querySelector('#btnPdvItemMais')
+const PDV_ITEM_SUBTOTAL = document.querySelector('#pdvItemSubtotal')
+const PDV_ITEM_OBS_RAPIDAS = document.querySelector('#pdvItemObsRapidas')
+const PDV_ITEM_OBS_LIVRE = document.querySelector('#pdvItemObsLivre')
+const PDV_ITEM_FICHA_TECNICA = document.querySelector('#pdvItemFichaTecnica')
+const PDV_ITEM_COMPLEMENTOS = document.querySelector('#pdvItemComplementos')
+const BTN_PDV_ITEM_CANCELAR = document.querySelector('#btnPdvItemCancelar')
+const BTN_PDV_ITEM_CONFIRMAR = document.querySelector('#btnPdvItemConfirmar')
+
+const MODAL_PDV_CLIENTE = document.querySelector('#modalPdvCliente')
+const BTN_FECHAR_MODAL_PDV_CLIENTE = document.querySelector('#btnFecharModalPdvCliente')
+const PDV_BUSCA_CLIENTE = document.querySelector('#pdvBuscaCliente')
+const BTN_PDV_ABRIR_NOVO_CLIENTE = document.querySelector('#btnPdvAbrirNovoCliente')
+const PDV_RESULTADOS_CLIENTE = document.querySelector('#pdvResultadosCliente')
+const BTN_PDV_CADASTRAR_TERMO = document.querySelector('#btnPdvCadastrarTermo')
+const PDV_CLIENTE_SELECIONADO_MODAL = document.querySelector('#pdvClienteSelecionadoModal')
+
+const MODAL_PDV_NOVO_CLIENTE = document.querySelector('#modalPdvNovoCliente')
+const BTN_FECHAR_MODAL_PDV_NOVO_CLIENTE = document.querySelector('#btnFecharModalPdvNovoCliente')
+const BTN_PDV_CANCELAR_NOVO_CLIENTE = document.querySelector('#btnPdvCancelarNovoCliente')
+const FORM_PDV_NOVO_CLIENTE = document.querySelector('#formPdvNovoCliente')
+const PDV_CAD_NOME = document.querySelector('#pdvCadNome')
+const PDV_CAD_TELEFONE = document.querySelector('#pdvCadTelefone')
+const PDV_CAD_CPF = document.querySelector('#pdvCadCpf')
+const PDV_CAD_CEP = document.querySelector('#pdvCadCep')
+const PDV_CAD_ESTADO = document.querySelector('#pdvCadEstado')
+const PDV_CAD_RUA = document.querySelector('#pdvCadRua')
+const PDV_CAD_NUMERO = document.querySelector('#pdvCadNumero')
+const BTN_PDV_CAD_SEM_NUMERO = document.querySelector('#btnPdvCadSemNumero')
+const PDV_CAD_BAIRRO = document.querySelector('#pdvCadBairro')
+const PDV_CAD_CIDADE = document.querySelector('#pdvCadCidade')
+const PDV_CAD_REFERENCIA = document.querySelector('#pdvCadReferencia')
+const PDV_CAD_APELIDO = document.querySelector('#pdvCadApelido')
+const MENSAGEM_MODAL_PDV_NOVO_CLIENTE = document.querySelector('#mensagemModalPdvNovoCliente')
+const BTN_SALVAR_PDV_NOVO_CLIENTE = document.querySelector('#btnSalvarPdvNovoCliente')
+
+const MODAL_PDV_OPCOES = document.querySelector('#modalPdvOpcoes')
+const BTN_FECHAR_MODAL_PDV_OPCOES = document.querySelector('#btnFecharModalPdvOpcoes')
+const BTN_PDV_CANCELAR_OPCOES = document.querySelector('#btnPdvCancelarOpcoes')
+const BTN_PDV_APLICAR_OPCOES = document.querySelector('#btnPdvAplicarOpcoes')
+const PDV_MODALIDADE = document.querySelector('#pdvModalidade')
+const PDV_PAGAMENTO = document.querySelector('#pdvPagamento')
+const PDV_GRUPO_ENTREGA = document.querySelector('#pdvGrupoEntrega')
+const PDV_SELECT_ENDERECO = document.querySelector('#pdvSelectEndereco')
+const PDV_CEP = document.querySelector('#pdvCep')
+const PDV_ESTADO = document.querySelector('#pdvEstado')
+const PDV_RUA = document.querySelector('#pdvRua')
+const PDV_NUMERO = document.querySelector('#pdvNumero')
+const BTN_PDV_SEM_NUMERO = document.querySelector('#btnPdvSemNumero')
+const PDV_BAIRRO = document.querySelector('#pdvBairro')
+const PDV_CIDADE = document.querySelector('#pdvCidade')
+const PDV_REFERENCIA = document.querySelector('#pdvReferencia')
+const PDV_TAXA_INFO = document.querySelector('#pdvTaxaInfo')
+const PDV_TAXA_MANUAL = document.querySelector('#pdvTaxaManual')
+const PDV_GRUPO_MESA = document.querySelector('#pdvGrupoMesa')
+const PDV_MESA = document.querySelector('#pdvMesa')
+const PDV_PIX_CONFIRMADO = document.querySelector('#pdvPixConfirmado')
+const PDV_TROCO_PARA = document.querySelector('#pdvTrocoPara')
+const PDV_ENCOMENDA = document.querySelector('#pdvEncomenda')
+const PDV_ENCOMENDA_NOTA = document.querySelector('#pdvEncomendaNota')
+
+const MODAL_PDV_PAGAMENTO = document.querySelector('#modalPdvPagamento')
+const TITULO_MODAL_PDV_PAGAMENTO = document.querySelector('#tituloModalPdvPagamento')
+const BTN_FECHAR_MODAL_PDV_PAGAMENTO = document.querySelector('#btnFecharModalPdvPagamento')
+const BTN_PDV_SELECIONAR_DIVIDIR = document.querySelector('#btnPdvSelecionarDividir')
+const PDV_PAGAMENTO_MOSTRAR_OBS = document.querySelector('#pdvPagamentoMostrarObs')
+const PDV_PAGAMENTO_RESUMO_ITENS = document.querySelector('#pdvPagamentoResumoItens')
+const PDV_DIVIDIR_PESSOAS = document.querySelector('#pdvDividirPessoas')
+const PDV_VALOR_POR_PESSOA = document.querySelector('#pdvValorPorPessoa')
+const PDV_PAGAMENTO_TOTAL_PAGAR = document.querySelector('#pdvPagamentoTotalPagar')
+const BTN_PDV_PAGAMENTO_TAXAS_F10 = document.querySelector('#btnPdvPagamentoTaxasF10')
+const BTN_PDV_PAGAMENTO_IMPRIMIR_F6 = document.querySelector('#btnPdvPagamentoImprimirF6')
+const PDV_PAGAMENTO_CLIENTE_FAIXA = document.querySelector('#pdvPagamentoClienteFaixa')
+const PDV_METODOS_GRID = document.querySelector('#pdvMetodosGrid')
+const PDV_LISTA_PAGAMENTOS = document.querySelector('#pdvListaPagamentos')
+const PDV_PAGAMENTO_FALTA = document.querySelector('#pdvPagamentoFalta')
+const PDV_PAGAMENTO_TROCO_INFO = document.querySelector('#pdvPagamentoTrocoInfo')
+const PDV_PAGAMENTO_TOTAL_PAGO = document.querySelector('#pdvPagamentoTotalPago')
+const MENSAGEM_MODAL_PDV_PAGAMENTO = document.querySelector('#mensagemModalPdvPagamento')
+const BTN_PDV_PAGAMENTO_VOLTAR = document.querySelector('#btnPdvPagamentoVoltar')
+const BTN_PDV_PAGAMENTO_FINALIZAR = document.querySelector('#btnPdvPagamentoFinalizar')
+const BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR = document.querySelector('#btnPdvPagamentoFinalizarImprimir')
+
+const PDV_SUBMODAL_PAGAMENTO = document.querySelector('#pdvSubmodalPagamento')
+const PDV_SUBMODAL_TITULO = document.querySelector('#pdvSubmodalTitulo')
+const PDV_SUBMODAL_VALOR = document.querySelector('#pdvSubmodalValor')
+const BTN_PDV_SUBMODAL_FALTANDO = document.querySelector('#btnPdvSubmodalFaltando')
+const BTN_PDV_SUBMODAL_LIMPAR = document.querySelector('#btnPdvSubmodalLimpar')
+const PDV_SUBMODAL_OBS = document.querySelector('#pdvSubmodalObs')
+const PDV_SUBMODAL_BLOCO_CARTAO = document.querySelector('#pdvSubmodalBlocoCartao')
+const PDV_SUBMODAL_POS = document.querySelector('#pdvSubmodalPos')
+const PDV_SUBMODAL_AUT = document.querySelector('#pdvSubmodalAut')
+const PDV_SUBMODAL_NSU = document.querySelector('#pdvSubmodalNsu')
+const MENSAGEM_SUBMODAL_PAGAMENTO = document.querySelector('#mensagemSubmodalPagamento')
+const BTN_PDV_SUBMODAL_VOLTAR = document.querySelector('#btnPdvSubmodalVoltar')
+const BTN_PDV_SUBMODAL_SALVAR = document.querySelector('#btnPdvSubmodalSalvar')
+
+const ADICIONAIS_PDV = [
+    { name: 'Molho tarê', price: 3.0 },
+    { name: 'Molho shoyo', price: 3.0 },
+    { name: 'Gengibre', price: 4.0 },
+    { name: 'Wasabi', price: 4.0 },
+    { name: 'Cream cheese', price: 1.0 },
+    { name: 'Açúcar mascavo', price: 1.0 },
+    { name: 'Alho-poró', price: 1.0 },
+    { name: 'Cenoura frita', price: 1.0 },
+    { name: 'Gambei', price: 1.0 },
+    { name: 'Geleia de morango', price: 1.0 },
+    { name: 'Geleia de pimenta', price: 1.0 },
+]
+
+const OBS_RAPIDAS_PDV = [
+    'Molhos separados',
+    'Sem cebolinha',
+    'Hashi normal',
+    'Hashi adaptador',
+    'Sem gengibre',
+    'Sem wasabi',
+]
+
+const METODOS_PAGAMENTO_PDV = {
+    dinheiro: { rotulo: 'Dinheiro', metodoApi: 'Dinheiro', exigeBandeira: false },
+    debito: { rotulo: 'Cartão de Débito', metodoApi: 'Cartão Débito', exigeBandeira: true },
+    credito: { rotulo: 'Cartão de Crédito', metodoApi: 'Cartão Crédito', exigeBandeira: true },
+    pix: { rotulo: 'Pix', metodoApi: 'Pix', exigeBandeira: false },
+    vale_refeicao: { rotulo: 'Vale Refeição', metodoApi: 'Voucher', exigeBandeira: false },
+    vale_alimentacao: { rotulo: 'Vale Alimentação', metodoApi: 'Voucher', exigeBandeira: false },
+    fiado: { rotulo: 'Fiado', metodoApi: 'Dinheiro', exigeBandeira: false },
+    outros: { rotulo: 'Outros', metodoApi: 'Pix', exigeBandeira: false },
+}
+
+let menuItemsEmCache = []
+let unidadesEmCache = []
+let nomeAdminLogado = 'Admin'
+let categoriaPdvAtual = 'Todas'
+let comandaPdvItens = []
+let itemPdvEmEdicao = null
+let clientePdvSelecionado = null
+let pedidoPdvBloqueado = false
+let exibicaoCompletaPdv = true
+let pagamentosPdv = []
+let metodoSubmodalAtual = null
+let bandeiraSubmodalAtual = ''
+let proximoIdPagamentoPdv = 1
+let taxaEntregaPdvCalculada = 0
+let taxaEntregaACombinarPdv = false
+let enviandoPdv = false
+let enviandoNovoClientePdv = false
+let sequenciaCepPdv = 0
+let sequenciaCepPdvCliente = 0
+let sequenciaBuscaClientePdv = 0
+let timerBuscaClientePdv = null
+
+function mostrarMensagemElemento(elemento, texto, tipo) {
+    if (!elemento) return
+    elemento.textContent = texto || ''
+    elemento.classList.remove('erro', 'sucesso')
+    if (tipo) {
+        elemento.classList.add(tipo)
+    }
+}
+
+function abrirModalPdv(modal, elementoMensagem) {
+    mostrarMensagemElemento(elementoMensagem, '', null)
+    if (!modal) return
+    if (typeof modal.showModal === 'function') {
+        if (!modal.open) {
+            modal.showModal()
+        }
+    } else {
+        modal.open = true
+    }
+}
+
+function fecharModalPdv(modal) {
+    if (!modal) return
+    if (typeof modal.close === 'function') {
+        if (modal.open) {
+            modal.close()
+        }
+    } else {
+        modal.open = false
+    }
+}
+
+function bloquearPdv(mensagem) {
+    if (PDV_CARREGANDO) PDV_CARREGANDO.hidden = true
+    if (PDV_APP) PDV_APP.hidden = true
+    if (PDV_BLOQUEADO) PDV_BLOQUEADO.hidden = false
+    if (MENSAGEM_BLOQUEIO && mensagem) {
+        MENSAGEM_BLOQUEIO.textContent = mensagem
+    }
+}
+
+function irParaAdmin() {
+    window.location.assign('admin.html')
+}
+
+function lerTexto(elemento) {
+    if (!elemento || typeof elemento.value !== 'string') return ''
+    return elemento.value.trim()
+}
+
+function extrairLista(dados) {
+    if (Array.isArray(dados)) return dados
+    if (dados && Array.isArray(dados.data)) return dados.data
+    return []
+}
+
+function criarTexto(tag, texto, classe) {
+    const el = document.createElement(tag)
+    if (classe) el.className = classe
+    el.textContent = texto
+    return el
+}
+
+function formatarMoeda(valor) {
+    const num = Number(valor)
+    const seguro = Number.isFinite(num) ? num : 0
+    return seguro.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+}
+
+function formatarNumeroBr(valor) {
+    const num = Number(valor)
+    const seguro = Number.isFinite(num) ? num : 0
+    return seguro.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+function parseValorMonetarioPdv(texto) {
+    const limpo = String(texto || '')
+        .replace(/R\$/gi, '')
+        .replace(/[^\d,.-]/g, '')
+        .replace(/\.(?=\d{3}(?:[,.]|$))/g, '')
+        .replace(',', '.')
+    const num = Number(limpo)
+    return Number.isFinite(num) && num >= 0 ? num : NaN
+}
+
+function formatarDataHoraBrtPedido(valor) {
+    if (!valor) return ''
+    const data = new Date(valor)
+    if (Number.isNaN(data.getTime())) return ''
+    const dataTexto = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+    }).format(data)
+    const horaTexto = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+    }).format(data)
+    return `${dataTexto} às ${horaTexto}`
+}
+
+function obterPassoUnit(unit) {
+    if (Number(unit.quantity_step) === 5 || String(unit.category || '').toLowerCase() === 'hot') {
+        return 5
+    }
+    return 1
+}
+
+function extrairIngredientesPdv(texto) {
+    return String(texto || '')
+        .split(/,|;|\s+e\s+|\s+com\s+/i)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 20)
+}
+
+function atualizarCriadoPorPdv() {
+    const nome = String(nomeAdminLogado || 'Admin')
+    if (PDV_CRIADO_POR_NOME) {
+        PDV_CRIADO_POR_NOME.textContent = nome
+    }
+    if (PDV_CRIADO_POR_SELECT) {
+        PDV_CRIADO_POR_SELECT.replaceChildren()
+        const opt = document.createElement('option')
+        opt.value = nome
+        opt.textContent = nome
+        PDV_CRIADO_POR_SELECT.appendChild(opt)
+    }
+}
+
+function calcularTaxaManualPdv() {
+    const bruto = lerTexto(PDV_TAXA_MANUAL).replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.')
+    if (!bruto) return undefined
+    const num = Number(bruto)
+    return Number.isFinite(num) && num >= 0 ? num : NaN
+}
+
+function calcularTaxaEntregaComandaPdv() {
+    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+    if (modalidade !== 'delivery') return 0
+    const manual = calcularTaxaManualPdv()
+    if (manual !== undefined && Number.isFinite(manual)) {
+        return manual
+    }
+    return taxaEntregaACombinarPdv ? 0 : taxaEntregaPdvCalculada
+}
+
+function calcularTotalLinhaPdv(item) {
+    let total = Number(item.price || 0) * Number(item.quantity || 0)
+    if (Array.isArray(item.addons)) {
+        for (const addon of item.addons) {
+            total += Number(addon.price || 0) * Number(addon.quantity || 0)
+        }
+    }
+    return total
+}
+
+function calcularSubtotalComandaPdv() {
+    let subtotal = 0
+    for (const item of comandaPdvItens) {
+        subtotal += calcularTotalLinhaPdv(item)
+    }
+    return Math.round(subtotal * 100) / 100
+}
+
+function calcularTotalComandaPdv() {
+    return Math.round((calcularSubtotalComandaPdv() + calcularTaxaEntregaComandaPdv()) * 100) / 100
+}
+
+function atualizarResumoEntregaSidebarPdv() {
+    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+    const taxa = calcularTaxaEntregaComandaPdv()
+    const mesa = lerTexto(PDV_MESA)
+    if (PDV_RESUMO_ENTREGA_PILL) {
+        if (modalidade === 'delivery') {
+            let textoTaxa = taxaEntregaACombinarPdv ? 'Taxa a combinar' : formatarMoeda(taxa)
+            if (calcularTaxaManualPdv() !== undefined) {
+                textoTaxa = formatarMoeda(taxa)
+            }
+            const bairro = lerTexto(PDV_BAIRRO)
+            const localTxt = bairro ? ` (${bairro})` : ''
+            PDV_RESUMO_ENTREGA_PILL.textContent = `Modalidade: Delivery${localTxt} — Frete: ${textoTaxa}`
+        } else if (modalidade === 'pickup') {
+            PDV_RESUMO_ENTREGA_PILL.textContent = 'Modalidade: Retirada no balcão'
+        } else {
+            PDV_RESUMO_ENTREGA_PILL.textContent = `Modalidade: Consumo na mesa (${mesa || '01'})`
+        }
+    }
+    if (PDV_NUMERO_MESA_HEADER) {
+        PDV_NUMERO_MESA_HEADER.textContent = modalidade === 'dine_in' && mesa ? mesa.padStart(2, '0') : '01'
+    }
+}
+
+function atualizarPreviewTotalPdv() {
+    const subtotal = calcularSubtotalComandaPdv()
+    const taxa = calcularTaxaEntregaComandaPdv()
+    const total = Math.round((subtotal + taxa) * 100) / 100
+
+    if (PDV_SUBTOTAL_PREVIEW) {
+        PDV_SUBTOTAL_PREVIEW.textContent = formatarMoeda(subtotal)
+    }
+    if (PDV_LINHA_TAXA_PREVIEW && PDV_TAXA_PREVIEW) {
+        PDV_LINHA_TAXA_PREVIEW.hidden = taxa <= 0
+        PDV_TAXA_PREVIEW.textContent = formatarMoeda(taxa)
+    }
+    if (PDV_TOTAL_PREVIEW) {
+        PDV_TOTAL_PREVIEW.textContent = formatarMoeda(total)
+    }
+    atualizarResumoEntregaSidebarPdv()
+}
+
+function somarQuantidadeMenuNaComandaPdv(menuId) {
+    return comandaPdvItens
+        .filter((c) => c.tipo === 'menu' && Number(c.id) === Number(menuId))
+        .reduce((acc, c) => acc + Number(c.quantity || 0), 0)
+}
+
+function renderizarComandaPdv() {
+    if (!PDV_LISTA_COMANDA) return
+    PDV_LISTA_COMANDA.replaceChildren()
+
+    const totalItens = comandaPdvItens.reduce((acc, item) => acc + Number(item.quantity || 0), 0)
+    if (PDV_TITULO_ITENS_PEDIDO) {
+        PDV_TITULO_ITENS_PEDIDO.textContent = `Itens do Pedido (${totalItens})`
+    }
+
+    if (comandaPdvItens.length === 0) {
+        PDV_LISTA_COMANDA.appendChild(
+            criarTexto('p', 'Nenhum item adicionado à comanda. Clique em Produtos (F3) ou digite na busca.', 'pdv-empty-text')
+        )
+        atualizarPreviewTotalPdv()
+        return
+    }
+
+    comandaPdvItens.forEach((item, idx) => {
+        const linha = document.createElement('div')
+        linha.className = 'pdv__comanda__linha order-item-row'
+
+        linha.appendChild(criarTexto('span', `${item.quantity}x`, 'order-item-qty order-money'))
+
+        const info = document.createElement('div')
+        info.className = 'pdv__comanda__info'
+        info.appendChild(criarTexto('strong', String(item.name || 'Item')))
+        if (exibicaoCompletaPdv && item.notes) {
+            info.appendChild(criarTexto('small', `Obs: ${item.notes}`, 'pdv__comanda__detalhe'))
+        }
+        if (exibicaoCompletaPdv && Array.isArray(item.addons)) {
+            for (const addon of item.addons) {
+                info.appendChild(
+                    criarTexto(
+                        'small',
+                        `+ ${addon.quantity}x ${addon.name} (${formatarMoeda(Number(addon.price) * Number(addon.quantity))})`,
+                        'pdv__comanda__detalhe'
+                    )
+                )
+            }
+        }
+        linha.appendChild(info)
+
+        linha.appendChild(
+            criarTexto('span', formatarMoeda(calcularTotalLinhaPdv(item)), 'order-item-price order-money')
+        )
+
+        const iconeImpresso = criarTexto('span', '🖨', 'order-item-printer')
+        iconeImpresso.setAttribute('aria-hidden', 'true')
+        linha.appendChild(iconeImpresso)
+
+        const controles = document.createElement('div')
+        controles.className = 'pdv__comanda__controles'
+
+        const btnMenos = document.createElement('button')
+        btnMenos.type = 'button'
+        btnMenos.className = 'btn-mini'
+        btnMenos.textContent = '-'
+        btnMenos.disabled = pedidoPdvBloqueado
+        btnMenos.addEventListener('click', () => {
+            if (pedidoPdvBloqueado) return
+            item.quantity -= item.step
+            if (item.quantity <= 0) {
+                comandaPdvItens.splice(idx, 1)
+            }
+            renderizarComandaPdv()
+        })
+
+        const btnMais = document.createElement('button')
+        btnMais.type = 'button'
+        btnMais.className = 'btn-mini'
+        btnMais.textContent = '+'
+        btnMais.disabled = pedidoPdvBloqueado
+        btnMais.addEventListener('click', () => {
+            if (pedidoPdvBloqueado) return
+            if (item.tipo === 'menu' && item.stock !== null) {
+                const totalAtual = somarQuantidadeMenuNaComandaPdv(item.id)
+                if (totalAtual + item.step > item.stock) {
+                    mostrarMensagemElemento(
+                        MENSAGEM_PDV,
+                        `Estoque máximo disponível para ${item.name}: ${item.stock}.`,
+                        'erro'
+                    )
+                    return
+                }
+            }
+            item.quantity += item.step
+            renderizarComandaPdv()
+        })
+
+        const btnRemover = document.createElement('button')
+        btnRemover.type = 'button'
+        btnRemover.className = 'btn-mini btn-mini--danger pdv__comanda__remover'
+        btnRemover.textContent = '×'
+        btnRemover.setAttribute('aria-label', `Remover ${item.name}`)
+        btnRemover.disabled = pedidoPdvBloqueado
+        btnRemover.addEventListener('click', () => {
+            if (pedidoPdvBloqueado) return
+            comandaPdvItens.splice(idx, 1)
+            renderizarComandaPdv()
+        })
+
+        controles.appendChild(btnMenos)
+        controles.appendChild(btnMais)
+        controles.appendChild(btnRemover)
+        linha.appendChild(controles)
+        PDV_LISTA_COMANDA.appendChild(linha)
+    })
+
+    atualizarPreviewTotalPdv()
+}
+
+function atualizarSubtotalItemPdv() {
+    if (!itemPdvEmEdicao) return
+    if (PDV_ITEM_QTD) {
+        PDV_ITEM_QTD.textContent = String(itemPdvEmEdicao.quantity)
+    }
+    let total = Number(itemPdvEmEdicao.item.price || 0) * Number(itemPdvEmEdicao.quantity || 0)
+    for (const [nomeAddon, qtdAddon] of itemPdvEmEdicao.addons.entries()) {
+        if (qtdAddon <= 0) continue
+        const ref = ADICIONAIS_PDV.find((a) => a.name === nomeAddon)
+        if (ref) total += Number(ref.price) * qtdAddon
+    }
+    if (PDV_ITEM_SUBTOTAL) {
+        PDV_ITEM_SUBTOTAL.textContent = formatarMoeda(total)
+    }
+}
+
+function fecharPopoverProdutosPdv() {
+    if (PDV_POPOVER_PRODUTOS) {
+        PDV_POPOVER_PRODUTOS.hidden = true
+    }
+}
+
+function abrirModalItemPdv(origemTipo, item) {
+    if (pedidoPdvBloqueado) {
+        mostrarMensagemElemento(MENSAGEM_PDV, 'Pedido bloqueado (F8). Desbloqueie para alterar itens.', 'erro')
+        return
+    }
+    if (origemTipo === 'menu' && item.stock != null && Number(item.stock) <= 0) {
+        return
+    }
+    fecharPopoverProdutosPdv()
+
+    const step = origemTipo === 'unit' ? obterPassoUnit(item) : 1
+    itemPdvEmEdicao = {
+        tipo: origemTipo,
+        item,
+        step,
+        quantity: step,
+        addons: new Map(),
+    }
+
+    if (PDV_ITEM_NOME) {
+        PDV_ITEM_NOME.textContent = String(item.name || 'Item')
+    }
+
+    if (PDV_ITEM_OBS_RAPIDAS) {
+        PDV_ITEM_OBS_RAPIDAS.replaceChildren()
+        for (const obs of OBS_RAPIDAS_PDV) {
+            const label = document.createElement('label')
+            label.className = 'pdv__check__label'
+            const chk = document.createElement('input')
+            chk.type = 'checkbox'
+            chk.value = obs
+            label.appendChild(chk)
+            label.appendChild(document.createTextNode(obs))
+            PDV_ITEM_OBS_RAPIDAS.appendChild(label)
+        }
+    }
+
+    if (PDV_ITEM_OBS_LIVRE) {
+        PDV_ITEM_OBS_LIVRE.value = ''
+    }
+
+    if (PDV_ITEM_FICHA_TECNICA) {
+        PDV_ITEM_FICHA_TECNICA.replaceChildren()
+        const ingredientes = extrairIngredientesPdv(item.ingredients)
+        if (ingredientes.length === 0) {
+            PDV_ITEM_FICHA_TECNICA.appendChild(criarTexto('p', 'Sem ficha técnica cadastrada.', 'pdv-empty-text'))
+        } else {
+            for (const ing of ingredientes) {
+                const label = document.createElement('label')
+                label.className = 'pdv__check__label'
+                const chk = document.createElement('input')
+                chk.type = 'checkbox'
+                chk.value = ing
+                chk.checked = true
+                label.appendChild(chk)
+                label.appendChild(document.createTextNode(ing))
+                PDV_ITEM_FICHA_TECNICA.appendChild(label)
+            }
+        }
+    }
+
+    if (PDV_ITEM_COMPLEMENTOS) {
+        PDV_ITEM_COMPLEMENTOS.replaceChildren()
+        for (const addon of ADICIONAIS_PDV) {
+            const row = document.createElement('div')
+            row.className = 'pdv__complemento__linha'
+            row.appendChild(criarTexto('span', `${addon.name} (${formatarMoeda(addon.price)})`))
+
+            const ctrl = document.createElement('div')
+            ctrl.className = 'pdv__complemento__controles'
+
+            const btnMenos = document.createElement('button')
+            btnMenos.type = 'button'
+            btnMenos.className = 'btn-mini'
+            btnMenos.textContent = '-'
+            btnMenos.dataset.addon = addon.name
+            btnMenos.setAttribute('data-addon', addon.name)
+
+            const qtdSpan = criarTexto('span', '0', 'order-money')
+
+            const btnMais = document.createElement('button')
+            btnMais.type = 'button'
+            btnMais.className = 'btn-mini'
+            btnMais.textContent = '+'
+            btnMais.dataset.addon = addon.name
+            btnMais.setAttribute('data-addon', addon.name)
+
+            const atualizarQtdAddon = (delta) => {
+                const atual = itemPdvEmEdicao ? (itemPdvEmEdicao.addons.get(addon.name) || 0) : 0
+                const proximo = Math.max(0, atual + delta)
+                if (itemPdvEmEdicao) {
+                    if (proximo === 0) {
+                        itemPdvEmEdicao.addons.delete(addon.name)
+                    } else {
+                        itemPdvEmEdicao.addons.set(addon.name, proximo)
+                    }
+                }
+                qtdSpan.textContent = String(proximo)
+                atualizarSubtotalItemPdv()
+            }
+
+            btnMenos.addEventListener('click', () => atualizarQtdAddon(-1))
+            btnMais.addEventListener('click', () => atualizarQtdAddon(1))
+
+            ctrl.appendChild(btnMenos)
+            ctrl.appendChild(qtdSpan)
+            ctrl.appendChild(btnMais)
+            row.appendChild(ctrl)
+            PDV_ITEM_COMPLEMENTOS.appendChild(row)
+        }
+    }
+
+    atualizarSubtotalItemPdv()
+    abrirModalPdv(MODAL_PDV_ITEM)
+}
+
+function confirmarItemPdv() {
+    if (!itemPdvEmEdicao) return
+    if (pedidoPdvBloqueado) {
+        fecharModalPdv(MODAL_PDV_ITEM)
+        itemPdvEmEdicao = null
+        mostrarMensagemElemento(MENSAGEM_PDV, 'Pedido bloqueado (F8). Desbloqueie para alterar itens.', 'erro')
+        return
+    }
+
+    const { tipo, item, step, quantity, addons } = itemPdvEmEdicao
+    const idNum = Number(item.id)
+    const estoqueNum = item.stock != null && Number.isFinite(Number(item.stock)) ? Number(item.stock) : null
+
+    if (tipo === 'menu' && estoqueNum !== null) {
+        const jaNaComanda = somarQuantidadeMenuNaComandaPdv(idNum)
+        if (jaNaComanda + quantity > estoqueNum) {
+            mostrarMensagemElemento(MENSAGEM_PDV, `Estoque insuficiente para ${item.name}.`, 'erro')
+            return
+        }
+    }
+
+    const partesObs = []
+    if (PDV_ITEM_OBS_RAPIDAS) {
+        for (const chk of PDV_ITEM_OBS_RAPIDAS.querySelectorAll('input[type="checkbox"]')) {
+            if (chk.checked && chk.value) {
+                partesObs.push(String(chk.value).trim())
+            }
+        }
+    }
+    if (PDV_ITEM_FICHA_TECNICA) {
+        for (const chk of PDV_ITEM_FICHA_TECNICA.querySelectorAll('input[type="checkbox"]')) {
+            if (!chk.checked && chk.value) {
+                partesObs.push(`Sem ${String(chk.value).trim()}`)
+            }
+        }
+    }
+    const obsLivre = lerTexto(PDV_ITEM_OBS_LIVRE)
+    if (obsLivre) {
+        partesObs.push(obsLivre)
+    }
+    const notes = partesObs.join(', ').slice(0, 255)
+
+    const addonsLista = []
+    for (const [nomeAddon, qtdAddon] of addons.entries()) {
+        if (qtdAddon <= 0) continue
+        const ref = ADICIONAIS_PDV.find((a) => a.name === nomeAddon)
+        if (ref) {
+            addonsLista.push({ name: ref.name, price: ref.price, quantity: qtdAddon })
+        }
+    }
+    addonsLista.sort((a, b) => a.name.localeCompare(b.name))
+    const assinaturaAddons = addonsLista.map((a) => `${a.name}:${a.quantity}`).join('|')
+
+    const existente = comandaPdvItens.find((c) => {
+        if (c.tipo !== tipo || c.id !== idNum || (c.notes || '') !== notes) return false
+        const sigC = (c.addons || [])
+            .slice()
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map((a) => `${a.name}:${a.quantity}`)
+            .join('|')
+        return sigC === assinaturaAddons
+    })
+
+    if (existente) {
+        existente.quantity += quantity
+    } else {
+        comandaPdvItens.push({
+            tipo,
+            id: idNum,
+            name: String(item.name || 'Item'),
+            price: Number(item.price || 0),
+            step,
+            stock: estoqueNum,
+            quantity,
+            notes,
+            addons: addonsLista,
+        })
+    }
+
+    mostrarMensagemElemento(MENSAGEM_PDV, '', null)
+    fecharModalPdv(MODAL_PDV_ITEM)
+    itemPdvEmEdicao = null
+    if (PDV_BUSCA_ITEM) PDV_BUSCA_ITEM.value = ''
+    renderizarComandaPdv()
+}
+
+function renderizarCategoriasPdv() {
+    if (!PDV_CATEGORIAS) return
+    PDV_CATEGORIAS.replaceChildren()
+    const categorias = ['Todas']
+    for (const item of menuItemsEmCache) {
+        const cat = String(item.category || '').trim()
+        if (cat && !categorias.includes(cat)) {
+            categorias.push(cat)
+        }
+    }
+    categorias.push('Monte seu Combo (Peças)')
+
+    for (const cat of categorias) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = categoriaPdvAtual === cat ? 'cat-pill active' : 'cat-pill'
+        btn.textContent = cat
+        btn.addEventListener('click', () => {
+            categoriaPdvAtual = cat
+            renderizarCategoriasPdv()
+            renderizarCatalogoPdv()
+        })
+        PDV_CATEGORIAS.appendChild(btn)
+    }
+}
+
+function renderizarCatalogoPdv() {
+    if (!PDV_DROPDOWN_ITENS) return
+    PDV_DROPDOWN_ITENS.replaceChildren()
+    const termo = lerTexto(PDV_BUSCA_ITEM).toLowerCase()
+    const listaExibicao = []
+
+    if (categoriaPdvAtual === 'Monte seu Combo (Peças)') {
+        for (const u of unidadesEmCache) {
+            const texto = `${u.name || ''} ${u.category || ''}`.toLowerCase()
+            if (!termo || texto.includes(termo)) {
+                listaExibicao.push({ origemTipo: 'unit', item: u })
+            }
+        }
+    } else {
+        const menuNomeMatch = []
+        const menuOutrosMatch = []
+        for (const m of menuItemsEmCache) {
+            if (categoriaPdvAtual !== 'Todas' && String(m.category || '').trim() !== categoriaPdvAtual) {
+                continue
+            }
+            const nomeLower = String(m.name || '').toLowerCase()
+            const idStr = `#${m.id}`
+            const texto = `${nomeLower} ${idStr} ${String(m.category || '').toLowerCase()} ${String(m.ingredients || '').toLowerCase()}`
+            if (!termo || nomeLower.includes(termo) || idStr === termo) {
+                menuNomeMatch.push({ origemTipo: 'menu', item: m })
+            } else if (texto.includes(termo)) {
+                menuOutrosMatch.push({ origemTipo: 'menu', item: m })
+            }
+        }
+        listaExibicao.push(...menuNomeMatch, ...menuOutrosMatch)
+        if (categoriaPdvAtual === 'Todas') {
+            for (const u of unidadesEmCache) {
+                const texto = `${u.name || ''} ${u.category || ''}`.toLowerCase()
+                if (!termo || texto.includes(termo)) {
+                    listaExibicao.push({ origemTipo: 'unit', item: u })
+                }
+            }
+        }
+    }
+
+    if (listaExibicao.length === 0) {
+        PDV_DROPDOWN_ITENS.appendChild(criarTexto('p', 'Nenhum item encontrado para este filtro.', 'pdv-empty-text'))
+        return
+    }
+
+    for (const entry of listaExibicao) {
+        const { origemTipo, item } = entry
+        const esgotado = origemTipo === 'menu' && item.stock != null && Number(item.stock) <= 0
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'pdv__dropdown__item'
+
+        let titulo = String(item.name || 'Item')
+        if (origemTipo === 'unit') {
+            titulo += ` — Peça ${item.category || 'Avulsa'} (passo ${obterPassoUnit(item)})`
+        } else if (esgotado) {
+            titulo += ' — Indisponível'
+            btn.disabled = true
+        }
+        btn.appendChild(criarTexto('span', titulo))
+        btn.appendChild(criarTexto('strong', formatarMoeda(item.price), 'order-money'))
+
+        btn.addEventListener('click', () => {
+            if (btn.disabled || esgotado) return
+            abrirModalItemPdv(origemTipo, item)
+        })
+        PDV_DROPDOWN_ITENS.appendChild(btn)
+    }
+}
+
+function abrirPopoverProdutosPdv() {
+    renderizarCategoriasPdv()
+    renderizarCatalogoPdv()
+    if (PDV_POPOVER_PRODUTOS) {
+        PDV_POPOVER_PRODUTOS.hidden = false
+    }
+}
+
+function preencherSelectEnderecosPdv(enderecos) {
+    if (!PDV_SELECT_ENDERECO) return
+    PDV_SELECT_ENDERECO.replaceChildren()
+    const optPadrao = document.createElement('option')
+    optPadrao.value = ''
+    optPadrao.textContent = 'Informar novo endereço abaixo'
+    PDV_SELECT_ENDERECO.appendChild(optPadrao)
+
+    const lista = Array.isArray(enderecos) ? enderecos : []
+    for (const end of lista) {
+        const opt = document.createElement('option')
+        opt.value = String(end.id)
+        const nomeLabel = end.name ? `${end.name}: ` : ''
+        opt.textContent = `${nomeLabel}${end.rua || ''}, ${end.numero_casa || 'S/N'} — ${end.bairro || ''}`
+        PDV_SELECT_ENDERECO.appendChild(opt)
+    }
+}
+
+async function buscarCepPdv(cepBruto, campos, chaveAlvo, elementoMensagemErro) {
+    const cepLimpo = limparDigitos(cepBruto)
+    if (cepLimpo.length !== 8) return null
+
+    const reqAtual = chaveAlvo === 'pdvCliente' ? ++sequenciaCepPdvCliente : ++sequenciaCepPdv
+    const res = await requisicaoApi(`/cep/${cepLimpo}`, { method: 'GET' })
+    const seqAtual = chaveAlvo === 'pdvCliente' ? sequenciaCepPdvCliente : sequenciaCepPdv
+    if (reqAtual !== seqAtual) return null
+    if (campos.cep && limparDigitos(campos.cep.value) !== cepLimpo) return null
+
+    const destino = elementoMensagemErro || MENSAGEM_PDV
+    if (!res.ok || !res.dados) {
+        mostrarMensagemElemento(destino, res.erro || 'CEP não encontrado. Preencha o endereço manualmente.', 'erro')
+        return null
+    }
+
+    if (campos.estado) campos.estado.value = String(res.dados.estado || 'ES').toUpperCase()
+    if (campos.rua) campos.rua.value = String(res.dados.rua || '')
+    if (campos.bairro) campos.bairro.value = String(res.dados.bairro || '')
+    if (campos.cidade) campos.cidade.value = String(res.dados.cidade || '')
+    mostrarMensagemElemento(destino, '', null)
+    return res.dados
+}
+
+async function consultarCepEntregaPdv() {
+    if (!PDV_CEP) return
+    const dadosCep = await buscarCepPdv(
+        PDV_CEP.value,
+        {
+            cep: PDV_CEP,
+            estado: PDV_ESTADO,
+            rua: PDV_RUA,
+            bairro: PDV_BAIRRO,
+            cidade: PDV_CIDADE,
+        },
+        'pdv',
+        MENSAGEM_PDV
+    )
+    if (!dadosCep) return
+
+    if (dadosCep.delivery && dadosCep.delivery.to_be_arranged) {
+        taxaEntregaPdvCalculada = 0
+        taxaEntregaACombinarPdv = true
+        if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = 'Taxa de entrega: A combinar para este endereço.'
+    } else if (dadosCep.delivery && dadosCep.delivery.fee !== undefined && dadosCep.delivery.fee !== null) {
+        taxaEntregaPdvCalculada = Number(dadosCep.delivery.fee) || 0
+        taxaEntregaACombinarPdv = false
+        if (PDV_TAXA_INFO) {
+            PDV_TAXA_INFO.textContent = `Taxa de entrega calculada: ${formatarMoeda(taxaEntregaPdvCalculada)}`
+        }
+    } else {
+        taxaEntregaPdvCalculada = 0
+        taxaEntregaACombinarPdv = false
+        if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = ''
+    }
+    atualizarPreviewTotalPdv()
+}
+
+function aplicarEnderecoPdv(end) {
+    if (!end) return
+    if (PDV_CEP) PDV_CEP.value = mascaraCep(end.CEP || '')
+    if (PDV_ESTADO) PDV_ESTADO.value = String(end.estado || 'ES').toUpperCase()
+    if (PDV_RUA) PDV_RUA.value = String(end.rua || '')
+    if (PDV_NUMERO) PDV_NUMERO.value = String(end.numero_casa || '')
+    if (PDV_BAIRRO) PDV_BAIRRO.value = String(end.bairro || '')
+    if (PDV_CIDADE) PDV_CIDADE.value = String(end.cidade || '')
+    if (PDV_REFERENCIA) PDV_REFERENCIA.value = String(end.referencia || '')
+    if (limparDigitos(end.CEP || '').length === 8) {
+        consultarCepEntregaPdv()
+    } else {
+        atualizarPreviewTotalPdv()
+    }
+}
+
+function atualizarResumoClientePdv() {
+    const resumo = clientePdvSelecionado
+        ? `Cliente: ${clientePdvSelecionado.name || 'Cliente'} (${
+              clientePdvSelecionado.phone ? mascaraTelefone(clientePdvSelecionado.phone) : 'Sem telefone'
+          })`
+        : ''
+
+    if (PDV_RESUMO_CLIENTE_PILL) {
+        PDV_RESUMO_CLIENTE_PILL.textContent = resumo
+        PDV_RESUMO_CLIENTE_PILL.hidden = !resumo
+    }
+    if (PDV_CLIENTE_SELECIONADO_MODAL) {
+        PDV_CLIENTE_SELECIONADO_MODAL.textContent = resumo
+        PDV_CLIENTE_SELECIONADO_MODAL.hidden = !resumo
+    }
+}
+
+function selecionarClientePdv(cli) {
+    clientePdvSelecionado = cli
+    if (PDV_RESULTADOS_CLIENTE) {
+        PDV_RESULTADOS_CLIENTE.replaceChildren()
+        PDV_RESULTADOS_CLIENTE.hidden = true
+    }
+    if (BTN_PDV_CADASTRAR_TERMO) {
+        BTN_PDV_CADASTRAR_TERMO.hidden = true
+    }
+    atualizarResumoClientePdv()
+
+    const enderecos = Array.isArray(cli && cli.addresses) ? cli.addresses : []
+    preencherSelectEnderecosPdv(enderecos)
+    if (enderecos.length > 0) {
+        if (PDV_SELECT_ENDERECO) PDV_SELECT_ENDERECO.value = String(enderecos[0].id)
+        aplicarEnderecoPdv(enderecos[0])
+    }
+    fecharModalPdv(MODAL_PDV_CLIENTE)
+}
+
+async function buscarClientesPdv() {
+    if (!PDV_RESULTADOS_CLIENTE) return
+    const termo = lerTexto(PDV_BUSCA_CLIENTE)
+    if (!termo) {
+        PDV_RESULTADOS_CLIENTE.replaceChildren()
+        PDV_RESULTADOS_CLIENTE.hidden = true
+        if (BTN_PDV_CADASTRAR_TERMO) BTN_PDV_CADASTRAR_TERMO.hidden = true
+        return
+    }
+
+    const seqAtual = ++sequenciaBuscaClientePdv
+    const res = await requisicaoApi(`/admin/customers/search?q=${encodeURIComponent(termo)}`, {
+        method: 'GET',
+        comAuth: true,
+    })
+    if (seqAtual !== sequenciaBuscaClientePdv) return
+
+    PDV_RESULTADOS_CLIENTE.replaceChildren()
+    const lista = res.ok ? extrairLista(res.dados) : []
+    if (lista.length === 0) {
+        PDV_RESULTADOS_CLIENTE.appendChild(
+            criarTexto('p', `Nenhum cliente encontrado para "${termo}".`, 'admin__sugestao__vazia')
+        )
+        PDV_RESULTADOS_CLIENTE.hidden = false
+        if (BTN_PDV_CADASTRAR_TERMO) {
+            BTN_PDV_CADASTRAR_TERMO.textContent = `Cadastrar "${termo}"`
+            BTN_PDV_CADASTRAR_TERMO.hidden = false
+        }
+        return
+    }
+
+    if (BTN_PDV_CADASTRAR_TERMO) BTN_PDV_CADASTRAR_TERMO.hidden = true
+    for (const cli of lista) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'admin__sugestao__item'
+        const fone = cli.phone ? mascaraTelefone(cli.phone) : 'Sem telefone'
+        btn.textContent = `${cli.name || 'Cliente'} — ${fone}`
+        btn.addEventListener('click', () => {
+            selecionarClientePdv(cli)
+        })
+        PDV_RESULTADOS_CLIENTE.appendChild(btn)
+    }
+    PDV_RESULTADOS_CLIENTE.hidden = false
+}
+
+function abrirModalNovoClientePdv(prefill) {
+    const dados = prefill || {}
+    if (PDV_CAD_NOME) PDV_CAD_NOME.value = String(dados.nome || '')
+    if (PDV_CAD_TELEFONE) PDV_CAD_TELEFONE.value = String(dados.telefone || '')
+    if (PDV_CAD_CPF) PDV_CAD_CPF.value = ''
+    if (PDV_CAD_CEP) PDV_CAD_CEP.value = ''
+    if (PDV_CAD_ESTADO) PDV_CAD_ESTADO.value = 'ES'
+    if (PDV_CAD_RUA) PDV_CAD_RUA.value = ''
+    if (PDV_CAD_NUMERO) PDV_CAD_NUMERO.value = ''
+    if (PDV_CAD_BAIRRO) PDV_CAD_BAIRRO.value = ''
+    if (PDV_CAD_CIDADE) PDV_CAD_CIDADE.value = ''
+    if (PDV_CAD_REFERENCIA) PDV_CAD_REFERENCIA.value = ''
+    if (PDV_CAD_APELIDO) PDV_CAD_APELIDO.value = 'Principal'
+    abrirModalPdv(MODAL_PDV_NOVO_CLIENTE, MENSAGEM_MODAL_PDV_NOVO_CLIENTE)
+}
+
+function atualizarVisibilidadeModalidadePdv() {
+    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+    if (PDV_GRUPO_ENTREGA) {
+        PDV_GRUPO_ENTREGA.hidden = modalidade !== 'delivery'
+    }
+    if (PDV_GRUPO_MESA) {
+        PDV_GRUPO_MESA.hidden = modalidade !== 'dine_in'
+    }
+    atualizarPreviewTotalPdv()
+}
+
+function alternarBloqueioComandaPdv(forcarEstado) {
+    pedidoPdvBloqueado = forcarEstado !== undefined ? Boolean(forcarEstado) : !pedidoPdvBloqueado
+    if (PDV_BLOQUEAR_PEDIDO) {
+        PDV_BLOQUEAR_PEDIDO.checked = pedidoPdvBloqueado
+    }
+    if (pedidoPdvBloqueado) {
+        mostrarMensagemElemento(MENSAGEM_PDV, 'Pedido bloqueado (F8). Desbloqueie para editar itens.', null)
+    } else {
+        mostrarMensagemElemento(MENSAGEM_PDV, '', null)
+    }
+    renderizarComandaPdv()
+}
+
+function renderizarResumoItensPagamentoPdv() {
+    if (!PDV_PAGAMENTO_RESUMO_ITENS) return
+    PDV_PAGAMENTO_RESUMO_ITENS.replaceChildren()
+    const mostrarObs = PDV_PAGAMENTO_MOSTRAR_OBS ? Boolean(PDV_PAGAMENTO_MOSTRAR_OBS.checked) : true
+
+    for (const item of comandaPdvItens) {
+        const row = document.createElement('div')
+        row.className = 'payment-summary__row'
+
+        const esq = document.createElement('div')
+        esq.appendChild(document.createTextNode(`${item.quantity}x ${item.name}`))
+        if (mostrarObs && item.notes) {
+            esq.appendChild(criarTexto('small', `Obs: ${item.notes}`, 'payment-summary__obs'))
+        }
+        if (mostrarObs && Array.isArray(item.addons) && item.addons.length > 0) {
+            const listaAddons = item.addons.map((a) => `+ ${a.quantity}x ${a.name}`).join(', ')
+            esq.appendChild(criarTexto('small', listaAddons, 'payment-summary__obs'))
+        }
+        row.appendChild(esq)
+        row.appendChild(criarTexto('span', formatarMoeda(calcularTotalLinhaPdv(item)), 'order-money'))
+        PDV_PAGAMENTO_RESUMO_ITENS.appendChild(row)
+    }
+
+    const taxa = calcularTaxaEntregaComandaPdv()
+    if (taxa > 0) {
+        const rowTaxa = document.createElement('div')
+        rowTaxa.className = 'payment-summary__row'
+        rowTaxa.appendChild(criarTexto('span', 'Taxa de entrega'))
+        rowTaxa.appendChild(criarTexto('span', formatarMoeda(taxa), 'order-money'))
+        PDV_PAGAMENTO_RESUMO_ITENS.appendChild(rowTaxa)
+    }
+}
+
+function calcularTotaisPagamentoPdv() {
+    const totalPagar = calcularTotalComandaPdv()
+    const totalPagoRaw = pagamentosPdv.reduce((acc, p) => acc + Number(p.valor || 0), 0)
+    const totalPago = Math.round(totalPagoRaw * 100) / 100
+    const falta = Math.max(0, Math.round((totalPagar - totalPago) * 100) / 100)
+    const troco = Math.max(0, Math.round((totalPago - totalPagar) * 100) / 100)
+    return { totalPagar, totalPago, falta, troco }
+}
+
+function renderizarPagamentosPdv() {
+    const { totalPagar, totalPago, falta, troco } = calcularTotaisPagamentoPdv()
+
+    if (PDV_PAGAMENTO_TOTAL_PAGAR) {
+        PDV_PAGAMENTO_TOTAL_PAGAR.textContent = formatarMoeda(totalPagar)
+    }
+    if (PDV_PAGAMENTO_FALTA) {
+        PDV_PAGAMENTO_FALTA.textContent = formatarMoeda(falta)
+    }
+    if (PDV_PAGAMENTO_TOTAL_PAGO) {
+        PDV_PAGAMENTO_TOTAL_PAGO.textContent = formatarMoeda(totalPago)
+    }
+    if (PDV_PAGAMENTO_TROCO_INFO) {
+        PDV_PAGAMENTO_TROCO_INFO.textContent = troco > 0 ? `Troco: ${formatarMoeda(troco)}` : ''
+    }
+    if (PDV_VALOR_POR_PESSOA) {
+        const pessoas = PDV_DIVIDIR_PESSOAS ? Math.max(1, Number.parseInt(PDV_DIVIDIR_PESSOAS.value, 10) || 1) : 1
+        PDV_VALOR_POR_PESSOA.textContent = pessoas > 1 ? `${formatarMoeda(totalPagar / pessoas)} / pessoa` : ''
+    }
+
+    const quitado = totalPagar > 0 && falta <= 0.001
+    if (MODAL_PDV_PAGAMENTO) {
+        MODAL_PDV_PAGAMENTO.classList.toggle('is-paid', quitado)
+    }
+
+    if (!PDV_LISTA_PAGAMENTOS) return
+    PDV_LISTA_PAGAMENTOS.replaceChildren()
+
+    if (pagamentosPdv.length === 0) {
+        const vazio = document.createElement('div')
+        vazio.className = 'payment-entries__empty'
+        vazio.appendChild(criarTexto('strong', 'Nenhum Pagamento Adicionado.'))
+        vazio.appendChild(criarTexto('p', 'Escolha uma forma de pagamento acima para lançar.'))
+        PDV_LISTA_PAGAMENTOS.appendChild(vazio)
+        return
+    }
+
+    pagamentosPdv.forEach((pag, idx) => {
+        const row = document.createElement('div')
+        row.className = 'payment-entry'
+
+        const main = document.createElement('div')
+        main.className = 'payment-entry__main'
+        main.appendChild(criarTexto('strong', pag.rotuloExibicao))
+
+        const detalhes = ['Caixa #6']
+        if (pag.pos) detalhes.push(pag.pos)
+        if (pag.aut) detalhes.push(`Aut: ${pag.aut}`)
+        if (pag.nsu) detalhes.push(`NSU: ${pag.nsu}`)
+        if (pag.obs) detalhes.push(pag.obs)
+        main.appendChild(criarTexto('span', detalhes.join(' | '), 'payment-entry__details'))
+        row.appendChild(main)
+
+        row.appendChild(criarTexto('span', `Pago: R$ ${formatarNumeroBr(pag.valor)}`, 'order-money'))
+
+        const btnExcluir = document.createElement('button')
+        btnExcluir.type = 'button'
+        btnExcluir.className = 'payment-entry__remover'
+        btnExcluir.textContent = '🗑'
+        btnExcluir.setAttribute('aria-label', `Remover pagamento ${pag.rotuloExibicao}`)
+        btnExcluir.addEventListener('click', () => {
+            pagamentosPdv.splice(idx, 1)
+            renderizarPagamentosPdv()
+        })
+        row.appendChild(btnExcluir)
+
+        PDV_LISTA_PAGAMENTOS.appendChild(row)
+    })
+}
+
+function atualizarBotoesBandeiraSubmodal() {
+    if (!PDV_SUBMODAL_PAGAMENTO) return
+    const botoes = PDV_SUBMODAL_PAGAMENTO.querySelectorAll('.btn-card-brand')
+    for (const btn of botoes) {
+        const marca = btn.getAttribute('data-bandeira') || btn.dataset.bandeira || ''
+        btn.classList.toggle('ativa', marca === bandeiraSubmodalAtual)
+    }
+}
+
+function fecharSubmodalPagamentoPdv() {
+    metodoSubmodalAtual = null
+    if (PDV_SUBMODAL_PAGAMENTO) {
+        PDV_SUBMODAL_PAGAMENTO.classList.remove('is-open')
+        PDV_SUBMODAL_PAGAMENTO.hidden = true
+    }
+    mostrarMensagemElemento(MENSAGEM_SUBMODAL_PAGAMENTO, '', null)
+}
+
+function abrirSubmodalPagamentoPdv(metodoChave) {
+    const meta = METODOS_PAGAMENTO_PDV[metodoChave]
+    if (!meta || !PDV_SUBMODAL_PAGAMENTO) return
+
+    metodoSubmodalAtual = metodoChave
+    bandeiraSubmodalAtual = ''
+    mostrarMensagemElemento(MENSAGEM_SUBMODAL_PAGAMENTO, '', null)
+
+    if (PDV_SUBMODAL_TITULO) {
+        PDV_SUBMODAL_TITULO.textContent = `Lançar ${meta.rotulo}`
+    }
+    if (PDV_SUBMODAL_VALOR) PDV_SUBMODAL_VALOR.value = '0,00'
+    if (PDV_SUBMODAL_OBS) PDV_SUBMODAL_OBS.value = ''
+    if (PDV_SUBMODAL_POS) PDV_SUBMODAL_POS.value = ''
+    if (PDV_SUBMODAL_AUT) PDV_SUBMODAL_AUT.value = ''
+    if (PDV_SUBMODAL_NSU) PDV_SUBMODAL_NSU.value = ''
+    if (PDV_SUBMODAL_BLOCO_CARTAO) {
+        PDV_SUBMODAL_BLOCO_CARTAO.hidden = !meta.exigeBandeira
+    }
+    atualizarBotoesBandeiraSubmodal()
+
+    const { falta } = calcularTotaisPagamentoPdv()
+    if (BTN_PDV_SUBMODAL_FALTANDO) {
+        BTN_PDV_SUBMODAL_FALTANDO.textContent = `[B] ${formatarNumeroBr(falta)} (Faltando)`
+    }
+
+    PDV_SUBMODAL_PAGAMENTO.hidden = false
+    PDV_SUBMODAL_PAGAMENTO.classList.add('is-open')
+}
+
+function salvarLancamentoPagamentoPdv() {
+    if (!metodoSubmodalAtual) return
+    const meta = METODOS_PAGAMENTO_PDV[metodoSubmodalAtual]
+    if (!meta) return
+
+    const valor = parseValorMonetarioPdv(PDV_SUBMODAL_VALOR ? PDV_SUBMODAL_VALOR.value : '')
+    if (!Number.isFinite(valor) || valor <= 0) {
+        mostrarMensagemElemento(MENSAGEM_SUBMODAL_PAGAMENTO, 'Informe um valor maior que zero.', 'erro')
+        return
+    }
+
+    const bandeira = meta.exigeBandeira ? bandeiraSubmodalAtual : ''
+    const rotuloExibicao = bandeira ? `${meta.rotulo} (${bandeira})` : meta.rotulo
+
+    pagamentosPdv.push({
+        id: proximoIdPagamentoPdv++,
+        metodoChave: metodoSubmodalAtual,
+        metodoApi: meta.metodoApi,
+        rotulo: meta.rotulo,
+        rotuloExibicao,
+        bandeira,
+        valor: Math.round(valor * 100) / 100,
+        obs: lerTexto(PDV_SUBMODAL_OBS).slice(0, 160),
+        pos: PDV_SUBMODAL_POS ? String(PDV_SUBMODAL_POS.value || '').trim() : '',
+        aut: lerTexto(PDV_SUBMODAL_AUT).slice(0, 40),
+        nsu: lerTexto(PDV_SUBMODAL_NSU).slice(0, 40),
+    })
+
+    fecharSubmodalPagamentoPdv()
+    renderizarPagamentosPdv()
+}
+
+function abrirModalPagamentoPdv() {
+    mostrarMensagemElemento(MENSAGEM_PDV, '', null)
+    if (comandaPdvItens.length === 0) {
+        mostrarMensagemElemento(MENSAGEM_PDV, 'Adicione ao menos um item à comanda do PDV.', 'erro')
+        return
+    }
+
+    if (TITULO_MODAL_PDV_PAGAMENTO) {
+        const qtd = comandaPdvItens.reduce((acc, i) => acc + Number(i.quantity || 0), 0)
+        TITULO_MODAL_PDV_PAGAMENTO.textContent = `Pagamento — Comanda PDV (${qtd} un.)`
+    }
+    if (PDV_PAGAMENTO_CLIENTE_FAIXA) {
+        if (clientePdvSelecionado) {
+            const fone = clientePdvSelecionado.phone ? mascaraTelefone(clientePdvSelecionado.phone) : 'Sem telefone'
+            PDV_PAGAMENTO_CLIENTE_FAIXA.textContent = `Cliente: ${clientePdvSelecionado.name || 'Cliente'} (${fone})`
+        } else {
+            PDV_PAGAMENTO_CLIENTE_FAIXA.textContent = 'Nenhum Cliente Selecionado.'
+        }
+    }
+
+    fecharSubmodalPagamentoPdv()
+    renderizarResumoItensPagamentoPdv()
+    renderizarPagamentosPdv()
+    abrirModalPdv(MODAL_PDV_PAGAMENTO, MENSAGEM_MODAL_PDV_PAGAMENTO)
+}
+
+function consolidarPagamentoModalPdv() {
+    const { totalPagar, totalPago } = calcularTotaisPagamentoPdv()
+    const temDebito = pagamentosPdv.some((p) => p.metodoChave === 'debito')
+    const temCredito = pagamentosPdv.some((p) => p.metodoChave === 'credito')
+
+    let metodoApi = 'Pix'
+    if (temDebito && temCredito) {
+        metodoApi = 'Cartão Crédito e Débito'
+    } else if (pagamentosPdv.length > 0) {
+        const ordenados = pagamentosPdv.slice().sort((a, b) => b.valor - a.valor)
+        metodoApi = ordenados[0].metodoApi
+    }
+
+    const temDinheiro = pagamentosPdv.some((p) => p.metodoChave === 'dinheiro')
+    const changeFor = temDinheiro && totalPago > totalPagar ? Math.round(totalPago * 100) / 100 : undefined
+
+    const resumoParcelas = pagamentosPdv.map((p) => {
+        const extras = []
+        if (p.aut) extras.push(`Aut:${p.aut}`)
+        if (p.obs) extras.push(p.obs)
+        const sufixo = extras.length > 0 ? ` (${extras.join(', ')})` : ''
+        return `${p.rotuloExibicao} R$ ${formatarNumeroBr(p.valor)}${sufixo}`
+    })
+
+    return {
+        metodoApi,
+        changeFor,
+        resumoTexto: resumoParcelas.length > 0 ? `Pagamentos PDV: ${resumoParcelas.join(' + ')}` : '',
+    }
+}
+
+function resetarComandaPdv() {
+    categoriaPdvAtual = 'Todas'
+    comandaPdvItens = []
+    itemPdvEmEdicao = null
+    clientePdvSelecionado = null
+    taxaEntregaPdvCalculada = 0
+    taxaEntregaACombinarPdv = false
+    pedidoPdvBloqueado = false
+    exibicaoCompletaPdv = true
+    pagamentosPdv = []
+    fecharSubmodalPagamentoPdv()
+    fecharPopoverProdutosPdv()
+    if (MODAL_PDV_PAGAMENTO) MODAL_PDV_PAGAMENTO.classList.remove('is-paid')
+    if (PDV_BLOQUEAR_PEDIDO) PDV_BLOQUEAR_PEDIDO.checked = false
+    if (PDV_EXIBICAO_COMPLETA) PDV_EXIBICAO_COMPLETA.checked = true
+    if (PDV_DIVIDIR_PESSOAS) PDV_DIVIDIR_PESSOAS.value = '1'
+    if (PDV_BUSCA_ITEM) PDV_BUSCA_ITEM.value = ''
+    if (PDV_OBSERVACOES) PDV_OBSERVACOES.value = ''
+    if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = ''
+    if (PDV_TAXA_MANUAL) PDV_TAXA_MANUAL.value = ''
+    if (PDV_TROCO_PARA) PDV_TROCO_PARA.value = ''
+    if (PDV_ENCOMENDA) PDV_ENCOMENDA.checked = false
+    if (PDV_ENCOMENDA_NOTA) PDV_ENCOMENDA_NOTA.value = ''
+    if (PDV_HORA_INICIO_COMANDA) {
+        PDV_HORA_INICIO_COMANDA.textContent = `Iniciado em ${formatarDataHoraBrtPedido(new Date())}`
+    }
+    preencherSelectEnderecosPdv([])
+    atualizarResumoClientePdv()
+    atualizarVisibilidadeModalidadePdv()
+    renderizarComandaPdv()
+}
+
+async function finalizarPedidoPdv(opcoes = {}) {
+    if (
+        enviandoPdv ||
+        (BTN_PDV_IMPRIMIR_F9 && BTN_PDV_IMPRIMIR_F9.disabled) ||
+        (BTN_PDV_PAGAMENTO_FINALIZAR && BTN_PDV_PAGAMENTO_FINALIZAR.disabled) ||
+        (BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR && BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR.disabled)
+    ) {
+        return
+    }
+    const viaModalPag = Boolean(opcoes && opcoes.viaModalPagamento)
+    const alvoMensagem = viaModalPag ? MENSAGEM_MODAL_PDV_PAGAMENTO : MENSAGEM_PDV
+    mostrarMensagemElemento(MENSAGEM_PDV, '', null)
+    mostrarMensagemElemento(MENSAGEM_MODAL_PDV_PAGAMENTO, '', null)
+
+    if (comandaPdvItens.length === 0) {
+        mostrarMensagemElemento(alvoMensagem, 'Adicione ao menos um item à comanda do PDV.', 'erro')
+        return
+    }
+
+    if (!clientePdvSelecionado) {
+        mostrarMensagemElemento(alvoMensagem, 'Vincule ou cadastre um cliente (F11) antes de finalizar.', 'erro')
+        return
+    }
+
+    if (viaModalPag && pagamentosPdv.length === 0) {
+        mostrarMensagemElemento(MENSAGEM_MODAL_PDV_PAGAMENTO, 'Lance ao menos um pagamento antes de finalizar.', 'erro')
+        return
+    }
+
+    const orderItems = comandaPdvItens
+        .filter((i) => i.tipo === 'menu')
+        .map((i) => {
+            const payloadItem = { menu_item_id: i.id, quantity: i.quantity }
+            if (i.notes) payloadItem.notes = i.notes
+            return payloadItem
+        })
+    const unitItems = comandaPdvItens
+        .filter((i) => i.tipo === 'unit')
+        .map((i) => ({ unit_id: i.id, quantity: i.quantity }))
+
+    const obsUnidades = comandaPdvItens
+        .filter((i) => i.tipo === 'unit' && i.notes)
+        .map((i) => `${i.quantity}x ${i.name}: ${i.notes}`)
+
+    const addonsMapa = new Map()
+    for (const item of comandaPdvItens) {
+        if (!Array.isArray(item.addons)) continue
+        for (const addon of item.addons) {
+            addonsMapa.set(addon.name, (addonsMapa.get(addon.name) || 0) + Number(addon.quantity || 0))
+        }
+    }
+
+    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+    const encomendaAtiva = Boolean(PDV_ENCOMENDA && PDV_ENCOMENDA.checked)
+    const pixConfirmado = Boolean(PDV_PIX_CONFIRMADO && PDV_PIX_CONFIRMADO.checked)
+
+    const consolidado = viaModalPag && pagamentosPdv.length > 0 ? consolidarPagamentoModalPdv() : null
+    const pagamento = consolidado ? consolidado.metodoApi : (PDV_PAGAMENTO ? PDV_PAGAMENTO.value : 'Pix')
+
+    const corpo = {
+        origin: 'pdv',
+        order_type: modalidade,
+        payment_method: pagamento,
+        customer_id: Number(clientePdvSelecionado.id),
+        status:
+            encomendaAtiva || (!viaModalPag && pagamento === 'Pix' && !pixConfirmado)
+                ? 'Pendente'
+                : 'Confirmado',
+    }
+
+    if (orderItems.length > 0) corpo.order_items = orderItems
+    if (unitItems.length > 0) corpo.unit_items = unitItems
+    if (addonsMapa.size > 0) {
+        corpo.addons = Array.from(addonsMapa.entries()).map(([name, quantity]) => ({ name, quantity }))
+    }
+
+    const partesObsGeral = []
+    const obsTexto = lerTexto(PDV_OBSERVACOES)
+    if (obsTexto) partesObsGeral.push(obsTexto)
+    if (obsUnidades.length > 0) partesObsGeral.push(...obsUnidades)
+    if (consolidado && consolidado.resumoTexto) partesObsGeral.push(consolidado.resumoTexto)
+    if (partesObsGeral.length > 0) {
+        corpo.notes = partesObsGeral.join(' | ').slice(0, 1000)
+    }
+
+    if (modalidade === 'dine_in') {
+        const mesa = lerTexto(PDV_MESA) || '01'
+        corpo.table_number = mesa
+    } else if (modalidade === 'delivery') {
+        const addressIdSelecionado = PDV_SELECT_ENDERECO ? Number(PDV_SELECT_ENDERECO.value) : 0
+        if (Number.isInteger(addressIdSelecionado) && addressIdSelecionado > 0) {
+            corpo.address_id = addressIdSelecionado
+        } else {
+            const cepLimpo = limparDigitos(PDV_CEP ? PDV_CEP.value : '')
+            const rua = lerTexto(PDV_RUA)
+            const numeroCasa = lerTexto(PDV_NUMERO) || 'S/N'
+            const bairro = lerTexto(PDV_BAIRRO)
+            const cidade = lerTexto(PDV_CIDADE)
+            const estado = lerTexto(PDV_ESTADO).toUpperCase() || 'ES'
+            const referencia = lerTexto(PDV_REFERENCIA)
+            if (cepLimpo.length !== 8 && !rua) {
+                mostrarMensagemElemento(
+                    alvoMensagem,
+                    'Informe o CEP ou o endereço para entrega em Mais Opções (F12).',
+                    'erro'
+                )
+                return
+            }
+            const enderecoData = { numero_casa: numeroCasa, estado }
+            if (cepLimpo.length === 8) enderecoData.CEP = cepLimpo
+            if (rua) enderecoData.rua = rua
+            if (bairro) enderecoData.bairro = bairro
+            if (cidade) enderecoData.cidade = cidade
+            if (referencia) enderecoData.referencia = referencia
+            corpo.delivery_address_data = enderecoData
+        }
+
+        const taxaManual = calcularTaxaManualPdv()
+        if (Number.isNaN(taxaManual)) {
+            mostrarMensagemElemento(alvoMensagem, 'Informe uma taxa de entrega válida.', 'erro')
+            return
+        }
+        if (taxaManual !== undefined) {
+            corpo.delivery_fee = taxaManual
+        }
+    }
+
+    if (consolidado && consolidado.changeFor !== undefined) {
+        corpo.change_for = consolidado.changeFor
+    } else if (pagamento === 'Dinheiro') {
+        const trocoBruto = lerTexto(PDV_TROCO_PARA).replace(',', '.')
+        if (trocoBruto) {
+            const trocoNum = Number(trocoBruto)
+            if (!Number.isFinite(trocoNum) || trocoNum <= 0) {
+                mostrarMensagemElemento(alvoMensagem, 'Informe um valor válido para o troco.', 'erro')
+                return
+            }
+            corpo.change_for = trocoNum
+        }
+    }
+
+    if (encomendaAtiva) {
+        corpo.is_preorder = true
+        const notaEnc = lerTexto(PDV_ENCOMENDA_NOTA)
+        if (notaEnc) corpo.preorder_note = notaEnc
+    }
+
+    enviandoPdv = true
+    if (BTN_PDV_IMPRIMIR_F9) BTN_PDV_IMPRIMIR_F9.disabled = true
+    if (BTN_PDV_PAGAMENTO_FINALIZAR) BTN_PDV_PAGAMENTO_FINALIZAR.disabled = true
+    if (BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR) BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR.disabled = true
+
+    try {
+        const res = await requisicaoApi('/pedidos', {
+            method: 'POST',
+            comAuth: true,
+            body: corpo,
+        })
+        if (!res.ok || !res.dados) {
+            mostrarMensagemElemento(alvoMensagem, res.erro || 'Não foi possível finalizar o pedido no PDV.', 'erro')
+            return
+        }
+        const idNovo = res.dados.id
+        let avisoImpressao = ''
+        if (opcoes && opcoes.imprimir === true && idNovo) {
+            const resPrint = await requisicaoApi(`/pedidos/${Number(idNovo)}/imprimir`, {
+                method: 'POST',
+                comAuth: true,
+                body: { copyType: 'both' },
+            })
+            if (!resPrint.ok) {
+                avisoImpressao = ` (Pedido salvo; impressão pendente: ${resPrint.erro || 'verifique a impressora.'})`
+            }
+        }
+        fecharModalPdv(MODAL_PDV_PAGAMENTO)
+        resetarComandaPdv()
+        mostrarMensagemElemento(MENSAGEM_PDV, `Pedido #${idNovo} criado com sucesso pelo PDV!${avisoImpressao}`, 'sucesso')
+    } finally {
+        enviandoPdv = false
+        if (BTN_PDV_IMPRIMIR_F9) BTN_PDV_IMPRIMIR_F9.disabled = false
+        if (BTN_PDV_PAGAMENTO_FINALIZAR) BTN_PDV_PAGAMENTO_FINALIZAR.disabled = false
+        if (BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR) BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR.disabled = false
+    }
+}
+
+async function carregarCatalogoInicialPdv() {
+    const [resStatus, resMenu, resUnits] = await Promise.all([
+        requisicaoApi('/store/status', { method: 'GET' }),
+        requisicaoApi('/menu', { method: 'GET' }),
+        requisicaoApi('/units', { method: 'GET' }),
+    ])
+
+    if (PDV_STATUS_LOJA_BADGE && resStatus.ok && resStatus.dados) {
+        const aberta = resStatus.dados.is_open !== false
+        PDV_STATUS_LOJA_BADGE.textContent = aberta ? 'Restaurante Aberto' : 'Restaurante Fechado'
+        PDV_STATUS_LOJA_BADGE.classList.toggle('status-store-pill--closed', !aberta)
+    }
+
+    if (resMenu.ok) {
+        menuItemsEmCache = extrairLista(resMenu.dados)
+    }
+    if (resUnits.ok) {
+        unidadesEmCache = extrairLista(resUnits.dados)
+    }
+}
+
+async function verificarAcessoAdmin() {
+    let token = buscarToken()
+    let candidatoId = null
+
+    if (token && !tokenExpirado(token)) {
+        const payload = lerPayloadToken(token)
+        candidatoId = payload && payload.user && typeof payload.user === 'object' ? payload.user.id : payload && payload.id
+        if (!ehIdPositivo(candidatoId)) {
+            limparSessao()
+            bloquearPdv('Sessão inválida. Entre novamente para continuar.')
+            return
+        }
+    } else if (localStorage.getItem(CHAVE_USUARIO) !== null) {
+        const usuarioSalvo = buscarUsuarioSalvo()
+        if (!usuarioSalvo) {
+            limparSessao()
+            bloquearPdv('Sessão inválida. Entre novamente para continuar.')
+            return
+        }
+        candidatoId = usuarioSalvo.id
+    } else {
+        const renovado = await renovarToken()
+        if (!renovado.ok || !renovado.token) {
+            bloquearPdv('Entre com uma conta de administrador para operar o PDV.')
+            return
+        }
+        token = renovado.token
+        const payload = lerPayloadToken(token)
+        candidatoId = payload && payload.user && typeof payload.user === 'object' ? payload.user.id : payload && payload.id
+    }
+
+    if (!ehIdPositivo(candidatoId)) {
+        limparSessao()
+        bloquearPdv('Sessão inválida. Entre novamente para continuar.')
+        return
+    }
+
+    const resPerfil = await requisicaoApi(`/users/${Number(candidatoId)}`, {
+        method: 'GET',
+        comAuth: true,
+    })
+
+    if (!resPerfil.ok || !resPerfil.dados || resPerfil.dados.role !== 'admin') {
+        bloquearPdv('Acesso exclusivo para administradores.')
+        return
+    }
+
+    nomeAdminLogado = String(resPerfil.dados.name || 'Admin')
+    atualizarCriadoPorPdv()
+
+    if (PDV_CARREGANDO) PDV_CARREGANDO.hidden = true
+    if (PDV_BLOQUEADO) PDV_BLOQUEADO.hidden = true
+    if (PDV_APP) PDV_APP.hidden = false
+
+    resetarComandaPdv()
+    await carregarCatalogoInicialPdv()
+}
+
+if (BTN_VOLTAR_ADMIN_TOPO) BTN_VOLTAR_ADMIN_TOPO.addEventListener('click', irParaAdmin)
+if (BTN_VOLTAR_ADMIN_ESC) BTN_VOLTAR_ADMIN_ESC.addEventListener('click', irParaAdmin)
+
+if (BTN_PDV_PRODUTOS_F3) {
+    BTN_PDV_PRODUTOS_F3.addEventListener('click', () => {
+        if (PDV_POPOVER_PRODUTOS && !PDV_POPOVER_PRODUTOS.hidden) {
+            fecharPopoverProdutosPdv()
+            return
+        }
+        abrirPopoverProdutosPdv()
+        if (PDV_BUSCA_ITEM && typeof PDV_BUSCA_ITEM.focus === 'function') {
+            PDV_BUSCA_ITEM.focus()
+        }
+    })
+}
+if (BTN_FECHAR_POPOVER_PRODUTOS) {
+    BTN_FECHAR_POPOVER_PRODUTOS.addEventListener('click', fecharPopoverProdutosPdv)
+}
+if (PDV_BUSCA_ITEM) {
+    PDV_BUSCA_ITEM.addEventListener('input', () => {
+        abrirPopoverProdutosPdv()
+    })
+}
+
+if (PDV_BLOQUEAR_PEDIDO) {
+    PDV_BLOQUEAR_PEDIDO.addEventListener('change', () => {
+        alternarBloqueioComandaPdv(Boolean(PDV_BLOQUEAR_PEDIDO.checked))
+    })
+}
+if (PDV_EXIBICAO_COMPLETA) {
+    PDV_EXIBICAO_COMPLETA.addEventListener('change', () => {
+        exibicaoCompletaPdv = Boolean(PDV_EXIBICAO_COMPLETA.checked)
+        renderizarComandaPdv()
+    })
+}
+
+if (BTN_PDV_ITEM_MENOS) {
+    BTN_PDV_ITEM_MENOS.addEventListener('click', () => {
+        if (!itemPdvEmEdicao) return
+        itemPdvEmEdicao.quantity = Math.max(itemPdvEmEdicao.step, itemPdvEmEdicao.quantity - itemPdvEmEdicao.step)
+        atualizarSubtotalItemPdv()
+    })
+}
+if (BTN_PDV_ITEM_MAIS) {
+    BTN_PDV_ITEM_MAIS.addEventListener('click', () => {
+        if (!itemPdvEmEdicao) return
+        itemPdvEmEdicao.quantity += itemPdvEmEdicao.step
+        atualizarSubtotalItemPdv()
+    })
+}
+if (BTN_PDV_ITEM_CANCELAR) {
+    BTN_PDV_ITEM_CANCELAR.addEventListener('click', () => {
+        fecharModalPdv(MODAL_PDV_ITEM)
+        itemPdvEmEdicao = null
+    })
+}
+if (BTN_FECHAR_MODAL_PDV_ITEM) {
+    BTN_FECHAR_MODAL_PDV_ITEM.addEventListener('click', () => {
+        fecharModalPdv(MODAL_PDV_ITEM)
+        itemPdvEmEdicao = null
+    })
+}
+if (BTN_PDV_ITEM_CONFIRMAR) {
+    BTN_PDV_ITEM_CONFIRMAR.addEventListener('click', confirmarItemPdv)
+}
+
+if (BTN_PDV_VINCULAR_CLIENTE_F11) {
+    BTN_PDV_VINCULAR_CLIENTE_F11.addEventListener('click', () => {
+        abrirModalPdv(MODAL_PDV_CLIENTE)
+        if (PDV_BUSCA_CLIENTE && typeof PDV_BUSCA_CLIENTE.focus === 'function') {
+            PDV_BUSCA_CLIENTE.focus()
+        }
+    })
+}
+if (BTN_FECHAR_MODAL_PDV_CLIENTE) {
+    BTN_FECHAR_MODAL_PDV_CLIENTE.addEventListener('click', () => fecharModalPdv(MODAL_PDV_CLIENTE))
+}
+if (PDV_BUSCA_CLIENTE) {
+    PDV_BUSCA_CLIENTE.addEventListener('input', () => {
+        if (timerBuscaClientePdv) clearTimeout(timerBuscaClientePdv)
+        timerBuscaClientePdv = setTimeout(buscarClientesPdv, 180)
+    })
+}
+if (BTN_PDV_ABRIR_NOVO_CLIENTE) {
+    BTN_PDV_ABRIR_NOVO_CLIENTE.addEventListener('click', () => abrirModalNovoClientePdv({}))
+}
+if (BTN_PDV_CADASTRAR_TERMO) {
+    BTN_PDV_CADASTRAR_TERMO.addEventListener('click', () => {
+        const termo = lerTexto(PDV_BUSCA_CLIENTE)
+        const digitos = limparDigitos(termo)
+        const ehFone = !/[A-Za-zÀ-ÿ]/.test(termo) && digitos.length >= 8
+        abrirModalNovoClientePdv(ehFone ? { telefone: mascaraTelefone(digitos) } : { nome: termo })
+    })
+}
+if (BTN_FECHAR_MODAL_PDV_NOVO_CLIENTE) {
+    BTN_FECHAR_MODAL_PDV_NOVO_CLIENTE.addEventListener('click', () => fecharModalPdv(MODAL_PDV_NOVO_CLIENTE))
+}
+if (BTN_PDV_CANCELAR_NOVO_CLIENTE) {
+    BTN_PDV_CANCELAR_NOVO_CLIENTE.addEventListener('click', () => fecharModalPdv(MODAL_PDV_NOVO_CLIENTE))
+}
+if (PDV_CAD_TELEFONE) {
+    PDV_CAD_TELEFONE.addEventListener('input', () => {
+        PDV_CAD_TELEFONE.value = mascaraTelefone(PDV_CAD_TELEFONE.value)
+    })
+}
+if (PDV_CAD_CPF) {
+    PDV_CAD_CPF.addEventListener('input', () => {
+        PDV_CAD_CPF.value = mascaraCpf(PDV_CAD_CPF.value)
+    })
+}
+if (PDV_CAD_CEP) {
+    PDV_CAD_CEP.addEventListener('input', () => {
+        PDV_CAD_CEP.value = mascaraCep(PDV_CAD_CEP.value)
+        if (limparDigitos(PDV_CAD_CEP.value).length === 8) {
+            buscarCepPdv(
+                PDV_CAD_CEP.value,
+                {
+                    cep: PDV_CAD_CEP,
+                    estado: PDV_CAD_ESTADO,
+                    rua: PDV_CAD_RUA,
+                    bairro: PDV_CAD_BAIRRO,
+                    cidade: PDV_CAD_CIDADE,
+                },
+                'pdvCliente',
+                MENSAGEM_MODAL_PDV_NOVO_CLIENTE
+            )
+        }
+    })
+}
+if (BTN_PDV_CAD_SEM_NUMERO && PDV_CAD_NUMERO) {
+    BTN_PDV_CAD_SEM_NUMERO.addEventListener('click', () => {
+        PDV_CAD_NUMERO.value = 'S/N'
+    })
+}
+if (FORM_PDV_NOVO_CLIENTE) {
+    FORM_PDV_NOVO_CLIENTE.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        if (enviandoNovoClientePdv || (BTN_SALVAR_PDV_NOVO_CLIENTE && BTN_SALVAR_PDV_NOVO_CLIENTE.disabled)) return
+        mostrarMensagemElemento(MENSAGEM_MODAL_PDV_NOVO_CLIENTE, '', null)
+
+        const nome = lerTexto(PDV_CAD_NOME)
+        const fone = normalizarTelefone(PDV_CAD_TELEFONE ? PDV_CAD_TELEFONE.value : '')
+        if (nome.length < 2 || fone.length < 10) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_PDV_NOVO_CLIENTE,
+                'Informe nome completo (mínimo 2 letras) e WhatsApp válido com DDD.',
+                'erro'
+            )
+            return
+        }
+
+        const corpo = { name: nome, phone: fone }
+        const cpfLimpo = limparDigitos(PDV_CAD_CPF ? PDV_CAD_CPF.value : '')
+        if (cpfLimpo) corpo.cpf = cpfLimpo
+
+        const cepLimpo = limparDigitos(PDV_CAD_CEP ? PDV_CAD_CEP.value : '')
+        const rua = lerTexto(PDV_CAD_RUA)
+        if (cepLimpo.length === 8 || rua) {
+            const endereco = {
+                name: lerTexto(PDV_CAD_APELIDO) || 'Principal',
+                estado: lerTexto(PDV_CAD_ESTADO).toUpperCase() || 'ES',
+                numero_casa: lerTexto(PDV_CAD_NUMERO) || 'S/N',
+            }
+            if (cepLimpo.length === 8) endereco.CEP = cepLimpo
+            if (rua) endereco.rua = rua
+            const bairro = lerTexto(PDV_CAD_BAIRRO)
+            const cidade = lerTexto(PDV_CAD_CIDADE)
+            const referencia = lerTexto(PDV_CAD_REFERENCIA)
+            if (bairro) endereco.bairro = bairro
+            if (cidade) endereco.cidade = cidade
+            if (referencia) endereco.referencia = referencia
+            corpo.address = endereco
+        }
+
+        enviandoNovoClientePdv = true
+        if (BTN_SALVAR_PDV_NOVO_CLIENTE) BTN_SALVAR_PDV_NOVO_CLIENTE.disabled = true
+        try {
+            const res = await requisicaoApi('/admin/customers/soft', {
+                method: 'POST',
+                comAuth: true,
+                body: corpo,
+            })
+            if (!res.ok || !res.dados) {
+                mostrarMensagemElemento(
+                    MENSAGEM_MODAL_PDV_NOVO_CLIENTE,
+                    res.erro || 'Não foi possível cadastrar o cliente.',
+                    'erro'
+                )
+                return
+            }
+            const cli = res.dados.customer || res.dados
+            cli.addresses = res.dados.addresses || cli.addresses || []
+            fecharModalPdv(MODAL_PDV_NOVO_CLIENTE)
+            selecionarClientePdv(cli)
+        } finally {
+            enviandoNovoClientePdv = false
+            if (BTN_SALVAR_PDV_NOVO_CLIENTE) BTN_SALVAR_PDV_NOVO_CLIENTE.disabled = false
+        }
+    })
+}
+
+if (BTN_PDV_MAIS_OPCOES_F12) {
+    BTN_PDV_MAIS_OPCOES_F12.addEventListener('click', () => {
+        atualizarVisibilidadeModalidadePdv()
+        abrirModalPdv(MODAL_PDV_OPCOES)
+    })
+}
+if (BTN_FECHAR_MODAL_PDV_OPCOES) {
+    BTN_FECHAR_MODAL_PDV_OPCOES.addEventListener('click', () => fecharModalPdv(MODAL_PDV_OPCOES))
+}
+if (BTN_PDV_CANCELAR_OPCOES) {
+    BTN_PDV_CANCELAR_OPCOES.addEventListener('click', () => fecharModalPdv(MODAL_PDV_OPCOES))
+}
+if (BTN_PDV_APLICAR_OPCOES) {
+    BTN_PDV_APLICAR_OPCOES.addEventListener('click', () => {
+        atualizarVisibilidadeModalidadePdv()
+        fecharModalPdv(MODAL_PDV_OPCOES)
+    })
+}
+if (PDV_MODALIDADE) {
+    PDV_MODALIDADE.addEventListener('change', atualizarVisibilidadeModalidadePdv)
+    PDV_MODALIDADE.addEventListener('input', atualizarVisibilidadeModalidadePdv)
+}
+if (PDV_SELECT_ENDERECO) {
+    PDV_SELECT_ENDERECO.addEventListener('change', () => {
+        if (!clientePdvSelecionado || !Array.isArray(clientePdvSelecionado.addresses)) return
+        const end = clientePdvSelecionado.addresses.find((a) => String(a.id) === String(PDV_SELECT_ENDERECO.value))
+        if (!end) return
+        aplicarEnderecoPdv(end)
+    })
+}
+if (PDV_CEP) {
+    PDV_CEP.addEventListener('input', () => {
+        PDV_CEP.value = mascaraCep(PDV_CEP.value)
+        if (limparDigitos(PDV_CEP.value).length === 8) {
+            consultarCepEntregaPdv()
+        }
+    })
+}
+if (BTN_PDV_SEM_NUMERO && PDV_NUMERO) {
+    BTN_PDV_SEM_NUMERO.addEventListener('click', () => {
+        PDV_NUMERO.value = 'S/N'
+    })
+}
+if (PDV_TAXA_MANUAL) {
+    PDV_TAXA_MANUAL.addEventListener('input', atualizarPreviewTotalPdv)
+}
+
+if (BTN_PDV_IMPRIMIR_F9) {
+    BTN_PDV_IMPRIMIR_F9.addEventListener('click', () => {
+        finalizarPedidoPdv({ viaModalPagamento: false, imprimir: true })
+    })
+}
+if (BTN_PDV_ABRIR_PAGAMENTO) {
+    BTN_PDV_ABRIR_PAGAMENTO.addEventListener('click', abrirModalPagamentoPdv)
+}
+if (BTN_FECHAR_MODAL_PDV_PAGAMENTO) {
+    BTN_FECHAR_MODAL_PDV_PAGAMENTO.addEventListener('click', () => {
+        fecharSubmodalPagamentoPdv()
+        fecharModalPdv(MODAL_PDV_PAGAMENTO)
+    })
+}
+if (BTN_PDV_PAGAMENTO_VOLTAR) {
+    BTN_PDV_PAGAMENTO_VOLTAR.addEventListener('click', () => {
+        fecharSubmodalPagamentoPdv()
+        fecharModalPdv(MODAL_PDV_PAGAMENTO)
+    })
+}
+if (BTN_PDV_SELECIONAR_DIVIDIR && PDV_DIVIDIR_PESSOAS) {
+    BTN_PDV_SELECIONAR_DIVIDIR.addEventListener('click', () => {
+        if (typeof PDV_DIVIDIR_PESSOAS.focus === 'function') PDV_DIVIDIR_PESSOAS.focus()
+        renderizarPagamentosPdv()
+    })
+}
+if (PDV_DIVIDIR_PESSOAS) {
+    PDV_DIVIDIR_PESSOAS.addEventListener('input', renderizarPagamentosPdv)
+    PDV_DIVIDIR_PESSOAS.addEventListener('change', renderizarPagamentosPdv)
+}
+if (PDV_PAGAMENTO_MOSTRAR_OBS) {
+    PDV_PAGAMENTO_MOSTRAR_OBS.addEventListener('change', renderizarResumoItensPagamentoPdv)
+}
+if (BTN_PDV_PAGAMENTO_TAXAS_F10) {
+    BTN_PDV_PAGAMENTO_TAXAS_F10.addEventListener('click', () => {
+        fecharSubmodalPagamentoPdv()
+        fecharModalPdv(MODAL_PDV_PAGAMENTO)
+        abrirModalPdv(MODAL_PDV_OPCOES)
+    })
+}
+if (BTN_PDV_PAGAMENTO_IMPRIMIR_F6) {
+    BTN_PDV_PAGAMENTO_IMPRIMIR_F6.addEventListener('click', () => {
+        mostrarMensagemElemento(
+            MENSAGEM_MODAL_PDV_PAGAMENTO,
+            'Use Finalizar e Imprimir (F9) para gravar o pedido e emitir na impressora térmica.',
+            null
+        )
+    })
+}
+if (PDV_METODOS_GRID) {
+    for (const btn of PDV_METODOS_GRID.querySelectorAll('.payment-method-btn')) {
+        btn.addEventListener('click', () => {
+            const chave = btn.getAttribute('data-metodo') || btn.dataset.metodo || ''
+            if (chave) abrirSubmodalPagamentoPdv(chave)
+        })
+    }
+}
+if (PDV_SUBMODAL_PAGAMENTO) {
+    for (const btn of PDV_SUBMODAL_PAGAMENTO.querySelectorAll('.btn-cash-bill')) {
+        btn.addEventListener('click', (evento) => {
+            const valorCedula = Number(btn.getAttribute('data-valor') || btn.dataset.valor || 0)
+            if (!Number.isFinite(valorCedula) || valorCedula <= 0) return
+            const atual = parseValorMonetarioPdv(PDV_SUBMODAL_VALOR ? PDV_SUBMODAL_VALOR.value : '0')
+            const base = Number.isFinite(atual) ? atual : 0
+            const novoValor = evento && evento.shiftKey ? base + valorCedula : valorCedula
+            if (PDV_SUBMODAL_VALOR) {
+                PDV_SUBMODAL_VALOR.value = formatarNumeroBr(novoValor)
+            }
+        })
+    }
+    for (const btn of PDV_SUBMODAL_PAGAMENTO.querySelectorAll('.btn-card-brand')) {
+        btn.addEventListener('click', () => {
+            bandeiraSubmodalAtual = btn.getAttribute('data-bandeira') || btn.dataset.bandeira || ''
+            atualizarBotoesBandeiraSubmodal()
+        })
+    }
+}
+if (BTN_PDV_SUBMODAL_FALTANDO) {
+    BTN_PDV_SUBMODAL_FALTANDO.addEventListener('click', () => {
+        const { falta } = calcularTotaisPagamentoPdv()
+        if (PDV_SUBMODAL_VALOR) {
+            PDV_SUBMODAL_VALOR.value = formatarNumeroBr(falta)
+        }
+    })
+}
+if (BTN_PDV_SUBMODAL_LIMPAR) {
+    BTN_PDV_SUBMODAL_LIMPAR.addEventListener('click', () => {
+        if (PDV_SUBMODAL_VALOR) {
+            PDV_SUBMODAL_VALOR.value = '0,00'
+        }
+    })
+}
+if (BTN_PDV_SUBMODAL_VOLTAR) {
+    BTN_PDV_SUBMODAL_VOLTAR.addEventListener('click', fecharSubmodalPagamentoPdv)
+}
+if (BTN_PDV_SUBMODAL_SALVAR) {
+    BTN_PDV_SUBMODAL_SALVAR.addEventListener('click', salvarLancamentoPagamentoPdv)
+}
+if (BTN_PDV_PAGAMENTO_FINALIZAR) {
+    BTN_PDV_PAGAMENTO_FINALIZAR.addEventListener('click', () => {
+        finalizarPedidoPdv({ viaModalPagamento: true, imprimir: false })
+    })
+}
+if (BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR) {
+    BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR.addEventListener('click', () => {
+        finalizarPedidoPdv({ viaModalPagamento: true, imprimir: true })
+    })
+}
+
+document.addEventListener('keydown', (evento) => {
+    if (!evento || !PDV_APP || PDV_APP.hidden) return
+    const key = String(evento.key || '')
+    const tag = evento.target && evento.target.tagName ? String(evento.target.tagName).toUpperCase() : ''
+    const emCampoTexto = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+    const submodalAberto = Boolean(PDV_SUBMODAL_PAGAMENTO && PDV_SUBMODAL_PAGAMENTO.classList.contains('is-open'))
+
+    if (key === 'Escape') {
+        if (MODAL_PDV_NOVO_CLIENTE && MODAL_PDV_NOVO_CLIENTE.open) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharModalPdv(MODAL_PDV_NOVO_CLIENTE)
+            return
+        }
+        if (MODAL_PDV_ITEM && MODAL_PDV_ITEM.open) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharModalPdv(MODAL_PDV_ITEM)
+            itemPdvEmEdicao = null
+            return
+        }
+        if (MODAL_PDV_CLIENTE && MODAL_PDV_CLIENTE.open) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharModalPdv(MODAL_PDV_CLIENTE)
+            return
+        }
+        if (MODAL_PDV_OPCOES && MODAL_PDV_OPCOES.open) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharModalPdv(MODAL_PDV_OPCOES)
+            return
+        }
+        if (submodalAberto) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharSubmodalPagamentoPdv()
+            return
+        }
+        if (MODAL_PDV_PAGAMENTO && MODAL_PDV_PAGAMENTO.open) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharModalPdv(MODAL_PDV_PAGAMENTO)
+            return
+        }
+        if (PDV_POPOVER_PRODUTOS && !PDV_POPOVER_PRODUTOS.hidden) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharPopoverProdutosPdv()
+            return
+        }
+        if (typeof evento.preventDefault === 'function') evento.preventDefault()
+        irParaAdmin()
+        return
+    }
+
+    if (key === 'Enter') {
+        if (submodalAberto && MODAL_PDV_PAGAMENTO && MODAL_PDV_PAGAMENTO.open) {
+            if (tag === 'TEXTAREA' || tag === 'BUTTON') return
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            salvarLancamentoPagamentoPdv()
+            return
+        }
+        if (
+            MODAL_PDV_ITEM &&
+            MODAL_PDV_ITEM.open &&
+            !(MODAL_PDV_NOVO_CLIENTE && MODAL_PDV_NOVO_CLIENTE.open)
+        ) {
+            if (tag === 'TEXTAREA' || tag === 'BUTTON') return
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            confirmarItemPdv()
+        }
+        return
+    }
+
+    if (MODAL_PDV_PAGAMENTO && MODAL_PDV_PAGAMENTO.open) {
+        if (submodalAberto) {
+            if (!emCampoTexto) {
+                const lower = key.toLowerCase()
+                if (lower === 'b' && BTN_PDV_SUBMODAL_FALTANDO) {
+                    if (typeof evento.preventDefault === 'function') evento.preventDefault()
+                    BTN_PDV_SUBMODAL_FALTANDO.click()
+                } else if (lower === 'l' && BTN_PDV_SUBMODAL_LIMPAR) {
+                    if (typeof evento.preventDefault === 'function') evento.preventDefault()
+                    BTN_PDV_SUBMODAL_LIMPAR.click()
+                } else if (['v', 'x', 'm', 's'].includes(lower)) {
+                    const mapaBandeiras = { v: 'Visa', x: 'Amex', m: 'Master', s: 'Outra' }
+                    if (typeof evento.preventDefault === 'function') evento.preventDefault()
+                    bandeiraSubmodalAtual = mapaBandeiras[lower]
+                    atualizarBotoesBandeiraSubmodal()
+                }
+            }
+            return
+        }
+
+        if (key === 'F7') {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            finalizarPedidoPdv({ viaModalPagamento: true, imprimir: false })
+            return
+        }
+        if (key === 'F9') {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            finalizarPedidoPdv({ viaModalPagamento: true, imprimir: true })
+            return
+        }
+        if (key === 'F10' && BTN_PDV_PAGAMENTO_TAXAS_F10) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            BTN_PDV_PAGAMENTO_TAXAS_F10.click()
+            return
+        }
+        if (!emCampoTexto) {
+            const mapaAtalhos = {
+                a: 'dinheiro',
+                b: 'debito',
+                c: 'credito',
+                p: 'pix',
+                d: 'vale_refeicao',
+                e: 'vale_alimentacao',
+                f: 'fiado',
+                o: 'outros',
+            }
+            const metodo = mapaAtalhos[key.toLowerCase()]
+            if (metodo) {
+                if (typeof evento.preventDefault === 'function') evento.preventDefault()
+                abrirSubmodalPagamentoPdv(metodo)
+            }
+        }
+        return
+    }
+
+    if (
+        (MODAL_PDV_ITEM && MODAL_PDV_ITEM.open) ||
+        (MODAL_PDV_CLIENTE && MODAL_PDV_CLIENTE.open) ||
+        (MODAL_PDV_NOVO_CLIENTE && MODAL_PDV_NOVO_CLIENTE.open) ||
+        (MODAL_PDV_OPCOES && MODAL_PDV_OPCOES.open)
+    ) {
+        return
+    }
+
+    if (key === 'F3') {
+        if (typeof evento.preventDefault === 'function') evento.preventDefault()
+        abrirPopoverProdutosPdv()
+        if (PDV_BUSCA_ITEM && typeof PDV_BUSCA_ITEM.focus === 'function') {
+            PDV_BUSCA_ITEM.focus()
+        }
+    } else if (key === 'F5') {
+        if (typeof evento.preventDefault === 'function') evento.preventDefault()
+        abrirModalPagamentoPdv()
+    } else if (key === 'F8') {
+        if (typeof evento.preventDefault === 'function') evento.preventDefault()
+        alternarBloqueioComandaPdv()
+    } else if (key === 'F9') {
+        if (typeof evento.preventDefault === 'function') evento.preventDefault()
+        finalizarPedidoPdv({ viaModalPagamento: false, imprimir: true })
+    } else if (key === 'F11' && BTN_PDV_VINCULAR_CLIENTE_F11) {
+        if (typeof evento.preventDefault === 'function') evento.preventDefault()
+        BTN_PDV_VINCULAR_CLIENTE_F11.click()
+    } else if (key === 'F12' && BTN_PDV_MAIS_OPCOES_F12) {
+        if (typeof evento.preventDefault === 'function') evento.preventDefault()
+        BTN_PDV_MAIS_OPCOES_F12.click()
+    }
+})
+
+verificarAcessoAdmin()
+})();

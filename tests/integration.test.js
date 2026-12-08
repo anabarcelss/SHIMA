@@ -2,7 +2,9 @@
 
 const { describe, it, before, after } = require('node:test')
 const assert = require('node:assert/strict')
-const { loadHtmlPage } = require('./helpers/domSandbox.js')
+const fs = require('node:fs')
+const path = require('node:path')
+const { loadHtmlPage, ROOT_DIR } = require('./helpers/domSandbox.js')
 const { createMockBackendServer } = require('./helpers/mockBackendServer.js')
 
 function gerarCpfValido(semente = 1) {
@@ -2505,5 +2507,173 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         await adminPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
         assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), false)
+    })
+
+    it('T-FE-10: Rota dedicada html/pdv.html: guard admin, popover F3, Ficha Técnica, Cliente Soft F11, Opções F12, Pagamento F5 e pilha ESC voltando para admin.html', async () => {
+        // 1) Usuário comum (não admin) é bloqueado em html/pdv.html e link de login usa redirect=pdv.html seguro
+        const cpfUser = gerarCpfValido(82)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Sem Admin',
+            password: 'SenhaUserFe10!',
+            cpf: cpfUser,
+            phone: '27996001122',
+            role: 'user',
+        })
+        const tokenUser = mockServer.signJwt({ id: userId, cpf: cpfUser, role: 'user' })
+        const pdvBlockedPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenUser },
+            initialStorage: { shima_usuario: JSON.stringify({ id: userId, name: 'Cliente Sem Admin' }) },
+        })
+        await pdvBlockedPage.flushAsync(80)
+        assert.equal(pdvBlockedPage.document.querySelector('#pdvBloqueado').hidden, false)
+        assert.equal(pdvBlockedPage.document.querySelector('#pdvApp').hidden, true)
+        assert.equal(
+            pdvBlockedPage.document.querySelector('#linkLoginPdv').getAttribute('href'),
+            'login.html?redirect=pdv.html'
+        )
+        assert.equal(pdvBlockedPage.context.window.SHIMA_API.validarDestinoRelativo('pdv.html'), 'pdv.html')
+
+        // 2) Admin carrega html/pdv.html com tela cheia .order-window e popover Produtos (F3) inicialmente fechado
+        const cpfAdmin = gerarCpfValido(83)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Guilherme Admin Rota',
+            password: 'SenhaAdminFe10!',
+            cpf: cpfAdmin,
+            phone: '27999008833',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Guilherme Admin Rota' }) },
+        })
+        await pdvPage.flushAsync(90)
+
+        assert.equal(pdvPage.document.querySelector('#pdvApp').hidden, false)
+        assert.equal(pdvPage.document.querySelector('#pdvBloqueado').hidden, true)
+        assert.ok(pdvPage.document.querySelector('#pdvCriadoPorNome').textContent.includes('Guilherme Admin Rota'))
+        const popover = pdvPage.document.querySelector('#pdvPopoverProdutos')
+        assert.equal(popover.hidden, true)
+
+        // 3) Abre popover Produtos (F3) e adiciona Yakisoba (38,00) + Temaki (29,50) com retirada na Ficha Técnica
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        assert.equal(popover.hidden, false)
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(30)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Temaki')
+        await pdvPage.flushAsync(30)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        const checksFicha = pdvPage.document.querySelectorAll('#pdvItemFichaTecnica input[type="checkbox"]')
+        const ingAlvo = checksFicha.find((c) => /cebolinha/i.test(c.value)) || checksFicha[0]
+        const ingNome = ingAlvo.value
+        ingAlvo.checked = false
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        assert.equal(pdvPage.document.querySelectorAll('#pdvListaComanda .pdv__comanda__linha').length, 2)
+        assert.ok(pdvPage.document.querySelector('#pdvSubtotalPreview').textContent.includes('67,50'))
+
+        // 4) Vincular Cliente (F11) -> busca termo inexistente -> Cadastrar termo -> Modal Soft sem senha + ViaCEP
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        const modalCliente = pdvPage.document.querySelector('#modalPdvCliente')
+        assert.equal(modalCliente.open, true)
+        await pdvPage.setInput('#pdvBuscaCliente', 'Rafael Rota PDV')
+        await pdvPage.flushAsync(250)
+        const btnCadastrarTermo = pdvPage.document.querySelector('#btnPdvCadastrarTermo')
+        assert.equal(btnCadastrarTermo.hidden, false)
+        await btnCadastrarTermo.click()
+
+        const modalNovoCli = pdvPage.document.querySelector('#modalPdvNovoCliente')
+        assert.equal(modalNovoCli.open, true)
+        assert.equal(modalNovoCli.querySelectorAll('input[type="password"]').length, 0)
+        await pdvPage.setInput('#pdvCadNome', 'Rafael Rota PDV')
+        await pdvPage.setInput('#pdvCadTelefone', '(27) 99555-4433')
+        await pdvPage.setInput('#pdvCadCep', '29010-000')
+        await pdvPage.flushAsync(50)
+        await pdvPage.submitForm('#formPdvNovoCliente')
+        await pdvPage.flushAsync(90)
+
+        assert.equal(modalNovoCli.open, false)
+        assert.equal(modalCliente.open, false)
+        assert.ok(pdvPage.document.querySelector('#pdvResumoClientePill').textContent.includes('Rafael Rota PDV'))
+
+        // 5) Mais Opções (F12) -> altera modalidade para Retirada no balcão (pickup)
+        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
+        const modalOpcoes = pdvPage.document.querySelector('#modalPdvOpcoes')
+        assert.equal(modalOpcoes.open, true)
+        await pdvPage.setInput('#pdvModalidade', 'pickup')
+        await pdvPage.document.querySelector('#btnPdvAplicarOpcoes').click()
+        assert.equal(modalOpcoes.open, false)
+        assert.ok(pdvPage.document.querySelector('#pdvResumoEntregaPill').textContent.includes('Retirada'))
+
+        // 6) F5 abre Pagamento split-screen -> 20,00 + SHIFT+10,00 Débito Visa + Pix Faltando + Enter -> .is-paid -> Finalizar
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'F5' })
+        const modalPag = pdvPage.document.querySelector('#modalPdvPagamento')
+        const submodal = pdvPage.document.querySelector('#pdvSubmodalPagamento')
+        assert.equal(modalPag.open, true)
+
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="debito"]').click()
+        assert.equal(submodal.classList.contains('is-open'), true)
+        await pdvPage.document.querySelector('#pdvSubmodalPagamento [data-valor="20"]').click()
+        const btn10 = pdvPage.document.querySelector('#pdvSubmodalPagamento [data-valor="10"]')
+        await btn10.dispatchEvent({ type: 'click', target: btn10, shiftKey: true })
+        assert.equal(pdvPage.document.querySelector('#pdvSubmodalValor').value, '30,00')
+        await pdvPage.document.querySelector('#pdvSubmodalPagamento [data-bandeira="Visa"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        assert.equal(modalPag.classList.contains('is-paid'), false)
+
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Enter' })
+        assert.equal(modalPag.classList.contains('is-paid'), true)
+
+        const pedidosAntes = mockServer.state.orders.length
+        const btnFin = pdvPage.document.querySelector('#btnPdvPagamentoFinalizar')
+        await Promise.all([btnFin.click(), btnFin.click()])
+        await pdvPage.flushAsync(120)
+
+        assert.equal(mockServer.state.orders.length, pedidosAntes + 1)
+        const pedidoRota = mockServer.state.orders.at(-1)
+        assert.equal(pedidoRota.origin, 'pdv')
+        assert.ok(
+            Array.isArray(pedidoRota.order_items) &&
+                pedidoRota.order_items.some((oi) => String(oi.notes || '').includes(`Sem ${ingNome}`))
+        )
+        assert.ok(String(pedidoRota.notes || '').includes('Visa'))
+        assert.ok(String(pedidoRota.notes || '').includes('Pix'))
+        assert.equal(modalPag.open, false)
+
+        // 7) Pilha ESC completa na rota dedicada: submodal -> pagamento -> main screen -> redirect 'admin.html'
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(30)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'F5' })
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'a' })
+        assert.equal(submodal.classList.contains('is-open'), true)
+
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(submodal.classList.contains('is-open'), false)
+        assert.equal(modalPag.open, true)
+
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(modalPag.open, false)
+
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(pdvPage.redirects.at(-1), 'admin.html')
+
+        // 8) admin.html possui acesso direto para a rota pdv.html
+        const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
+        assert.ok(adminHtml.includes('href="pdv.html"'), 'admin.html deve possuir link direto para pdv.html')
     })
 })

@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <title>PDV — Shima Culinária Oriental</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https: http://localhost:3000 http://127.0.0.1:3000; connect-src 'self' http://localhost:3000 http://127.0.0.1:3000 https://api.shimaoriental.tech; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <meta name="referrer" content="no-referrer">
+
+    <link rel="icon" href="../favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" href="../img/shima_selo_transparente.png?v=2">
+    <link rel="apple-touch-icon" href="../img/shima_selo_transparente.png?v=2">
+
+    <link rel="stylesheet" href="../css/pdv.css">
+</head>
+
+<body>
+    <section id="pdvCarregando" class="pdv-gate" aria-live="polite">
+        <div class="pdv-gate__card">
+            <p>Verificando acesso administrativo ao PDV...</p>
+        </div>
+    </section>
+
+    <section id="pdvBloqueado" class="pdv-gate" hidden>
+        <div class="pdv-gate__card">
+            <h1>Acesso restrito</h1>
+            <p id="mensagemBloqueioPdv">Entre com uma conta de administrador para operar o PDV.</p>
+            <div class="pdv-gate__acoes">
+                <a href="login.html?redirect=pdv.html" id="linkLoginPdv" class="btn-primary-solid pdv-gate__link">Entrar como administrador</a>
+                <a href="admin.html" class="btn-secondary-solid pdv-gate__link">Voltar ao Painel Admin</a>
+            </div>
+        </div>
+    </section>
+
+    <main id="pdvApp" class="order-window" hidden>
+        <div class="order-titlebar">
+            <div class="order-titlebar__left">
+                <span>Mesa/Comanda — PDV Shima Sushi</span>
+                <span id="pdvStatusLojaBadge" class="status-store-pill">Carregando status...</span>
+            </div>
+            <div class="order-titlebar__right">
+                <button type="button" id="btnVoltarAdminTopo" class="btn-titlebar-back">&larr; Painel Admin (ESC)</button>
+            </div>
+        </div>
+
+        <header class="order-header">
+            <div class="order-header__left">
+                <span id="pdvNumeroMesaHeader" class="order-table-number order-money">01</span>
+                <div class="order-header__meta">
+                    <div class="order-header__title-row">
+                        <span>Pedido <strong>#Novo</strong></span>
+                        <span class="badge-open">Em Aberto</span>
+                    </div>
+                    <p id="pdvHoraInicioComanda" class="order-started-at">Iniciado agora</p>
+                </div>
+            </div>
+
+            <div class="order-header__right">
+                <div class="search-box">
+                    <svg class="icon-18 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7" />
+                        <path d="M21 21l-4.35-4.35" />
+                    </svg>
+                    <input type="text" id="pdvBuscaItem" maxlength="100" placeholder="Buscar Produto..." aria-label="Buscar Produto no PDV">
+                </div>
+                <button type="button" id="btnPdvProdutosF3" class="btn-products">
+                    <svg class="icon-22 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path d="M5 10h14l-1.5 9h-11L5 10z" />
+                        <path d="M8 10l4-6 4 6" />
+                        <path d="M10 14v2M14 14v2" />
+                    </svg>
+                    <span><strong>Produtos</strong> (F3)</span>
+                </button>
+
+                <div id="pdvPopoverProdutos" class="products-popover" hidden>
+                    <div class="products-popover__bar">
+                        <span>Catálogo do PDV — selecione categoria ou item</span>
+                        <button type="button" id="btnFecharPopoverProdutos" class="dialog-close" aria-label="Fechar lista de produtos">&times;</button>
+                    </div>
+                    <div id="pdvCategorias" class="products-popover__cats" role="tablist" aria-label="Categorias do PDV"></div>
+                    <div id="pdvDropdownItens" class="products-popover__list"></div>
+                </div>
+            </div>
+        </header>
+
+        <div class="order-body">
+            <aside class="order-sidebar">
+                <div class="order-sidebar__top">
+                    <div class="sidebar-field">
+                        <label for="pdvCriadoPorSelect">Criado por: <strong id="pdvCriadoPorNome">Admin</strong></label>
+                        <select id="pdvCriadoPorSelect" aria-label="Operador que criou o pedido"></select>
+                    </div>
+
+                    <div class="sidebar-field">
+                        <textarea id="pdvObservacoes" rows="2" maxlength="500" placeholder="Anotar observação..."></textarea>
+                    </div>
+
+                    <label class="pure-switch">
+                        <input type="checkbox" id="pdvBloquearPedido">
+                        <span class="pure-switch__track"><span class="pure-switch__knob"></span></span>
+                        <span>Bloquear Pedido (F8)</span>
+                    </label>
+
+                    <div id="pdvResumoClientePill" class="sidebar-summary-pill" hidden></div>
+                    <div id="pdvResumoEntregaPill" class="sidebar-summary-pill">Modalidade: Delivery (Entrega)</div>
+                </div>
+
+                <div class="order-sidebar__links">
+                    <button type="button" id="btnPdvVincularClienteF11" class="order-link-btn">
+                        <svg class="icon-22 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                            <circle cx="12" cy="8" r="4" />
+                            <path d="M5 20c0-3.5 3.1-6 7-6s7 2.5 7 6" />
+                        </svg>
+                        <span><strong>Vincular Cliente</strong> (F11)</span>
+                    </button>
+                    <button type="button" id="btnPdvMaisOpcoesF12" class="order-link-btn">
+                        <svg class="icon-22 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <path d="M4 7h16M4 12h16M4 17h16" />
+                        </svg>
+                        <span><strong>Mais Opções</strong> (F12)</span>
+                    </button>
+                </div>
+            </aside>
+
+            <section class="order-items" aria-label="Itens da comanda">
+                <div class="order-items__header">
+                    <h2 id="pdvTituloItensPedido">Itens do Pedido (0)</h2>
+                    <label class="order-check-inline">
+                        <input type="checkbox" id="pdvExibicaoCompleta" checked>
+                        <span>Exibição Completa</span>
+                    </label>
+                </div>
+
+                <div id="pdvListaComanda" class="order-items__list"></div>
+
+                <div class="order-totals">
+                    <div class="order-total-row">
+                        <span>SUBTOTAL:</span>
+                        <span id="pdvSubtotalPreview" class="order-money">R$ 0,00</span>
+                    </div>
+                    <div id="pdvLinhaTaxaPreview" class="order-total-row" hidden>
+                        <span>TAXA DE ENTREGA:</span>
+                        <span id="pdvTaxaPreview" class="order-money">R$ 0,00</span>
+                    </div>
+                    <div class="order-total-row order-total-row--final">
+                        <span>TOTAL:</span>
+                        <span id="pdvTotalPreview" class="order-money">R$ 0,00</span>
+                    </div>
+                </div>
+
+                <p id="mensagemPdv" class="pdv-msg" role="alert" aria-live="polite"></p>
+            </section>
+        </div>
+
+        <footer class="order-footer">
+            <div class="order-footer__left">
+                <button type="button" id="btnVoltarAdminEsc" class="btn-footer-link">
+                    <svg class="icon-18 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M15 18l-6-6 6-6" />
+                    </svg>
+                    <span><strong>Voltar</strong> (ESC)</span>
+                </button>
+            </div>
+            <div class="order-footer__right">
+                <button type="button" id="btnPdvImprimirF9" class="btn-footer-link">
+                    <svg class="icon-22 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path d="M6 9V3h12v6" />
+                        <rect x="4" y="9" width="16" height="8" rx="1" />
+                        <path d="M6 17h12v4H6z" />
+                    </svg>
+                    <span><strong>Imprimir</strong> (F9)</span>
+                </button>
+                <button type="button" id="btnPdvAbrirPagamento" class="btn-payment">
+                    <svg class="icon-22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <rect x="2" y="6" width="20" height="12" rx="1" />
+                        <circle cx="12" cy="12" r="2.5" />
+                    </svg>
+                    <span>PAGAMENTO <span class="fkey">(F5)</span></span>
+                </button>
+            </div>
+        </footer>
+
+        <!-- MODAL FICHA TÉCNICA E OBSERVAÇÕES DO ITEM -->
+        <dialog id="modalPdvItem" class="pdv-dialog" aria-labelledby="pdvItemNome">
+            <div class="dialog-topbar">
+                <span id="pdvItemNome">Configurar Item</span>
+                <button type="button" id="btnFecharModalPdvItem" class="dialog-close" aria-label="Fechar ficha técnica">&times;</button>
+            </div>
+            <div class="dialog-card-body dialog-card-body--wide">
+                <div class="item-modal-top">
+                    <div class="item-stepper">
+                        <button type="button" id="btnPdvItemMenos" class="btn-secondary-solid">-</button>
+                        <strong id="pdvItemQtd" class="order-money">1</strong>
+                        <button type="button" id="btnPdvItemMais" class="btn-secondary-solid">+</button>
+                    </div>
+                    <strong id="pdvItemSubtotal" class="order-money item-subtotal">R$ 0,00</strong>
+                </div>
+
+                <div class="item-modal-grid">
+                    <div class="item-modal-col">
+                        <div class="item-section">
+                            <p class="item-section__title">Observações Rápidas</p>
+                            <div id="pdvItemObsRapidas" class="checks-grid"></div>
+                        </div>
+
+                        <div class="field-col">
+                            <label for="pdvItemObsLivre">Observação livre</label>
+                            <input type="text" id="pdvItemObsLivre" maxlength="200" placeholder="Ex: Caprichar no cream cheese">
+                        </div>
+
+                        <div class="item-section">
+                            <p class="item-section__title">Ficha Técnica (desmarque para gerar "Sem ...")</p>
+                            <div id="pdvItemFichaTecnica" class="checks-grid"></div>
+                        </div>
+                    </div>
+
+                    <div class="item-section">
+                        <p class="item-section__title">Complementos / Adicionais</p>
+                        <div id="pdvItemComplementos" class="item-addons-list"></div>
+                    </div>
+                </div>
+
+                <div class="dialog-footer-between">
+                    <button type="button" id="btnPdvItemCancelar" class="btn-secondary-solid">Cancelar (ESC)</button>
+                    <button type="button" id="btnPdvItemConfirmar" class="btn-primary-solid">Adicionar Item (ENTER)</button>
+                </div>
+            </div>
+        </dialog>
+
+        <!-- MODAL VINCULAR CLIENTE (F11) -->
+        <dialog id="modalPdvCliente" class="pdv-dialog" aria-labelledby="tituloModalPdvCliente">
+            <div class="dialog-topbar">
+                <span id="tituloModalPdvCliente">Vincular Cliente (F11)</span>
+                <button type="button" id="btnFecharModalPdvCliente" class="dialog-close" aria-label="Fechar busca de cliente">&times;</button>
+            </div>
+            <div class="dialog-card-body">
+                <div class="form-grid-2">
+                    <div class="field-col">
+                        <label for="pdvBuscaCliente">Pesquisar por nome ou telefone</label>
+                        <input type="text" id="pdvBuscaCliente" maxlength="120" placeholder="Nome ou WhatsApp com DDD...">
+                    </div>
+                    <div class="field-col field-col--bottom">
+                        <button type="button" id="btnPdvAbrirNovoCliente" class="btn-secondary-solid">+ Cadastrar novo cliente</button>
+                    </div>
+                </div>
+
+                <div id="pdvResultadosCliente" class="client-results" hidden></div>
+                <button type="button" id="btnPdvCadastrarTermo" class="btn-primary-solid" hidden></button>
+                <div id="pdvClienteSelecionadoModal" class="sidebar-summary-pill" hidden></div>
+            </div>
+        </dialog>
+
+        <!-- MODAL CADASTRO RÁPIDO SOFT (SEM SENHA) -->
+        <dialog id="modalPdvNovoCliente" class="pdv-dialog" aria-labelledby="tituloModalPdvNovoCliente">
+            <div class="dialog-topbar">
+                <span id="tituloModalPdvNovoCliente">Novo Cliente (Cadastro Rápido Soft — sem senha)</span>
+                <button type="button" id="btnFecharModalPdvNovoCliente" class="dialog-close" aria-label="Fechar cadastro de cliente">&times;</button>
+            </div>
+            <form id="formPdvNovoCliente" class="dialog-card-body">
+                <p id="mensagemModalPdvNovoCliente" class="pdv-msg" role="alert" aria-live="polite"></p>
+                <div class="form-grid-2">
+                    <label class="field-col">
+                        Nome completo *
+                        <input type="text" id="pdvCadNome" maxlength="120" placeholder="Nome completo">
+                    </label>
+                    <label class="field-col">
+                        WhatsApp *
+                        <input type="text" id="pdvCadTelefone" maxlength="20" placeholder="(00) 00000-0000">
+                    </label>
+                    <label class="field-col">
+                        CPF (opcional)
+                        <input type="text" id="pdvCadCpf" maxlength="14" placeholder="000.000.000-00">
+                    </label>
+                    <label class="field-col">
+                        CEP (opcional — busca ViaCEP)
+                        <input type="text" id="pdvCadCep" inputmode="numeric" maxlength="9" placeholder="00000-000">
+                    </label>
+                    <label class="field-col">
+                        UF
+                        <input type="text" id="pdvCadEstado" maxlength="2" placeholder="ES">
+                    </label>
+                    <div class="field-col">
+                        <label for="pdvCadNumero">Número</label>
+                        <div class="field-inline-action">
+                            <input type="text" id="pdvCadNumero" maxlength="30" placeholder="Ex: 404">
+                            <button type="button" id="btnPdvCadSemNumero" class="btn-secondary-solid">S/N</button>
+                        </div>
+                    </div>
+                    <label class="field-col">
+                        Rua
+                        <input type="text" id="pdvCadRua" maxlength="120" placeholder="Rua">
+                    </label>
+                    <label class="field-col">
+                        Bairro
+                        <input type="text" id="pdvCadBairro" maxlength="80" placeholder="Bairro">
+                    </label>
+                    <label class="field-col">
+                        Cidade
+                        <input type="text" id="pdvCadCidade" maxlength="80" placeholder="Cidade">
+                    </label>
+                    <label class="field-col">
+                        Referência / Apelido
+                        <input type="text" id="pdvCadReferencia" maxlength="120" placeholder="Ponto de referência">
+                    </label>
+                </div>
+                <input type="hidden" id="pdvCadApelido" value="Principal">
+                <div class="dialog-footer-between">
+                    <button type="button" id="btnPdvCancelarNovoCliente" class="btn-secondary-solid">Cancelar (ESC)</button>
+                    <button type="submit" id="btnSalvarPdvNovoCliente" class="btn-primary-solid">Salvar e Vincular Cliente</button>
+                </div>
+            </form>
+        </dialog>
+
+        <!-- MODAL MAIS OPÇÕES (F12) — MODALIDADE, ENTREGA, TAXA E ENCOMENDA -->
+        <dialog id="modalPdvOpcoes" class="pdv-dialog" aria-labelledby="tituloModalPdvOpcoes">
+            <div class="dialog-topbar">
+                <span id="tituloModalPdvOpcoes">Mais Opções (F12) — Modalidade, Entrega e Taxa</span>
+                <button type="button" id="btnFecharModalPdvOpcoes" class="dialog-close" aria-label="Fechar opções do pedido">&times;</button>
+            </div>
+            <div class="dialog-card-body">
+                <div class="form-grid-2">
+                    <label class="field-col">
+                        Modalidade *
+                        <select id="pdvModalidade">
+                            <option value="delivery">Delivery (Entrega)</option>
+                            <option value="pickup">Retirada no balcão</option>
+                            <option value="dine_in">Consumo na mesa</option>
+                        </select>
+                    </label>
+                    <label class="field-col">
+                        Pagamento rápido
+                        <select id="pdvPagamento">
+                            <option value="Pix">Pix</option>
+                            <option value="Dinheiro">Dinheiro</option>
+                            <option value="Cartão Crédito">Cartão Crédito</option>
+                            <option value="Cartão Débito">Cartão Débito</option>
+                            <option value="Cartão Crédito e Débito">Cartão Crédito e Débito</option>
+                            <option value="Voucher">Voucher</option>
+                        </select>
+                    </label>
+                </div>
+
+                <div id="pdvGrupoEntrega" class="options-block">
+                    <label class="field-col">
+                        Endereço salvo (opcional)
+                        <select id="pdvSelectEndereco">
+                            <option value="">Informar novo endereço abaixo</option>
+                        </select>
+                    </label>
+                    <div class="form-grid-2">
+                        <label class="field-col">
+                            CEP *
+                            <input type="text" id="pdvCep" inputmode="numeric" maxlength="9" placeholder="00000-000">
+                        </label>
+                        <div class="field-col">
+                            <label for="pdvNumero">Número *</label>
+                            <div class="field-inline-action">
+                                <input type="text" id="pdvNumero" maxlength="30" placeholder="Ex: 120">
+                                <button type="button" id="btnPdvSemNumero" class="btn-secondary-solid">S/N</button>
+                            </div>
+                        </div>
+                        <label class="field-col">
+                            Rua *
+                            <input type="text" id="pdvRua" maxlength="120" placeholder="Nome da rua">
+                        </label>
+                        <label class="field-col">
+                            Bairro *
+                            <input type="text" id="pdvBairro" maxlength="80" placeholder="Bairro">
+                        </label>
+                        <label class="field-col">
+                            Cidade *
+                            <input type="text" id="pdvCidade" maxlength="80" placeholder="Cidade">
+                        </label>
+                        <label class="field-col">
+                            Referência
+                            <input type="text" id="pdvReferencia" maxlength="120" placeholder="Ponto de referência">
+                        </label>
+                    </div>
+                    <input type="hidden" id="pdvEstado" value="ES">
+                    <p id="pdvTaxaInfo" class="options-hint"></p>
+                    <label class="field-col">
+                        Taxa manual (R$)
+                        <input type="text" id="pdvTaxaManual" inputmode="decimal" placeholder="Automática pelo bairro">
+                    </label>
+                </div>
+
+                <div id="pdvGrupoMesa" hidden>
+                    <label class="field-col">
+                        Número da mesa *
+                        <input type="text" id="pdvMesa" maxlength="20" value="01" placeholder="Ex: 04">
+                    </label>
+                </div>
+
+                <div class="form-grid-2">
+                    <label class="order-check-inline">
+                        <input type="checkbox" id="pdvPixConfirmado" checked>
+                        <span>Pagamento já confirmado no caixa</span>
+                    </label>
+                    <label class="field-col">
+                        Troco para (opcional)
+                        <input type="text" id="pdvTrocoPara" inputmode="decimal" placeholder="Ex: 100,00">
+                    </label>
+                </div>
+
+                <div class="form-grid-2">
+                    <label class="order-check-inline">
+                        <input type="checkbox" id="pdvEncomenda">
+                        <span>Registrar como encomenda agendada</span>
+                    </label>
+                    <label class="field-col">
+                        Observação / Horário da encomenda
+                        <input type="text" id="pdvEncomendaNota" maxlength="200" placeholder="Ex: Retirar às 19h30">
+                    </label>
+                </div>
+
+                <div class="dialog-footer-between">
+                    <button type="button" id="btnPdvCancelarOpcoes" class="btn-secondary-solid">Fechar (ESC)</button>
+                    <button type="button" id="btnPdvAplicarOpcoes" class="btn-primary-solid">Aplicar Opções</button>
+                </div>
+            </div>
+        </dialog>
+
+        <!-- TELA 2 & 3: MODAL PAGAMENTO SPLIT-SCREEN + SUB-MODAL ESCURO -->
+        <dialog id="modalPdvPagamento" class="pdv-dialog payment-modal" aria-labelledby="tituloModalPdvPagamento">
+            <div class="dialog-topbar">
+                <span id="tituloModalPdvPagamento">Pagamento — Comanda PDV</span>
+                <button type="button" id="btnFecharModalPdvPagamento" class="dialog-close" aria-label="Fechar pagamento">&times;</button>
+            </div>
+
+            <div class="payment-split">
+                <section class="payment-summary">
+                    <div class="payment-summary__header">
+                        <h3>Conferir e Dividir</h3>
+                        <div class="payment-summary__toolbar">
+                            <button type="button" id="btnPdvSelecionarDividir" class="payment-link-underline">Selecionar para Dividir</button>
+                            <label class="payment-check-dark">
+                                <input type="checkbox" id="pdvPagamentoMostrarObs" checked>
+                                <span>Mostrar Observações</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div id="pdvPagamentoResumoItens" class="payment-summary__items"></div>
+
+                    <div class="payment-summary__totals">
+                        <div class="payment-split-people">
+                            <input type="number" id="pdvDividirPessoas" min="1" max="20" value="1" aria-label="Dividir por quantidade de pessoas">
+                            <span>Pessoa</span>
+                            <span id="pdvValorPorPessoa" class="order-money payment-per-person"></span>
+                        </div>
+                        <div class="payment-total-due">
+                            <span class="payment-total-due__label">Total Pagar:</span>
+                            <strong id="pdvPagamentoTotalPagar" class="order-money payment-total-due__value">0,00</strong>
+                        </div>
+                    </div>
+
+                    <div class="payment-summary__footer">
+                        <button type="button" id="btnPdvPagamentoTaxasF10" class="btn-dark-inline">
+                            <svg class="icon-18 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                <rect x="4" y="3" width="16" height="18" rx="1" />
+                                <path d="M8 7h8M8 11h2M12 11h2M8 15h2M12 15h2" />
+                            </svg>
+                            <span><strong>Taxas e Descontos</strong> (F10)</span>
+                        </button>
+                        <button type="button" id="btnPdvPagamentoImprimirF6" class="btn-dark-inline">
+                            <svg class="icon-18 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                <path d="M6 9V3h12v6" />
+                                <rect x="4" y="9" width="16" height="8" rx="1" />
+                                <path d="M6 17h12v4H6z" />
+                            </svg>
+                            <span><strong>Imprimir</strong> (F6)</span>
+                        </button>
+                    </div>
+                </section>
+
+                <section class="payment-controls">
+                    <div id="pdvPagamentoClienteFaixa" class="payment-client-banner">Nenhum Cliente Selecionado.</div>
+
+                    <div>
+                        <h4 class="payment-section-title">Pagamentos</h4>
+                        <div id="pdvMetodosGrid" class="payment-methods-grid">
+                            <button type="button" class="payment-method-btn" data-metodo="dinheiro">
+                                <svg class="method-icon icon-22 icon-dinheiro" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <rect x="2" y="6" width="20" height="12" rx="1.5" />
+                                    <circle cx="12" cy="12" r="2.5" />
+                                </svg>
+                                <span><strong>A</strong> - Dinheiro</span>
+                            </button>
+                            <button type="button" class="payment-method-btn" data-metodo="debito">
+                                <svg class="method-icon icon-22 icon-debito" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <rect x="2" y="5" width="20" height="14" rx="2" />
+                                    <path d="M2 10h20" />
+                                </svg>
+                                <span><strong>B</strong> - Débito</span>
+                            </button>
+                            <button type="button" class="payment-method-btn" data-metodo="credito">
+                                <svg class="method-icon icon-22 icon-credito" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <rect x="2" y="5" width="20" height="14" rx="2" />
+                                    <path d="M2 10h20" />
+                                </svg>
+                                <span><strong>C</strong> - Crédito</span>
+                            </button>
+                            <button type="button" class="payment-method-btn" data-metodo="pix">
+                                <svg class="method-icon icon-22 icon-pix" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <path d="M12 3l9 9-9 9-9-9 9-9z" />
+                                </svg>
+                                <span><strong>P</strong> - Pix</span>
+                            </button>
+                            <button type="button" class="payment-method-btn" data-metodo="vale_refeicao">
+                                <svg class="method-icon icon-22 icon-refeicao" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <circle cx="9" cy="19" r="1.5" />
+                                    <circle cx="17" cy="19" r="1.5" />
+                                    <path d="M3 4h2l2.5 11h10l2-7H7" />
+                                </svg>
+                                <span><strong>D</strong> - V. Refeição</span>
+                            </button>
+                            <button type="button" class="payment-method-btn" data-metodo="vale_alimentacao">
+                                <svg class="method-icon icon-22 icon-alimentacao" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <path d="M4 10h16v3a3 3 0 01-3 3H7a3 3 0 01-3-3v-3z" />
+                                    <path d="M5 10c0-3 3-5 7-5s7 2 7 5" />
+                                </svg>
+                                <span><strong>E</strong> - V. Aliment.</span>
+                            </button>
+                            <button type="button" class="payment-method-btn" data-metodo="fiado">
+                                <svg class="method-icon icon-22 icon-fiado" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="8" />
+                                    <path d="M12 8v8" />
+                                </svg>
+                                <span><strong>F</strong> - Fiado</span>
+                            </button>
+                            <button type="button" class="payment-method-btn" data-metodo="outros">
+                                <svg class="method-icon icon-22 icon-outros" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                    <circle cx="8" cy="12" r="1.5" />
+                                    <circle cx="12" cy="12" r="1.5" />
+                                    <circle cx="16" cy="12" r="1.5" />
+                                </svg>
+                                <span><strong>O</strong> - Outros</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <p class="payment-cash-status order-money">Caixa aberto</p>
+
+                    <div class="payment-list-box">
+                        <div id="pdvListaPagamentos" class="payment-entries"></div>
+                        <div class="payment-list-summary">
+                            <span class="order-money text-muted">Falta: <strong id="pdvPagamentoFalta">0,00</strong></span>
+                            <span id="pdvPagamentoTrocoInfo" class="order-money text-success"></span>
+                            <span>Total Pago: <strong id="pdvPagamentoTotalPago" class="order-money">0,00</strong></span>
+                        </div>
+                    </div>
+
+                    <p id="mensagemModalPdvPagamento" class="pdv-msg" role="alert" aria-live="polite"></p>
+
+                    <footer class="payment-footer">
+                        <button type="button" id="btnPdvPagamentoVoltar" class="btn-footer-link">
+                            <svg class="icon-18 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <path d="M15 18l-6-6 6-6" />
+                            </svg>
+                            <span><strong>Voltar</strong></span>
+                        </button>
+                        <div class="payment-footer__right">
+                            <button type="button" id="btnPdvPagamentoFinalizar" class="btn-finish">
+                                <svg class="icon-18 finish-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+                                    <path d="M5 13l4 4L19 7" />
+                                </svg>
+                                <span>Finalizar (F7)</span>
+                            </button>
+                            <button type="button" id="btnPdvPagamentoFinalizarImprimir" class="btn-finish">
+                                <svg class="icon-18 finish-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+                                    <path d="M5 13l4 4L19 7" />
+                                </svg>
+                                <span>Finalizar e Imprimir (F9)</span>
+                            </button>
+                        </div>
+                    </footer>
+
+                    <!-- SUB-MODAL ESCURO DE LANÇAMENTO -->
+                    <div id="pdvSubmodalPagamento" class="payment-entry-submodal" hidden>
+                        <div class="submodal-top">
+                            <h5 id="pdvSubmodalTitulo" class="submodal-title">Lançar Pagamento</h5>
+                            <div class="submodal-amount-row">
+                                <label for="pdvSubmodalValor">Valor:</label>
+                                <input type="text" id="pdvSubmodalValor" inputmode="decimal" value="0,00" class="submodal-input-dark submodal-input-valor order-money">
+                                <button type="button" id="btnPdvSubmodalFaltando" class="btn-submodal-missing">[B] 0,00 (Faltando)</button>
+                                <button type="button" id="btnPdvSubmodalLimpar" class="btn-submodal-clear">[L] Limpar</button>
+                            </div>
+                            <div class="payment-bills-grid">
+                                <button type="button" class="btn-cash-bill order-money" data-valor="2">2,00</button>
+                                <button type="button" class="btn-cash-bill order-money" data-valor="5">5,00</button>
+                                <button type="button" class="btn-cash-bill order-money" data-valor="10">10,00</button>
+                                <button type="button" class="btn-cash-bill order-money" data-valor="20">20,00</button>
+                                <button type="button" class="btn-cash-bill order-money" data-valor="50">50,00</button>
+                                <button type="button" class="btn-cash-bill order-money" data-valor="100">100,00</button>
+                            </div>
+                            <p class="submodal-hint">Clique para preencher. Segure SHIFT para somar ao clicar.</p>
+                            <div class="submodal-obs-row">
+                                <label for="pdvSubmodalObs">Observação:</label>
+                                <input type="text" id="pdvSubmodalObs" maxlength="160" class="submodal-input-dark submodal-input-obs">
+                            </div>
+
+                            <div id="pdvSubmodalBlocoCartao" class="submodal-card-section" hidden>
+                                <p class="submodal-card-title">Selecione a Bandeira</p>
+                                <div class="card-brand-grid">
+                                    <div class="brands-2x2">
+                                        <button type="button" class="btn-card-brand" data-bandeira="Visa">
+                                            <span class="brand-badge brand-badge--visa">VISA</span>
+                                            <span><strong>[V]</strong> Visa</span>
+                                        </button>
+                                        <button type="button" class="btn-card-brand" data-bandeira="Amex">
+                                            <span class="brand-badge brand-badge--amex">AMEX</span>
+                                            <span><strong>[X]</strong> Amex</span>
+                                        </button>
+                                        <button type="button" class="btn-card-brand" data-bandeira="Master">
+                                            <span class="brand-badge brand-badge--master">MC</span>
+                                            <span><strong>[M]</strong> Master</span>
+                                        </button>
+                                        <button type="button" class="btn-card-brand" data-bandeira="Outra">
+                                            <span class="brand-badge brand-badge--outra">&bull;&bull;&bull;</span>
+                                            <span><strong>[S]</strong> Outra</span>
+                                        </button>
+                                    </div>
+                                    <div class="card-pos-fields">
+                                        <div class="card-pos-row">
+                                            <label for="pdvSubmodalPos">POS:</label>
+                                            <select id="pdvSubmodalPos" class="submodal-input-dark">
+                                                <option value="">Padrão</option>
+                                                <option value="POS 1">POS 1</option>
+                                                <option value="POS 2">POS 2</option>
+                                            </select>
+                                            <span class="help-dot" aria-hidden="true">?</span>
+                                        </div>
+                                        <div class="card-pos-row">
+                                            <label for="pdvSubmodalAut">N&ordm; Aut.:</label>
+                                            <input type="text" id="pdvSubmodalAut" maxlength="40" class="submodal-input-dark">
+                                            <span class="help-dot" aria-hidden="true">?</span>
+                                        </div>
+                                        <div class="card-pos-row">
+                                            <label for="pdvSubmodalNsu">NSU:</label>
+                                            <input type="text" id="pdvSubmodalNsu" maxlength="40" class="submodal-input-dark">
+                                            <span class="help-dot" aria-hidden="true">?</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <p id="mensagemSubmodalPagamento" class="pdv-msg" role="alert" aria-live="polite"></p>
+
+                        <div class="submodal-footer">
+                            <button type="button" id="btnPdvSubmodalVoltar" class="btn-dark-inline">
+                                <svg class="icon-18 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                    <path d="M15 18l-6-6 6-6" />
+                                </svg>
+                                <span><strong>Voltar</strong> (ESC)</span>
+                            </button>
+                            <button type="button" id="btnPdvSubmodalSalvar" class="btn-submodal-save">
+                                <svg class="icon-18 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+                                    <path d="M5 13l4 4L19 7" />
+                                </svg>
+                                <span><strong>Salvar</strong> (ENTER)</span>
+                            </button>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </dialog>
+    </main>
+
+    <script src="../js/api.js"></script>
+    <script src="../js/pdv.js"></script>
+</body>
+
+</html>

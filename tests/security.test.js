@@ -17,6 +17,7 @@ const JS_PRODUCAO = [
     'js/carrinho.js',
     'js/pagamento.js',
     'js/admin.js',
+    'js/pdv.js',
     'js/relatar-erro.js',
     'js/perfil.js',
 ]
@@ -28,6 +29,7 @@ const HTML_PRODUCAO = [
     'html/carrinho.html',
     'html/pagamento.html',
     'html/admin.html',
+    'html/pdv.html',
     'html/relatar-erro.html',
     'html/perfil.html',
 ]

@@ -139,21 +139,12 @@ const PDV_VIEW_COMANDA = document.querySelector('#pdvViewComanda')
 const PDV_COMANDA_TITULO_TOPO = document.querySelector('#pdvComandaTituloTopo')
 const BTN_VOLTAR_COMANDA_TOPO = document.querySelector('#btnVoltarComandaTopo')
 
-const MODAL_PDV_FECHAR_MESA = document.querySelector('#modalPdvFecharMesa')
-const PDV_FECHAR_MESA_TITULO = document.querySelector('#pdvFecharMesaTitulo')
-const PDV_FECHAR_MESA_TOTAL = document.querySelector('#pdvFecharMesaTotal')
-const PDV_FECHAR_MESA_METODO = document.querySelector('#pdvFecharMesaMetodo')
-const MENSAGEM_FECHAR_MESA = document.querySelector('#mensagemFecharMesa')
-const BTN_FECHAR_MODAL_PDV_FECHAR_MESA = document.querySelector('#btnFecharModalPdvFecharMesa')
-const BTN_CANCELAR_FECHAR_MESA = document.querySelector('#btnCancelarFecharMesa')
-const BTN_PDV_FECHAR_MESA_MULTI = document.querySelector('#btnPdvFecharMesaMulti')
-const BTN_CONFIRMAR_FECHAR_MESA = document.querySelector('#btnConfirmarFecharMesa')
-
 const PDV_STATUS_LOJA_BADGE = document.querySelector('#pdvStatusLojaBadge')
 const BTN_VOLTAR_ADMIN_TOPO = document.querySelector('#btnVoltarAdminTopo')
 const BTN_VOLTAR_ADMIN_ESC = document.querySelector('#btnVoltarAdminEsc')
 
 const PDV_NUMERO_MESA_HEADER = document.querySelector('#pdvNumeroMesaHeader')
+const PDV_NUMERO_PEDIDO_HEADER = document.querySelector('#pdvNumeroPedidoHeader')
 const PDV_HORA_INICIO_COMANDA = document.querySelector('#pdvHoraInicioComanda')
 const PDV_BUSCA_ITEM = document.querySelector('#pdvBuscaItem')
 const BTN_PDV_PRODUTOS_F3 = document.querySelector('#btnPdvProdutosF3')
@@ -346,7 +337,6 @@ let temaAtualPdv = 'dark'
 let vistaAtualPdv = 'pedidos'
 let vistaRetornoComandaPdv = 'pedidos'
 let mesaAgrupadaPagamentoPdv = null
-let mesaParaFecharPedidos = []
 let pedidoEmEdicaoId = null
 let pedidoSelecionadoListaId = null
 let pedidosListaCache = []
@@ -364,7 +354,6 @@ let mesasCachePdv = []
 let pedidosMesasCachePdv = []
 let filtroMesaPdv = 'all'
 let buscaMesaPdv = ''
-let mesaParaFecharNumero = null
 const qrSvgDataUrlCache = new Map()
 
 function lerTemaSalvoPdv() {
@@ -1516,6 +1505,7 @@ function abrirModalPagamentoPdv() {
         return
     }
     mesaAgrupadaPagamentoPdv = null
+    if (BTN_PDV_PAGAMENTO_TAXAS_F10) BTN_PDV_PAGAMENTO_TAXAS_F10.hidden = false
 
     if (TITULO_MODAL_PDV_PAGAMENTO) {
         const qtd = comandaPdvItens.reduce((acc, i) => acc + Number(i.quantity || 0), 0)
@@ -1585,6 +1575,7 @@ function abrirModalPagamentoMesaAgrupada(tableNumber, pedidosMesa) {
     if (TITULO_MODAL_PDV_PAGAMENTO) {
         TITULO_MODAL_PDV_PAGAMENTO.textContent = `Fechar Mesa ${String(tableNumber).padStart(2, '0')} (${lista.length} pedido(s))`
     }
+    if (BTN_PDV_PAGAMENTO_TAXAS_F10) BTN_PDV_PAGAMENTO_TAXAS_F10.hidden = true
     if (PDV_PAGAMENTO_CLIENTE_FAIXA) {
         PDV_PAGAMENTO_CLIENTE_FAIXA.textContent = `Mesa ${String(tableNumber).padStart(2, '0')} — ${nomesClientes.join(', ')}`
     }
@@ -2747,6 +2738,9 @@ function abrirNovaComandaPdv({ orderType = 'delivery', tableNumber = '', origem 
     pedidoEmEdicaoId = null
     vistaRetornoComandaPdv = origem === 'mesas' ? 'mesas' : 'pedidos'
     resetarComandaPdv()
+    if (PDV_NUMERO_PEDIDO_HEADER) {
+        PDV_NUMERO_PEDIDO_HEADER.textContent = '#Novo'
+    }
     if (PDV_COMANDA_TITULO_TOPO) {
         PDV_COMANDA_TITULO_TOPO.textContent = 'Novo Pedido — PDV Shima Sushi'
     }
@@ -2763,7 +2757,7 @@ function abrirNovaComandaPdv({ orderType = 'delivery', tableNumber = '', origem 
     alternarVistaPdv('comanda')
 }
 
-async function abrirEditarPedidoPorId(orderId, origem = 'pedidos') {
+async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) {
     if (!orderId) return
     const alvoMensagem = origem === 'mesas' ? MENSAGEM_PDV_MESAS : MENSAGEM_PDV_PEDIDOS
     const res = await requisicaoApi(`/pedidos/${Number(orderId)}`, {
@@ -2778,6 +2772,9 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos') {
     vistaRetornoComandaPdv = origem === 'mesas' ? 'mesas' : 'pedidos'
     resetarComandaPdv()
     pedidoEmEdicaoId = Number(order.id)
+    if (PDV_NUMERO_PEDIDO_HEADER) {
+        PDV_NUMERO_PEDIDO_HEADER.textContent = `#${order.id}`
+    }
     if (PDV_COMANDA_TITULO_TOPO) {
         PDV_COMANDA_TITULO_TOPO.textContent = `Editando Pedido #${order.id} — PDV Shima Sushi`
     }
@@ -2844,6 +2841,9 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos') {
     renderizarComandaPdv()
     atualizarPreviewTotalPdv()
     alternarVistaPdv('comanda')
+    if (opcoes && opcoes.focarBuscaItem && PDV_BUSCA_ITEM && typeof PDV_BUSCA_ITEM.focus === 'function') {
+        PDV_BUSCA_ITEM.focus()
+    }
 }
 
 async function abrirEditarPedidoSelecionado() {
@@ -3343,33 +3343,25 @@ function renderizarMapaMesasPdv() {
 
             const actions = document.createElement('div')
             actions.className = 'mesa-card__actions'
-            const btnAdd = criarTexto('button', '+ Novo Pedido', 'btn-secondary-solid')
+            const btnAdd = criarTexto('button', '+ Novo Pedido', 'btn-secondary-solid btn-novo-pedido-mesa')
             btnAdd.type = 'button'
             btnAdd.addEventListener('click', () => {
-                abrirNovaComandaPdv({ orderType: 'dine_in', tableNumber: item.key, origem: 'mesas' })
-            })
-
-            const btnMulti = criarTexto('button', 'Pagar (Múltiplas Formas)', 'btn-secondary-solid btn-pagar-mesa-multi')
-            btnMulti.type = 'button'
-            btnMulti.addEventListener('click', () => {
-                abrirModalPagamentoMesaAgrupada(item.num, item.pedidosMesa)
+                const pedidoPrincipal = item.pedidosMesa.reduce(
+                    (maisRecente, atual) => (Number(atual.id || 0) > Number(maisRecente.id || 0) ? atual : maisRecente),
+                    item.pedidosMesa[0]
+                )
+                if (pedidoPrincipal) {
+                    abrirEditarPedidoPorId(pedidoPrincipal.id, 'mesas', { focarBuscaItem: true })
+                }
             })
 
             const btnClose = criarTexto('button', 'Fechar Conta', 'btn-primary-solid btn-fechar-mesa')
             btnClose.type = 'button'
             btnClose.addEventListener('click', () => {
-                mesaParaFecharNumero = item.num
-                mesaParaFecharPedidos = item.pedidosMesa
-                if (PDV_FECHAR_MESA_TITULO) {
-                    PDV_FECHAR_MESA_TITULO.textContent = `Fechar Conta — Mesa ${String(item.num).padStart(2, '0')}`
-                }
-                if (PDV_FECHAR_MESA_TOTAL) {
-                    PDV_FECHAR_MESA_TOTAL.textContent = formatarMoeda(item.totalMesa)
-                }
-                abrirModalPdv(MODAL_PDV_FECHAR_MESA, MENSAGEM_FECHAR_MESA)
+                abrirModalPagamentoMesaAgrupada(item.num, item.pedidosMesa)
             })
 
-            actions.append(btnAdd, btnMulti, btnClose)
+            actions.append(btnAdd, btnClose)
             card.append(top, clienteLinha, tempoLinha, listaPedidosEl, val, actions)
             gridAtivas.appendChild(card)
         }
@@ -3423,25 +3415,6 @@ async function carregarMapaMesasPdv() {
     mesasCachePdv = Array.isArray(resTables.dados.tables) ? resTables.dados.tables : []
     pedidosMesasCachePdv = resOpenOrders.ok ? extrairLista(resOpenOrders.dados) : []
     renderizarMapaMesasPdv()
-}
-
-async function confirmarFecharMesaPdv() {
-    if (!mesaParaFecharNumero) return
-    mostrarMensagemElemento(MENSAGEM_FECHAR_MESA, '', null)
-    const mtd = PDV_FECHAR_MESA_METODO ? PDV_FECHAR_MESA_METODO.value : 'Pix'
-    const res = await requisicaoApi(`/pedidos/mesa/${Number(mesaParaFecharNumero)}/fechar`, {
-        method: 'POST',
-        comAuth: true,
-        body: { payment_method: mtd },
-    })
-    if (!res.ok) {
-        mostrarMensagemElemento(MENSAGEM_FECHAR_MESA, res.erro || 'Não foi possível fechar a conta da mesa.', 'erro')
-        return
-    }
-    fecharModalPdv(MODAL_PDV_FECHAR_MESA)
-    mesaParaFecharNumero = null
-    await Promise.allSettled([carregarEstadoCaixaPdv(), carregarMapaMesasPdv(), carregarPedidosDoDia()])
-    mostrarMensagemElemento(MENSAGEM_PDV_MESAS, res.dados.msg || 'Conta da mesa fechada com sucesso!', 'sucesso')
 }
 
 async function buscarQrSvgDataUrlMesa(tableNumber, token) {
@@ -3783,25 +3756,6 @@ if (BTN_PDV_IMPRIMIR_PLACAS) {
         if (typeof window.print === 'function') window.print()
     })
 }
-if (BTN_FECHAR_MODAL_PDV_FECHAR_MESA) {
-    BTN_FECHAR_MODAL_PDV_FECHAR_MESA.addEventListener('click', () => fecharModalPdv(MODAL_PDV_FECHAR_MESA))
-}
-if (BTN_CANCELAR_FECHAR_MESA) {
-    BTN_CANCELAR_FECHAR_MESA.addEventListener('click', () => fecharModalPdv(MODAL_PDV_FECHAR_MESA))
-}
-if (BTN_PDV_FECHAR_MESA_MULTI) {
-    BTN_PDV_FECHAR_MESA_MULTI.addEventListener('click', () => {
-        const numMesa = mesaParaFecharNumero
-        const pedidosMesa = mesaParaFecharPedidos
-        fecharModalPdv(MODAL_PDV_FECHAR_MESA)
-        if (numMesa && Array.isArray(pedidosMesa) && pedidosMesa.length > 0) {
-            abrirModalPagamentoMesaAgrupada(numMesa, pedidosMesa)
-        }
-    })
-}
-if (BTN_CONFIRMAR_FECHAR_MESA) {
-    BTN_CONFIRMAR_FECHAR_MESA.addEventListener('click', confirmarFecharMesaPdv)
-}
 
 document.addEventListener('keydown', (evento) => {
     if (!evento || !PDV_APP || PDV_APP.hidden) return
@@ -3811,11 +3765,6 @@ document.addEventListener('keydown', (evento) => {
     const submodalAberto = Boolean(PDV_SUBMODAL_PAGAMENTO && PDV_SUBMODAL_PAGAMENTO.classList.contains('is-open'))
 
     if (key === 'Escape') {
-        if (MODAL_PDV_FECHAR_MESA && MODAL_PDV_FECHAR_MESA.open) {
-            if (typeof evento.preventDefault === 'function') evento.preventDefault()
-            fecharModalPdv(MODAL_PDV_FECHAR_MESA)
-            return
-        }
         if (MODAL_PDV_NOVO_CLIENTE && MODAL_PDV_NOVO_CLIENTE.open) {
             if (typeof evento.preventDefault === 'function') evento.preventDefault()
             fecharModalPdv(MODAL_PDV_NOVO_CLIENTE)
@@ -3907,7 +3856,7 @@ document.addEventListener('keydown', (evento) => {
             finalizarPedidoPdv({ viaModalPagamento: true, imprimir: true })
             return
         }
-        if (key === 'F10' && BTN_PDV_PAGAMENTO_TAXAS_F10) {
+        if (key === 'F10' && BTN_PDV_PAGAMENTO_TAXAS_F10 && !BTN_PDV_PAGAMENTO_TAXAS_F10.hidden) {
             if (typeof evento.preventDefault === 'function') evento.preventDefault()
             BTN_PDV_PAGAMENTO_TAXAS_F10.click()
             return

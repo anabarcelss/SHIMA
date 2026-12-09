@@ -2819,7 +2819,7 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
         await pdvPage.flushAsync(60)
 
-        // 5) Mapa de Mesas mostra Mesa 02 ocupada (R$ 38,00) e fecha conta no caixa
+        // 5) Mapa de Mesas mostra Mesa 02 ocupada (R$ 38,00) e fecha conta via modal múltiplas formas
         await pdvPage.document.querySelector('#btnPdvMenuDropdown').click()
         await pdvPage.document.querySelector('#btnNavPdvMesas').click()
         await pdvPage.flushAsync(100)
@@ -2827,8 +2827,11 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const mesa2Card = pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="2"]')
         assert.ok(mesa2Card && mesa2Card.classList.contains('is-occupied'))
         await mesa2Card.querySelector('.btn-fechar-mesa').click()
-        await pdvPage.setInput('#pdvFecharMesaMetodo', 'Pix')
-        await pdvPage.document.querySelector('#btnConfirmarFecharMesa').click()
+        assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, true)
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
         await pdvPage.flushAsync(120)
         assert.equal(mockServer.state.orders.find((o) => o.id === pedidoExistenteId).paid, true)
 
@@ -3058,7 +3061,7 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
     })
 
-    it('T-FE-14: Mesas PDV: clicar no pedido do cliente abre Comanda (adição de itens + Salvar em aberto) e multi-pagamento com validação completa no servidor', async () => {
+    it('T-FE-14: Mesas PDV: + Novo Pedido edita/adiciona itens ao pedido aberto, clique no pedido abre Comanda e Fechar Conta abre múltiplas formas', async () => {
         mockServer.state.cashRegisters.length = 0
         mockServer.state.cashMovements.length = 0
         mockServer.state.orders.length = 0
@@ -3162,19 +3165,20 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         })
         await pdvPage.flushAsync(140)
 
-        // 1) Vai para Mesas e clica no pedido #orderMesa2Id dentro do card da Mesa 02
+        // 1) Vai para Mesas e clica em "+ Novo Pedido" no card ocupado da Mesa 02 -> edita o pedido existente
         await pdvPage.document.querySelector('#btnNavPdvMesas').click()
         await pdvPage.flushAsync(100)
-        const btnPedidoMesa2 = pdvPage.document.querySelector(`#pdvMesasGrid [data-mesa="2"] .mesa-order-item[data-order-id="${orderMesa2Id}"]`)
-        assert.ok(btnPedidoMesa2, 'Card da Mesa 02 deve exibir pedido clicável do cliente')
-        await btnPedidoMesa2.click()
+        const btnNovoPedidoMesa2 = pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="2"] .btn-novo-pedido-mesa')
+        assert.ok(btnNovoPedidoMesa2, 'Card ocupado da Mesa 02 deve exibir botão .btn-novo-pedido-mesa')
+        await btnNovoPedidoMesa2.click()
         await pdvPage.flushAsync(100)
 
         assert.equal(pdvPage.document.querySelector('#pdvViewComanda').hidden, false)
         assert.equal(pdvPage.document.querySelector('#btnPdvSalvarMesaAberto').hidden, false)
+        assert.ok(pdvPage.document.querySelector('#pdvNumeroPedidoHeader').textContent.includes(`#${orderMesa2Id}`))
         assert.ok(pdvPage.document.querySelector('#pdvResumoClientePill').textContent.includes('Ana Mesa 02'))
 
-        // 2) Adiciona mais 1 Yakisoba (total sobe de R$ 38 para R$ 76) e salva em aberto na Mesa
+        // 2) Adiciona mais 1 Yakisoba (total sobe de R$ 38 para R$ 76) e salva em aberto sem criar segundo pedido
         await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
         await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
         await pdvPage.flushAsync(40)
@@ -3184,17 +3188,20 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.document.querySelector('#btnPdvSalvarMesaAberto').click()
         await pdvPage.flushAsync(120)
 
-        const pedAtualizado = mockServer.state.orders.find((o) => o.id === orderMesa2Id)
-        assert.equal(Number(pedAtualizado.total_amount), 76.0)
-        assert.equal(pedAtualizado.paid, false)
+        const pedidosMesa2Apos = mockServer.state.orders.filter((o) => String(o.table_number) === '2')
+        assert.equal(pedidosMesa2Apos.length, 1, 'Não deve criar segundo pedido ao adicionar itens via + Novo Pedido')
+        assert.equal(Number(pedidosMesa2Apos[0].total_amount), 76.0)
+        assert.equal(pedidosMesa2Apos[0].paid, false)
         assert.equal(pdvPage.document.querySelector('#pdvViewMesas').hidden, false)
 
-        // 3) Reabre pedido da Mesa 02 -> PAGAMENTO (F5) -> tenta pagar parcial (Pix R$ 20 < R$ 76) -> backend bloqueia com 400
+        // 3) Reabre pedido da Mesa 02 clicando em .mesa-order-item -> PAGAMENTO (F5) -> tenta pagar parcial (Pix R$ 20 < R$ 76) -> backend bloqueia com 400
         const btnPedidoMesa2Re = pdvPage.document.querySelector(`#pdvMesasGrid [data-mesa="2"] .mesa-order-item[data-order-id="${orderMesa2Id}"]`)
+        assert.ok(btnPedidoMesa2Re, 'Card da Mesa 02 deve exibir pedido clicável do cliente')
         await btnPedidoMesa2Re.click()
         await pdvPage.flushAsync(100)
         await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
         assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, true)
+        assert.equal(pdvPage.document.querySelector('#btnPdvPagamentoTaxasF10').hidden, false)
 
         await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
         await pdvPage.setInput('#pdvSubmodalValor', '20,00')
@@ -3225,11 +3232,17 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(Number(movsMesa2.find((m) => m.payment_method === 'Pix').amount), 20.0)
         assert.equal(Number(movsMesa2.find((m) => m.payment_method === 'Dinheiro').amount), 56.0)
 
-        // 5) Fechamento agrupado direto da Mesa 04 com múltiplas formas: rejeita excesso eletrônico e aceita exato
-        const btnMultiMesa4 = pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="4"] .btn-pagar-mesa-multi')
-        assert.ok(btnMultiMesa4)
-        await btnMultiMesa4.click()
+        // 5) Fechamento agrupado direto no botão "Fechar Conta" da Mesa 04 (sem .btn-pagar-mesa-multi): rejeita excesso eletrônico e aceita exato
+        assert.equal(
+            pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="4"] .btn-pagar-mesa-multi'),
+            null,
+            'Botão separado .btn-pagar-mesa-multi não deve mais existir'
+        )
+        const btnFecharContaMesa4 = pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="4"] .btn-fechar-mesa')
+        assert.ok(btnFecharContaMesa4)
+        await btnFecharContaMesa4.click()
         assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, true)
+        assert.equal(pdvPage.document.querySelector('#btnPdvPagamentoTaxasF10').hidden, true)
 
         await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
         await pdvPage.setInput('#pdvSubmodalValor', '40,00')

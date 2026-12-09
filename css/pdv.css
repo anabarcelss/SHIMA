@@ -1483,10 +1483,6 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
     white-space: nowrap;
 }
 
-.btn-pagar-mesa-multi {
-    font-size: 12px;
-}
-
 /* CONFIG. MESAS & QR CODES */
 .qr-grid {
     flex: 1;
@@ -1530,10 +1526,6 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
     gap: 6px;
     width: 100%;
     justify-content: center;
-}
-
-.pdv-fechar-mesa-resumo {
-    margin-bottom: 10px;
 }
 
 /* TELA DA COMANDA (.order-window) E POPOVER PRODUTOS */

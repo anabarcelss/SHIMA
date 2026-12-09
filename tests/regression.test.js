@@ -3587,20 +3587,24 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         }
     })
 
-    it('REG-064: Mesas PDV expõem pedidos clicáveis, Salvar na Mesa (Em aberto), modalPag fora de Comanda e mensagens de validação multi-pagamento em api.js', () => {
+    it('REG-064: Mesas PDV expõem pedidos clicáveis, + Novo Pedido consolidado, Salvar na Mesa (Em aberto), Fechar Conta multi-pagamento e mensagens em api.js', () => {
         const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
         const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
         const apiJs = fs.readFileSync(path.join(ROOT_DIR, 'js/api.js'), 'utf8')
 
         assert.ok(pdvHtml.includes('id="btnPdvSalvarMesaAberto"'), 'html/pdv.html deve conter #btnPdvSalvarMesaAberto')
-        assert.ok(pdvHtml.includes('id="btnPdvFecharMesaMulti"'), 'html/pdv.html deve conter #btnPdvFecharMesaMulti')
+        assert.ok(pdvHtml.includes('id="pdvNumeroPedidoHeader"'), 'html/pdv.html deve conter #pdvNumeroPedidoHeader')
+        assert.equal(pdvHtml.includes('id="modalPdvFecharMesa"'), false, 'html/pdv.html não deve conter #modalPdvFecharMesa')
+        assert.equal(pdvHtml.includes('id="btnPdvFecharMesaMulti"'), false, 'html/pdv.html não deve conter #btnPdvFecharMesaMulti')
 
         const idxEndComanda = pdvHtml.indexOf('<!-- TELA 2 & 3: MODAL PAGAMENTO SPLIT-SCREEN')
         const idxEndSecComanda = pdvHtml.lastIndexOf('</section>', idxEndComanda)
         assert.ok(idxEndSecComanda > 0 && idxEndSecComanda < idxEndComanda, '#modalPdvPagamento deve ficar fora de #pdvViewComanda')
 
         assert.ok(pdvJs.includes('mesa-order-item'), 'js/pdv.js deve renderizar pedidos clicáveis .mesa-order-item nas mesas')
-        assert.ok(pdvJs.includes('abrirModalPagamentoMesaAgrupada'), 'js/pdv.js deve suportar fechamento agrupado multi-pagamento')
+        assert.ok(pdvJs.includes('btn-novo-pedido-mesa'), 'js/pdv.js deve usar .btn-novo-pedido-mesa para editar/adicionar ao pedido aberto')
+        assert.ok(pdvJs.includes('abrirModalPagamentoMesaAgrupada'), 'js/pdv.js deve suportar fechamento agrupado multi-pagamento no Fechar Conta')
+        assert.equal(pdvJs.includes('btn-pagar-mesa-multi'), false, 'js/pdv.js não deve conter botão separado .btn-pagar-mesa-multi')
         assert.equal(pdvJs.includes('createElementNS'), false)
         assert.equal(/\.innerHTML\b/.test(pdvJs), false)
 

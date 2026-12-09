@@ -531,7 +531,7 @@
                 <span id="pdvNumeroMesaHeader" class="order-table-number order-money">01</span>
                 <div class="order-header__meta">
                     <div class="order-header__title-row">
-                        <span>Pedido <strong>#Novo</strong></span>
+                        <span>Pedido <strong id="pdvNumeroPedidoHeader">#Novo</strong></span>
                         <span class="badge-open">Em Aberto</span>
                     </div>
                     <p id="pdvHoraInicioComanda" class="order-started-at">Iniciado agora</p>
@@ -1151,33 +1151,6 @@
             </div>
         </dialog>
 
-        <!-- MODAL FECHAR CONTA DE MESA -->
-        <dialog id="modalPdvFecharMesa" class="pdv-dialog" aria-labelledby="pdvFecharMesaTitulo">
-            <div class="dialog-topbar">
-                <span id="pdvFecharMesaTitulo">Fechar Conta da Mesa</span>
-                <button type="button" id="btnFecharModalPdvFecharMesa" class="dialog-close" aria-label="Fechar modal de fechamento da mesa">&times;</button>
-            </div>
-            <div class="dialog-card-body">
-                <p id="pdvFecharMesaResumo" class="pdv-fechar-mesa-resumo">Total em aberto: <strong id="pdvFecharMesaTotal" class="order-money">R$ 0,00</strong></p>
-                <label class="field-col">
-                    Forma de pagamento recebida
-                    <select id="pdvFecharMesaMetodo">
-                        <option value="Pix">Pix</option>
-                        <option value="Dinheiro">Dinheiro</option>
-                        <option value="Cartão Crédito">Cartão Crédito</option>
-                        <option value="Cartão Débito">Cartão Débito</option>
-                        <option value="Cartão Crédito e Débito">Cartão Crédito e Débito</option>
-                        <option value="Voucher">Voucher</option>
-                    </select>
-                </label>
-                <p id="mensagemFecharMesa" class="pdv-msg" role="alert" aria-live="polite"></p>
-                <div class="dialog-footer-between">
-                    <button type="button" id="btnCancelarFecharMesa" class="btn-secondary-solid">Cancelar (ESC)</button>
-                    <button type="button" id="btnPdvFecharMesaMulti" class="btn-secondary-solid">Múltiplas Formas / Dividir</button>
-                    <button type="button" id="btnConfirmarFecharMesa" class="btn-primary-solid">Confirmar Recebimento</button>
-                </div>
-            </div>
-        </dialog>
     </main>
 
     <script src="../js/api.js"></script>

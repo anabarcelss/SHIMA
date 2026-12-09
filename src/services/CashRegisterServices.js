@@ -15,6 +15,83 @@ function isCashPaymentMethod(method) {
   return normalized === 'dinheiro';
 }
 
+function validateAndNormalizeOrderPayments(payments, totalAmount) {
+  const totalAmt = roundMoney(totalAmount);
+  if (!Array.isArray(payments) || payments.length === 0) {
+    throw new RequisicaoIncorreta('Lista de pagamentos dividida inválida');
+  }
+  if (totalAmt <= 0) {
+    throw new RequisicaoIncorreta('Valor total do pedido inválido para validar pagamentos.');
+  }
+
+  let nonCashTotal = 0;
+  let cashTotal = 0;
+  const parsed = [];
+
+  for (const p of payments) {
+    const val = roundMoney(p && p.amount !== undefined ? p.amount : p && p.valor);
+    if (val <= 0) {
+      throw new RequisicaoIncorreta('Valor do pagamento inválido');
+    }
+    const mtd = String((p && (p.payment_method || p.metodoApi)) || 'Dinheiro').trim() || 'Dinheiro';
+    const isCash = isCashPaymentMethod(mtd);
+    if (isCash) {
+      cashTotal = roundMoney(cashTotal + val);
+    } else {
+      nonCashTotal = roundMoney(nonCashTotal + val);
+    }
+    parsed.push({
+      payment_method: mtd.slice(0, 50),
+      amount: val,
+      isCash,
+      label: p && p.label ? String(p.label) : '',
+      notes: p && p.notes ? String(p.notes) : '',
+    });
+  }
+
+  const grandTotal = roundMoney(nonCashTotal + cashTotal);
+  const tolerance = 0.01;
+
+  if (grandTotal + tolerance < totalAmt) {
+    throw new RequisicaoIncorreta('A soma dos pagamentos informados é inferior ao valor total do pedido.');
+  }
+  if (nonCashTotal - tolerance > totalAmt || (cashTotal === 0 && grandTotal - tolerance > totalAmt)) {
+    throw new RequisicaoIncorreta('A soma dos pagamentos eletrônicos excede o valor total do pedido.');
+  }
+
+  let remainingCashCap = Math.max(0, roundMoney(totalAmt - nonCashTotal));
+  const normalizedPayments = [];
+
+  for (const item of parsed) {
+    if (!item.isCash) {
+      normalizedPayments.push({
+        payment_method: item.payment_method,
+        amount: item.amount,
+        ...(item.label ? { label: item.label } : {}),
+        ...(item.notes ? { notes: item.notes } : {}),
+      });
+      continue;
+    }
+    const netCash = roundMoney(Math.min(item.amount, remainingCashCap));
+    if (netCash <= 0) continue;
+    remainingCashCap = roundMoney(remainingCashCap - netCash);
+    normalizedPayments.push({
+      payment_method: item.payment_method,
+      amount: netCash,
+      ...(item.label ? { label: item.label } : {}),
+      ...(item.notes ? { notes: item.notes } : {}),
+    });
+  }
+
+  return {
+    normalizedPayments,
+    totalPaid: grandTotal,
+    nonCashTotal,
+    cashTotal,
+    changeAmount: Math.max(0, roundMoney(grandTotal - totalAmt)),
+  };
+}
+
 function computeCashRegisterSummary(register, movements = []) {
   const initialBalance = roundMoney(register ? register.initial_balance : 0);
   let totalCashIn = 0;
@@ -250,15 +327,26 @@ class CashRegisterServices {
 
       const itemsToCreate = [];
       if (Array.isArray(payments) && payments.length > 0) {
-        let sumPayments = 0;
+        let nonCashTotal = 0;
         for (const p of payments) {
           const val = roundMoney(p && p.amount !== undefined ? p.amount : p && p.valor);
           if (val <= 0) continue;
           const mtd = String((p && (p.payment_method || p.metodoApi)) || order.payment_method || 'Dinheiro').trim();
-          const recordedVal = isCashPaymentMethod(mtd)
-            ? Math.min(val, Math.max(0, roundMoney(totalAmt - sumPayments))) || val
-            : val;
-          sumPayments = roundMoney(sumPayments + recordedVal);
+          if (!isCashPaymentMethod(mtd)) {
+            nonCashTotal = roundMoney(nonCashTotal + val);
+          }
+        }
+        let remainingCashCap = Math.max(0, roundMoney(totalAmt - nonCashTotal));
+        for (const p of payments) {
+          const val = roundMoney(p && p.amount !== undefined ? p.amount : p && p.valor);
+          if (val <= 0) continue;
+          const mtd = String((p && (p.payment_method || p.metodoApi)) || order.payment_method || 'Dinheiro').trim();
+          let recordedVal = val;
+          if (isCashPaymentMethod(mtd)) {
+            recordedVal = roundMoney(Math.min(val, remainingCashCap));
+            if (recordedVal <= 0) continue;
+            remainingCashCap = roundMoney(remainingCashCap - recordedVal);
+          }
           itemsToCreate.push({
             cash_register_id: openReg.id,
             order_id: order.id,
@@ -371,5 +459,6 @@ class CashRegisterServices {
 module.exports = {
   CASH_CLOSED_MSG,
   computeCashRegisterSummary,
+  validateAndNormalizeOrderPayments,
   CashRegisterServices,
 };

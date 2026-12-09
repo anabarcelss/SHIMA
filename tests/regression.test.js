@@ -6912,4 +6912,212 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             await dataSource.Customer.destroy({ where: { id: tempCust.id } }).catch(() => {});
         }
     });
+
+    it('REG-066: POST /pedidos/, PUT /pedidos/:id e POST /pedidos/mesa/:number/fechar validam soma completa de múltiplos pagamentos e registram caixa líquido', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const hashedPw = await EncryptPassword('Reg066Senha!');
+        const createdOrderIds = [];
+        const createdCustomerIds = [];
+        let createdCashRegisterId = null;
+        let createdMenu = null;
+
+        try {
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin MultiPay REG066 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(660),
+                address: 'Rua Adm 66, 1',
+                phone: `27966${String(Date.now()).slice(-6)}`,
+                role: 'admin',
+            });
+            const cliUser = await dataSource.Customer.create({
+                name: `Cliente Mesa REG066 ${uniqueSuffix}`,
+                password: null,
+                cpf: null,
+                phone: null,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, cliUser.id);
+
+            createdMenu = await dataSource.Menu_item.create({
+                name: `Combo REG066 ${uniqueSuffix}`,
+                category: 'Combinados',
+                price: 50.0,
+                stock: 20,
+                quantity: 1,
+            });
+
+            let openCash = await dataSource.Cash_register.findOne({ where: { status: 'open' } });
+            if (!openCash) {
+                openCash = await dataSource.Cash_register.create({
+                    opened_by_id: adminUser.id,
+                    opened_by_name: adminUser.name,
+                    status: 'open',
+                    initial_balance: 100.0,
+                    opened_at: new Date(),
+                });
+                createdCashRegisterId = openCash.id;
+                await dataSource.Cash_movement.create({
+                    cash_register_id: openCash.id,
+                    type: 'initial',
+                    direction: 'in',
+                    amount: 100.0,
+                    payment_method: 'Dinheiro',
+                    description: 'SALDO INICIAL',
+                    created_by_name: adminUser.name,
+                });
+            }
+
+            const adminJwt = await generateToken({
+                id: adminUser.id,
+                cpf: adminUser.cpf,
+                role: adminUser.role,
+            });
+
+            await withEphemeralServer(async (url) => {
+                // 1) POST /pedidos/ com payments inferior ao total (50) -> 400
+                const postUnder = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        status: 'Confirmado',
+                        paid: true,
+                        require_open_cash_register: true,
+                        order_items: [{ menu_item_id: createdMenu.id, quantity: 1 }],
+                        payments: [{ payment_method: 'Pix', amount: 30 }],
+                    }),
+                });
+                assert.equal(postUnder.status, 400);
+
+                // 2) Cria pedido em aberto na Mesa 08 (R$ 50, paid: false)
+                const postMesa = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'dine_in',
+                        table_number: '8',
+                        payment_method: 'Pix',
+                        status: 'Em preparo',
+                        paid: false,
+                        order_items: [{ menu_item_id: createdMenu.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(postMesa.status, 201);
+                const pedidoMesa = await postMesa.json();
+                createdOrderIds.push(pedidoMesa.id);
+
+                // 3) PUT /pedidos/:id adicionando +1 item (total R$ 100) com soma insuficiente (R$ 80) -> 400 e rollback
+                const putUnder = await fetch(`${url}/pedidos/${pedidoMesa.id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({
+                        order_items: [{ menu_item_id: createdMenu.id, quantity: 2 }],
+                        paid: true,
+                        status: 'Confirmado',
+                        require_open_cash_register: true,
+                        payments: [
+                            { payment_method: 'Pix', amount: 30 },
+                            { payment_method: 'Dinheiro', amount: 50 },
+                        ],
+                    }),
+                });
+                assert.equal(putUnder.status, 400);
+                const pedidoNaoAlterado = await dataSource.Order.findByPk(pedidoMesa.id);
+                assert.equal(Number(pedidoNaoAlterado.total_amount), 50);
+                assert.equal(pedidoNaoAlterado.paid, false);
+
+                // 4) PUT /pedidos/:id adicionando +1 item (total R$ 100) mantendo em aberto (paid: false) -> 200
+                const putAddOpen = await fetch(`${url}/pedidos/${pedidoMesa.id}`, {
+                    method: 'PUT',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({
+                        order_items: [{ menu_item_id: createdMenu.id, quantity: 2 }],
+                        paid: false,
+                        status: 'Em preparo',
+                    }),
+                });
+                assert.equal(putAddOpen.status, 200);
+                const pedidoAtualizado = await dataSource.Order.findByPk(pedidoMesa.id);
+                assert.equal(Number(pedidoAtualizado.total_amount), 100);
+                assert.equal(pedidoAtualizado.paid, false);
+
+                // 5) POST /pedidos/mesa/8/fechar com excesso eletrônico (Pix 60 + Crédito 50 > 100) -> 400
+                const closeOverElectronic = await fetch(`${url}/pedidos/mesa/8/fechar`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({
+                        payment_method: 'Pix',
+                        payments: [
+                            { payment_method: 'Pix', amount: 60 },
+                            { payment_method: 'Cartão Crédito', amount: 50 },
+                        ],
+                    }),
+                });
+                assert.equal(closeOverElectronic.status, 400);
+
+                // 6) POST /pedidos/mesa/8/fechar com Dinheiro 80 + Pix 40 (total 120, troco 20) -> 200 e caixa líquido 60 + 40 = 100
+                const closeOk = await fetch(`${url}/pedidos/mesa/8/fechar`, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json',
+                        authorization: `Bearer ${adminJwt}`,
+                    },
+                    body: JSON.stringify({
+                        payment_method: 'Dinheiro',
+                        payments: [
+                            { payment_method: 'Dinheiro', amount: 80 },
+                            { payment_method: 'Pix', amount: 40 },
+                        ],
+                    }),
+                });
+                assert.equal(closeOk.status, 200);
+                const movs = await dataSource.Cash_movement.findAll({
+                    where: { cash_register_id: openCash.id, order_id: pedidoMesa.id, is_reversed: false },
+                    order: [['id', 'ASC']],
+                });
+                assert.equal(movs.length, 2);
+                const movDin = movs.find((m) => m.payment_method === 'Dinheiro');
+                const movPix = movs.find((m) => m.payment_method === 'Pix');
+                assert.equal(Number(movDin.amount), 60);
+                assert.equal(Number(movPix.amount), 40);
+            });
+        } finally {
+            for (const oid of createdOrderIds) {
+                await dataSource.Cash_movement.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdCashRegisterId) {
+                await dataSource.Cash_movement.destroy({ where: { cash_register_id: createdCashRegisterId } }).catch(() => {});
+                await dataSource.Cash_register.destroy({ where: { id: createdCashRegisterId } }).catch(() => {});
+            }
+            if (createdMenu) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenu.id } }).catch(() => {});
+            }
+            for (const cid of createdCustomerIds) {
+                await dataSource.Customer.destroy({ where: { id: cid } }).catch(() => {});
+            }
+        }
+    });
 });

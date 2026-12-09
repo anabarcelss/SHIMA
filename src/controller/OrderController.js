@@ -5,7 +5,10 @@ const CustomerServices = require("../services/CustomerServices.js");
 const AddressServices = require("../services/AddressServices.js");
 const DeliveryFeeServices = require("../services/DeliveryFeeServices.js");
 const StoreSettingServices = require("../services/StoreSettingServices.js");
-const { CashRegisterServices } = require("../services/CashRegisterServices.js");
+const {
+    CashRegisterServices,
+    validateAndNormalizeOrderPayments,
+} = require("../services/CashRegisterServices.js");
 const { PrintServices } = require("../services/PrintServices.js");
 const {
     dispatchOrderWhatsApp,
@@ -557,6 +560,14 @@ class OrderController extends Controller {
                 const resolvedPaidAt = resolvedPaid ? new Date() : null;
                 const hasCustomerPhone = Boolean(customer && customer.phone);
 
+                if (
+                    Array.isArray(req.body.payments) &&
+                    req.body.payments.length > 0 &&
+                    initialStatus !== 'Cancelado'
+                ) {
+                    validateAndNormalizeOrderPayments(req.body.payments, finalTotalAmount);
+                }
+
                 const newOrder = await this.entityService.createRegistry(
                     {
                         customer_id: targetCustomerId,
@@ -993,6 +1004,18 @@ class OrderController extends Controller {
                             }
                         }
                     }
+                }
+
+                const finalTotalForValidation =
+                    updatePayload.total_amount !== undefined
+                        ? Number(updatePayload.total_amount)
+                        : Number(existing.total_amount || 0);
+                if (
+                    splitPayments &&
+                    splitPayments.length > 0 &&
+                    (updatePayload.status || existing.status) !== 'Cancelado'
+                ) {
+                    validateAndNormalizeOrderPayments(splitPayments, finalTotalForValidation);
                 }
 
                 await this.entityService.updateRegistry(updatePayload, id, { transaction });
@@ -1539,6 +1562,15 @@ class OrderController extends Controller {
                 const orderIds = [];
 
                 for (const order of openOrders) {
+                    totalAmount = Number((totalAmount + Number(order.total_amount || 0)).toFixed(2));
+                    orderIds.push(Number(order.id));
+                }
+
+                if (splitPayments) {
+                    validateAndNormalizeOrderPayments(splitPayments, totalAmount);
+                }
+
+                for (const order of openOrders) {
                     await order.update(
                         {
                             paid: true,
@@ -1548,8 +1580,6 @@ class OrderController extends Controller {
                         },
                         { transaction }
                     );
-                    totalAmount = Number((totalAmount + Number(order.total_amount || 0)).toFixed(2));
-                    orderIds.push(Number(order.id));
                 }
 
                 if (splitPayments) {

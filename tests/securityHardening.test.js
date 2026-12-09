@@ -2251,4 +2251,114 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         };
         assert.ok(validateBusinessHours(overlap).error);
     });
+
+    it('deve validar valor completo de múltiplos pagamentos e calcular troco líquido em Dinheiro (validateAndNormalizeOrderPayments)', async () => {
+        const {
+            validateAndNormalizeOrderPayments,
+            CashRegisterServices,
+        } = require('../src/services/CashRegisterServices.js');
+
+        // 1) Bloqueia soma inferior ao total do pedido
+        assert.throws(
+            () => validateAndNormalizeOrderPayments([{ payment_method: 'Pix', amount: 40 }], 100),
+            /inferior ao valor total/i
+        );
+        assert.throws(
+            () =>
+                validateAndNormalizeOrderPayments(
+                    [
+                        { payment_method: 'Pix', amount: 40 },
+                        { payment_method: 'Dinheiro', amount: 50 },
+                    ],
+                    100
+                ),
+            /inferior ao valor total/i
+        );
+
+        // 2) Bloqueia excesso quando só há meios eletrônicos ou quando os eletrônicos sozinhos já passam do total
+        assert.throws(
+            () =>
+                validateAndNormalizeOrderPayments(
+                    [
+                        { payment_method: 'Pix', amount: 60 },
+                        { payment_method: 'Cartão Crédito', amount: 50 },
+                    ],
+                    100
+                ),
+            /pagamentos eletrônicos excede/i
+        );
+        assert.throws(
+            () =>
+                validateAndNormalizeOrderPayments(
+                    [
+                        { payment_method: 'Pix', amount: 110 },
+                        { payment_method: 'Dinheiro', amount: 10 },
+                    ],
+                    100
+                ),
+            /pagamentos eletrônicos excede/i
+        );
+
+        // 3) Aceita pagamento misto exato
+        const exato = validateAndNormalizeOrderPayments(
+            [
+                { payment_method: 'Pix', amount: 45 },
+                { payment_method: 'Cartão Débito', amount: 55 },
+            ],
+            100
+        );
+        assert.equal(exato.totalPaid, 100);
+        assert.equal(exato.changeAmount, 0);
+        assert.equal(exato.normalizedPayments.length, 2);
+
+        // 4) Aceita pagamento misto com Dinheiro vindo primeiro no array e calcula troco líquido correto
+        const mistoComTroco = validateAndNormalizeOrderPayments(
+            [
+                { payment_method: 'Dinheiro', amount: 100 },
+                { payment_method: 'Pix', amount: 50 },
+            ],
+            120
+        );
+        assert.equal(mistoComTroco.totalPaid, 150);
+        assert.equal(mistoComTroco.changeAmount, 30);
+        assert.deepEqual(
+            mistoComTroco.normalizedPayments.map((p) => ({ method: p.payment_method, amount: p.amount })),
+            [
+                { method: 'Dinheiro', amount: 70 },
+                { method: 'Pix', amount: 50 },
+            ]
+        );
+
+        // 5) recordOrderPaymentsIfOpen grava valor líquido correto no caixa mesmo com Dinheiro antes de Pix
+        let createdBulk = [];
+        const fakeDb = {
+            Cash_register: {
+                findOne: async () => ({ id: 1, status: 'open' }),
+            },
+            Cash_movement: {
+                findAll: async () => [],
+                bulkCreate: async (rows) => {
+                    createdBulk = rows;
+                    return rows;
+                },
+            },
+            sequelize: {
+                transaction: async (cb) => cb({ LOCK: { UPDATE: 'UPDATE' } }),
+            },
+        };
+        const cashSvc = new CashRegisterServices(fakeDb);
+        await cashSvc.recordOrderPaymentsIfOpen({
+            order: { id: 999, total_amount: 120, payment_method: 'Dinheiro', paid: true },
+            payments: [
+                { payment_method: 'Dinheiro', amount: 100 },
+                { payment_method: 'Pix', amount: 50 },
+            ],
+            createdByName: 'Admin',
+        });
+        assert.equal(createdBulk.length, 2);
+        assert.equal(createdBulk[0].payment_method, 'Dinheiro');
+        assert.equal(createdBulk[0].amount, 70);
+        assert.equal(createdBulk[1].payment_method, 'Pix');
+        assert.equal(createdBulk[1].amount, 50);
+    });
 });

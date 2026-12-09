@@ -77,6 +77,12 @@
             'Não foi possível atualizar a configuração da taxa de entrega.',
         'Forma de pagamento inválida. Opções permitidas: Cartão Crédito, Cartão Débito, Cartão Crédito e Débito, Pix, Voucher, Dinheiro':
             'Selecione uma forma de pagamento válida.',
+        'A soma dos pagamentos informados é inferior ao valor total do pedido.':
+            'A soma dos pagamentos informados é inferior ao valor total do pedido.',
+        'A soma dos pagamentos eletrônicos excede o valor total do pedido.':
+            'A soma dos pagamentos eletrônicos excede o valor total do pedido.',
+        'Lista de pagamentos dividida inválida': 'Informe ao menos uma forma de pagamento válida.',
+        'Valor do pagamento inválido': 'Informe um valor de pagamento válido maior que zero.',
         'Telefone do cliente não informado.': 'Telefone do cliente não encontrado para envio no WhatsApp.',
         'Telefone do cliente não encontrado para envio no WhatsApp.':
             'Telefone do cliente não encontrado para envio no WhatsApp.',

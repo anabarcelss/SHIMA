@@ -653,6 +653,7 @@
                     </svg>
                     <span><strong>Imprimir</strong> (F9)</span>
                 </button>
+                <button type="button" id="btnPdvSalvarMesaAberto" class="btn-secondary-solid" hidden>Salvar na Mesa (Em aberto)</button>
                 <button type="button" id="btnPdvAbrirPagamento" class="btn-payment">
                     <svg class="icon-22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                         <rect x="2" y="6" width="20" height="12" rx="1" />
@@ -902,6 +903,7 @@
                 </div>
             </div>
         </dialog>
+        </section>
 
         <!-- TELA 2 & 3: MODAL PAGAMENTO SPLIT-SCREEN + SUB-MODAL ESCURO -->
         <dialog id="modalPdvPagamento" class="pdv-dialog payment-modal" aria-labelledby="tituloModalPdvPagamento">
@@ -1148,7 +1150,6 @@
                 </section>
             </div>
         </dialog>
-        </section>
 
         <!-- MODAL FECHAR CONTA DE MESA -->
         <dialog id="modalPdvFecharMesa" class="pdv-dialog" aria-labelledby="pdvFecharMesaTitulo">
@@ -1172,6 +1173,7 @@
                 <p id="mensagemFecharMesa" class="pdv-msg" role="alert" aria-live="polite"></p>
                 <div class="dialog-footer-between">
                     <button type="button" id="btnCancelarFecharMesa" class="btn-secondary-solid">Cancelar (ESC)</button>
+                    <button type="button" id="btnPdvFecharMesaMulti" class="btn-secondary-solid">Múltiplas Formas / Dividir</button>
                     <button type="button" id="btnConfirmarFecharMesa" class="btn-primary-solid">Confirmar Recebimento</button>
                 </div>
             </div>

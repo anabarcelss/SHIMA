@@ -1448,6 +1448,45 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
     flex-wrap: wrap;
 }
 
+.mesa-orders-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 2px 0;
+}
+
+.mesa-order-item {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.mesa-order-item:hover {
+    border-color: var(--shima-gold);
+    background-color: var(--row-hover-bg);
+}
+
+.mesa-order-item__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.btn-pagar-mesa-multi {
+    font-size: 12px;
+}
+
 /* CONFIG. MESAS & QR CODES */
 .qr-grid {
     flex: 1;

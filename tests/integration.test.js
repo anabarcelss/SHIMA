@@ -3057,4 +3057,206 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(pdvPage.document.querySelector('#pdvModalidade').value, 'pickup')
         assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
     })
+
+    it('T-FE-14: Mesas PDV: clicar no pedido do cliente abre Comanda (adição de itens + Salvar em aberto) e multi-pagamento com validação completa no servidor', async () => {
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(93)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Mesas MultiPay',
+            cpf: cpfAdmin,
+            phone: '5527999997711',
+            address: 'Rua Mesas, 10',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const openRegId = mockServer.state.nextCashRegisterId++
+        mockServer.state.cashRegisters.push({
+            id: openRegId,
+            opened_by_id: adminId,
+            opened_by_name: 'Admin Mesas MultiPay',
+            status: 'open',
+            initial_balance: 100.0,
+            opened_at: new Date().toISOString(),
+        })
+        mockServer.state.cashMovements.push({
+            id: mockServer.state.nextCashMovementId++,
+            cash_register_id: openRegId,
+            order_id: null,
+            type: 'initial',
+            direction: 'in',
+            amount: 100.0,
+            payment_method: 'Dinheiro',
+            description: 'SALDO INICIAL',
+            is_reversed: false,
+            created_by_name: 'Admin Mesas MultiPay',
+            createdAt: new Date().toISOString(),
+        })
+
+        const cliMesa2Id = mockServer.state.nextId++
+        const cliMesa4Id = mockServer.state.nextId++
+        mockServer.state.users.push(
+            { id: cliMesa2Id, name: 'Ana Mesa 02', cpf: null, phone: null, role: 'user' },
+            { id: cliMesa4Id, name: 'Bruno Mesa 04', cpf: null, phone: null, role: 'user' }
+        )
+
+        const orderMesa2Id = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: orderMesa2Id,
+            customer_id: cliMesa2Id,
+            order_items_id: 2,
+            total_amount: 38.0,
+            order_type: 'dine_in',
+            table_number: '2',
+            status: 'Em preparo',
+            origin: 'pdv',
+            payment_method: 'Pix',
+            paid: false,
+            order_date: new Date().toISOString(),
+            order_items: [
+                {
+                    id: 1,
+                    menu_item_id: 2,
+                    quantity: 1,
+                    unit_price: 38.0,
+                    subtotal: 38.0,
+                    menuItem: { id: 2, name: 'Yakisoba Clássico', category: 'Yakisoba', price: 38.0 },
+                },
+            ],
+        })
+
+        const orderMesa4Id = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: orderMesa4Id,
+            customer_id: cliMesa4Id,
+            order_items_id: 2,
+            total_amount: 76.0,
+            order_type: 'dine_in',
+            table_number: '4',
+            status: 'Em preparo',
+            origin: 'pdv',
+            payment_method: 'Pix',
+            paid: false,
+            order_date: new Date().toISOString(),
+            order_items: [
+                {
+                    id: 2,
+                    menu_item_id: 2,
+                    quantity: 2,
+                    unit_price: 38.0,
+                    subtotal: 76.0,
+                    menuItem: { id: 2, name: 'Yakisoba Clássico', category: 'Yakisoba', price: 38.0 },
+                },
+            ],
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Mesas MultiPay' }) },
+        })
+        await pdvPage.flushAsync(140)
+
+        // 1) Vai para Mesas e clica no pedido #orderMesa2Id dentro do card da Mesa 02
+        await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+        await pdvPage.flushAsync(100)
+        const btnPedidoMesa2 = pdvPage.document.querySelector(`#pdvMesasGrid [data-mesa="2"] .mesa-order-item[data-order-id="${orderMesa2Id}"]`)
+        assert.ok(btnPedidoMesa2, 'Card da Mesa 02 deve exibir pedido clicável do cliente')
+        await btnPedidoMesa2.click()
+        await pdvPage.flushAsync(100)
+
+        assert.equal(pdvPage.document.querySelector('#pdvViewComanda').hidden, false)
+        assert.equal(pdvPage.document.querySelector('#btnPdvSalvarMesaAberto').hidden, false)
+        assert.ok(pdvPage.document.querySelector('#pdvResumoClientePill').textContent.includes('Ana Mesa 02'))
+
+        // 2) Adiciona mais 1 Yakisoba (total sobe de R$ 38 para R$ 76) e salva em aberto na Mesa
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await pdvPage.document.querySelector('#btnPdvSalvarMesaAberto').click()
+        await pdvPage.flushAsync(120)
+
+        const pedAtualizado = mockServer.state.orders.find((o) => o.id === orderMesa2Id)
+        assert.equal(Number(pedAtualizado.total_amount), 76.0)
+        assert.equal(pedAtualizado.paid, false)
+        assert.equal(pdvPage.document.querySelector('#pdvViewMesas').hidden, false)
+
+        // 3) Reabre pedido da Mesa 02 -> PAGAMENTO (F5) -> tenta pagar parcial (Pix R$ 20 < R$ 76) -> backend bloqueia com 400
+        const btnPedidoMesa2Re = pdvPage.document.querySelector(`#pdvMesasGrid [data-mesa="2"] .mesa-order-item[data-order-id="${orderMesa2Id}"]`)
+        await btnPedidoMesa2Re.click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, true)
+
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.setInput('#pdvSubmodalValor', '20,00')
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(120)
+
+        assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, true)
+        assert.ok(
+            pdvPage.document.querySelector('#mensagemModalPdvPagamento').textContent.includes('inferior ao valor total'),
+            'Deve exibir erro do servidor quando soma for menor que total'
+        )
+        assert.equal(mockServer.state.orders.find((o) => o.id === orderMesa2Id).paid, false)
+
+        // 4) Lança 2ª forma (Dinheiro R$ 60 -> total R$ 80 com R$ 4 de troco) -> finaliza e grava líquido (Pix 20 + Dinheiro 56)
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="dinheiro"]').click()
+        await pdvPage.setInput('#pdvSubmodalValor', '60,00')
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(140)
+
+        assert.equal(mockServer.state.orders.find((o) => o.id === orderMesa2Id).paid, true)
+        assert.equal(pdvPage.document.querySelector('#pdvViewMesas').hidden, false)
+        const movsMesa2 = mockServer.state.cashMovements.filter((m) => Number(m.order_id) === orderMesa2Id && !m.is_reversed)
+        assert.equal(movsMesa2.length, 2)
+        assert.equal(Number(movsMesa2.find((m) => m.payment_method === 'Pix').amount), 20.0)
+        assert.equal(Number(movsMesa2.find((m) => m.payment_method === 'Dinheiro').amount), 56.0)
+
+        // 5) Fechamento agrupado direto da Mesa 04 com múltiplas formas: rejeita excesso eletrônico e aceita exato
+        const btnMultiMesa4 = pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="4"] .btn-pagar-mesa-multi')
+        assert.ok(btnMultiMesa4)
+        await btnMultiMesa4.click()
+        assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, true)
+
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.setInput('#pdvSubmodalValor', '40,00')
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="credito"]').click()
+        await pdvPage.setInput('#pdvSubmodalValor', '50,00')
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(120)
+        assert.ok(
+            pdvPage.document.querySelector('#mensagemModalPdvPagamento').textContent.includes('excede o valor total'),
+            'Deve rejeitar excesso eletrônico em fechamento agrupado da mesa'
+        )
+        assert.equal(mockServer.state.orders.find((o) => o.id === orderMesa4Id).paid, false)
+
+        // Remove Crédito 50 e lança Crédito 36 (40 + 36 = 76 exato)
+        await pdvPage.document.querySelectorAll('#pdvListaPagamentos .payment-entry__remover')[1].click()
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="credito"]').click()
+        await pdvPage.setInput('#pdvSubmodalValor', '36,00')
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(140)
+        assert.equal(mockServer.state.orders.find((o) => o.id === orderMesa4Id).paid, true)
+        assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, false)
+        assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+    })
 })

@@ -478,6 +478,77 @@ async function createMockBackendServer(initialOptions = {}) {
         return `${REFRESH_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
     }
 
+    function validarPagamentosMock(payments, totalAmount) {
+        if (!Array.isArray(payments) || payments.length === 0 || payments.length > 20) {
+            return { error: 'Lista de pagamentos dividida inválida' }
+        }
+        const totalAmt = Number(Number(totalAmount || 0).toFixed(2))
+        let nonCashTotal = 0
+        let cashTotal = 0
+        const parsed = []
+        for (const p of payments) {
+            const val = Number(Number(p && p.amount !== undefined ? p.amount : 0).toFixed(2))
+            if (!Number.isFinite(val) || val <= 0 || val > 100000) {
+                return { error: 'Valor do pagamento inválido' }
+            }
+            const mtd = String((p && (p.payment_method || p.method)) || 'Dinheiro').trim() || 'Dinheiro'
+            const isCash = mtd.toLowerCase() === 'dinheiro'
+            if (isCash) cashTotal = Number((cashTotal + val).toFixed(2))
+            else nonCashTotal = Number((nonCashTotal + val).toFixed(2))
+            parsed.push({ payment_method: mtd, amount: val, isCash })
+        }
+        const grandTotal = Number((nonCashTotal + cashTotal).toFixed(2))
+        if (grandTotal + 0.01 < totalAmt) {
+            return { error: 'A soma dos pagamentos informados é inferior ao valor total do pedido.' }
+        }
+        if (nonCashTotal - 0.01 > totalAmt || (cashTotal === 0 && grandTotal - 0.01 > totalAmt)) {
+            return { error: 'A soma dos pagamentos eletrônicos excede o valor total do pedido.' }
+        }
+        let remainingCashCap = Math.max(0, Number((totalAmt - nonCashTotal).toFixed(2)))
+        const normalized = []
+        for (const item of parsed) {
+            if (!item.isCash) {
+                normalized.push({ payment_method: item.payment_method, amount: item.amount })
+                continue
+            }
+            const netCash = Number(Math.min(item.amount, remainingCashCap).toFixed(2))
+            if (netCash <= 0) continue
+            remainingCashCap = Number((remainingCashCap - netCash).toFixed(2))
+            normalized.push({ payment_method: item.payment_method, amount: netCash })
+        }
+        return { normalized }
+    }
+
+    function registrarPagamentosCaixaMock(openReg, orderId, totalAmount, fallbackMethod, payments, createdByName) {
+        if (!openReg) return
+        const totalAmt = Number(Number(totalAmount || 0).toFixed(2))
+        if (totalAmt <= 0) return
+        const jaExiste = state.cashMovements.some(
+            (m) => Number(m.cash_register_id) === Number(openReg.id) && Number(m.order_id) === Number(orderId) && m.type === 'order_payment' && !m.is_reversed
+        )
+        if (jaExiste) return
+        const lista =
+            Array.isArray(payments) && payments.length > 0
+                ? validarPagamentosMock(payments, totalAmt).normalized || [{ payment_method: fallbackMethod, amount: totalAmt }]
+                : [{ payment_method: fallbackMethod || 'Pix', amount: totalAmt }]
+        for (const p of lista) {
+            if (!p || Number(p.amount) <= 0) continue
+            state.cashMovements.push({
+                id: state.nextCashMovementId++,
+                cash_register_id: openReg.id,
+                order_id: orderId,
+                type: 'order_payment',
+                direction: 'in',
+                amount: Number(Number(p.amount).toFixed(2)),
+                payment_method: p.payment_method || fallbackMethod || 'Pix',
+                description: `Pedido #${orderId}`,
+                is_reversed: false,
+                created_by_name: createdByName || 'Admin',
+                createdAt: new Date().toISOString(),
+            })
+        }
+    }
+
     const server = http.createServer((req, res) => {
         const origin = req.headers.origin
         if (origin) {
@@ -1684,6 +1755,14 @@ async function createMockBackendServer(initialOptions = {}) {
 
                 const finalTotalAmount = Number((totalCalculado + resolvedDeliveryFee).toFixed(2))
 
+                if (body.payments !== undefined && statusInicial !== 'Cancelado') {
+                    const valRes = validarPagamentosMock(body.payments, finalTotalAmount)
+                    if (valRes.error) {
+                        sendJson(res, 400, { msg: valRes.error, status: 400 })
+                        return
+                    }
+                }
+
                 for (const d of deducoesEstoque) {
                     if (d.menu.stock !== undefined && d.menu.stock !== null) {
                         d.menu.stock = Math.max(0, Number(d.menu.stock) - d.qtd)
@@ -1763,26 +1842,7 @@ async function createMockBackendServer(initialOptions = {}) {
                 state.orders.push(novoPedido)
                 if (resolvedPaid && statusInicial !== 'Cancelado') {
                     const openReg = state.cashRegisters.find((r) => r.status === 'open')
-                    if (openReg) {
-                        const paymentsArr = Array.isArray(body.payments) && body.payments.length > 0 ? body.payments : [{ payment_method: metodo, amount: finalTotalAmount }]
-                        for (const p of paymentsArr) {
-                            const val = Number(p.amount || 0)
-                            if (val <= 0) continue
-                            state.cashMovements.push({
-                                id: state.nextCashMovementId++,
-                                cash_register_id: openReg.id,
-                                order_id: novoPedido.id,
-                                type: 'order_payment',
-                                direction: 'in',
-                                amount: Number(val.toFixed(2)),
-                                payment_method: p.payment_method || metodo,
-                                description: `Pedido #${novoPedido.id}`,
-                                is_reversed: false,
-                                created_by_name: authUser.name || 'Admin',
-                                createdAt: new Date().toISOString(),
-                            })
-                        }
-                    }
+                    registrarPagamentosCaixaMock(openReg, novoPedido.id, finalTotalAmount, metodo, body.payments, authUser.name)
                 }
                 if (statusInicial === 'Confirmado' && state.printerOnline) {
                     state.dispatchLocks.add(`${novoPedido.id}:print:kitchen`)
@@ -2118,6 +2178,29 @@ async function createMockBackendServer(initialOptions = {}) {
                                 : Number(Math.max(0.01, newSubtotal + Number(nextPayload.delivery_fee !== undefined ? nextPayload.delivery_fee : (prevOrder.delivery_fee || 0))).toFixed(2))
                         }
                     }
+                    const nextTotalForVal =
+                        nextPayload.total_amount !== undefined ? Number(nextPayload.total_amount) : Number(prevOrder.total_amount || 0)
+                    const splitPayments = Array.isArray(nextPayload.payments) ? nextPayload.payments : null
+                    delete nextPayload.payments
+                    delete nextPayload.require_open_cash_register
+                    if (body.require_open_cash_register === true && nextPayload.paid === true) {
+                        const openRegCheck = state.cashRegisters.find((r) => r.status === 'open')
+                        if (!openRegCheck) {
+                            sendJson(res, 409, {
+                                msg: 'Caixa fechado. Abra o caixa antes de registrar recebimentos ou movimentações no PDV.',
+                                status: 409,
+                            })
+                            return
+                        }
+                    }
+                    if (splitPayments && (nextPayload.status || prevOrder.status) !== 'Cancelado') {
+                        const valRes = validarPagamentosMock(splitPayments, nextTotalForVal)
+                        if (valRes.error) {
+                            sendJson(res, 400, { msg: valRes.error, status: 400 })
+                            return
+                        }
+                    }
+
                     state.orders[idx] = { ...prevOrder, ...nextPayload }
                     if (body.status === 'Cancelado' && prevStatus !== 'Cancelado') {
                         for (const mov of state.cashMovements) {
@@ -2135,21 +2218,14 @@ async function createMockBackendServer(initialOptions = {}) {
                     } else if (nextPayload.paid === true && !prevOrder.paid && state.orders[idx].status !== 'Cancelado') {
                         state.orders[idx].paid_at = new Date().toISOString()
                         const openReg = state.cashRegisters.find((r) => r.status === 'open')
-                        if (openReg) {
-                            state.cashMovements.push({
-                                id: state.nextCashMovementId++,
-                                cash_register_id: openReg.id,
-                                order_id: orderId,
-                                type: 'order_payment',
-                                direction: 'in',
-                                amount: Number(state.orders[idx].total_amount || 0),
-                                payment_method: state.orders[idx].payment_method || 'Pix',
-                                description: `Pedido #${orderId}`,
-                                is_reversed: false,
-                                created_by_name: authUser.name || 'Admin',
-                                createdAt: new Date().toISOString(),
-                            })
-                        }
+                        registrarPagamentosCaixaMock(
+                            openReg,
+                            orderId,
+                            state.orders[idx].total_amount,
+                            state.orders[idx].payment_method || 'Pix',
+                            splitPayments,
+                            authUser.name
+                        )
                     }
                     const owner = state.users.find((u) => u.id === state.orders[idx].customer_id)
                     const nextStatus = body.status
@@ -2779,29 +2855,33 @@ async function createMockBackendServer(initialOptions = {}) {
                     return
                 }
                 const payMethod = (body && body.payment_method) || 'Pix'
+                const splitPayments = body && Array.isArray(body.payments) ? body.payments : null
                 const nowIso = new Date().toISOString()
                 let sumClosed = 0
                 const orderIds = []
+                for (const ord of openOrders) {
+                    sumClosed = Number((sumClosed + Number(ord.total_amount || 0)).toFixed(2))
+                    orderIds.push(ord.id)
+                }
+                if (splitPayments) {
+                    const valRes = validarPagamentosMock(splitPayments, sumClosed)
+                    if (valRes.error) {
+                        sendJson(res, 400, { msg: valRes.error, status: 400 })
+                        return
+                    }
+                }
                 for (const ord of openOrders) {
                     ord.paid = true
                     ord.paid_at = nowIso
                     ord.status = 'Entregue'
                     ord.payment_method = payMethod
-                    sumClosed = Number((sumClosed + Number(ord.total_amount || 0)).toFixed(2))
-                    orderIds.push(ord.id)
-                    state.cashMovements.push({
-                        id: state.nextCashMovementId++,
-                        cash_register_id: openReg.id,
-                        order_id: ord.id,
-                        type: 'order_payment',
-                        direction: 'in',
-                        amount: Number(ord.total_amount || 0),
-                        payment_method: payMethod,
-                        description: `Pedido #${ord.id}`,
-                        is_reversed: false,
-                        created_by_name: authUser.name || 'Admin',
-                        createdAt: nowIso,
-                    })
+                }
+                if (splitPayments) {
+                    registrarPagamentosCaixaMock(openReg, openOrders[0].id, sumClosed, payMethod, splitPayments, authUser.name)
+                } else {
+                    for (const ord of openOrders) {
+                        registrarPagamentosCaixaMock(openReg, ord.id, ord.total_amount, payMethod, null, authUser.name)
+                    }
                 }
                 sendJson(res, 200, {
                     msg: `Conta da Mesa ${tableNumStr} fechada com sucesso (${openOrders.length} pedido(s)).`,

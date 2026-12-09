@@ -2138,8 +2138,25 @@ async function carregarRelatos() {
 }
 
 for (const btn of BOTOES_ABAS) {
-    btn.addEventListener('click', () => {
-        ativarAba(btn.dataset.aba || 'pedidos')
+    btn.addEventListener('click', (evento) => {
+        const aba = btn.dataset.aba || 'pedidos'
+        if (aba === 'pdv') {
+            if (evento && (evento.metaKey || evento.ctrlKey || evento.shiftKey || evento.altKey)) {
+                return
+            }
+            if (evento && typeof evento.preventDefault === 'function') evento.preventDefault()
+            window.location.href = 'pdv.html'
+            return
+        }
+        ativarAba(aba)
+    })
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('hashchange', () => {
+        if (window.location && window.location.hash === '#pdv') {
+            ativarAba('pdv')
+        }
     })
 }
 
@@ -5305,6 +5322,9 @@ async function verificarAcessoAdmin() {
     atualizarVisibilidadeModalidadePdv()
     renderizarHorariosSemana()
     await Promise.all(tarefas)
+    if (window.location && window.location.hash === '#pdv') {
+        ativarAba('pdv')
+    }
 }
 
 verificarAcessoAdmin()

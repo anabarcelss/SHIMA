@@ -644,15 +644,14 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         const tokenAdmin = adminLoginPage.cookieJar.get('shima_access_token')
         assert.ok(tokenAdmin)
 
-        // Admin abre admin.html, entra na aba PDV e lança pedido para cliente inédito
+        // Admin abre admin.html#pdv e lança pedido para cliente inédito
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: liveUrl,
+            pageUrl: 'http://localhost:5500/html/admin.html#pdv',
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminUser.id, name: adminUser.name }) },
         })
         await adminPage.flushAsync(250)
-        await adminPage.document.querySelector('#tabPdv').click()
-        await adminPage.flushAsync(200)
         await adminPage.document.querySelector('#btnPdvCriarPedido').click()
 
         await adminPage.setInput('#pdvBuscaItem', prato.name.slice(0, 6))

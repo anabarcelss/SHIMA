@@ -1711,16 +1711,15 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
+            pageUrl: 'http://localhost:5500/html/admin.html#pdv',
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin PDV' }) },
         })
         await adminPage.flushAsync(80)
 
-        // Abre a aba PDV (entra no modo tela cheia estilo Consumer com header acima do scroll)
+        // Abre a workspace PDV via #pdv (entra no modo tela cheia estilo Consumer com header acima do scroll)
         const tabPdv = adminPage.document.querySelector('#tabPdv')
-        assert.ok(tabPdv, 'Aba #tabPdv deve existir em admin.html')
-        await tabPdv.click()
-        await adminPage.flushAsync(80)
+        assert.ok(tabPdv, 'Botão #tabPdv deve existir em admin.html')
         assert.equal(adminPage.document.querySelector('#aba_pdv').hidden, false)
         assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), true)
 
@@ -2047,13 +2046,11 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
+            pageUrl: 'http://localhost:5500/html/admin.html#pdv',
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Consumer FE05' }) },
         })
         await adminPage.flushAsync(80)
-
-        await adminPage.document.querySelector('#tabPdv').click()
-        await adminPage.flushAsync(60)
         assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), true)
         assert.ok(adminPage.document.querySelector('header'))
 
@@ -2289,12 +2286,12 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
+            pageUrl: 'http://localhost:5500/html/admin.html#pdv',
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Stenio Admin PDV' }) },
         })
         await adminPage.flushAsync(90)
 
-        await adminPage.document.querySelector('#tabPdv').click()
         await adminPage.document.querySelector('#btnPdvCriarPedido').click()
         const modalCriar = adminPage.document.querySelector('#modalPdvCriarPedido')
         assert.equal(modalCriar.open, true)
@@ -2424,12 +2421,12 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
+            pageUrl: 'http://localhost:5500/html/admin.html#pdv',
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin FE09' }) },
         })
         await adminPage.flushAsync(90)
 
-        await adminPage.document.querySelector('#tabPdv').click()
         await adminPage.document.querySelector('#btnPdvCriarPedido').click()
 
         // Combo Salmão Individual (49,90) + cliente em Retirada
@@ -2693,9 +2690,18 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(pdvPage.redirects.at(-1), 'admin.html')
         await pdvPage.flushAsync(80)
 
-        // 8) admin.html possui acesso direto para a rota pdv.html
+        // 8) admin.html possui acesso direto para a rota pdv.html e botão #tabPdv redireciona direto para pdv.html
         const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
         assert.ok(adminHtml.includes('href="pdv.html"'), 'admin.html deve possuir link direto para pdv.html')
+
+        const adminNavPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Guilherme Admin Rota' }) },
+        })
+        await adminNavPage.flushAsync(90)
+        await adminNavPage.document.querySelector('#tabPdv').click()
+        assert.equal(adminNavPage.redirects.at(-1), 'pdv.html')
     })
 
     it('T-FE-11: PDV v2 (Pedidos do Dia, Caixa Fechado/Aberto, F6 Editar Pedido, Telefone Opcional, Mapa de Mesas e QR Codes)', async () => {

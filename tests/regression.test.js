@@ -3322,7 +3322,8 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal(adminPage.document.querySelector('#modalPedido').open, false)
 
         // No modal de criação do PDV, dropdown de busca marca item com stock <= 0 como Indisponível e disabled
-        await adminPage.document.querySelector('#tabPdv').click()
+        adminPage.context.window.location.hash = '#pdv'
+        await adminPage.context.window.dispatchEvent({ type: 'hashchange' })
         await adminPage.flushAsync(80)
         await adminPage.document.querySelector('#btnPdvCriarPedido').click()
         await adminPage.setInput('#pdvBuscaItem', 'Esgotado REG056')
@@ -3368,12 +3369,12 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
+            pageUrl: 'http://localhost:5500/html/admin.html#pdv',
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG058' }) },
         })
         await adminPage.flushAsync(80)
 
-        await adminPage.document.querySelector('#tabPdv').click()
         await adminPage.document.querySelector('#btnPdvCriarPedido').click()
         await adminPage.setInput('#pdvBuscaItem', 'Temaki')
         await adminPage.flushAsync(30)
@@ -3610,5 +3611,33 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
 
         assert.ok(apiJs.includes('A soma dos pagamentos informados é inferior ao valor total do pedido.'))
         assert.ok(apiJs.includes('A soma dos pagamentos eletrônicos excede o valor total do pedido.'))
+    })
+
+    it('REG-065: clicar no botão PDV (#tabPdv) no painel admin redireciona diretamente para pdv.html sem abrir #aba_pdv inline', async () => {
+        const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
+        assert.ok(adminHtml.includes('<a href="pdv.html" class="admin__tab" data-aba="pdv" id="tabPdv">PDV</a>'))
+
+        const cpfAdmin = gerarCpfValido(95)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Botão PDV REG065',
+            password: 'SenhaAdminReg065!',
+            cpf: cpfAdmin,
+            phone: '27999009565',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Botão PDV REG065' }) },
+        })
+        await adminPage.flushAsync(90)
+
+        await adminPage.document.querySelector('#tabPdv').click()
+        assert.equal(adminPage.redirects.at(-1), 'pdv.html', 'Clique em #tabPdv deve redirecionar diretamente para pdv.html')
+        assert.equal(adminPage.document.querySelector('#aba_pdv').hidden, true)
+        assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), false)
     })
 })

@@ -825,12 +825,12 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
+            pageUrl: 'http://localhost:5500/html/admin.html#pdv',
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC011' }) },
         })
         await adminPage.flushAsync(80)
 
-        await adminPage.document.querySelector('#tabPdv').click()
         await adminPage.document.querySelector('#btnPdvCriarPedido').click()
         await adminPage.setInput('#pdvBuscaItem', 'Prato XSS')
         await adminPage.flushAsync(40)
@@ -882,12 +882,12 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const adminPage = loadHtmlPage('html/admin.html', {
             apiUrl: mockServer.url,
+            pageUrl: 'http://localhost:5500/html/admin.html#pdv',
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC012' }) },
         })
         await adminPage.flushAsync(90)
 
-        await adminPage.document.querySelector('#tabPdv').click()
         await adminPage.document.querySelector('#btnPdvCriarPedido').click()
         await adminPage.setInput('#pdvBuscaItem', 'Yakisoba')
         await adminPage.flushAsync(30)

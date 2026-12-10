@@ -786,7 +786,20 @@ async function inicializarContextoMesaQr() {
         return
     }
 
+    const mesaSalvaAnterior = obterMesaQrSalva()
     const payloadMesa = { table_number: Number(res.dados.table_number || tableNum), table_token: tableToken }
+    if (
+        mesaSalvaAnterior &&
+        Number(mesaSalvaAnterior.table_number) === payloadMesa.table_number &&
+        String(mesaSalvaAnterior.table_token) === payloadMesa.table_token
+    ) {
+        if (Number.isInteger(Number(mesaSalvaAnterior.order_id)) && Number(mesaSalvaAnterior.order_id) >= 1) {
+            payloadMesa.order_id = Number(mesaSalvaAnterior.order_id)
+        }
+        if (typeof mesaSalvaAnterior.customer_name === 'string' && mesaSalvaAnterior.customer_name.trim()) {
+            payloadMesa.customer_name = mesaSalvaAnterior.customer_name.trim()
+        }
+    }
     if (typeof sessionStorage !== 'undefined') {
         sessionStorage.setItem(CHAVE_MESA_QR, JSON.stringify(payloadMesa))
     }

@@ -927,6 +927,20 @@
 
                     <div id="pdvPagamentoResumoItens" class="payment-summary__items"></div>
 
+                    <div id="pdvBlocoDescontoPagamento" class="payment-discount-bar">
+                        <div class="payment-discount-bar__controls">
+                            <span class="payment-discount-bar__label">Desconto:</span>
+                            <select id="pdvDescontoTipo" aria-label="Tipo de desconto">
+                                <option value="amount">R$</option>
+                                <option value="percent">%</option>
+                            </select>
+                            <input type="text" id="pdvDescontoValor" inputmode="decimal" maxlength="10" placeholder="0,00" aria-label="Valor do desconto">
+                            <button type="button" id="btnPdvAplicarDesconto" class="btn-secondary-solid">Aplicar</button>
+                            <button type="button" id="btnPdvLimparDesconto" class="btn-dark-inline" hidden>Limpar</button>
+                        </div>
+                        <span id="pdvLinhaDescontoResumo" class="order-money payment-discount-summary" hidden></span>
+                    </div>
+
                     <div class="payment-summary__totals">
                         <div class="payment-split-people">
                             <input type="number" id="pdvDividirPessoas" min="1" max="20" value="1" aria-label="Dividir por quantidade de pessoas">

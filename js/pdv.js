@@ -249,6 +249,11 @@ const PDV_PAGAMENTO_RESUMO_ITENS = document.querySelector('#pdvPagamentoResumoIt
 const PDV_DIVIDIR_PESSOAS = document.querySelector('#pdvDividirPessoas')
 const PDV_VALOR_POR_PESSOA = document.querySelector('#pdvValorPorPessoa')
 const PDV_PAGAMENTO_TOTAL_PAGAR = document.querySelector('#pdvPagamentoTotalPagar')
+const PDV_DESCONTO_TIPO = document.querySelector('#pdvDescontoTipo')
+const PDV_DESCONTO_VALOR = document.querySelector('#pdvDescontoValor')
+const BTN_PDV_APLICAR_DESCONTO = document.querySelector('#btnPdvAplicarDesconto')
+const BTN_PDV_LIMPAR_DESCONTO = document.querySelector('#btnPdvLimparDesconto')
+const PDV_LINHA_DESCONTO_RESUMO = document.querySelector('#pdvLinhaDescontoResumo')
 const BTN_PDV_PAGAMENTO_TAXAS_F10 = document.querySelector('#btnPdvPagamentoTaxasF10')
 const BTN_PDV_PAGAMENTO_IMPRIMIR_F6 = document.querySelector('#btnPdvPagamentoImprimirF6')
 const PDV_PAGAMENTO_CLIENTE_FAIXA = document.querySelector('#pdvPagamentoClienteFaixa')
@@ -338,6 +343,8 @@ let vistaAtualPdv = 'pedidos'
 let vistaRetornoComandaPdv = 'pedidos'
 let mesaAgrupadaPagamentoPdv = null
 let pedidoEmEdicaoId = null
+let descontoPagamentoPdv = { tipo: 'amount', valor: 0 }
+let descontoEditadoOriginalPdv = 0
 let pedidoSelecionadoListaId = null
 let pedidosListaCache = []
 let paginaPedidosAtual = 1
@@ -1337,19 +1344,88 @@ function renderizarResumoItensPagamentoPdv() {
     }
 }
 
+function sincronizarCamposDescontoPdv() {
+    if (PDV_DESCONTO_TIPO) {
+        PDV_DESCONTO_TIPO.value = descontoPagamentoPdv.tipo
+    }
+    if (PDV_DESCONTO_VALOR) {
+        PDV_DESCONTO_VALOR.value = descontoPagamentoPdv.valor > 0 ? formatarNumeroBr(descontoPagamentoPdv.valor) : ''
+    }
+}
+
+function limparDescontoPagamentoPdv() {
+    descontoPagamentoPdv = { tipo: 'amount', valor: 0 }
+    sincronizarCamposDescontoPdv()
+    renderizarPagamentosPdv()
+}
+
+function aplicarDescontoPagamentoPdv() {
+    const tipo = PDV_DESCONTO_TIPO && PDV_DESCONTO_TIPO.value === 'percent' ? 'percent' : 'amount'
+    const bruto = PDV_DESCONTO_VALOR ? String(PDV_DESCONTO_VALOR.value || '').trim() : ''
+    if (!bruto) {
+        limparDescontoPagamentoPdv()
+        return
+    }
+    const numero = parseValorMonetarioPdv(bruto.replace(/%/g, ''))
+    if (!Number.isFinite(numero) || numero < 0) {
+        mostrarMensagemElemento(MENSAGEM_MODAL_PDV_PAGAMENTO, 'Informe um valor de desconto válido.', 'erro')
+        return
+    }
+    mostrarMensagemElemento(MENSAGEM_MODAL_PDV_PAGAMENTO, '', null)
+    descontoPagamentoPdv = {
+        tipo,
+        valor: Math.round(numero * 100) / 100,
+    }
+    renderizarPagamentosPdv()
+}
+
 function calcularTotaisPagamentoPdv() {
-    const totalPagar = mesaAgrupadaPagamentoPdv
-        ? Number(Number(mesaAgrupadaPagamentoPdv.totalAmount || 0).toFixed(2))
-        : calcularTotalComandaPdv()
+    let subtotalItens = 0
+    let totalBruto = 0
+    if (mesaAgrupadaPagamentoPdv) {
+        subtotalItens = Number(Number(mesaAgrupadaPagamentoPdv.totalAmount || 0).toFixed(2))
+        totalBruto = subtotalItens
+    } else {
+        subtotalItens = calcularSubtotalComandaPdv()
+        totalBruto = calcularTotalComandaPdv()
+    }
+
+    let valorDesconto = 0
+    if (descontoPagamentoPdv.valor > 0) {
+        if (descontoPagamentoPdv.tipo === 'percent') {
+            valorDesconto = Math.round(((subtotalItens * descontoPagamentoPdv.valor) / 100) * 100) / 100
+        } else {
+            valorDesconto = Math.round(descontoPagamentoPdv.valor * 100) / 100
+        }
+    }
+
+    const totalPagar =
+        totalBruto > 0
+            ? Math.max(0.01, Math.round((totalBruto - valorDesconto) * 100) / 100)
+            : 0
     const totalPagoRaw = pagamentosPdv.reduce((acc, p) => acc + Number(p.valor || 0), 0)
     const totalPago = Math.round(totalPagoRaw * 100) / 100
     const falta = Math.max(0, Math.round((totalPagar - totalPago) * 100) / 100)
     const troco = Math.max(0, Math.round((totalPago - totalPagar) * 100) / 100)
-    return { totalPagar, totalPago, falta, troco }
+    return { totalBruto, valorDesconto, totalPagar, totalPago, falta, troco }
 }
 
 function renderizarPagamentosPdv() {
-    const { totalPagar, totalPago, falta, troco } = calcularTotaisPagamentoPdv()
+    const { valorDesconto, totalPagar, totalPago, falta, troco } = calcularTotaisPagamentoPdv()
+
+    if (PDV_LINHA_DESCONTO_RESUMO) {
+        if (valorDesconto > 0) {
+            const sufixoPct = descontoPagamentoPdv.tipo === 'percent' ? ` (${formatarNumeroBr(descontoPagamentoPdv.valor)}%)` : ''
+            PDV_LINHA_DESCONTO_RESUMO.textContent = `Desconto${sufixoPct}: -${formatarMoeda(valorDesconto)}`
+            PDV_LINHA_DESCONTO_RESUMO.hidden = false
+        } else {
+            PDV_LINHA_DESCONTO_RESUMO.textContent = ''
+            PDV_LINHA_DESCONTO_RESUMO.hidden = true
+        }
+    }
+    if (BTN_PDV_LIMPAR_DESCONTO) {
+        BTN_PDV_LIMPAR_DESCONTO.hidden = !(descontoPagamentoPdv.valor > 0)
+    }
 
     if (PDV_PAGAMENTO_TOTAL_PAGAR) {
         PDV_PAGAMENTO_TOTAL_PAGAR.textContent = formatarMoeda(totalPagar)
@@ -1506,6 +1582,7 @@ function abrirModalPagamentoPdv() {
     }
     mesaAgrupadaPagamentoPdv = null
     if (BTN_PDV_PAGAMENTO_TAXAS_F10) BTN_PDV_PAGAMENTO_TAXAS_F10.hidden = false
+    sincronizarCamposDescontoPdv()
 
     if (TITULO_MODAL_PDV_PAGAMENTO) {
         const qtd = comandaPdvItens.reduce((acc, i) => acc + Number(i.quantity || 0), 0)
@@ -1564,6 +1641,8 @@ function abrirModalPagamentoMesaAgrupada(tableNumber, pedidosMesa) {
     }
 
     pagamentosPdv = []
+    descontoPagamentoPdv = { tipo: 'amount', valor: 0 }
+    sincronizarCamposDescontoPdv()
     if (PDV_DIVIDIR_PESSOAS) PDV_DIVIDIR_PESSOAS.value = '1'
     mesaAgrupadaPagamentoPdv = {
         tableNumber: Number(tableNumber),
@@ -1630,6 +1709,9 @@ function resetarComandaPdv() {
     pedidoPdvBloqueado = false
     exibicaoCompletaPdv = true
     pagamentosPdv = []
+    descontoPagamentoPdv = { tipo: 'amount', valor: 0 }
+    descontoEditadoOriginalPdv = 0
+    sincronizarCamposDescontoPdv()
     fecharSubmodalPagamentoPdv()
     fecharPopoverProdutosPdv()
     if (MODAL_PDV_PAGAMENTO) MODAL_PDV_PAGAMENTO.classList.remove('is-paid')
@@ -1682,6 +1764,10 @@ async function finalizarPedidoPdv(opcoes = {}) {
                 ...(p.obs ? { notes: p.obs } : {}),
             })),
         }
+        if (descontoPagamentoPdv.valor > 0) {
+            payloadMesa.discount_type = descontoPagamentoPdv.tipo
+            payloadMesa.discount_value = descontoPagamentoPdv.valor
+        }
 
         enviandoPdv = true
         if (BTN_PDV_PAGAMENTO_FINALIZAR) BTN_PDV_PAGAMENTO_FINALIZAR.disabled = true
@@ -1703,6 +1789,8 @@ async function finalizarPedidoPdv(opcoes = {}) {
             }
             mesaAgrupadaPagamentoPdv = null
             pagamentosPdv = []
+            descontoPagamentoPdv = { tipo: 'amount', valor: 0 }
+            sincronizarCamposDescontoPdv()
             fecharSubmodalPagamentoPdv()
             fecharModalPdv(MODAL_PDV_PAGAMENTO)
             await Promise.allSettled([carregarEstadoCaixaPdv(), carregarMapaMesasPdv(), carregarPedidosDoDia()])
@@ -1789,6 +1877,10 @@ async function finalizarPedidoPdv(opcoes = {}) {
             amount: Number(p.valor || 0),
             ...(p.obs ? { notes: p.obs } : {}),
         }))
+    }
+    if (descontoPagamentoPdv.valor > 0 || (estaEditando && descontoEditadoOriginalPdv > 0)) {
+        corpo.discount_type = descontoPagamentoPdv.tipo
+        corpo.discount_value = descontoPagamentoPdv.valor
     }
 
     if (orderItems.length > 0) corpo.order_items = orderItems
@@ -1889,10 +1981,17 @@ async function finalizarPedidoPdv(opcoes = {}) {
         const idNovo = estaEditando ? pedidoEmEdicaoId : res.dados.id
         let avisoImpressao = ''
         if (opcoes && opcoes.imprimir === true && idNovo) {
+            let corpoImpressaoPdv = { ticketType: 'both', reprint: false }
+            if (modalidade === 'dine_in') {
+                corpoImpressaoPdv = { ticketType: 'kitchen', reprint: false }
+            }
+            if (estaEditando) {
+                corpoImpressaoPdv.reprint = true
+            }
             const resPrint = await requisicaoApi(`/pedidos/${Number(idNovo)}/imprimir`, {
                 method: 'POST',
                 comAuth: true,
-                body: { ticketType: 'both', reprint: false },
+                body: corpoImpressaoPdv,
             })
             if (!resPrint.ok) {
                 avisoImpressao = ` (Pedido salvo; impressão pendente: ${resPrint.erro || 'verifique a impressora.'})`
@@ -2311,6 +2410,20 @@ if (PDV_DIVIDIR_PESSOAS) {
 if (PDV_PAGAMENTO_MOSTRAR_OBS) {
     PDV_PAGAMENTO_MOSTRAR_OBS.addEventListener('change', renderizarResumoItensPagamentoPdv)
 }
+if (BTN_PDV_APLICAR_DESCONTO) {
+    BTN_PDV_APLICAR_DESCONTO.addEventListener('click', aplicarDescontoPagamentoPdv)
+}
+if (BTN_PDV_LIMPAR_DESCONTO) {
+    BTN_PDV_LIMPAR_DESCONTO.addEventListener('click', limparDescontoPagamentoPdv)
+}
+if (PDV_DESCONTO_VALOR) {
+    PDV_DESCONTO_VALOR.addEventListener('keydown', (evento) => {
+        if (evento && evento.key === 'Enter') {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            aplicarDescontoPagamentoPdv()
+        }
+    })
+}
 if (BTN_PDV_PAGAMENTO_TAXAS_F10) {
     BTN_PDV_PAGAMENTO_TAXAS_F10.addEventListener('click', () => {
         fecharSubmodalPagamentoPdv()
@@ -2656,10 +2769,18 @@ async function imprimirPedidoSelecionadoLista() {
     atualizarBotoesAcaoPedidoLista()
     mostrarMensagemElemento(MENSAGEM_PDV_PEDIDOS, '', null)
 
+    const pedidoSelecionado = pedidosListaCache.find(
+        (p) => Number(p.id) === Number(pedidoSelecionadoListaId)
+    )
+    let tipoTicketLista = 'both'
+    if (pedidoSelecionado && pedidoSelecionado.order_type === 'dine_in') {
+        tipoTicketLista = 'kitchen'
+    }
+
     const res = await requisicaoApi(`/pedidos/${Number(pedidoSelecionadoListaId)}/imprimir`, {
         method: 'POST',
         comAuth: true,
-        body: { target: 'kitchen', reprint: true },
+        body: { ticketType: tipoTicketLista, reprint: true },
     })
     acaoListaEmAndamento = false
     atualizarBotoesAcaoPedidoLista()
@@ -2668,6 +2789,29 @@ async function imprimirPedidoSelecionadoLista() {
         return
     }
     mostrarMensagemElemento(MENSAGEM_PDV_PEDIDOS, `Impressão solicitada para o pedido #${pedidoSelecionadoListaId}.`, 'sucesso')
+}
+
+async function imprimirComandaMesaPdv(orderId, tableNumber) {
+    if (!orderId) return
+    mostrarMensagemElemento(MENSAGEM_PDV_MESAS, '', null)
+    const res = await requisicaoApi(`/pedidos/${Number(orderId)}/imprimir`, {
+        method: 'POST',
+        comAuth: true,
+        body: { ticketType: 'kitchen', reprint: true },
+    })
+    if (!res.ok) {
+        mostrarMensagemElemento(
+            MENSAGEM_PDV_MESAS,
+            res.erro || `Não foi possível reimprimir a comanda da Mesa ${String(tableNumber).padStart(2, '0')}.`,
+            'erro'
+        )
+        return
+    }
+    mostrarMensagemElemento(
+        MENSAGEM_PDV_MESAS,
+        `Comanda completa #${orderId} da Mesa ${String(tableNumber).padStart(2, '0')} enviada para impressão.`,
+        'sucesso'
+    )
 }
 
 async function finalizarPedidosEmLoteLista() {
@@ -2804,6 +2948,10 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
     if (PDV_PIX_CONFIRMADO) {
         PDV_PIX_CONFIRMADO.checked = order.paid !== false
     }
+    const descontoSalvo = Number(order.discount_amount || 0)
+    descontoEditadoOriginalPdv = descontoSalvo > 0 ? descontoSalvo : 0
+    descontoPagamentoPdv = { tipo: 'amount', valor: descontoEditadoOriginalPdv }
+    sincronizarCamposDescontoPdv()
 
     const itens = Array.isArray(order.order_items) ? order.order_items : []
     for (const row of itens) {
@@ -3335,9 +3483,7 @@ function renderizarMapaMesasPdv() {
                     criarTexto('span', `#${ped.id} · ${nomePed}`, 'mesa-order-item__label'),
                     criarTexto('strong', formatarMoeda(ped.total_amount), 'order-money')
                 )
-                btnPed.addEventListener('click', () => {
-                    abrirEditarPedidoPorId(ped.id, 'mesas')
-                })
+                btnPed.addEventListener('click', () => abrirEditarPedidoPorId(ped.id, 'mesas'))
                 listaPedidosEl.appendChild(btnPed)
             }
 
@@ -3351,8 +3497,22 @@ function renderizarMapaMesasPdv() {
                     item.pedidosMesa[0]
                 )
                 if (pedidoPrincipal) {
-                    abrirEditarPedidoPorId(pedidoPrincipal.id, 'mesas', { focarBuscaItem: true })
+                    return abrirEditarPedidoPorId(pedidoPrincipal.id, 'mesas', { focarBuscaItem: true })
                 }
+                return null
+            })
+
+            const btnPrint = criarTexto('button', 'Imprimir Comanda', 'btn-secondary-solid btn-imprimir-mesa')
+            btnPrint.type = 'button'
+            btnPrint.addEventListener('click', () => {
+                const pedidoPrincipal = item.pedidosMesa.reduce(
+                    (maisRecente, atual) => (Number(atual.id || 0) > Number(maisRecente.id || 0) ? atual : maisRecente),
+                    item.pedidosMesa[0]
+                )
+                if (pedidoPrincipal) {
+                    return imprimirComandaMesaPdv(pedidoPrincipal.id, item.num)
+                }
+                return null
             })
 
             const btnClose = criarTexto('button', 'Fechar Conta', 'btn-primary-solid btn-fechar-mesa')
@@ -3361,7 +3521,7 @@ function renderizarMapaMesasPdv() {
                 abrirModalPagamentoMesaAgrupada(item.num, item.pedidosMesa)
             })
 
-            actions.append(btnAdd, btnClose)
+            actions.append(btnAdd, btnPrint, btnClose)
             card.append(top, clienteLinha, tempoLinha, listaPedidosEl, val, actions)
             gridAtivas.appendChild(card)
         }

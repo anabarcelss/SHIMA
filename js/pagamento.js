@@ -86,14 +86,30 @@ function obterMesaQrCheckout() {
         if (!raw) return null
         const parsed = JSON.parse(raw)
         if (parsed && Number(parsed.table_number) >= 1 && parsed.table_token) {
-            return {
+            const sessao = {
                 table_number: Number(parsed.table_number),
                 table_token: String(parsed.table_token),
             }
+            if (Number.isInteger(Number(parsed.order_id)) && Number(parsed.order_id) >= 1) {
+                sessao.order_id = Number(parsed.order_id)
+            }
+            if (typeof parsed.customer_name === 'string' && parsed.customer_name.trim()) {
+                sessao.customer_name = parsed.customer_name.trim()
+            }
+            return sessao
         }
         return null
     } catch (_err) {
         return null
+    }
+}
+
+function salvarSessaoMesaQrCheckout(dadosSessao) {
+    try {
+        if (typeof sessionStorage === 'undefined' || !dadosSessao) return
+        sessionStorage.setItem('shima_mesa_qr', JSON.stringify(dadosSessao))
+    } catch (_err) {
+        // Ignora caso sessionStorage esteja indisponível
     }
 }
 
@@ -781,6 +797,14 @@ function ativarModoCheckoutMesaQr() {
     if (FORM_PAGAMENTO) FORM_PAGAMENTO.hidden = true
     if (LINHA_TAXA_ENTREGA) LINHA_TAXA_ENTREGA.hidden = true
     if (SECAO_MESA_CHECKOUT) SECAO_MESA_CHECKOUT.hidden = false
+    if (
+        mesaQrCheckoutAtiva &&
+        mesaQrCheckoutAtiva.customer_name &&
+        INPUT_NOME_CLIENTE_MESA &&
+        !INPUT_NOME_CLIENTE_MESA.value.trim()
+    ) {
+        INPUT_NOME_CLIENTE_MESA.value = mesaQrCheckoutAtiva.customer_name
+    }
 }
 
 async function enviarPedidoMesaQr() {
@@ -807,6 +831,8 @@ async function enviarPedidoMesaQr() {
         table_number: mesaQrCheckoutAtiva.table_number,
         table_token: mesaQrCheckoutAtiva.table_token,
         customer_name: nome,
+        append_to_open_order: true,
+        ...(mesaQrCheckoutAtiva.order_id ? { order_id: Number(mesaQrCheckoutAtiva.order_id) } : {}),
         ...(orderItemsApi.length > 0 ? { order_items: orderItemsApi } : {}),
         ...(unitItemsApi.length > 0 ? { unit_items: unitItemsApi } : {}),
         ...(addonsApi.length > 0 ? { addons: addonsApi } : {}),
@@ -831,12 +857,19 @@ async function enviarPedidoMesaQr() {
             }
             return
         }
+        mesaQrCheckoutAtiva.order_id = Number(res.dados.id)
+        mesaQrCheckoutAtiva.customer_name = nome
+        salvarSessaoMesaQrCheckout(mesaQrCheckoutAtiva)
         localStorage.removeItem(CHAVE_CARRINHO)
         if (SECAO_MESA_CHECKOUT) SECAO_MESA_CHECKOUT.hidden = true
         if (CONFIRMACAO_MESA) CONFIRMACAO_MESA.hidden = false
         if (CONFIRMACAO_MESA_TEXTO) {
             const numMesaPad = String(mesaQrCheckoutAtiva.table_number).padStart(2, '0')
-            CONFIRMACAO_MESA_TEXTO.textContent = `Pedido #${res.dados.id} enviado para a cozinha na MESA ${numMesaPad}. Quando desejar pedir mais itens, clique abaixo.`
+            if (res.dados.appended) {
+                CONFIRMACAO_MESA_TEXTO.textContent = `Novo(s) item(ns) adicionado(s) à comanda #${res.dados.id} na MESA ${numMesaPad} e enviado(s) para a cozinha. Quando desejar pedir mais itens, clique abaixo.`
+            } else {
+                CONFIRMACAO_MESA_TEXTO.textContent = `Pedido #${res.dados.id} enviado para a cozinha na MESA ${numMesaPad}. Quando desejar pedir mais itens, clique abaixo.`
+            }
         }
     } finally {
         enviando = false

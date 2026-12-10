@@ -3640,4 +3640,39 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal(adminPage.document.querySelector('#aba_pdv').hidden, true)
         assert.equal(adminPage.document.body.classList.contains('modo-pdv-ativo'), false)
     })
+
+    it('REG-066: sessão QR da mesa preserva order_id/customer_name, PDV oferece .btn-imprimir-mesa e F9 envia reprint: true na edição preservando reprint: false para pedido novo', () => {
+        const cardapioJs = fs.readFileSync(path.join(ROOT_DIR, 'js/cardapio.js'), 'utf8')
+        const pagamentoJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pagamento.js'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+
+        assert.ok(cardapioJs.includes('order_id'), 'js/cardapio.js deve preservar order_id da mesa no sessionStorage')
+        assert.ok(pagamentoJs.includes('append_to_open_order'), 'js/pagamento.js deve enviar append_to_open_order no POST /pedidos/mesa')
+        assert.ok(pdvJs.includes('btn-imprimir-mesa'), 'js/pdv.js deve renderizar botão .btn-imprimir-mesa no card de mesa ocupada')
+        assert.ok(pdvJs.includes('reprint: false'), 'js/pdv.js deve manter reprint: false para criação de pedido novo')
+        assert.ok(pdvJs.includes('reprint = true') || pdvJs.includes('reprint: true'), 'js/pdv.js deve enviar reprint: true na reimpressão/edição')
+        assert.equal(pdvJs.includes("target: 'kitchen'"), false, 'js/pdv.js não deve usar chave inválida target em /imprimir')
+    })
+
+    it('REG-067: modal de Pagamento do PDV expõe bloco de desconto em R$ e % sem style inline/innerHTML e api.js whitelista mensagens de validação de desconto', () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+        const apiJs = fs.readFileSync(path.join(ROOT_DIR, 'js/api.js'), 'utf8')
+
+        for (const id of [
+            'id="pdvBlocoDescontoPagamento"',
+            'id="pdvDescontoTipo"',
+            'id="pdvDescontoValor"',
+            'id="btnPdvAplicarDesconto"',
+            'id="btnPdvLimparDesconto"',
+            'id="pdvLinhaDescontoResumo"',
+        ]) {
+            assert.ok(pdvHtml.includes(id), `html/pdv.html deve conter ${id}`)
+        }
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false, 'html/pdv.html não pode conter style= inline')
+        assert.equal(/\.innerHTML\b/.test(pdvJs), false, 'js/pdv.js não pode conter innerHTML')
+        assert.ok(apiJs.includes('Valor de desconto inválido.'))
+        assert.ok(apiJs.includes('Porcentagem de desconto inválida: informe entre 0% e 100%.'))
+        assert.ok(apiJs.includes('O desconto não pode zerar ou superar o valor do pedido (mínimo R$ 0,01).'))
+    })
 })

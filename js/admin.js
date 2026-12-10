@@ -4482,10 +4482,14 @@ async function finalizarPedidoPdv(opcoes = {}) {
         const idNovo = res.dados.id
         let avisoImpressao = ''
         if (opcoes && opcoes.imprimir === true && idNovo) {
+            let tipoTicketAdmin = 'both'
+            if (modalidade === 'dine_in') {
+                tipoTicketAdmin = 'kitchen'
+            }
             const resPrint = await requisicaoApi(`/pedidos/${Number(idNovo)}/imprimir`, {
                 method: 'POST',
                 comAuth: true,
-                body: { ticketType: 'both', reprint: false },
+                body: { ticketType: tipoTicketAdmin, reprint: false },
             })
             if (!resPrint.ok) {
                 avisoImpressao = ` (Pedido salvo; impressão pendente: ${resPrint.erro || 'verifique a impressora.'})`

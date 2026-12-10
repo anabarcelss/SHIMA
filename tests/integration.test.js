@@ -3278,4 +3278,298 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, false)
         assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
     })
+
+    it('T-FE-15: QR Mesa anexa 2º pedido na mesma comanda aberta e PDV permite reimprimir comanda completa no card da mesa, F9 em edição e lista', async () => {
+        mockServer.state.orders.length = 0
+        mockServer.state.sentPrints.length = 0
+        mockServer.state.dispatchLocks.clear()
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(96)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Reimpressão TFE15',
+            cpf: cpfAdmin,
+            phone: '5527999997796',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const resTables = await fetch(`${mockServer.url}/store/tables`, {
+            headers: { Authorization: `Bearer ${tokenAdmin}` },
+        })
+        const tablesData = await resTables.json()
+        const mesa3Token = tablesData.tables.find((t) => t.table_number === 3).token
+
+        // 1) Cliente na Mesa 03 envia 1º pedido (1x Yakisoba R$ 38)
+        const cardapio1 = loadHtmlPage('html/cardapio.html', {
+            apiUrl: mockServer.url,
+            pageUrl: `http://localhost:5500/html/cardapio.html?mesa=3&token=${mesa3Token}`,
+        })
+        await cardapio1.flushAsync(100)
+        const sessaoInicial = cardapio1.sessionStorage.getItem('shima_mesa_qr')
+        const carrinho1 = JSON.stringify([
+            { menu_item_id: 2, nome: 'Yakisoba Clássico', preco: 38.0, precoBase: 38.0, quantidade: 1, adicionais: [], observacao: '' },
+        ])
+        const pag1 = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: carrinho1 },
+            initialSessionStorage: { shima_mesa_qr: sessaoInicial },
+        })
+        await pag1.flushAsync(90)
+        await pag1.setInput('#nomeClienteMesa', 'Lucas Na Mesa')
+        await pag1.document.querySelector('#btnConfirmarPedidoMesa').click()
+        await pag1.flushAsync(120)
+
+        const pedidosMesa3Apos1 = mockServer.state.orders.filter((o) => String(o.table_number) === '3' && o.paid === false)
+        assert.equal(pedidosMesa3Apos1.length, 1)
+        const comandaId = pedidosMesa3Apos1[0].id
+
+        const sessaoApos1Raw = pag1.sessionStorage.getItem('shima_mesa_qr')
+        const sessaoApos1 = JSON.parse(sessaoApos1Raw || '{}')
+        assert.equal(Number(sessaoApos1.order_id), comandaId, 'pagamento.js deve salvar order_id da comanda aberta na sessão da mesa')
+        assert.equal(sessaoApos1.customer_name, 'Lucas Na Mesa', 'pagamento.js deve salvar customer_name na sessão da mesa')
+
+        // 2) Cliente clica "Fazer novo pedido" -> cardapio.html?mesa=3&token=... preserva order_id e customer_name
+        const cardapio2 = loadHtmlPage('html/cardapio.html', {
+            apiUrl: mockServer.url,
+            pageUrl: `http://localhost:5500/html/cardapio.html?mesa=3&token=${mesa3Token}`,
+            initialSessionStorage: { shima_mesa_qr: sessaoApos1Raw },
+        })
+        await cardapio2.flushAsync(100)
+        const sessaoPreservadaRaw = cardapio2.sessionStorage.getItem('shima_mesa_qr')
+        const sessaoPreservada = JSON.parse(sessaoPreservadaRaw || '{}')
+        assert.equal(Number(sessaoPreservada.order_id), comandaId, 'cardapio.js deve preservar order_id da mesma mesa')
+        assert.equal(sessaoPreservada.customer_name, 'Lucas Na Mesa', 'cardapio.js deve preservar customer_name da mesma mesa')
+
+        // 3) Cliente envia 2º pedido (1x Combo) -> nome já vem pré-preenchido e anexa na mesma comanda
+        const carrinho2 = JSON.stringify([
+            { menu_item_id: 1, nome: 'Combo Shima Start', preco: 45.0, precoBase: 45.0, quantidade: 1, adicionais: [], observacao: '' },
+        ])
+        const pag2 = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: carrinho2 },
+            initialSessionStorage: { shima_mesa_qr: sessaoPreservadaRaw },
+        })
+        await pag2.flushAsync(90)
+        assert.equal(pag2.document.querySelector('#nomeClienteMesa').value, 'Lucas Na Mesa')
+        await pag2.document.querySelector('#btnConfirmarPedidoMesa').click()
+        await pag2.flushAsync(120)
+
+        const pedidosMesa3Apos2 = mockServer.state.orders.filter((o) => String(o.table_number) === '3' && o.paid === false)
+        assert.equal(pedidosMesa3Apos2.length, 1, '2º pedido do cliente na mesa deve anexar à mesma comanda aberta')
+        assert.equal(pedidosMesa3Apos2[0].order_items.length, 2)
+        assert.ok(
+            mockServer.state.sentPrints.some((p) => p.orderId === comandaId && p.isAddition === true && p.ticketType === 'kitchen'),
+            '2º pedido anexado deve acionar impressão automática de adição'
+        )
+
+        // 4) Admin no PDV -> Mesas -> clica Imprimir Comanda (.btn-imprimir-mesa) no card da Mesa 03 -> reprint: true, ticketType: kitchen
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Reimpressão TFE15' }) },
+        })
+        await pdvPage.flushAsync(140)
+        await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+        await pdvPage.flushAsync(100)
+
+        const btnImprimirMesa3 = pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="3"] .btn-imprimir-mesa')
+        assert.ok(btnImprimirMesa3, 'Card ocupado da Mesa 03 deve exibir botão .btn-imprimir-mesa')
+        const printsAntesCard = mockServer.state.sentPrints.length
+        await btnImprimirMesa3.click()
+        await pdvPage.flushAsync(100)
+        assert.equal(mockServer.state.sentPrints.length, printsAntesCard + 1)
+        const printCard = mockServer.state.sentPrints.at(-1)
+        assert.equal(printCard.orderId, comandaId)
+        assert.equal(printCard.ticketType, 'kitchen')
+        assert.equal(printCard.reprint, true)
+
+        // 5) Admin abre edição da Mesa 03 (+ Novo Pedido), adiciona item e aperta F9 (Imprimir) -> envia reprint: true, ticketType: kitchen
+        await pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="3"] .btn-novo-pedido-mesa').click()
+        await pdvPage.flushAsync(100)
+        const printsAntesF9 = mockServer.state.sentPrints.length
+        await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(120)
+        assert.equal(mockServer.state.sentPrints.length, printsAntesF9 + 1, 'F9 em edição de comanda já impressa deve reimprimir')
+        const printF9 = mockServer.state.sentPrints.at(-1)
+        assert.equal(printF9.orderId, comandaId)
+        assert.equal(printF9.ticketType, 'kitchen')
+        assert.equal(printF9.reprint, true)
+
+        // 6) Na aba Pedidos, clicar #btnPdvAcaoImprimir envia ticketType: kitchen e reprint: true
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(100)
+        const rowMesa3 = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${comandaId}"]`)
+        assert.ok(rowMesa3)
+        await rowMesa3.click()
+        const printsAntesLista = mockServer.state.sentPrints.length
+        await pdvPage.document.querySelector('#btnPdvAcaoImprimir').click()
+        await pdvPage.flushAsync(100)
+        assert.equal(mockServer.state.sentPrints.length, printsAntesLista + 1)
+        const printLista = mockServer.state.sentPrints.at(-1)
+        assert.equal(printLista.ticketType, 'kitchen')
+        assert.equal(printLista.reprint, true)
+    })
+
+    it('T-FE-16: Desconto em R$ e % no modal de Pagamento do PDV (Delivery preservando frete e Fechar Conta agrupado da Mesa)', async () => {
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(97)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Desconto TFE16',
+            cpf: cpfAdmin,
+            phone: '5527999997797',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const openRegId = mockServer.state.nextCashRegisterId++
+        mockServer.state.cashRegisters.push({
+            id: openRegId,
+            opened_by_id: adminId,
+            opened_by_name: 'Admin Desconto TFE16',
+            status: 'open',
+            initial_balance: 100.0,
+            opened_at: new Date().toISOString(),
+        })
+        mockServer.state.cashMovements.push({
+            id: mockServer.state.nextCashMovementId++,
+            cash_register_id: openRegId,
+            order_id: null,
+            type: 'initial',
+            direction: 'in',
+            amount: 100.0,
+            payment_method: 'Dinheiro',
+            description: 'SALDO INICIAL',
+            is_reversed: false,
+            created_by_name: 'Admin Desconto TFE16',
+            createdAt: new Date().toISOString(),
+        })
+
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente Desconto TFE16',
+            cpf: null,
+            phone: '27999112233',
+            role: 'user',
+        })
+        const addrId = mockServer.state.nextAddressId++
+        mockServer.state.addresses.push({
+            id: addrId,
+            customer_id: cliId,
+            name: 'Casa',
+            CEP: '29055200',
+            estado: 'ES',
+            rua: 'Rua Praia',
+            numero_casa: '10',
+            bairro: 'Praia do Canto',
+            cidade: 'Vitória',
+            referencia: null,
+        })
+
+        // Pedido aberto na Mesa 04 (R$ 76,00)
+        const orderMesa4Id = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: orderMesa4Id,
+            customer_id: cliId,
+            order_items_id: 2,
+            total_amount: 76.0,
+            discount_amount: 0,
+            order_type: 'dine_in',
+            table_number: '4',
+            status: 'Em preparo',
+            origin: 'pdv',
+            payment_method: 'Pix',
+            paid: false,
+            order_date: new Date().toISOString(),
+            order_items: [
+                {
+                    id: 1,
+                    menu_item_id: 2,
+                    quantity: 2,
+                    unit_price: 38.0,
+                    subtotal: 76.0,
+                    menuItem: { id: 2, name: 'Yakisoba Clássico', category: 'Yakisoba', price: 38.0 },
+                },
+            ],
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Desconto TFE16' }) },
+        })
+        await pdvPage.flushAsync(140)
+
+        // 1) Novo pedido Delivery (2x Yakisoba = R$ 76 + R$ 10 frete Praia do Canto = R$ 86) -> 10% desconto = -R$ 7,60 -> Total Pagar R$ 78,40
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Desconto TFE16')
+        await pdvPage.flushAsync(260)
+        await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(80)
+
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemMais').click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, true)
+
+        await pdvPage.setInput('#pdvDescontoTipo', 'percent')
+        await pdvPage.setInput('#pdvDescontoValor', '10')
+        await pdvPage.document.querySelector('#btnPdvAplicarDesconto').click()
+
+        assert.equal(pdvPage.document.querySelector('#pdvLinhaDescontoResumo').hidden, false)
+        assert.ok(pdvPage.document.querySelector('#pdvLinhaDescontoResumo').textContent.includes('7,60'))
+        assert.ok(pdvPage.document.querySelector('#pdvPagamentoTotalPagar').textContent.includes('78,40'))
+
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        assert.equal(pdvPage.document.querySelector('#pdvSubmodalValor').value, '78,40')
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(140)
+
+        const pedidoDelivCriado = mockServer.state.orders.find((o) => o.order_type === 'delivery')
+        assert.ok(pedidoDelivCriado, 'Pedido Delivery com desconto deve ter sido criado')
+        assert.equal(Number(pedidoDelivCriado.discount_amount), 7.6)
+        assert.equal(Number(pedidoDelivCriado.delivery_fee), 10)
+        assert.equal(Number(pedidoDelivCriado.total_amount), 78.4)
+
+        // 2) Fechar Conta agrupado da Mesa 04 (R$ 76) com desconto fixo R$ 6,00 -> Total Pagar R$ 70,00
+        await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="4"] .btn-fechar-mesa').click()
+        assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, true)
+
+        await pdvPage.setInput('#pdvDescontoTipo', 'amount')
+        await pdvPage.setInput('#pdvDescontoValor', '6,00')
+        await pdvPage.document.querySelector('#btnPdvAplicarDesconto').click()
+        assert.ok(pdvPage.document.querySelector('#pdvLinhaDescontoResumo').textContent.includes('6,00'))
+        assert.ok(pdvPage.document.querySelector('#pdvPagamentoTotalPagar').textContent.includes('70,00'))
+
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="dinheiro"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(140)
+
+        const mesa4Final = mockServer.state.orders.find((o) => o.id === orderMesa4Id)
+        assert.equal(mesa4Final.paid, true)
+        assert.equal(Number(mesa4Final.discount_amount), 6)
+        assert.equal(Number(mesa4Final.total_amount), 70)
+        const movMesa4 = mockServer.state.cashMovements.find((m) => Number(m.order_id) === orderMesa4Id && !m.is_reversed)
+        assert.equal(Number(movMesa4.amount), 70)
+        assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+    })
 })

@@ -1753,7 +1753,61 @@ async function createMockBackendServer(initialOptions = {}) {
                         body.delivery_fee_to_be_arranged !== undefined ? Boolean(body.delivery_fee_to_be_arranged) : false
                 }
 
-                const finalTotalAmount = Number((totalCalculado + resolvedDeliveryFee).toFixed(2))
+                const resolveMockDiscount = ({ itemsSubtotal, deliveryFee = 0, discountType, discountValue }) => {
+                    if (discountValue === undefined || discountValue === null || discountValue === '') {
+                        return { discountAmount: 0, finalTotalAmount: Number((itemsSubtotal + deliveryFee).toFixed(2)) }
+                    }
+                    let rawVal = discountValue
+                    if (typeof rawVal === 'string') {
+                        rawVal = rawVal.replace(/R\$|%/gi, '').replace(/\s+/g, '').replace(',', '.')
+                    }
+                    const numVal = Number(rawVal)
+                    if (!Number.isFinite(numVal) || numVal < 0 || numVal > 100000) {
+                        return { error: 'Valor de desconto inválido.' }
+                    }
+                    if (numVal === 0) {
+                        return { discountAmount: 0, finalTotalAmount: Number((itemsSubtotal + deliveryFee).toFixed(2)) }
+                    }
+                    const rawType = String(discountType || 'amount').trim().toLowerCase()
+                    let normType = null
+                    if (['amount', 'fixed', 'valor', 'reais', 'r$'].includes(rawType)) normType = 'amount'
+                    if (['percent', 'percentage', 'porcentagem', '%'].includes(rawType)) normType = 'percent'
+                    if (!normType) {
+                        return { error: 'Tipo de desconto inválido. Use valor (amount) ou porcentagem (percent).' }
+                    }
+                    let discountAmount = 0
+                    if (normType === 'percent') {
+                        if (numVal > 100) {
+                            return { error: 'Porcentagem de desconto inválida: informe entre 0% e 100%.' }
+                        }
+                        discountAmount = Number(((itemsSubtotal * numVal) / 100).toFixed(2))
+                    } else {
+                        discountAmount = Number(numVal.toFixed(2))
+                    }
+                    const grossTotal = Number((itemsSubtotal + deliveryFee).toFixed(2))
+                    const finalTotalAmount = Number((grossTotal - discountAmount).toFixed(2))
+                    if (discountAmount > grossTotal || finalTotalAmount < 0.01) {
+                        return { error: 'O desconto não pode zerar ou superar o valor do pedido (mínimo R$ 0,01).' }
+                    }
+                    return { discountAmount, finalTotalAmount }
+                }
+
+                if (authUser.role !== 'admin' && (body.discount_value !== undefined || body.discount_type !== undefined)) {
+                    sendJson(res, 403, { msg: 'Acesso negado: apenas administradores podem aplicar descontos.', status: 403 })
+                    return
+                }
+                const discRes = resolveMockDiscount({
+                    itemsSubtotal: totalCalculado,
+                    deliveryFee: resolvedDeliveryFee,
+                    discountType: body.discount_type,
+                    discountValue: body.discount_value,
+                })
+                if (discRes.error) {
+                    sendJson(res, 400, { msg: discRes.error, status: 400 })
+                    return
+                }
+                const resolvedDiscountAmount = discRes.discountAmount
+                const finalTotalAmount = discRes.finalTotalAmount
 
                 if (body.payments !== undefined && statusInicial !== 'Cancelado') {
                     const valRes = validarPagamentosMock(body.payments, finalTotalAmount)
@@ -1813,6 +1867,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     address_id: resolvedAddressId,
                     order_items_id: itensSalvos.length > 0 ? itensSalvos[0].menu_item_id : null,
                     total_amount: finalTotalAmount,
+                    discount_amount: resolvedDiscountAmount,
                     delivery_fee: resolvedDeliveryFee,
                     delivery_fee_to_be_arranged: deliveryFeeToBeArranged,
                     delivery_address: resolvedDeliveryAddress,
@@ -2177,6 +2232,37 @@ async function createMockBackendServer(initialOptions = {}) {
                                 ? Number(Math.max(0.01, baseTotal - oldSubtotal + newSubtotal).toFixed(2))
                                 : Number(Math.max(0.01, newSubtotal + Number(nextPayload.delivery_fee !== undefined ? nextPayload.delivery_fee : (prevOrder.delivery_fee || 0))).toFixed(2))
                         }
+                    }
+                    if (nextPayload.discount_value !== undefined || nextPayload.discount_type !== undefined) {
+                        const effFee = Number(nextPayload.delivery_fee !== undefined ? nextPayload.delivery_fee : (prevOrder.delivery_fee || 0))
+                        const curTotalBeforeDisc = Number(nextPayload.total_amount !== undefined ? nextPayload.total_amount : Number(prevOrder.total_amount || 0)) + Number(prevOrder.discount_amount || 0)
+                        const itemsSubForDisc = Math.max(0, Number((curTotalBeforeDisc - effFee).toFixed(2)))
+                        let rawDVal = nextPayload.discount_value
+                        if (typeof rawDVal === 'string') rawDVal = rawDVal.replace(/R\$|%/gi, '').replace(/\s+/g, '').replace(',', '.')
+                        const numDVal = rawDVal === '' || rawDVal === null || rawDVal === undefined ? 0 : Number(rawDVal)
+                        const rawDType = String(nextPayload.discount_type || 'amount').trim().toLowerCase()
+                        const isPct = ['percent', 'percentage', 'porcentagem', '%'].includes(rawDType)
+                        if (!Number.isFinite(numDVal) || numDVal < 0 || numDVal > 100000) {
+                            sendJson(res, 400, { msg: 'Valor de desconto inválido.', status: 400 })
+                            return
+                        }
+                        if (isPct && numDVal > 100) {
+                            sendJson(res, 400, { msg: 'Porcentagem de desconto inválida: informe entre 0% e 100%.', status: 400 })
+                            return
+                        }
+                        const dAmt = isPct ? Number(((itemsSubForDisc * numDVal) / 100).toFixed(2)) : Number(numDVal.toFixed(2))
+                        const gross = Number((itemsSubForDisc + effFee).toFixed(2))
+                        const net = Number((gross - dAmt).toFixed(2))
+                        if (dAmt > gross || net < 0.01) {
+                            sendJson(res, 400, { msg: 'O desconto não pode zerar ou superar o valor do pedido (mínimo R$ 0,01).', status: 400 })
+                            return
+                        }
+                        nextPayload.discount_amount = dAmt
+                        if (body.total_amount === undefined) {
+                            nextPayload.total_amount = net
+                        }
+                        delete nextPayload.discount_type
+                        delete nextPayload.discount_value
                     }
                     const nextTotalForVal =
                         nextPayload.total_amount !== undefined ? Number(nextPayload.total_amount) : Number(prevOrder.total_amount || 0)
@@ -2789,6 +2875,53 @@ async function createMockBackendServer(initialOptions = {}) {
                     sendJson(res, 400, { msg: 'Informe ao menos um item para o pedido na mesa', status: 400 })
                     return
                 }
+                const wantsAppend = Boolean(body && (body.append_to_open_order === true || body.order_id))
+                let openMesaOrder = null
+                if (wantsAppend) {
+                    if (body.order_id) {
+                        openMesaOrder = state.orders.find(
+                            (o) =>
+                                Number(o.id) === Number(body.order_id) &&
+                                o.order_type === 'dine_in' &&
+                                String(o.table_number || '') === String(tableNum) &&
+                                o.paid === false &&
+                                o.status !== 'Cancelado'
+                        )
+                    }
+                    if (!openMesaOrder && body.append_to_open_order === true) {
+                        const candidates = state.orders.filter(
+                            (o) =>
+                                o.order_type === 'dine_in' &&
+                                String(o.table_number || '') === String(tableNum) &&
+                                o.paid === false &&
+                                o.status !== 'Cancelado'
+                        )
+                        if (candidates.length > 0) {
+                            openMesaOrder = candidates[candidates.length - 1]
+                        }
+                    }
+                }
+                if (openMesaOrder) {
+                    const prevCount = Array.isArray(openMesaOrder.order_items) ? openMesaOrder.order_items.length : 0
+                    const appendedItems = itensSalvos.map((it, idxIt) => ({ ...it, id: prevCount + idxIt + 1 }))
+                    openMesaOrder.order_items = [...(openMesaOrder.order_items || []), ...appendedItems]
+                    openMesaOrder.total_amount = Number((Number(openMesaOrder.total_amount || 0) + totalCalc).toFixed(2))
+                    if (openMesaOrder.status === 'Entregue') openMesaOrder.status = 'Em preparo'
+                    if (body.notes) {
+                        openMesaOrder.notes = openMesaOrder.notes ? `${openMesaOrder.notes} | ${body.notes}` : body.notes
+                    }
+                    if (state.printerOnline) {
+                        state.sentPrints.push({
+                            orderId: openMesaOrder.id,
+                            ticketType: 'kitchen',
+                            reprint: false,
+                            isAddition: true,
+                            items: appendedItems,
+                        })
+                    }
+                    sendJson(res, 201, { ...enriquecerPedido(openMesaOrder), appended: true })
+                    return
+                }
                 const softCust = {
                     id: state.nextId++,
                     name: custName,
@@ -2806,6 +2939,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     address_id: null,
                     order_items_id: itensSalvos.length > 0 ? itensSalvos[0].menu_item_id : null,
                     total_amount: totalCalc,
+                    discount_amount: 0,
                     delivery_fee: 0,
                     delivery_fee_to_be_arranged: false,
                     delivery_address: null,
@@ -2826,6 +2960,10 @@ async function createMockBackendServer(initialOptions = {}) {
                     addons: [],
                 }
                 state.orders.push(novoPedidoMesa)
+                if (state.printerOnline) {
+                    state.dispatchLocks.add(`${novoPedidoMesa.id}:print:kitchen`)
+                    state.sentPrints.push({ orderId: novoPedidoMesa.id, ticketType: 'kitchen', reprint: false, isAddition: false })
+                }
                 sendJson(res, 201, enriquecerPedido(novoPedidoMesa))
                 return
             }
@@ -2857,11 +2995,32 @@ async function createMockBackendServer(initialOptions = {}) {
                 const payMethod = (body && body.payment_method) || 'Pix'
                 const splitPayments = body && Array.isArray(body.payments) ? body.payments : null
                 const nowIso = new Date().toISOString()
-                let sumClosed = 0
+                let grossClosed = 0
                 const orderIds = []
                 for (const ord of openOrders) {
-                    sumClosed = Number((sumClosed + Number(ord.total_amount || 0)).toFixed(2))
+                    grossClosed = Number((grossClosed + Number(ord.total_amount || 0) + Number(ord.discount_amount || 0)).toFixed(2))
                     orderIds.push(ord.id)
+                }
+                let mesaDiscountAmount = 0
+                if (body && (body.discount_value !== undefined || body.discount_type !== undefined)) {
+                    let rawVal = body.discount_value
+                    if (typeof rawVal === 'string') rawVal = rawVal.replace(/R\$|%/gi, '').replace(/\s+/g, '').replace(',', '.')
+                    const numVal = rawVal === '' || rawVal === null || rawVal === undefined ? 0 : Number(rawVal)
+                    const isPct = ['percent', 'percentage', 'porcentagem', '%'].includes(String(body.discount_type || 'amount').trim().toLowerCase())
+                    if (!Number.isFinite(numVal) || numVal < 0 || numVal > 100000) {
+                        sendJson(res, 400, { msg: 'Valor de desconto inválido.', status: 400 })
+                        return
+                    }
+                    if (isPct && numVal > 100) {
+                        sendJson(res, 400, { msg: 'Porcentagem de desconto inválida: informe entre 0% e 100%.', status: 400 })
+                        return
+                    }
+                    mesaDiscountAmount = isPct ? Number(((grossClosed * numVal) / 100).toFixed(2)) : Number(numVal.toFixed(2))
+                }
+                const sumClosed = Number((grossClosed - mesaDiscountAmount).toFixed(2))
+                if (mesaDiscountAmount > grossClosed || sumClosed < 0.01) {
+                    sendJson(res, 400, { msg: 'O desconto não pode zerar ou superar o valor do pedido (mínimo R$ 0,01).', status: 400 })
+                    return
                 }
                 if (splitPayments) {
                     const valRes = validarPagamentosMock(splitPayments, sumClosed)
@@ -2870,7 +3029,21 @@ async function createMockBackendServer(initialOptions = {}) {
                         return
                     }
                 }
-                for (const ord of openOrders) {
+                let remainingDisc = mesaDiscountAmount
+                for (let idxOrd = 0; idxOrd < openOrders.length; idxOrd += 1) {
+                    const ord = openOrders[idxOrd]
+                    const ordGross = Number((Number(ord.total_amount || 0) + Number(ord.discount_amount || 0)).toFixed(2))
+                    let ordDisc = 0
+                    if (mesaDiscountAmount > 0) {
+                        if (idxOrd === openOrders.length - 1) {
+                            ordDisc = Number(remainingDisc.toFixed(2))
+                        } else {
+                            ordDisc = Number(((ordGross / grossClosed) * mesaDiscountAmount).toFixed(2))
+                            remainingDisc = Number((remainingDisc - ordDisc).toFixed(2))
+                        }
+                    }
+                    ord.discount_amount = ordDisc
+                    ord.total_amount = Number(Math.max(0.01, ordGross - ordDisc).toFixed(2))
                     ord.paid = true
                     ord.paid_at = nowIso
                     ord.status = 'Entregue'
@@ -2887,6 +3060,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     msg: `Conta da Mesa ${tableNumStr} fechada com sucesso (${openOrders.length} pedido(s)).`,
                     table_number: Number(tableNumStr),
                     closed_count: openOrders.length,
+                    discount_amount: mesaDiscountAmount,
                     total_amount: sumClosed,
                     order_ids: orderIds,
                     payment_method: payMethod,
@@ -3750,6 +3924,12 @@ async function createMockBackendServer(initialOptions = {}) {
 
             sendJson(res, 404, { msg: 'Página não encontrada', status: 404 })
         })
+    })
+
+    server.on('connection', (socket) => {
+        if (typeof socket.setNoDelay === 'function') {
+            socket.setNoDelay(true)
+        }
     })
 
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))

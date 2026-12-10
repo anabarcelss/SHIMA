@@ -1,10 +1,84 @@
 "use strict"
 
 const fs = require('node:fs')
+const http = require('node:http')
 const path = require('node:path')
 const vm = require('node:vm')
 
 const ROOT_DIR = path.resolve(__dirname, '../..')
+const localHttpAgent = new http.Agent({ keepAlive: true, noDelay: true })
+
+async function fastLocalHttpFetch(urlStr, fetchInit = {}, fallbackFetch = globalThis.fetch) {
+    let bodyBuffer = null
+    if (fetchInit.body !== undefined && fetchInit.body !== null) {
+        if (typeof fetchInit.body === 'string') {
+            bodyBuffer = Buffer.from(fetchInit.body, 'utf8')
+        } else if (Buffer.isBuffer(fetchInit.body)) {
+            bodyBuffer = fetchInit.body
+        } else if (fetchInit.body instanceof Uint8Array) {
+            bodyBuffer = Buffer.from(fetchInit.body.buffer, fetchInit.body.byteOffset, fetchInit.body.byteLength)
+        } else if (fetchInit.body instanceof ArrayBuffer) {
+            bodyBuffer = Buffer.from(fetchInit.body)
+        } else if (typeof fetchInit.body.arrayBuffer === 'function') {
+            bodyBuffer = Buffer.from(await fetchInit.body.arrayBuffer())
+        } else {
+            return fallbackFetch(urlStr, fetchInit)
+        }
+    }
+
+    const headers = { ...(fetchInit.headers || {}) }
+    if (bodyBuffer !== null) {
+        const hasContentLength = Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')
+        if (!hasContentLength) {
+            headers['Content-Length'] = String(bodyBuffer.byteLength)
+        }
+    }
+
+    const parsedUrl = new URL(urlStr)
+    return new Promise((resolve, reject) => {
+        const req = http.request(
+            parsedUrl,
+            {
+                method: fetchInit.method || 'GET',
+                headers,
+                agent: localHttpAgent,
+            },
+            (res) => {
+                const chunks = []
+                res.on('data', (chunk) => chunks.push(chunk))
+                res.on('end', () => {
+                    const respHeaders = new Headers()
+                    const rawHeaders = Array.isArray(res.rawHeaders) ? res.rawHeaders : []
+                    for (let i = 0; i < rawHeaders.length; i += 2) {
+                        const key = rawHeaders[i]
+                        const val = rawHeaders[i + 1]
+                        if (!key) continue
+                        const lower = key.toLowerCase()
+                        if (lower === 'transfer-encoding' || lower === 'connection') continue
+                        respHeaders.append(key, val)
+                    }
+                    const status = res.statusCode || 200
+                    const nullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304
+                    resolve(
+                        new Response(nullBodyStatus ? null : Buffer.concat(chunks), {
+                            status,
+                            statusText: res.statusMessage || '',
+                            headers: respHeaders,
+                        })
+                    )
+                })
+                res.on('error', (err) => reject(new TypeError('fetch failed', { cause: err })))
+            }
+        )
+        req.setNoDelay(true)
+        req.on('error', (err) => reject(new TypeError('fetch failed', { cause: err })))
+        if (bodyBuffer !== null) {
+            req.end(bodyBuffer)
+        } else {
+            req.end()
+        }
+    })
+}
 
 function decodeEntities(text) {
     return String(text || '')
@@ -662,7 +736,10 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
             return options.viaCepHandler(urlStr, fetchInit)
         }
 
-        const response = await realFetch(urlStr, fetchInit)
+        const isLocalHttp = urlStr.startsWith('http://127.0.0.1:') || urlStr.startsWith('http://localhost:')
+        const response = isLocalHttp
+            ? await fastLocalHttpFetch(urlStr, fetchInit, realFetch)
+            : await realFetch(urlStr, fetchInit)
         if (response && response.headers && typeof response.headers.getSetCookie === 'function') {
             atualizarCookieJar(cookieJar, response.headers.getSetCookie())
         }
@@ -713,11 +790,12 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
         const scriptFile = path.resolve(htmlDir, script.src)
         const code = fs.readFileSync(scriptFile, 'utf8')
         vm.runInContext(code, context, { filename: scriptFile })
-        loadedScripts.push(path.relative(ROOT_DIR, scriptFile))
+        loadedScripts.push(path.relative(ROOT_DIR, scriptFile).split(path.sep).join('/'))
     }
 
     async function flushAsync(delayMs = 25) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs))
+        const effectiveDelay = process.platform === 'win32' && delayMs <= 65 ? delayMs + 30 : delayMs
+        await new Promise((resolve) => setTimeout(resolve, effectiveDelay))
     }
 
     return {

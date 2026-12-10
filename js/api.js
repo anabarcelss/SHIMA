@@ -172,6 +172,16 @@
             'A impressora demorou para responder. Verifique o cabo ou a rede da impressora.',
         'Falha ao imprimir comanda na impressora térmica.':
             'Não foi possível concluir a impressão da comanda.',
+        'Valor de desconto inválido.':
+            'Informe um valor de desconto válido.',
+        'Tipo de desconto inválido. Use valor (amount) ou porcentagem (percent).':
+            'Selecione um tipo de desconto válido (R$ ou %).',
+        'Porcentagem de desconto inválida: informe entre 0% e 100%.':
+            'Informe uma porcentagem de desconto entre 0% e 100%.',
+        'O desconto não pode zerar ou superar o valor do pedido (mínimo R$ 0,01).':
+            'O desconto não pode zerar ou superar o valor do pedido (mínimo R$ 0,01).',
+        'Acesso negado: apenas administradores podem aplicar descontos.':
+            'Apenas administradores podem aplicar descontos.',
         'Dados inválidos para cadastro rápido de cliente no PDV':
             'Informe nome e telefone válidos para cadastrar o cliente no PDV.',
         'Nome e telefone válidos são obrigatórios para cadastrar cliente pelo PDV':

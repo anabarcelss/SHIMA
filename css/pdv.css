@@ -2413,6 +2413,46 @@ dialog.payment-modal[open] {
     font-size: 11px;
 }
 
+.payment-discount-bar {
+    padding: 8px 18px;
+    border-top: 1px solid var(--border-dark);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.payment-discount-bar__controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.payment-discount-bar__label {
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.payment-discount-bar__controls select,
+.payment-discount-bar__controls input {
+    padding: 4px 6px;
+    border: 1px solid var(--border-dark);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-dark-input);
+    color: #ffffff;
+    font-family: var(--font-mono);
+    font-size: 12px;
+}
+
+.payment-discount-bar__controls input {
+    width: 82px;
+}
+
+.payment-discount-summary {
+    font-size: 12px;
+    color: var(--shima-gold-soft);
+}
+
 .payment-summary__totals {
     padding: 12px 18px;
     border-top: 1px solid var(--border-dark);

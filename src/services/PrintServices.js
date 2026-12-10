@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const { Op } = require('sequelize');
 const dataSource = require('../models');
 const printSocketModule = require('../cfg/printSocket.js');
@@ -127,7 +128,9 @@ function buildItemsSection(rawOrder) {
         const unitPrice = Number(menu.price || 0);
         const subtotal = Math.max(
             0,
-            Number(rawOrder.total_amount || unitPrice) - Number(rawOrder.delivery_fee || 0)
+            Number(rawOrder.total_amount || unitPrice) -
+                Number(rawOrder.delivery_fee || 0) +
+                Number(rawOrder.discount_amount || 0)
         );
         items.push({
             quantity: 1,
@@ -157,24 +160,64 @@ function buildItemsSection(rawOrder) {
     return items;
 }
 
-function buildPrintJobPayload(order, { ticketType = 'kitchen', reprint = false, paperConfig, jobId } = {}) {
+function normalizeAddedPrintItems(addedItems = []) {
+    return addedItems.map((item) => {
+        const quantity = Number(item.quantity || 1);
+        const unitPrice = Number(item.unit_price || 0);
+        const subtotal =
+            item.subtotal !== undefined
+                ? Number(item.subtotal)
+                : Number((unitPrice * quantity).toFixed(2));
+        return {
+            quantity,
+            name: String(item.name || 'Item').trim(),
+            category: item.category || null,
+            ingredients: item.ingredients || null,
+            unit_price: Number(unitPrice.toFixed(2)),
+            subtotal: Number(subtotal.toFixed(2)),
+            notes: item.notes || null,
+        };
+    });
+}
+
+function formatBrlAmount(value) {
+    return Number(value || 0).toFixed(2).replace('.', ',');
+}
+
+function buildPrintJobPayload(
+    order,
+    {
+        ticketType = 'kitchen',
+        reprint = false,
+        isAddition = false,
+        addedItems = null,
+        additionNote = null,
+        paperConfig,
+        jobId,
+    } = {}
+) {
     const rawOrder = toPlainOrder(order);
     if (!rawOrder) {
         throw new Error('Pedido não encontrado para gerar payload de impressão.');
     }
 
     const customer = rawOrder.Customer || {};
-    const items = buildItemsSection(rawOrder);
-    const deliveryFee = Number(rawOrder.delivery_fee || 0);
-    const totalAmount = Number(rawOrder.total_amount || 0);
+    const isAdditionJob = Boolean(isAddition && Array.isArray(addedItems) && addedItems.length > 0);
+    const items = isAdditionJob ? normalizeAddedPrintItems(addedItems) : buildItemsSection(rawOrder);
+    const deliveryFee = isAdditionJob ? 0 : Number(rawOrder.delivery_fee || 0);
+    const discountAmount = isAdditionJob
+        ? 0
+        : Math.max(0, Number(Number(rawOrder.discount_amount || 0).toFixed(2)));
+    const fullComandaTotal = Number(rawOrder.total_amount || 0);
     const itemsSum = items.reduce((acc, item) => acc + Number(item.subtotal || 0), 0);
     const subtotalItems =
         itemsSum > 0
             ? Number(itemsSum.toFixed(2))
-            : Number(Math.max(0, totalAmount - deliveryFee).toFixed(2));
+            : Number(Math.max(0, fullComandaTotal - deliveryFee + discountAmount).toFixed(2));
+    const totalAmount = isAdditionJob ? subtotalItems : fullComandaTotal;
 
     const changeFor =
-        rawOrder.change_for !== null && rawOrder.change_for !== undefined
+        !isAdditionJob && rawOrder.change_for !== null && rawOrder.change_for !== undefined
             ? Number(Number(rawOrder.change_for).toFixed(2))
             : null;
     const isCash = String(rawOrder.payment_method || '').toLowerCase() === 'dinheiro';
@@ -185,10 +228,29 @@ function buildPrintJobPayload(order, { ticketType = 'kitchen', reprint = false, 
 
     const delivery = buildDeliverySection(rawOrder);
 
+    let resolvedNotes = rawOrder.notes || null;
+    if (isAdditionJob) {
+        const noteParts = [`[NOVO PEDIDO NA COMANDA #${rawOrder.id}]`];
+        if (typeof additionNote === 'string' && additionNote.trim()) {
+            noteParts.push(additionNote.trim());
+        }
+        resolvedNotes = noteParts.join(' | ').slice(0, 1000);
+    } else if (discountAmount > 0) {
+        const discountLabel = `Desconto: -R$ ${formatBrlAmount(discountAmount)}`;
+        if (!resolvedNotes || !String(resolvedNotes).includes('Desconto:')) {
+            resolvedNotes = (resolvedNotes ? `${resolvedNotes} | ${discountLabel}` : discountLabel).slice(0, 1000);
+        }
+    }
+
+    const defaultJobId = isAdditionJob
+        ? `order-${rawOrder.id}-${ticketType}-add-${Date.now()}`
+        : `order-${rawOrder.id}-${ticketType}-${Date.now()}`;
+
     return {
-        jobId: jobId || `order-${rawOrder.id}-${ticketType}-${Date.now()}`,
+        jobId: jobId || defaultJobId,
         ticketType,
         reprint: Boolean(reprint),
+        isAddition: isAdditionJob,
         paperConfig: paperConfig || { paperSizeMm: '80', columns: 48 },
         order: {
             id: rawOrder.id,
@@ -203,11 +265,15 @@ function buildPrintJobPayload(order, { ticketType = 'kitchen', reprint = false, 
             subtotal_items: subtotalItems,
             delivery_fee: Number(deliveryFee.toFixed(2)),
             delivery_fee_to_be_arranged: Boolean(rawOrder.delivery_fee_to_be_arranged),
+            discount_amount: Number(discountAmount.toFixed(2)),
             total_amount: Number(totalAmount.toFixed(2)),
+            ...(isAdditionJob
+                ? { comanda_total_amount: Number(fullComandaTotal.toFixed(2)) }
+                : {}),
             change_for: changeFor,
             change_to_return: changeToReturn,
             courier_name: rawOrder.courier_name || null,
-            notes: rawOrder.notes || null,
+            notes: resolvedNotes,
         },
         customer: {
             name: customer.name || `Cliente #${rawOrder.customer_id || ''}`.trim(),
@@ -307,6 +373,102 @@ class PrintServices {
         return { dispatched: true, orderId: order.id, results };
     }
 
+    // Dispara 1 via Cozinha contendo apenas os novos itens adicionados a uma comanda/mesa já aberta
+    async dispatchOrderAdditionPrintJob(
+        orderId,
+        { addedItems = [], additionNote = null, additionToken = null, waitAckMs = 0 } = {}
+    ) {
+        if (!Array.isArray(addedItems) || addedItems.length === 0) {
+            return { dispatched: false, reason: 'empty_addition', results: [] };
+        }
+        const order = await this._getOrderServices().getOrderWithDetailsById(orderId);
+        if (!order) {
+            return { dispatched: false, reason: 'not_found', results: [] };
+        }
+
+        const rawOrder = toPlainOrder(order);
+        const normalizedAdded = normalizeAddedPrintItems(addedItems);
+        const orderItemsCount = Array.isArray(rawOrder.order_items) ? rawOrder.order_items.length : 0;
+        const unitItemsCount = Array.isArray(rawOrder.unit_items) ? rawOrder.unit_items.length : 0;
+        const fingerprint = [
+            String(rawOrder.id),
+            String(orderItemsCount),
+            String(unitItemsCount),
+            Number(rawOrder.total_amount || 0).toFixed(2),
+            String(additionToken || ''),
+            normalizedAdded.map((i) => `${i.name}:${i.quantity}:${i.notes || ''}`).join('|'),
+        ].join('::');
+        const eventType = `add_${crypto.createHash('sha1').update(fingerprint).digest('hex').slice(0, 24)}`;
+
+        const lockRes = await acquireDispatchLock(rawOrder.id, 'print', eventType, {
+            manual: false,
+            db: this.db,
+        });
+        if (!lockRes.acquired) {
+            return {
+                dispatched: true,
+                orderId: rawOrder.id,
+                results: [
+                    {
+                        ticketType: 'kitchen',
+                        isAddition: true,
+                        deduplicated: true,
+                        ok: true,
+                        sent: false,
+                    },
+                ],
+            };
+        }
+
+        const settings = await this._getStoreSettingServices().getPrinterSettings();
+        const paperConfig = resolvePaperConfig(settings);
+        const job = buildPrintJobPayload(order, {
+            ticketType: 'kitchen',
+            reprint: false,
+            isAddition: true,
+            addedItems: normalizedAdded,
+            additionNote,
+            paperConfig,
+        });
+
+        if (waitAckMs > 0) {
+            const outcome = await this.printSocket.emitPrintJobWithResult(job, {
+                timeoutMs: waitAckMs,
+            });
+            if (!outcome.ok) {
+                const reason =
+                    (outcome.error && outcome.error.errorMessage) ||
+                    'Falha ou timeout na impressão';
+                await markDispatchLockFailed(rawOrder.id, 'print', eventType, reason, { db: this.db }).catch(() => {});
+            } else {
+                await markDispatchLockSent(rawOrder.id, 'print', eventType, { db: this.db }).catch(() => {});
+            }
+            return {
+                dispatched: true,
+                orderId: rawOrder.id,
+                results: [{ ticketType: 'kitchen', isAddition: true, jobId: job.jobId, ...outcome }],
+            };
+        }
+
+        const sent = this.printSocket.emitPrintJob(job);
+        if (!sent) {
+            await markDispatchLockFailed(
+                rawOrder.id,
+                'print',
+                eventType,
+                'Agente de impressão offline no momento.',
+                { db: this.db }
+            ).catch(() => {});
+        } else {
+            await markDispatchLockSent(rawOrder.id, 'print', eventType, { db: this.db }).catch(() => {});
+        }
+        return {
+            dispatched: true,
+            orderId: rawOrder.id,
+            results: [{ ticketType: 'kitchen', isAddition: true, jobId: job.jobId, sent }],
+        };
+    }
+
     async markOrderTicketPrinted({ orderId, ticketType, printedAt } = {}) {
         if (!orderId) return false;
         const parsedAt = printedAt ? new Date(printedAt) : new Date();
@@ -347,11 +509,20 @@ class PrintServices {
             this._getStoreSettingServices().getPrinterSettings(),
             this.db.Order.findAll({
                 where: {
-                    status: 'Confirmado',
-                    createdAt: { [Op.gte]: since },
-                    [Op.or]: [
-                        { kitchen_printed_at: null },
-                        { delivery_printed_at: null },
+                    [Op.and]: [
+                        { createdAt: { [Op.gte]: since } },
+                        {
+                            [Op.or]: [
+                                { status: 'Confirmado' },
+                                { status: 'Em preparo', order_type: 'dine_in' },
+                            ],
+                        },
+                        {
+                            [Op.or]: [
+                                { kitchen_printed_at: null },
+                                { delivery_printed_at: null },
+                            ],
+                        },
                     ],
                 },
                 include: [
@@ -399,6 +570,7 @@ class PrintServices {
         const jobs = [];
         for (const order of orders) {
             const lockedTypes = await getLockedPrintTicketTypes(order.id, { db: this.db });
+            const orderType = resolveOrderTypeForPrint(order);
             if (!order.kitchen_printed_at && !lockedTypes.has('kitchen')) {
                 jobs.push(
                     buildPrintJobPayload(order, {
@@ -408,7 +580,7 @@ class PrintServices {
                     })
                 );
             }
-            if (!order.delivery_printed_at && !lockedTypes.has('delivery')) {
+            if (orderType !== 'dine_in' && !order.delivery_printed_at && !lockedTypes.has('delivery')) {
                 jobs.push(
                     buildPrintJobPayload(order, {
                         ticketType: 'delivery',

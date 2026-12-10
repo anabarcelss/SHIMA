@@ -18,6 +18,8 @@ module.exports = {
                                 table_number: { type: 'integer', minimum: 1 },
                                 table_token: { type: 'string' },
                                 customer_name: { type: 'string', minLength: 2, maxLength: 120 },
+                                order_id: { type: 'integer', minimum: 1 },
+                                append_to_open_order: { type: 'boolean' },
                                 order_items: { type: 'array', items: { type: 'object' } },
                                 unit_items: { type: 'array', items: { type: 'object' } },
                                 addons: { type: 'array', items: { type: 'object' } },
@@ -55,6 +57,8 @@ module.exports = {
                             type: 'object',
                             properties: {
                                 payment_method: { type: 'string', example: 'Pix' },
+                                discount_type: { type: 'string', enum: ['amount', 'percent'], example: 'percent' },
+                                discount_value: { type: 'number', minimum: 0, example: 10 },
                                 payments: { type: 'array', items: { type: 'object' } },
                             },
                         },

@@ -7120,4 +7120,817 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
         }
     });
+
+    it('REG-067: cliente na mesa (POST /pedidos/mesa com append_to_open_order) anexa itens na mesma comanda aberta, imprime apenas os novos itens em 1 via kitchen e permite reimpressão completa', async () => {
+        const http = require('node:http');
+        const { io: ioClient } = require('socket.io-client');
+        const app = require('../app.js');
+        const printSocket = require('../src/cfg/printSocket.js');
+        const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+        const { PrintServices } = require('../src/services/PrintServices.js');
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+
+        const storeSvc = new StoreSettingServices();
+        const printSvc = new PrintServices();
+        const hashedPw = await EncryptPassword('Reg067Senha!');
+        const createdOrderIds = [];
+        const createdCustomerIds = [];
+        const createdMenuIds = [];
+        const createdUnitIds = [];
+        let createdCashRegisterId = null;
+
+        const origToken = process.env.PRINT_AGENT_TOKEN;
+        const testPrintToken = 'reg067_print_tok_8f3a2c1d9e4b5067';
+        process.env.PRINT_AGENT_TOKEN = testPrintToken;
+
+        await printSocket.closePrintSocket();
+        const srv = http.createServer(app);
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        const url = `http://127.0.0.1:${srv.address().port}`;
+
+        let agentClient = null;
+        const receivedJobs = [];
+
+        try {
+            printSocket.initPrintSocket(srv, {
+                tokenResolver: () => testPrintToken,
+                onPrintAck: async ({ orderId, ticketType, printedAt }) => {
+                    await printSvc.markOrderTicketPrinted({ orderId, ticketType, printedAt });
+                },
+            });
+
+            agentClient = ioClient(url, {
+                auth: { token: testPrintToken },
+                reconnection: false,
+                transports: ['websocket'],
+            });
+            await new Promise((resolve) => {
+                agentClient.on('connect', () => {
+                    agentClient.emit('agent:hello', { mode: 'mock', paperSizeMm: '80', columns: 48 });
+                    setTimeout(resolve, 40);
+                });
+            });
+            agentClient.on('print:job', (job) => {
+                receivedJobs.push(job);
+                agentClient.emit('print:ack', {
+                    jobId: job.jobId,
+                    orderId: job.order.id,
+                    ticketType: job.ticketType,
+                    printedAt: new Date().toISOString(),
+                });
+            });
+
+            await storeSvc.updateStoreStatus({ is_open: true, closed_message: null });
+            await storeSvc.updateTablesConfig({ table_count: 10 });
+
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin Mesa REG067 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(670),
+                address: 'Rua Adm 67, 1',
+                phone: `27967${String(Date.now()).slice(-6)}`,
+                role: 'admin',
+            });
+            createdCustomerIds.push(adminUser.id);
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+
+            const combo = await dataSource.Menu_item.create({
+                name: `Combo Reg067 ${uniqueSuffix}`,
+                category: 'Combos Simples',
+                price: 45.0,
+                stock: 10,
+                quantity: 1,
+            });
+            const bebida = await dataSource.Menu_item.create({
+                name: `Coca Reg067 ${uniqueSuffix}`,
+                category: 'Bebidas',
+                price: 6.0,
+                stock: 20,
+                quantity: 1,
+            });
+            createdMenuIds.push(combo.id, bebida.id);
+
+            const hotUnit = await dataSource.Unit.create({
+                category: 'Hot',
+                name: `Hot Filadélfia Reg067 ${uniqueSuffix}`,
+                price: 3.0,
+            });
+            createdUnitIds.push(hotUnit.id);
+
+            // Garante mesa 6 limpa antes do teste
+            await dataSource.Order.destroy({ where: { order_type: 'dine_in', table_number: '6', paid: false } });
+
+            const tablesRes = await fetch(`${url}/store/tables`, {
+                headers: { authorization: `Bearer ${adminJwt}` },
+            });
+            const tablesData = await tablesRes.json();
+            const mesa6Token = tablesData.tables.find((t) => t.table_number === 6).token;
+
+            // 1) 1º pedido na Mesa 6 -> cria comanda aberta e imprime 1 via kitchen (sem delivery)
+            const r1 = await fetch(`${url}/pedidos/mesa`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    table_number: 6,
+                    table_token: mesa6Token,
+                    customer_name: 'Lucas Mesa 06',
+                    append_to_open_order: true,
+                    order_items: [{ menu_item_id: combo.id, quantity: 1 }],
+                }),
+            });
+            assert.equal(r1.status, 201);
+            const p1 = await r1.json();
+            createdOrderIds.push(p1.id);
+            createdCustomerIds.push(p1.customer_id);
+            assert.equal(p1.paid, false);
+            assert.equal(p1.status, 'Em preparo');
+            assert.equal(Number(p1.total_amount), 45);
+
+            await new Promise((r) => setTimeout(r, 140));
+            const jobsAfter1 = receivedJobs.filter((j) => Number(j.order.id) === Number(p1.id));
+            assert.equal(jobsAfter1.length, 1, '1º pedido na mesa deve imprimir apenas 1 via (kitchen)');
+            assert.equal(jobsAfter1[0].ticketType, 'kitchen');
+            assert.equal(jobsAfter1[0].isAddition, false);
+            assert.equal(jobsAfter1[0].items.length, 1);
+
+            // 2) 2º pedido na Mesa 6 com order_id + append_to_open_order -> anexa na mesma comanda #id e imprime só as 2 bebidas
+            const r2 = await fetch(`${url}/pedidos/mesa`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    table_number: 6,
+                    table_token: mesa6Token,
+                    customer_name: 'Lucas Mesa 06',
+                    order_id: p1.id,
+                    append_to_open_order: true,
+                    order_items: [{ menu_item_id: bebida.id, quantity: 2 }],
+                    notes: 'Trazer copos',
+                }),
+            });
+            assert.equal(r2.status, 201);
+            const p2 = await r2.json();
+            assert.equal(Number(p2.id), Number(p1.id), '2º pedido na mesa deve anexar à mesma comanda aberta');
+            assert.equal(p2.appended, true);
+            assert.equal(Number(p2.total_amount), 57);
+            assert.equal(p2.order_items.length, 2);
+
+            const comboAfter2 = await dataSource.Menu_item.findByPk(combo.id);
+            const bebidaAfter2 = await dataSource.Menu_item.findByPk(bebida.id);
+            assert.equal(Number(comboAfter2.stock), 9, 'Estoque do combo não deve ser descontado de novo');
+            assert.equal(Number(bebidaAfter2.stock), 18, 'Estoque da bebida deve descontar apenas 2');
+
+            await new Promise((r) => setTimeout(r, 140));
+            const jobsAfter2 = receivedJobs.filter((j) => Number(j.order.id) === Number(p1.id));
+            assert.equal(jobsAfter2.length, 2, '2º pedido anexado deve disparar 1 cupom automático de adição');
+            assert.equal(jobsAfter2[1].ticketType, 'kitchen');
+            assert.equal(jobsAfter2[1].isAddition, true);
+            assert.equal(jobsAfter2[1].items.length, 1);
+            assert.equal(jobsAfter2[1].items[0].name, bebida.name);
+            assert.equal(jobsAfter2[1].items[0].quantity, 2);
+            assert.equal(jobsAfter2[1].order.total_amount, 12);
+            assert.equal(jobsAfter2[1].order.comanda_total_amount, 57);
+
+            // 3) 3º pedido sem order_id (reescaneou QR) mas com append_to_open_order: true e 5x Hot (unit_items)
+            const r3 = await fetch(`${url}/pedidos/mesa`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    table_number: 6,
+                    table_token: mesa6Token,
+                    customer_name: 'Lucas Mesa 06',
+                    append_to_open_order: true,
+                    unit_items: [{ unit_id: hotUnit.id, quantity: 5 }],
+                }),
+            });
+            assert.equal(r3.status, 201);
+            const p3 = await r3.json();
+            assert.equal(Number(p3.id), Number(p1.id));
+            assert.equal(p3.appended, true);
+            assert.equal(Number(p3.total_amount), 72);
+            assert.equal(p3.unit_items.length, 1);
+
+            await new Promise((r) => setTimeout(r, 140));
+            const jobsAfter3 = receivedJobs.filter((j) => Number(j.order.id) === Number(p1.id));
+            assert.equal(jobsAfter3.length, 3);
+            assert.equal(jobsAfter3[2].ticketType, 'kitchen');
+            assert.equal(jobsAfter3[2].isAddition, true);
+            assert.equal(jobsAfter3[2].items.length, 1);
+            assert.equal(jobsAfter3[2].items[0].name, hotUnit.name);
+            assert.equal(jobsAfter3[2].items[0].quantity, 5);
+
+            // 4) Reimpressão manual via POST /pedidos/:id/imprimir imprime TODOS os itens consolidados
+            const reprintRes = await fetch(`${url}/pedidos/${p1.id}/imprimir`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    authorization: `Bearer ${adminJwt}`,
+                },
+                body: JSON.stringify({ ticketType: 'kitchen', reprint: true }),
+            });
+            assert.equal(reprintRes.status, 200);
+            const jobsAfterReprint = receivedJobs.filter((j) => Number(j.order.id) === Number(p1.id));
+            assert.equal(jobsAfterReprint.length, 4);
+            assert.equal(jobsAfterReprint[3].reprint, true);
+            assert.equal(jobsAfterReprint[3].isAddition, false);
+            assert.equal(jobsAfterReprint[3].items.length, 3);
+            assert.equal(jobsAfterReprint[3].order.total_amount, 72);
+
+            // 5) Fecha conta da Mesa 6 -> próximo pedido abre NOVA comanda
+            let openCash = await dataSource.Cash_register.findOne({ where: { status: 'open' } });
+            if (!openCash) {
+                openCash = await dataSource.Cash_register.create({
+                    opened_by_id: adminUser.id,
+                    opened_by_name: adminUser.name,
+                    status: 'open',
+                    initial_balance: 50.0,
+                    opened_at: new Date(),
+                });
+                createdCashRegisterId = openCash.id;
+            }
+            const closeRes = await fetch(`${url}/pedidos/mesa/6/fechar`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    authorization: `Bearer ${adminJwt}`,
+                },
+                body: JSON.stringify({ payment_method: 'Pix' }),
+            });
+            assert.equal(closeRes.status, 200);
+
+            const r4 = await fetch(`${url}/pedidos/mesa`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    table_number: 6,
+                    table_token: mesa6Token,
+                    customer_name: 'Novo Cliente Mesa 06',
+                    append_to_open_order: true,
+                    order_items: [{ menu_item_id: combo.id, quantity: 1 }],
+                }),
+            });
+            assert.equal(r4.status, 201);
+            const p4 = await r4.json();
+            createdOrderIds.push(p4.id);
+            createdCustomerIds.push(p4.customer_id);
+            assert.notEqual(Number(p4.id), Number(p1.id), 'Após fechar a mesa, novo pedido deve abrir nova comanda');
+        } finally {
+            if (agentClient) agentClient.disconnect();
+            await printSocket.closePrintSocket();
+            await new Promise((resolve) => srv.close(resolve));
+            if (origToken === undefined) delete process.env.PRINT_AGENT_TOKEN;
+            else process.env.PRINT_AGENT_TOKEN = origToken;
+
+            for (const oid of createdOrderIds) {
+                await dataSource.Cash_movement.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_unit_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdCashRegisterId) {
+                await dataSource.Cash_movement.destroy({ where: { cash_register_id: createdCashRegisterId } }).catch(() => {});
+                await dataSource.Cash_register.destroy({ where: { id: createdCashRegisterId } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdUnitIds.length > 0) {
+                await dataSource.Unit.destroy({ where: { id: createdUnitIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-068: admin adicionando itens (order_items + unit_items) via PUT /pedidos/:id em comanda já impressa dispara auto-print só da diferença e permite reimpressão completa', async () => {
+        const http = require('node:http');
+        const { io: ioClient } = require('socket.io-client');
+        const app = require('../app.js');
+        const printSocket = require('../src/cfg/printSocket.js');
+        const { PrintServices } = require('../src/services/PrintServices.js');
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+
+        const printSvc = new PrintServices();
+        const hashedPw = await EncryptPassword('Reg068Senha!');
+        const createdOrderIds = [];
+        const createdCustomerIds = [];
+        const createdMenuIds = [];
+        const createdUnitIds = [];
+
+        const origToken = process.env.PRINT_AGENT_TOKEN;
+        const testPrintToken = 'reg068_print_tok_7a1c4e9b2d6f8034';
+        process.env.PRINT_AGENT_TOKEN = testPrintToken;
+
+        await printSocket.closePrintSocket();
+        const srv = http.createServer(app);
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        const url = `http://127.0.0.1:${srv.address().port}`;
+
+        let agentClient = null;
+        const receivedJobs = [];
+
+        try {
+            printSocket.initPrintSocket(srv, {
+                tokenResolver: () => testPrintToken,
+                onPrintAck: async ({ orderId, ticketType, printedAt }) => {
+                    await printSvc.markOrderTicketPrinted({ orderId, ticketType, printedAt });
+                },
+            });
+
+            agentClient = ioClient(url, {
+                auth: { token: testPrintToken },
+                reconnection: false,
+                transports: ['websocket'],
+            });
+            await new Promise((resolve) => {
+                agentClient.on('connect', () => {
+                    agentClient.emit('agent:hello', { mode: 'mock', paperSizeMm: '80', columns: 48 });
+                    setTimeout(resolve, 40);
+                });
+            });
+            agentClient.on('print:job', (job) => {
+                receivedJobs.push(job);
+                agentClient.emit('print:ack', {
+                    jobId: job.jobId,
+                    orderId: job.order.id,
+                    ticketType: job.ticketType,
+                    printedAt: new Date().toISOString(),
+                });
+            });
+
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin Edit REG068 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(680),
+                address: 'Rua Adm 68, 1',
+                phone: `27968${String(Date.now()).slice(-6)}`,
+                role: 'admin',
+            });
+            const cliUser = await dataSource.Customer.create({
+                name: `Cliente Edit REG068 ${uniqueSuffix}`,
+                password: null,
+                cpf: null,
+                phone: null,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, cliUser.id);
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+
+            const temaki = await dataSource.Menu_item.create({
+                name: `Temaki Reg068 ${uniqueSuffix}`,
+                category: 'Temaki',
+                price: 30.0,
+                stock: 10,
+                quantity: 1,
+            });
+            const yakisoba = await dataSource.Menu_item.create({
+                name: `Yakisoba Reg068 ${uniqueSuffix}`,
+                category: 'Yakisoba',
+                price: 38.0,
+                stock: 10,
+                quantity: 1,
+            });
+            createdMenuIds.push(temaki.id, yakisoba.id);
+
+            const hotUnit = await dataSource.Unit.create({
+                category: 'Hot',
+                name: `Hot Salmão Reg068 ${uniqueSuffix}`,
+                price: 3.0,
+            });
+            createdUnitIds.push(hotUnit.id);
+
+            // 1) Cria comanda de mesa aberta (1x Temaki R$ 30) e faz a 1ª impressão
+            const createRes = await fetch(`${url}/pedidos/`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    authorization: `Bearer ${adminJwt}`,
+                },
+                body: JSON.stringify({
+                    origin: 'pdv',
+                    customer_id: cliUser.id,
+                    order_type: 'dine_in',
+                    table_number: '7',
+                    payment_method: 'Pix',
+                    status: 'Em preparo',
+                    paid: false,
+                    order_items: [{ menu_item_id: temaki.id, quantity: 1 }],
+                }),
+            });
+            assert.equal(createRes.status, 201);
+            const createdOrder = await createRes.json();
+            createdOrderIds.push(createdOrder.id);
+
+            // Simula 1ª impressão já concluída na cozinha (trava gravada como 'sent')
+            const firstPrint = await fetch(`${url}/pedidos/${createdOrder.id}/imprimir`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    authorization: `Bearer ${adminJwt}`,
+                },
+                body: JSON.stringify({ ticketType: 'kitchen', reprint: false }),
+            });
+            assert.equal(firstPrint.status, 200);
+            const countBeforeEdit = receivedJobs.filter((j) => Number(j.order.id) === Number(createdOrder.id)).length;
+            assert.equal(countBeforeEdit, 1);
+
+            // 2) Admin edita comanda adicionando +1 Temaki, +1 Yakisoba (com obs) e +5 Hot (unit_items)
+            const putAddRes = await fetch(`${url}/pedidos/${createdOrder.id}`, {
+                method: 'PUT',
+                headers: {
+                    'content-type': 'application/json',
+                    authorization: `Bearer ${adminJwt}`,
+                },
+                body: JSON.stringify({
+                    order_items: [
+                        { menu_item_id: temaki.id, quantity: 2 },
+                        { menu_item_id: yakisoba.id, quantity: 1, notes: 'Sem brócolis' },
+                    ],
+                    unit_items: [{ unit_id: hotUnit.id, quantity: 5 }],
+                    paid: false,
+                    status: 'Em preparo',
+                }),
+            });
+            assert.equal(putAddRes.status, 200);
+            const putAddBody = await putAddRes.json();
+            assert.equal(Number(putAddBody.total_amount), 113); // 2*30 + 38 + 5*3
+
+            const temakiAfter = await dataSource.Menu_item.findByPk(temaki.id);
+            const yakisobaAfter = await dataSource.Menu_item.findByPk(yakisoba.id);
+            assert.equal(Number(temakiAfter.stock), 8); // 10 - 1 inicial - 1 delta
+            assert.equal(Number(yakisobaAfter.stock), 9); // 10 - 1 delta
+
+            const savedUnits = await dataSource.Order_unit_item.findAll({ where: { order_id: createdOrder.id } });
+            assert.equal(savedUnits.length, 1);
+            assert.equal(Number(savedUnits[0].quantity), 5);
+
+            await new Promise((r) => setTimeout(r, 140));
+            const jobsAfterAdd = receivedJobs.filter((j) => Number(j.order.id) === Number(createdOrder.id));
+            assert.equal(jobsAfterAdd.length, 2, 'Adição via PUT deve emitir 1 cupom automático só com a diferença');
+            const addJob = jobsAfterAdd[1];
+            assert.equal(addJob.ticketType, 'kitchen');
+            assert.equal(addJob.isAddition, true);
+            assert.equal(addJob.items.length, 3);
+            const deltaTemaki = addJob.items.find((i) => i.name === temaki.name);
+            const deltaYaki = addJob.items.find((i) => i.name === yakisoba.name);
+            const deltaHot = addJob.items.find((i) => i.name === hotUnit.name);
+            assert.equal(deltaTemaki.quantity, 1, 'Delta de Temaki deve ser apenas +1');
+            assert.equal(deltaYaki.quantity, 1);
+            assert.equal(deltaYaki.notes, 'Sem brócolis');
+            assert.equal(deltaHot.quantity, 5);
+            assert.equal(addJob.order.total_amount, 83); // 30 + 38 + 15
+            assert.equal(addJob.order.comanda_total_amount, 113);
+
+            // 3) PUT sem novos itens (apenas muda forma de pagamento) -> NÃO dispara impressão automática
+            const putNoItems = await fetch(`${url}/pedidos/${createdOrder.id}`, {
+                method: 'PUT',
+                headers: {
+                    'content-type': 'application/json',
+                    authorization: `Bearer ${adminJwt}`,
+                },
+                body: JSON.stringify({ payment_method: 'Cartão Crédito' }),
+            });
+            assert.equal(putNoItems.status, 200);
+            await new Promise((r) => setTimeout(r, 120));
+            assert.equal(
+                receivedJobs.filter((j) => Number(j.order.id) === Number(createdOrder.id)).length,
+                2,
+                'PUT sem adição de itens não deve disparar impressão automática'
+            );
+
+            // 4) Reimpressão manual -> traz TODOS os itens consolidados (2x Temaki + 1x Yakisoba + 5x Hot)
+            const reprintRes = await fetch(`${url}/pedidos/${createdOrder.id}/imprimir`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    authorization: `Bearer ${adminJwt}`,
+                },
+                body: JSON.stringify({ ticketType: 'kitchen', reprint: true }),
+            });
+            assert.equal(reprintRes.status, 200);
+            const jobsFinal = receivedJobs.filter((j) => Number(j.order.id) === Number(createdOrder.id));
+            assert.equal(jobsFinal.length, 3);
+            assert.equal(jobsFinal[2].reprint, true);
+            assert.equal(jobsFinal[2].isAddition, false);
+            assert.equal(jobsFinal[2].items.length, 3);
+            assert.equal(jobsFinal[2].items.find((i) => i.name === temaki.name).quantity, 2);
+            assert.equal(jobsFinal[2].order.total_amount, 113);
+        } finally {
+            if (agentClient) agentClient.disconnect();
+            await printSocket.closePrintSocket();
+            await new Promise((resolve) => srv.close(resolve));
+            if (origToken === undefined) delete process.env.PRINT_AGENT_TOKEN;
+            else process.env.PRINT_AGENT_TOKEN = origToken;
+
+            for (const oid of createdOrderIds) {
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_unit_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdUnitIds.length > 0) {
+                await dataSource.Unit.destroy({ where: { id: createdUnitIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-069: desconto em R$ e % no fechamento (POST /pedidos/, PUT /pedidos/:id, POST /pedidos/mesa/:number/fechar), RBAC admin, preservação do frete e lançamento líquido no Caixa/Dashboard', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+        const storeSvc = new StoreSettingServices();
+        const hashedPw = await EncryptPassword('Reg069Senha!');
+        const createdOrderIds = [];
+        const createdCustomerIds = [];
+        const createdMenuIds = [];
+        const createdAddressIds = [];
+        let createdCashRegisterId = null;
+
+        try {
+            await storeSvc.updateStoreStatus({ is_open: true, closed_message: null });
+            await storeSvc.updateTablesConfig({ table_count: 10 });
+
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin Desc REG069 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(690),
+                address: 'Rua Adm 69, 1',
+                phone: `27969${String(Date.now()).slice(-6)}`,
+                role: 'admin',
+            });
+            const cliUser = await dataSource.Customer.create({
+                name: `Cliente Desc REG069 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(691),
+                address: 'Rua Cli 69, 2',
+                phone: `27968${String(Date.now()).slice(-6)}`,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, cliUser.id);
+
+            const addrCli = await dataSource.Address.create({
+                customer_id: cliUser.id,
+                name: 'Casa Reg069',
+                CEP: '29055200',
+                estado: 'ES',
+                rua: 'Rua Desconto',
+                numero_casa: '10',
+                bairro: 'Praia do Canto',
+                cidade: 'Vitória',
+            });
+            createdAddressIds.push(addrCli.id);
+
+            const prato100 = await dataSource.Menu_item.create({
+                name: `Combo 100 Reg069 ${uniqueSuffix}`,
+                category: 'Combos Premium',
+                price: 100.0,
+                stock: 20,
+                quantity: 1,
+            });
+            const prato80 = await dataSource.Menu_item.create({
+                name: `Combo 80 Reg069 ${uniqueSuffix}`,
+                category: 'Combos Classic',
+                price: 80.0,
+                stock: 20,
+                quantity: 1,
+            });
+            const prato50 = await dataSource.Menu_item.create({
+                name: `Combo 50 Reg069 ${uniqueSuffix}`,
+                category: 'Combos Simples',
+                price: 50.0,
+                stock: 20,
+                quantity: 1,
+            });
+            const prato70 = await dataSource.Menu_item.create({
+                name: `Combo 70 Reg069 ${uniqueSuffix}`,
+                category: 'Combos Simples',
+                price: 70.0,
+                stock: 20,
+                quantity: 1,
+            });
+            createdMenuIds.push(prato100.id, prato80.id, prato50.id, prato70.id);
+
+            let openCash = await dataSource.Cash_register.findOne({ where: { status: 'open' } });
+            if (!openCash) {
+                openCash = await dataSource.Cash_register.create({
+                    opened_by_id: adminUser.id,
+                    opened_by_name: adminUser.name,
+                    status: 'open',
+                    initial_balance: 100.0,
+                    opened_at: new Date(),
+                });
+                createdCashRegisterId = openCash.id;
+                await dataSource.Cash_movement.create({
+                    cash_register_id: openCash.id,
+                    type: 'initial',
+                    direction: 'in',
+                    amount: 100.0,
+                    payment_method: 'Dinheiro',
+                    description: 'SALDO INICIAL',
+                    created_by_name: adminUser.name,
+                });
+            }
+
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+            const cliJwt = await generateToken({ id: cliUser.id, cpf: cliUser.cpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // 1) Cliente comum tentando aplicar desconto -> 403 Forbidden
+                const userTryDiscount = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${cliJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        order_items: [{ menu_item_id: prato80.id, quantity: 1 }],
+                        discount_type: 'percent',
+                        discount_value: 20,
+                    }),
+                });
+                assert.equal(userTryDiscount.status, 403);
+
+                // 2) Admin Delivery (R$ 100 itens + R$ 10 frete) com 10% desconto -> desconto R$ 10 só nos itens, frete R$ 10 preservado, líquido R$ 100
+                const adminDelivery = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'delivery',
+                        address_id: addrCli.id,
+                        delivery_fee: 10.0,
+                        payment_method: 'Pix',
+                        status: 'Confirmado',
+                        paid: true,
+                        require_open_cash_register: true,
+                        order_items: [{ menu_item_id: prato100.id, quantity: 1 }],
+                        discount_type: 'percent',
+                        discount_value: 10,
+                        payments: [{ payment_method: 'Pix', amount: 100 }],
+                    }),
+                });
+                assert.equal(adminDelivery.status, 201);
+                const deliveryOrder = await adminDelivery.json();
+                createdOrderIds.push(deliveryOrder.id);
+                assert.equal(Number(deliveryOrder.discount_amount), 10);
+                assert.equal(Number(deliveryOrder.delivery_fee), 10);
+                assert.equal(Number(deliveryOrder.total_amount), 100);
+
+                const deliveryMovs = await dataSource.Cash_movement.findAll({
+                    where: { cash_register_id: openCash.id, order_id: deliveryOrder.id, is_reversed: false },
+                });
+                assert.equal(deliveryMovs.length, 1);
+                assert.equal(Number(deliveryMovs[0].amount), 100);
+
+                // 3) Admin fecha comanda em aberto (R$ 80) via PUT /pedidos/:id com R$ 15 de desconto -> líquido R$ 65 (Dinheiro 70, troco 5)
+                const openComandaRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        status: 'Em preparo',
+                        paid: false,
+                        order_items: [{ menu_item_id: prato80.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(openComandaRes.status, 201);
+                const openComanda = await openComandaRes.json();
+                createdOrderIds.push(openComanda.id);
+
+                // 4) Descontos inválidos -> 400 sem alterar pedido
+                for (const invalidBody of [
+                    { discount_type: 'amount', discount_value: 80 },
+                    { discount_type: 'amount', discount_value: 100 },
+                    { discount_type: 'percent', discount_value: 100 },
+                    { discount_type: 'percent', discount_value: 150 },
+                    { discount_type: 'amount', discount_value: -5 },
+                ]) {
+                    const badRes = await fetch(`${url}/pedidos/${openComanda.id}`, {
+                        method: 'PUT',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify(invalidBody),
+                    });
+                    assert.equal(badRes.status, 400, `Esperava 400 para ${JSON.stringify(invalidBody)}`);
+                }
+
+                const closeComandaRes = await fetch(`${url}/pedidos/${openComanda.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        discount_type: 'amount',
+                        discount_value: 15,
+                        paid: true,
+                        status: 'Confirmado',
+                        payment_method: 'Dinheiro',
+                        require_open_cash_register: true,
+                        payments: [{ payment_method: 'Dinheiro', amount: 70 }],
+                    }),
+                });
+                assert.equal(closeComandaRes.status, 200);
+                const comandaDb = await dataSource.Order.findByPk(openComanda.id);
+                assert.equal(Number(comandaDb.discount_amount), 15);
+                assert.equal(Number(comandaDb.total_amount), 65);
+
+                const comandaMovs = await dataSource.Cash_movement.findAll({
+                    where: { cash_register_id: openCash.id, order_id: openComanda.id, is_reversed: false },
+                });
+                assert.equal(comandaMovs.length, 1);
+                assert.equal(Number(comandaMovs[0].amount), 65);
+
+                // 5) Fechar Mesa 09 agrupada (R$ 50 + R$ 70 = R$ 120) com 15% (-R$ 18 -> líquido R$ 102) em Pix 52 + Crédito 50
+                await dataSource.Order.destroy({ where: { order_type: 'dine_in', table_number: '9', paid: false } });
+                const m9aRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'dine_in',
+                        table_number: '9',
+                        payment_method: 'Pix',
+                        status: 'Em preparo',
+                        paid: false,
+                        order_items: [{ menu_item_id: prato50.id, quantity: 1 }],
+                    }),
+                });
+                const m9bRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'dine_in',
+                        table_number: '9',
+                        payment_method: 'Pix',
+                        status: 'Em preparo',
+                        paid: false,
+                        order_items: [{ menu_item_id: prato70.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(m9aRes.status, 201);
+                assert.equal(m9bRes.status, 201);
+                const m9a = await m9aRes.json();
+                const m9b = await m9bRes.json();
+                createdOrderIds.push(m9a.id, m9b.id);
+
+                const closeMesa9Res = await fetch(`${url}/pedidos/mesa/9/fechar`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        payment_method: 'Pix',
+                        discount_type: 'percent',
+                        discount_value: 15,
+                        payments: [
+                            { payment_method: 'Pix', amount: 52 },
+                            { payment_method: 'Cartão Crédito', amount: 50 },
+                        ],
+                    }),
+                });
+                assert.equal(closeMesa9Res.status, 200);
+                const closeMesa9Body = await closeMesa9Res.json();
+                assert.equal(Number(closeMesa9Body.discount_amount), 18);
+                assert.equal(Number(closeMesa9Body.total_amount), 102);
+
+                const m9aDb = await dataSource.Order.findByPk(m9a.id);
+                const m9bDb = await dataSource.Order.findByPk(m9b.id);
+                assert.equal(Number((Number(m9aDb.discount_amount) + Number(m9bDb.discount_amount)).toFixed(2)), 18);
+                assert.equal(Number((Number(m9aDb.total_amount) + Number(m9bDb.total_amount)).toFixed(2)), 102);
+
+                const mesa9Movs = await dataSource.Cash_movement.findAll({
+                    where: { cash_register_id: openCash.id, order_id: [m9a.id, m9b.id], is_reversed: false },
+                });
+                const sumMesa9Movs = mesa9Movs.reduce((acc, m) => acc + Number(m.amount), 0);
+                assert.equal(Number(sumMesa9Movs.toFixed(2)), 102);
+            });
+        } finally {
+            for (const oid of createdOrderIds) {
+                await dataSource.Cash_movement.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdCashRegisterId) {
+                await dataSource.Cash_movement.destroy({ where: { cash_register_id: createdCashRegisterId } }).catch(() => {});
+                await dataSource.Cash_register.destroy({ where: { id: createdCashRegisterId } }).catch(() => {});
+            }
+            if (createdAddressIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: createdAddressIds } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
 });

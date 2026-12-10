@@ -2361,4 +2361,124 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         assert.equal(createdBulk[1].payment_method, 'Pix');
         assert.equal(createdBulk[1].amount, 50);
     });
+
+    it('deve validar e calcular desconto em R$ e % no fechamento (discountRules, migration idempotente e validadores)', async () => {
+        const {
+            normalizeDiscountType,
+            resolveOrderDiscount,
+        } = require('../src/cfg/discountRules.js');
+        const {
+            validateCreateOrderInput,
+            validateUpdateOrderInput,
+            validateCloseTableInput,
+        } = require('../src/middlewares/inputValidator.js');
+        const discountMigration = require('../src/migrations/20261210190000-add-discount-amount-to-orders.js');
+
+        // 1) Normalização de tipos
+        assert.equal(normalizeDiscountType('amount'), 'amount');
+        assert.equal(normalizeDiscountType('R$'), 'amount');
+        assert.equal(normalizeDiscountType('percent'), 'percent');
+        assert.equal(normalizeDiscountType('%'), 'percent');
+        assert.equal(normalizeDiscountType('invalido'), null);
+
+        // 2) % incide exclusivamente sobre subtotal dos itens (sem comer taxa do motoboy)
+        const deliveryPercent = resolveOrderDiscount({
+            itemsSubtotal: 100,
+            deliveryFee: 10,
+            discountType: 'percent',
+            discountValue: 10,
+        });
+        assert.equal(deliveryPercent.discountAmount, 10);
+        assert.equal(deliveryPercent.finalTotalAmount, 100);
+
+        // 3) Desconto fixo em R$
+        const fixedRes = resolveOrderDiscount({
+            itemsSubtotal: 80,
+            deliveryFee: 0,
+            discountType: 'amount',
+            discountValue: 15,
+        });
+        assert.equal(fixedRes.discountAmount, 15);
+        assert.equal(fixedRes.finalTotalAmount, 65);
+
+        // 4) Bloqueios de limite (< R$ 0,01, > 100%, negativo)
+        assert.throws(
+            () => resolveOrderDiscount({ itemsSubtotal: 80, deliveryFee: 0, discountType: 'amount', discountValue: 80 }),
+            (err) => err.status === 400 && /mínimo R\$ 0,01/i.test(err.message)
+        );
+        assert.throws(
+            () => resolveOrderDiscount({ itemsSubtotal: 80, deliveryFee: 0, discountType: 'percent', discountValue: 100 }),
+            (err) => err.status === 400 && /mínimo R\$ 0,01/i.test(err.message)
+        );
+        assert.throws(
+            () => resolveOrderDiscount({ itemsSubtotal: 80, deliveryFee: 0, discountType: 'percent', discountValue: 150 }),
+            (err) => err.status === 400 && /entre 0% e 100%/i.test(err.message)
+        );
+        assert.throws(
+            () => resolveOrderDiscount({ itemsSubtotal: 80, deliveryFee: 0, discountType: 'amount', discountValue: -5 }),
+            (err) => err.status === 400 && /desconto inválido/i.test(err.message)
+        );
+
+        // 5) Validadores HTTP sanitizam strings 'R$ 15,50' e '10%' em POST/PUT /pedidos e fechar mesa
+        const runMw = (mw, body) => {
+            const req = { body };
+            let capturedErr = null;
+            mw(req, {}, (err) => { capturedErr = err || null; });
+            return { req, err: capturedErr };
+        };
+        const c1 = runMw(validateCreateOrderInput, {
+            order_items: [{ menu_item_id: 1, quantity: 1 }],
+            payment_method: 'Pix',
+            discount_type: '%',
+            discount_value: '10%',
+        });
+        assert.equal(c1.err, null);
+        assert.equal(c1.req.body.discount_type, 'percent');
+        assert.equal(c1.req.body.discount_value, 10);
+
+        const u1 = runMw(validateUpdateOrderInput, {
+            discount_type: 'amount',
+            discount_value: 'R$ 15,50',
+        });
+        assert.equal(u1.err, null);
+        assert.equal(u1.req.body.discount_type, 'amount');
+        assert.equal(u1.req.body.discount_value, 15.5);
+
+        const cl1 = runMw(validateCloseTableInput, {
+            payment_method: 'Pix',
+            discount_type: 'percent',
+            discount_value: 15,
+        });
+        assert.equal(cl1.err, null);
+        assert.equal(cl1.req.body.discount_type, 'percent');
+        assert.equal(cl1.req.body.discount_value, 15);
+
+        const badNeg = runMw(validateCloseTableInput, {
+            payment_method: 'Pix',
+            discount_type: 'amount',
+            discount_value: -10,
+        });
+        assert.equal(badNeg.err && badNeg.err.status, 400);
+
+        // 6) Migration 20261210190000 é idempotente
+        const cols = {};
+        let addCalls = 0;
+        const fakeQi = {
+            describeTable: async () => ({ ...cols }),
+            addColumn: async (_tbl, name, def) => {
+                addCalls += 1;
+                cols[name] = def;
+            },
+            removeColumn: async (_tbl, name) => {
+                delete cols[name];
+            },
+        };
+        const fakeSeq = { DECIMAL: (p, s) => `DECIMAL(${p},${s})` };
+        await discountMigration.up(fakeQi, fakeSeq);
+        await discountMigration.up(fakeQi, fakeSeq);
+        assert.equal(addCalls, 1);
+        assert.ok(cols.discount_amount);
+        await discountMigration.down(fakeQi);
+        assert.equal(cols.discount_amount, undefined);
+    });
 });

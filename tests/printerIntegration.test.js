@@ -658,4 +658,318 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
             await new Promise((resolve) => httpSrv.close(resolve));
         }
     });
+
+    it('PRINT-05: mesa (dine_in) imprime 1 via Cozinha, adição automática imprime apenas o novo item (sem duplicar) e reimpressão manual traz todos os itens', async () => {
+        const lockRows = new Map();
+        const now = new Date();
+        const mesaOrder = {
+            id: 970,
+            customer_id: 1,
+            address_id: null,
+            order_date: now,
+            order_items_id: 1,
+            total_amount: 45.0,
+            delivery_fee: 0,
+            delivery_fee_to_be_arranged: false,
+            delivery_address: null,
+            order_type: 'dine_in',
+            table_number: '04',
+            status: 'Em preparo',
+            payment_method: 'Pix',
+            paid: false,
+            notes: null,
+            kitchen_printed_at: null,
+            delivery_printed_at: null,
+            last_print_error: null,
+            createdAt: now,
+            Customer: { id: 1, name: 'Lucas Mesa 04', phone: null },
+            deliveryAddressRecord: null,
+            order_items: [
+                {
+                    id: 1,
+                    menu_item_id: 1,
+                    quantity: 1,
+                    unit_price: 45.0,
+                    subtotal: 45.0,
+                    notes: null,
+                    menuItem: {
+                        id: 1,
+                        name: 'Combo Shima Start (20 peças)',
+                        category: 'Combos Simples',
+                        ingredients: '5 Maki, 5 Califórnia, 10 Hot Philadelphia',
+                        price: 45.0,
+                    },
+                },
+            ],
+            unit_items: [],
+        };
+
+        const localOrderServices = {
+            async getOrderWithDetailsById(orderId) {
+                return Number(orderId) === 970 ? mesaOrder : null;
+            },
+            async updateRegistry(fields, id) {
+                if (Number(id) !== 970) return false;
+                Object.assign(mesaOrder, fields);
+                return true;
+            },
+        };
+
+        const localStoreSettingServices = {
+            async getPrinterSettings() {
+                return { default_delivery_minutes: 50, printer_paper_size_mm: '80', printer_columns: 48 };
+            },
+        };
+
+        const mockDb = {
+            sequelize: {
+                LOCK: { UPDATE: 'UPDATE' },
+                async transaction(fn) {
+                    return fn({ LOCK: { UPDATE: 'UPDATE' } });
+                },
+            },
+            Order: {
+                async findAll() {
+                    return [mesaOrder];
+                },
+                async update(fields, { where }) {
+                    if (Number(where.id) !== 970) return [0];
+                    Object.assign(mesaOrder, fields);
+                    return [1];
+                },
+            },
+            Order_dispatch_lock: {
+                async create(data) {
+                    if (lockRows.has(data.signature_hash)) {
+                        const dupErr = new Error('Duplicate signature_hash');
+                        dupErr.name = 'SequelizeUniqueConstraintError';
+                        throw dupErr;
+                    }
+                    const row = {
+                        ...data,
+                        id: lockRows.size + 1,
+                        async update(fields) {
+                            Object.assign(row, fields);
+                            return row;
+                        },
+                    };
+                    lockRows.set(data.signature_hash, row);
+                    return row;
+                },
+                async findOne({ where }) {
+                    return lockRows.get(where.signature_hash) || null;
+                },
+                async findAll({ where }) {
+                    return Array.from(lockRows.values()).filter(
+                        (r) =>
+                            Number(r.order_id) === Number(where.order_id) &&
+                            r.channel === where.channel
+                    );
+                },
+                async update(fields, { where }) {
+                    const row = lockRows.get(where.signature_hash);
+                    if (!row) return [0];
+                    Object.assign(row, fields);
+                    return [1];
+                },
+            },
+        };
+
+        const localPrintServices = new PrintServices({
+            orderServices: localOrderServices,
+            storeSettingServices: localStoreSettingServices,
+            printSocket,
+            db: mockDb,
+        });
+
+        const localController = new PrinterController({
+            orderServices: localOrderServices,
+            storeSettingServices: localStoreSettingServices,
+            printServices: localPrintServices,
+            printSocket,
+        });
+
+        const { tokenValidate } = require('../src/middlewares/jwToken.js');
+        const { requireRole } = require('../src/middlewares/authorize.js');
+        const { validateIdParam } = require('../src/middlewares/inputValidator.js');
+
+        const localApp = express();
+        localApp.use(express.json({ limit: '16kb' }));
+        localApp.post(
+            '/pedidos/:id/imprimir',
+            tokenValidate,
+            validateIdParam,
+            requireRole('admin'),
+            validateManualPrintInput,
+            (req, res, next) => localController.printOrderManual(req, res, next)
+        );
+        localApp.use(handler404);
+        localApp.use(errorHandler);
+
+        await printSocket.closePrintSocket();
+        const httpSrv = http.createServer(localApp);
+        await new Promise((resolve) => httpSrv.listen(0, '127.0.0.1', resolve));
+        const localUrl = `http://127.0.0.1:${httpSrv.address().port}`;
+
+        let agentClient;
+        const receivedJobs = [];
+        try {
+            printSocket.initPrintSocket(httpSrv, {
+                tokenResolver: () => 'tok_print05',
+                onPrintAck: async ({ orderId, ticketType, printedAt }) => {
+                    await localPrintServices.markOrderTicketPrinted({ orderId, ticketType, printedAt });
+                },
+            });
+
+            // 0) Pendentes de impressão para pedido dine_in (status Em preparo) gera APENAS 1 job kitchen (sem delivery)
+            const pendingMesa = await localPrintServices.getPendingPrintJobs({ hoursWindow: 12 });
+            assert.equal(pendingMesa.length, 1, `Pedido dine_in pendente deve gerar apenas 1 via (kitchen), gerou ${pendingMesa.length}`);
+            assert.equal(pendingMesa[0].ticketType, 'kitchen');
+            assert.equal(pendingMesa[0].isAddition, false);
+
+            agentClient = ioClient(localUrl, {
+                auth: { token: 'tok_print05' },
+                reconnection: false,
+                transports: ['websocket'],
+            });
+            await new Promise((resolve) => {
+                agentClient.on('connect', () => {
+                    agentClient.emit('agent:hello', { mode: 'mock', paperSizeMm: '80', columns: 48 });
+                    setTimeout(resolve, 40);
+                });
+            });
+            agentClient.on('print:job', (job) => {
+                receivedJobs.push(job);
+                agentClient.emit('print:ack', {
+                    jobId: job.jobId,
+                    orderId: job.order.id,
+                    ticketType: job.ticketType,
+                    printedAt: new Date().toISOString(),
+                });
+            });
+
+            // 1) Abertura da mesa -> 1 via kitchen (isAddition: false, R$ 45,00)
+            await localPrintServices.dispatchOrderPrintJobs(970, {
+                ticketTypes: ['kitchen'],
+                reprint: false,
+            });
+            await new Promise((r) => setTimeout(r, 80));
+            assert.equal(receivedJobs.length, 1);
+            assert.equal(receivedJobs[0].ticketType, 'kitchen');
+            assert.equal(receivedJobs[0].isAddition, false);
+            assert.equal(receivedJobs[0].items.length, 1);
+            assert.equal(receivedJobs[0].order.total_amount, 45);
+
+            // 2) Adição de 2x Coca-Cola na mesma comanda (2 disparos concorrentes devem emitir exatamente 1 cupom só do novo item)
+            const addedCola = {
+                quantity: 2,
+                name: 'Coca-Cola Lata 350ml',
+                category: 'Bebidas',
+                ingredients: null,
+                unit_price: 6.0,
+                subtotal: 12.0,
+                notes: 'Com gelo',
+            };
+            mesaOrder.order_items.push({
+                id: 2,
+                menu_item_id: 5,
+                quantity: 2,
+                unit_price: 6.0,
+                subtotal: 12.0,
+                notes: 'Com gelo',
+                menuItem: { id: 5, name: 'Coca-Cola Lata 350ml', category: 'Bebidas', ingredients: null, price: 6.0 },
+            });
+            mesaOrder.total_amount = 57.0;
+
+            assert.equal(
+                typeof localPrintServices.dispatchOrderAdditionPrintJob,
+                'function',
+                'PrintServices deve expor dispatchOrderAdditionPrintJob'
+            );
+            await Promise.all([
+                localPrintServices.dispatchOrderAdditionPrintJob(970, {
+                    addedItems: [addedCola],
+                    additionNote: 'Com gelo',
+                }),
+                localPrintServices.dispatchOrderAdditionPrintJob(970, {
+                    addedItems: [addedCola],
+                    additionNote: 'Com gelo',
+                }),
+            ]);
+            await new Promise((r) => setTimeout(r, 80));
+
+            assert.equal(receivedJobs.length, 2, 'Adição concorrente deve emitir exatamente 1 novo cupom');
+            const additionJob = receivedJobs[1];
+            assert.equal(additionJob.ticketType, 'kitchen');
+            assert.equal(additionJob.isAddition, true);
+            assert.equal(additionJob.items.length, 1);
+            assert.equal(additionJob.items[0].name, 'Coca-Cola Lata 350ml');
+            assert.equal(additionJob.items[0].quantity, 2);
+            assert.equal(additionJob.items[0].notes, 'Com gelo');
+            assert.equal(additionJob.order.total_amount, 12);
+            assert.equal(additionJob.order.comanda_total_amount, 57);
+            assert.ok(String(additionJob.order.notes || '').includes('[NOVO PEDIDO NA COMANDA #970]'));
+
+            // 3) Reimpressão manual via POST /pedidos/970/imprimir -> 200 com comanda completa (todos os itens)
+            const reprintRes = await fetch(`${localUrl}/pedidos/970/imprimir`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${adminToken}`,
+                },
+                body: JSON.stringify({ ticketType: 'kitchen', reprint: true }),
+            });
+            assert.equal(reprintRes.status, 200);
+            assert.equal(receivedJobs.length, 3);
+            const fullReprintJob = receivedJobs[2];
+            assert.equal(fullReprintJob.ticketType, 'kitchen');
+            assert.equal(fullReprintJob.reprint, true);
+            assert.equal(fullReprintJob.isAddition, false);
+            assert.equal(fullReprintJob.items.length, 2);
+            assert.equal(fullReprintJob.order.total_amount, 57);
+        } finally {
+            if (agentClient) agentClient.disconnect();
+            await printSocket.closePrintSocket();
+            await new Promise((resolve) => httpSrv.close(resolve));
+        }
+    });
+
+    it('PRINT-06: buildPrintJobPayload preserva subtotal dos itens, exibe discount_amount, linha Desconto: -R$ X,XX e troco sobre total líquido', () => {
+        const discountedOrder = {
+            ...state.orders[0],
+            id: 971,
+            delivery_fee: 8.0,
+            discount_amount: 10.0,
+            total_amount: 55.0, // 57 itens + 8 frete - 10 desconto
+            payment_method: 'Dinheiro',
+            change_for: 100.0,
+            notes: 'Sem cebola',
+        };
+        const job = buildPrintJobPayload(discountedOrder, { ticketType: 'delivery', reprint: false });
+        assert.equal(job.order.subtotal_items, 57);
+        assert.equal(job.order.delivery_fee, 8);
+        assert.equal(job.order.discount_amount, 10);
+        assert.equal(job.order.total_amount, 55);
+        assert.equal(job.order.change_to_return, 45);
+        assert.ok(String(job.order.notes || '').includes('Desconto: -R$ 10,00'));
+
+        // Fallback sem order_items (Menu_item legado): subtotal recupera +discount_amount
+        const legacyDiscountOrder = {
+            ...discountedOrder,
+            order_items: [],
+            Menu_item: { id: 1, name: 'Combo Shima', category: 'Combos', price: 57.0 },
+        };
+        const legacyJob = buildPrintJobPayload(legacyDiscountOrder, { ticketType: 'kitchen' });
+        assert.equal(legacyJob.order.subtotal_items, 57);
+        assert.equal(legacyJob.order.discount_amount, 10);
+        assert.equal(legacyJob.order.total_amount, 55);
+
+        // Sem desconto -> discount_amount === 0 e notes inalterado
+        const noDiscountJob = buildPrintJobPayload(
+            { ...state.orders[0], discount_amount: 0, notes: 'Sem gergelim' },
+            { ticketType: 'kitchen' }
+        );
+        assert.equal(noDiscountJob.order.discount_amount, 0);
+        assert.equal(noDiscountJob.order.notes, 'Sem gergelim');
+    });
 });

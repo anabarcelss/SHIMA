@@ -937,9 +937,16 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
     const deliveryFee =
         deliveryFeeToBeArranged || !Number.isFinite(rawDeliveryFee) ? 0 : rawDeliveryFee;
 
+    const rawDiscount = extraData.discount_amount ?? extraData.discountAmount ?? order.discount_amount ?? 0;
+    const parsedDiscount = Number(rawDiscount);
+    const discountAmount =
+        Number.isFinite(parsedDiscount) && parsedDiscount > 0
+            ? Number(parsedDiscount.toFixed(2))
+            : 0;
+
     const orderTotalAmount = Number(order.total_amount ?? 0);
     const baseOrderItemsPrice = Number.isFinite(orderTotalAmount)
-        ? Math.max(0, Number((orderTotalAmount - validStoredFee).toFixed(2)))
+        ? Math.max(0, Number((orderTotalAmount - validStoredFee + discountAmount).toFixed(2)))
         : 0;
 
     const rawItemsPrice =
@@ -951,8 +958,10 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
     const rawTotal =
         extraData.totalWithDelivery != null
             ? Number(extraData.totalWithDelivery)
-            : itemsPrice + deliveryFee;
-    const totalAmount = Number.isFinite(rawTotal) ? rawTotal : itemsPrice + deliveryFee;
+            : Math.max(0, Number((itemsPrice + deliveryFee - discountAmount).toFixed(2)));
+    const totalAmount = Number.isFinite(rawTotal)
+        ? rawTotal
+        : Math.max(0, Number((itemsPrice + deliveryFee - discountAmount).toFixed(2)));
 
     const rawPaymentMethod =
         extraData.payment_method ?? extraData.paymentMethod ?? order.payment_method;
@@ -984,6 +993,7 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         itemsPrice,
         deliveryFee,
         deliveryFeeToBeArranged,
+        discountAmount,
         totalAmount,
         paymentMethod,
         orderStatus,
@@ -1030,6 +1040,7 @@ function formatOrderMessage(order, appOrderData = {}) {
         itemsPrice,
         deliveryFee,
         deliveryFeeToBeArranged,
+        discountAmount,
         totalAmount,
         paymentMethod,
         orderStatus,
@@ -1062,6 +1073,8 @@ function formatOrderMessage(order, appOrderData = {}) {
         closingLine = 'Obrigado pela preferência! Em breve seu pedido será servido. 🥢';
     }
 
+    const discountLine = discountAmount > 0 ? `🏷️ *Desconto:* -${formatCurrency(discountAmount)}\n` : '';
+
     return [
         ORDER_HEADER,
         '',
@@ -1078,7 +1091,7 @@ function formatOrderMessage(order, appOrderData = {}) {
         `⏱️ *Tempo estimado:* ${estimatedTime}`,
         '',
         `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
-        `${deliveryFeeLine}🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
+        `${deliveryFeeLine}${discountLine}🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
         '',
         closingLine,
     ].join('\n');
@@ -1100,6 +1113,7 @@ function formatDispatchMessage(order, dispatchData = {}) {
         itemsPrice,
         deliveryFee,
         deliveryFeeToBeArranged,
+        discountAmount,
         totalAmount,
         paymentMethod,
         notes,
@@ -1112,6 +1126,7 @@ function formatDispatchMessage(order, dispatchData = {}) {
     );
     const courierLine = orderType === 'delivery' && courierName ? `\n🏍️ *Entregador:* ${courierName}` : '';
     const paymentLine = paymentMethod ? `\n💳 *Forma de pagamento:* ${paymentMethod}` : '';
+    const discountLine = discountAmount > 0 ? `🏷️ *Desconto:* -${formatCurrency(discountAmount)}\n` : '';
     const notesSection = notes ? `\n\n📝 *Observações / Detalhes:*\n${notes}` : '';
 
     if (orderType === 'pickup') {
@@ -1131,7 +1146,7 @@ function formatDispatchMessage(order, dispatchData = {}) {
             `🕒 *Liberado às:* ${dispatchTime}`,
             '',
             `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
-            `🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
+            `${discountLine}🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
             '',
             'Pode vir retirar no balcão. Bom apetite! 🥢',
         ].join('\n');
@@ -1154,7 +1169,7 @@ function formatDispatchMessage(order, dispatchData = {}) {
             `🕒 *Liberado às:* ${dispatchTime}`,
             '',
             `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
-            `🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
+            `${discountLine}🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
             '',
             'Bom apetite! 🥢',
         ].join('\n');
@@ -1178,7 +1193,7 @@ function formatDispatchMessage(order, dispatchData = {}) {
         '',
         `💰 *Preço:* ${formatCurrency(itemsPrice)}`,
         `🛵 *Taxa de entrega:* ${formatDeliveryFeeLine(deliveryFee, deliveryFeeToBeArranged)}`,
-        `🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
+        `${discountLine}🧾 *Total:* ${formatCurrency(totalAmount)}${paymentLine}`,
         '',
         'Fique atento(a) ao interfone ou celular para receber o entregador. Bom apetite! 🥢',
     ].join('\n');

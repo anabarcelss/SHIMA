@@ -1174,6 +1174,33 @@ const schemas = {
                     },
                 },
             },
+            unit_items: {
+                type: 'array',
+                description: 'Lista completa de peças unitárias atualizada (respeita regra Hot de 5 em 5).',
+                items: {
+                    type: 'object',
+                    required: ['unit_id', 'quantity'],
+                    properties: {
+                        unit_id: { type: 'integer', minimum: 1 },
+                        quantity: { type: 'integer', minimum: 1 },
+                    },
+                },
+            },
+            addons: {
+                type: 'array',
+                description: 'Lista opcional de adicionais canônicos do pedido.',
+                items: { type: 'object' },
+            },
+            discount_type: {
+                type: 'string',
+                enum: ['amount', 'percent'],
+                description: 'Tipo de desconto aplicado pelo administrador no fechamento (valor em R$ ou % sobre os itens).',
+            },
+            discount_value: {
+                type: 'number',
+                minimum: 0,
+                description: 'Valor ou percentual do desconto (mantendo valor líquido mínimo R$ 0,01).',
+            },
             order_date: { type: 'string', format: 'date-time' },
             total_amount: { type: 'number', minimum: 0, exclusiveMinimum: true, maximum: 100000, example: 150 },
             delivery_fee: {

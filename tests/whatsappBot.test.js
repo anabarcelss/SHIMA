@@ -680,5 +680,48 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
             assert.ok(msg.includes('Obs: Sem cream cheese Sem cebolinha'));
             assert.ok(msg.includes('Yakisoba Clássico'));
         });
+
+        it('formatOrderMessage e formatDispatchMessage exibem Desconto: -R$ X,XX preservando preço dos itens e omitindo quando zero', () => {
+            const orderWithDiscount = {
+                id: 998,
+                order_date: new Date('2026-12-10T19:00:00.000-03:00'),
+                total_amount: 55.0,
+                delivery_fee: 8.0,
+                delivery_fee_to_be_arranged: false,
+                discount_amount: 10.0,
+                delivery_address: 'Rua das Flores, 123 - Centro, Vitória/ES',
+                payment_method: 'Pix',
+                order_type: 'delivery',
+                Customer: { name: 'Cliente Desconto', phone: '27988460599' },
+                order_items: [
+                    {
+                        quantity: 1,
+                        unit_price: 57.0,
+                        subtotal: 57.0,
+                        menuItem: { name: 'Combo Shima Desconto', price: 57.0 },
+                    },
+                ],
+            };
+
+            const confirmMsg = formatOrderMessage(orderWithDiscount);
+            assert.ok(confirmMsg.includes('💰 *Preço:* R$ 57,00'), `Esperava preço R$ 57,00 em:\n${confirmMsg}`);
+            assert.ok(confirmMsg.includes('🛵 *Taxa de entrega:* R$ 8,00'), `Esperava taxa R$ 8,00 em:\n${confirmMsg}`);
+            assert.ok(confirmMsg.includes('🏷️ *Desconto:* -R$ 10,00'), `Esperava linha de desconto em:\n${confirmMsg}`);
+            assert.ok(confirmMsg.includes('🧾 *Total:* R$ 55,00'), `Esperava total R$ 55,00 em:\n${confirmMsg}`);
+
+            const dispatchMsg = formatDispatchMessage(orderWithDiscount, { courierName: 'Lucas' });
+            assert.ok(dispatchMsg.includes('💰 *Preço:* R$ 57,00'));
+            assert.ok(dispatchMsg.includes('🛵 *Taxa de entrega:* R$ 8,00'));
+            assert.ok(dispatchMsg.includes('🏷️ *Desconto:* -R$ 10,00'));
+            assert.ok(dispatchMsg.includes('🧾 *Total:* R$ 55,00'));
+
+            const orderNoDiscount = {
+                ...orderWithDiscount,
+                discount_amount: 0,
+                total_amount: 65.0,
+            };
+            assert.equal(formatOrderMessage(orderNoDiscount).includes('*Desconto:*'), false);
+            assert.equal(formatDispatchMessage(orderNoDiscount).includes('*Desconto:*'), false);
+        });
     });
 });

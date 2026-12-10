@@ -76,6 +76,15 @@ module.exports = (sequelize, DataTypes) => {
       allowNull: true
     },
     total_amount: DataTypes.FLOAT,
+    discount_amount: {
+      type: DataTypes.DECIMAL(10, 2),
+      allowNull: false,
+      defaultValue: 0,
+      get() {
+        const val = this.getDataValue('discount_amount');
+        return val === null || val === undefined ? 0 : Number(val);
+      }
+    },
     delivery_fee: {
       type: DataTypes.DECIMAL(10, 2),
       allowNull: false,

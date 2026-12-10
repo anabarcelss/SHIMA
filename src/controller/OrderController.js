@@ -33,6 +33,7 @@ const {
 } = require("../middlewares/inputValidator.js");
 const { resolveCanonicalAddon } = require("../cfg/addonCatalog.js");
 const { getUnitQuantityStep, formatHotUnitStepError } = require("../cfg/unitRules.js");
+const { resolveOrderDiscount } = require("../cfg/discountRules.js");
 const { createBotClient } = require("../cfg/botClient.js");
 const { lookupCep } = require("../cfg/viaCep.js");
 const dataSource = require("../models");
@@ -101,6 +102,18 @@ class OrderController extends Controller {
                 return next(
                     new BaseError(
                         "Acesso negado: recurso exclusivo para administradores.",
+                        403
+                    )
+                );
+            }
+
+            if (
+                authUser.role !== 'admin' &&
+                (req.body.discount_value !== undefined || req.body.discount_type !== undefined)
+            ) {
+                return next(
+                    new BaseError(
+                        "Acesso negado: apenas administradores podem aplicar descontos.",
                         403
                     )
                 );
@@ -485,7 +498,13 @@ class OrderController extends Controller {
                     throw new RequisicaoIncorreta("Valor total do pedido inválido");
                 }
 
-                const finalTotalAmount = Number((serverTotalAmount + resolvedDeliveryFee).toFixed(2));
+                const { discountAmount: resolvedDiscountAmount, finalTotalAmount } =
+                    resolveOrderDiscount({
+                        itemsSubtotal: serverTotalAmount,
+                        deliveryFee: resolvedDeliveryFee,
+                        discountType: authUser.role === 'admin' ? req.body.discount_type : null,
+                        discountValue: authUser.role === 'admin' ? req.body.discount_value : null,
+                    });
 
                 let resolvedChangeFor = null;
                 if (req.body.change_for !== undefined && req.body.change_for !== null) {
@@ -578,6 +597,7 @@ class OrderController extends Controller {
                                 ? Number(requestedItems[0].menu_item_id)
                                 : null,
                         total_amount: finalTotalAmount,
+                        discount_amount: resolvedDiscountAmount,
                         delivery_fee: resolvedDeliveryFee,
                         delivery_fee_to_be_arranged: deliveryFeeToBeArranged,
                         delivery_address: resolvedDeliveryAddress,
@@ -659,7 +679,9 @@ class OrderController extends Controller {
             });
 
             if (createdOrderPayload.status === 'Confirmado') {
-                this._triggerAutoPrint(createdOrderPayload.id);
+                this._triggerAutoPrint(createdOrderPayload.id, {
+                    orderType: createdOrderPayload.order_type,
+                });
                 const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 300;
                 const waResult = await dispatchOrderWhatsApp(createdOrderPayload.id, 'confirmation', {
                     throwOnError: false,
@@ -676,16 +698,37 @@ class OrderController extends Controller {
         }
     }
 
-    // Dispara impressão automática de Cozinha + Motoboy sem bloquear o fluxo HTTP principal
-    _triggerAutoPrint(orderId) {
+    // Dispara impressão automática (1 via Cozinha para mesa; 2 vias Cozinha + Motoboy para Delivery/Retirada)
+    _triggerAutoPrint(orderId, { orderType = null } = {}) {
         if (!this.printServices || typeof this.printServices.dispatchOrderPrintJobs !== 'function') {
+            return;
+        }
+        const ticketTypes = orderType === 'dine_in' ? ['kitchen'] : ['kitchen', 'delivery'];
+        Promise.resolve()
+            .then(() =>
+                this.printServices.dispatchOrderPrintJobs(orderId, {
+                    ticketTypes,
+                    reprint: false,
+                })
+            )
+            .catch(() => {});
+    }
+
+    // Dispara 1 via Cozinha contendo apenas os novos itens adicionados a uma comanda/mesa já aberta
+    _triggerAdditionPrint(orderId, { addedItems = [], additionNote = null } = {}) {
+        if (
+            !this.printServices ||
+            typeof this.printServices.dispatchOrderAdditionPrintJob !== 'function' ||
+            !Array.isArray(addedItems) ||
+            addedItems.length === 0
+        ) {
             return;
         }
         Promise.resolve()
             .then(() =>
-                this.printServices.dispatchOrderPrintJobs(orderId, {
-                    ticketTypes: ['kitchen', 'delivery'],
-                    reprint: false,
+                this.printServices.dispatchOrderAdditionPrintJob(orderId, {
+                    addedItems,
+                    additionNote,
                 })
             )
             .catch(() => {});
@@ -706,12 +749,27 @@ class OrderController extends Controller {
 
         const explicitTotalProvided = updatePayload.total_amount !== undefined;
         const requestedNextItems = Array.isArray(updatePayload.order_items) ? updatePayload.order_items : null;
+        const requestedNextUnits = Array.isArray(updatePayload.unit_items) ? updatePayload.unit_items : null;
+        const requestedNextAddons = Array.isArray(updatePayload.addons) ? updatePayload.addons : null;
+        const requestedDiscountType = updatePayload.discount_type;
+        const requestedDiscountValue = updatePayload.discount_value;
+        const hasDiscountUpdate =
+            requestedDiscountValue !== undefined || requestedDiscountType !== undefined;
         delete updatePayload.order_items;
+        delete updatePayload.unit_items;
+        delete updatePayload.addons;
+        delete updatePayload.discount_type;
+        delete updatePayload.discount_value;
 
         try {
             let previousStatus = null;
+            let finalOrderStatus = null;
+            let finalOrderType = 'delivery';
             let updatedOrderItemsResult = null;
+            let updatedUnitItemsResult = null;
             let updatedTotalAmountResult = null;
+            let updatedDiscountAmountResult = null;
+            const addedItemsForPrint = [];
 
             await dataSource.sequelize.transaction(async (transaction) => {
                 const existing = await dataSource.Order.findByPk(id, {
@@ -741,7 +799,8 @@ class OrderController extends Controller {
                     throw new RequisicaoIncorreta('Pedidos cancelados não podem ser reabertos');
                 }
 
-                let effectiveOrderType = existing.order_type || 'delivery';
+                const prevOrderType = existing.order_type || 'delivery';
+                let effectiveOrderType = prevOrderType;
                 if (updatePayload.order_type !== undefined) {
                     const normalizedOrderType = normalizeOrderType(updatePayload.order_type);
                     if (!normalizedOrderType) {
@@ -752,22 +811,22 @@ class OrderController extends Controller {
                     updatePayload.order_type = normalizedOrderType;
                     effectiveOrderType = normalizedOrderType;
                 }
+                finalOrderType = effectiveOrderType;
+
+                const prevFee = Number(existing.delivery_fee || 0);
+                const prevDiscount = Number(existing.discount_amount || 0);
+                const prevGrossTotal = Number((Number(existing.total_amount || 0) + prevDiscount).toFixed(2));
+                const prevItemsBaseSubtotal = Math.max(0, Number((prevGrossTotal - prevFee).toFixed(2)));
+                let effectiveDeliveryFee = prevFee;
 
                 if (effectiveOrderType === 'pickup' || effectiveOrderType === 'dine_in') {
                     updatePayload.address_id = null;
                     updatePayload.delivery_address = null;
                     updatePayload.delivery_fee = 0;
                     updatePayload.delivery_fee_to_be_arranged = false;
+                    effectiveDeliveryFee = 0;
                     if (effectiveOrderType === 'pickup') {
                         updatePayload.table_number = null;
-                    }
-                    if (!explicitTotalProvided && Number(existing.delivery_fee || 0) > 0) {
-                        updatePayload.total_amount = Number(
-                            Math.max(
-                                0.01,
-                                Number(existing.total_amount || 0) - Number(existing.delivery_fee || 0)
-                            ).toFixed(2)
-                        );
                     }
                 } else if (effectiveOrderType === 'delivery') {
                     if (updatePayload.order_type !== undefined) {
@@ -776,22 +835,21 @@ class OrderController extends Controller {
                     if (updatePayload.delivery_fee !== undefined) {
                         const nextFee = Number(Number(updatePayload.delivery_fee).toFixed(2));
                         updatePayload.delivery_fee = nextFee;
+                        effectiveDeliveryFee = nextFee;
                         if (updatePayload.delivery_fee_to_be_arranged === undefined) {
                             updatePayload.delivery_fee_to_be_arranged = false;
-                        }
-                        if (!explicitTotalProvided) {
-                            const prevFee = Number(existing.delivery_fee || 0);
-                            updatePayload.total_amount = Number(
-                                Math.max(
-                                    0.01,
-                                    Number(existing.total_amount || 0) - prevFee + nextFee
-                                ).toFixed(2)
-                            );
                         }
                     }
                 }
 
-                if (requestedNextItems && requestedNextItems.length > 0) {
+                const hasAnyItemsEdit =
+                    requestedNextItems !== null ||
+                    requestedNextUnits !== null ||
+                    requestedNextAddons !== null;
+
+                let effectiveItemsSubtotal = prevItemsBaseSubtotal;
+
+                if (hasAnyItemsEdit) {
                     if (existing.status === 'Cancelado' || updatePayload.status === 'Cancelado') {
                         throw new RequisicaoIncorreta(
                             'Não é possível alterar os itens de um pedido cancelado'
@@ -802,127 +860,363 @@ class OrderController extends Controller {
                         where: { order_id: id },
                         transaction,
                     });
+                    const oldUnitItems = dataSource.Order_unit_item
+                        ? await dataSource.Order_unit_item.findAll({
+                              where: { order_id: id },
+                              transaction,
+                          })
+                        : [];
 
-                    const oldQtyByMenu = new Map();
                     let oldItemsSubtotal = 0;
+                    const oldQtyByMenu = new Map();
+                    const oldQtyByMenuAndNotes = new Map();
                     if (oldOrderItems.length > 0) {
                         for (const oldRow of oldOrderItems) {
                             const mid = Number(oldRow.menu_item_id);
-                            oldQtyByMenu.set(mid, (oldQtyByMenu.get(mid) || 0) + Number(oldRow.quantity || 0));
+                            const qty = Number(oldRow.quantity || 0);
+                            const noteKey = `${mid}::${String(oldRow.notes || '').trim()}`;
+                            oldQtyByMenu.set(mid, (oldQtyByMenu.get(mid) || 0) + qty);
+                            oldQtyByMenuAndNotes.set(
+                                noteKey,
+                                (oldQtyByMenuAndNotes.get(noteKey) || 0) + qty
+                            );
                             oldItemsSubtotal = Number(
                                 (oldItemsSubtotal + Number(oldRow.subtotal || 0)).toFixed(2)
                             );
                         }
                     } else if (existing.order_items_id) {
-                        oldQtyByMenu.set(Number(existing.order_items_id), 1);
+                        const mid = Number(existing.order_items_id);
+                        oldQtyByMenu.set(mid, 1);
+                        oldQtyByMenuAndNotes.set(`${mid}::`, 1);
                     }
 
-                    const newQtyByMenu = new Map();
-                    for (const nextRow of requestedNextItems) {
-                        const mid = Number(nextRow.menu_item_id);
-                        newQtyByMenu.set(mid, (newQtyByMenu.get(mid) || 0) + Number(nextRow.quantity || 1));
+                    let oldUnitsSubtotal = 0;
+                    const oldQtyByUnit = new Map();
+                    for (const oldU of oldUnitItems) {
+                        const uid = Number(oldU.unit_id || 0);
+                        const qty = Number(oldU.quantity || 0);
+                        if (uid > 0) {
+                            oldQtyByUnit.set(uid, (oldQtyByUnit.get(uid) || 0) + qty);
+                        }
+                        oldUnitsSubtotal = Number(
+                            (oldUnitsSubtotal + Number(oldU.subtotal || 0)).toFixed(2)
+                        );
                     }
 
-                    const allMenuIds = Array.from(
-                        new Set([...oldQtyByMenu.keys(), ...newQtyByMenu.keys()])
-                    ).sort((a, b) => a - b);
+                    const prevAddonsSubtotal =
+                        oldOrderItems.length > 0 || oldUnitItems.length > 0
+                            ? Math.max(
+                                  0,
+                                  Number(
+                                      (
+                                          prevItemsBaseSubtotal -
+                                          oldItemsSubtotal -
+                                          oldUnitsSubtotal
+                                      ).toFixed(2)
+                                  )
+                              )
+                            : 0;
 
-                    const lockedMenus = await dataSource.Menu_item.findAll({
-                        where: { id: allMenuIds },
-                        order: [['id', 'ASC']],
-                        lock: transaction.LOCK.UPDATE,
-                        transaction,
-                    });
-                    const menuById = new Map(lockedMenus.map((m) => [Number(m.id), m]));
+                    let nextItemsSubtotal = oldItemsSubtotal;
+                    let effectiveOrderItemsCount = oldOrderItems.length;
 
-                    for (const mid of newQtyByMenu.keys()) {
-                        if (!menuById.has(mid)) {
-                            throw new RequisicaoIncorreta('Item do cardápio não encontrado');
+                    if (requestedNextItems !== null) {
+                        const newQtyByMenu = new Map();
+                        for (const nextRow of requestedNextItems) {
+                            const mid = Number(nextRow.menu_item_id);
+                            newQtyByMenu.set(
+                                mid,
+                                (newQtyByMenu.get(mid) || 0) + Number(nextRow.quantity || 1)
+                            );
+                        }
+
+                        const allMenuIds = Array.from(
+                            new Set([...oldQtyByMenu.keys(), ...newQtyByMenu.keys()])
+                        ).sort((a, b) => a - b);
+
+                        const lockedMenus =
+                            allMenuIds.length > 0
+                                ? await dataSource.Menu_item.findAll({
+                                      where: { id: allMenuIds },
+                                      order: [['id', 'ASC']],
+                                      lock: transaction.LOCK.UPDATE,
+                                      transaction,
+                                  })
+                                : [];
+                        const menuById = new Map(lockedMenus.map((m) => [Number(m.id), m]));
+
+                        for (const mid of newQtyByMenu.keys()) {
+                            if (!menuById.has(mid)) {
+                                throw new RequisicaoIncorreta('Item do cardápio não encontrado');
+                            }
+                        }
+
+                        for (const mid of allMenuIds) {
+                            const menu = menuById.get(mid);
+                            if (!menu || menu.stock === null || menu.stock === undefined) continue;
+                            const delta = (newQtyByMenu.get(mid) || 0) - (oldQtyByMenu.get(mid) || 0);
+                            if (delta > 0 && Number(menu.stock) < delta) {
+                                throw new RequisicaoIncorreta(
+                                    `Estoque insuficiente para "${menu.name}". Disponível: ${menu.stock}, solicitado: ${delta}.`
+                                );
+                            }
+                        }
+
+                        for (const mid of allMenuIds) {
+                            const menu = menuById.get(mid);
+                            if (!menu || menu.stock === null || menu.stock === undefined) continue;
+                            const delta = (newQtyByMenu.get(mid) || 0) - (oldQtyByMenu.get(mid) || 0);
+                            if (delta !== 0) {
+                                await menu.update(
+                                    { stock: Number(menu.stock) - delta },
+                                    { transaction }
+                                );
+                            }
+                        }
+
+                        // Calcula exatamente quais itens/quantidades foram adicionados para o cupom automático da cozinha
+                        const remainingByKey = new Map(oldQtyByMenuAndNotes);
+                        const remainingByMid = new Map(oldQtyByMenu);
+                        const unmatchedNext = requestedNextItems.map((reqItem) => {
+                            const mid = Number(reqItem.menu_item_id);
+                            const qty = Number(reqItem.quantity || 1);
+                            const normNote = String(reqItem.notes || '').trim();
+                            const key = `${mid}::${normNote}`;
+                            const exactOld = remainingByKey.get(key) || 0;
+                            const matchedExact = Math.min(qty, exactOld);
+                            if (matchedExact > 0) {
+                                remainingByKey.set(key, exactOld - matchedExact);
+                                remainingByMid.set(mid, Math.max(0, (remainingByMid.get(mid) || 0) - matchedExact));
+                            }
+                            return { reqItem, mid, remainingQty: qty - matchedExact };
+                        });
+
+                        for (const entry of unmatchedNext) {
+                            if (entry.remainingQty <= 0) continue;
+                            const oldMidLeft = remainingByMid.get(entry.mid) || 0;
+                            const matchedFallback = Math.min(entry.remainingQty, oldMidLeft);
+                            if (matchedFallback > 0) {
+                                remainingByMid.set(entry.mid, oldMidLeft - matchedFallback);
+                            }
+                            const addedQty = entry.remainingQty - matchedFallback;
+                            if (addedQty > 0) {
+                                const menu = menuById.get(entry.mid);
+                                const unitPrice = Number(Number(menu.price).toFixed(2));
+                                addedItemsForPrint.push({
+                                    quantity: addedQty,
+                                    name: menu.name,
+                                    category: menu.category || null,
+                                    ingredients: menu.ingredients || null,
+                                    unit_price: unitPrice,
+                                    subtotal: Number((unitPrice * addedQty).toFixed(2)),
+                                    notes: entry.reqItem.notes || null,
+                                });
+                            }
+                        }
+
+                        nextItemsSubtotal = 0;
+                        const bulkRows = requestedNextItems.map((reqItem) => {
+                            const menu = menuById.get(Number(reqItem.menu_item_id));
+                            const unitPrice = Number(Number(menu.price).toFixed(2));
+                            const qty = Number(reqItem.quantity || 1);
+                            const subtotal = Number((unitPrice * qty).toFixed(2));
+                            nextItemsSubtotal = Number((nextItemsSubtotal + subtotal).toFixed(2));
+                            return {
+                                order_id: id,
+                                menu_item_id: Number(menu.id),
+                                quantity: qty,
+                                unit_price: unitPrice,
+                                subtotal,
+                                notes: reqItem.notes || null,
+                            };
+                        });
+
+                        await dataSource.Order_item.destroy({ where: { order_id: id }, transaction });
+                        const createdReplacementItems =
+                            bulkRows.length > 0
+                                ? await dataSource.Order_item.bulkCreate(bulkRows, { transaction })
+                                : [];
+
+                        updatedOrderItemsResult = createdReplacementItems.map((oi) => {
+                            const menu = menuById.get(Number(oi.menu_item_id));
+                            return {
+                                ...oi.toJSON(),
+                                menuItem: menu
+                                    ? {
+                                          id: menu.id,
+                                          name: menu.name,
+                                          category: menu.category,
+                                          ingredients: menu.ingredients || null,
+                                          price: menu.price,
+                                      }
+                                    : null,
+                            };
+                        });
+                        effectiveOrderItemsCount = createdReplacementItems.length;
+                        updatePayload.order_items_id =
+                            requestedNextItems.length > 0
+                                ? Number(requestedNextItems[0].menu_item_id)
+                                : null;
+                    }
+
+                    let nextUnitsSubtotal = oldUnitsSubtotal;
+                    let effectiveUnitItemsCount = oldUnitItems.length;
+
+                    if (requestedNextUnits !== null) {
+                        const newQtyByUnit = new Map();
+                        for (const reqUnit of requestedNextUnits) {
+                            const uid = Number(reqUnit.unit_id);
+                            newQtyByUnit.set(
+                                uid,
+                                (newQtyByUnit.get(uid) || 0) + Number(reqUnit.quantity || 1)
+                            );
+                        }
+                        const uniqueNextUnitIds = Array.from(newQtyByUnit.keys()).sort((a, b) => a - b);
+                        const loadedNextUnits =
+                            uniqueNextUnitIds.length > 0
+                                ? await dataSource.Unit.findAll({
+                                      where: { id: uniqueNextUnitIds },
+                                      order: [['id', 'ASC']],
+                                      transaction,
+                                  })
+                                : [];
+                        if (loadedNextUnits.length !== uniqueNextUnitIds.length) {
+                            throw new RequisicaoIncorreta('Peça unitária do combo não encontrada');
+                        }
+                        const nextUnitById = new Map(loadedNextUnits.map((u) => [Number(u.id), u]));
+
+                        for (const [uid, totalQty] of newQtyByUnit.entries()) {
+                            const unit = nextUnitById.get(uid);
+                            const requiredStep = getUnitQuantityStep(unit);
+                            if (requiredStep > 1 && totalQty % requiredStep !== 0) {
+                                throw new RequisicaoIncorreta(formatHotUnitStepError(unit.name, totalQty));
+                            }
+                        }
+
+                        nextUnitsSubtotal = 0;
+                        const nextUnitRows = requestedNextUnits.map((reqUnit) => {
+                            const unit = nextUnitById.get(Number(reqUnit.unit_id));
+                            const unitPrice = Number(Number(unit.price).toFixed(2));
+                            const qty = Number(reqUnit.quantity || 1);
+                            const subtotal = Number((unitPrice * qty).toFixed(2));
+                            nextUnitsSubtotal = Number((nextUnitsSubtotal + subtotal).toFixed(2));
+                            return {
+                                order_id: id,
+                                unit_id: Number(unit.id),
+                                name: unit.name,
+                                category: unit.category || null,
+                                quantity: qty,
+                                unit_price: unitPrice,
+                                subtotal,
+                            };
+                        });
+
+                        for (const [uid, newQty] of newQtyByUnit.entries()) {
+                            const deltaUnit = newQty - (oldQtyByUnit.get(uid) || 0);
+                            if (deltaUnit > 0) {
+                                const unit = nextUnitById.get(uid);
+                                const unitPrice = Number(Number(unit.price).toFixed(2));
+                                addedItemsForPrint.push({
+                                    quantity: deltaUnit,
+                                    name: unit.name,
+                                    category: unit.category || 'Monte seu Combo',
+                                    ingredients: null,
+                                    unit_price: unitPrice,
+                                    subtotal: Number((unitPrice * deltaUnit).toFixed(2)),
+                                    notes: null,
+                                });
+                            }
+                        }
+
+                        if (dataSource.Order_unit_item) {
+                            await dataSource.Order_unit_item.destroy({
+                                where: { order_id: id },
+                                transaction,
+                            });
+                            const createdReplacementUnits =
+                                nextUnitRows.length > 0 &&
+                                typeof this.entityService.createOrderUnitItems === 'function'
+                                    ? await this.entityService.createOrderUnitItems(nextUnitRows, {
+                                          transaction,
+                                      })
+                                    : [];
+                            updatedUnitItemsResult = createdReplacementUnits.map((ui) =>
+                                typeof ui.toJSON === 'function' ? ui.toJSON() : ui
+                            );
+                            effectiveUnitItemsCount = updatedUnitItemsResult.length;
                         }
                     }
 
-                    for (const mid of allMenuIds) {
-                        const menu = menuById.get(mid);
-                        if (!menu || menu.stock === null || menu.stock === undefined) continue;
-                        const delta = (newQtyByMenu.get(mid) || 0) - (oldQtyByMenu.get(mid) || 0);
-                        if (delta > 0 && Number(menu.stock) < delta) {
-                            throw new RequisicaoIncorreta(
-                                `Estoque insuficiente para "${menu.name}". Disponível: ${menu.stock}, solicitado: ${delta}.`
-                            );
+                    let nextAddonsSubtotal = prevAddonsSubtotal;
+                    if (requestedNextAddons !== null) {
+                        nextAddonsSubtotal = 0;
+                        const resolvedEditAddons = [];
+                        for (const reqAddon of requestedNextAddons) {
+                            const canonical = resolveCanonicalAddon(reqAddon && reqAddon.name);
+                            if (!canonical) continue;
+                            const qty = Number(reqAddon.quantity || 1);
+                            const unitPrice = Number(Number(canonical.price).toFixed(2));
+                            const subtotal = Number((unitPrice * qty).toFixed(2));
+                            nextAddonsSubtotal = Number((nextAddonsSubtotal + subtotal).toFixed(2));
+                            resolvedEditAddons.push({
+                                name: canonical.name,
+                                quantity: qty,
+                                unit_price: unitPrice,
+                                subtotal,
+                            });
+                        }
+                        if (resolvedEditAddons.length > 0) {
+                            const addonsText = `Adicionais: ${resolvedEditAddons.map((a) => `${a.quantity}x ${a.name}`).join(', ')}`;
+                            const baseNotes =
+                                updatePayload.notes !== undefined ? updatePayload.notes : existing.notes;
+                            if (!baseNotes || !String(baseNotes).includes('Adicionais:')) {
+                                updatePayload.notes = (baseNotes ? `${baseNotes} | ${addonsText}` : addonsText).slice(0, 1000);
+                            }
                         }
                     }
 
-                    for (const mid of allMenuIds) {
-                        const menu = menuById.get(mid);
-                        if (!menu || menu.stock === null || menu.stock === undefined) continue;
-                        const delta = (newQtyByMenu.get(mid) || 0) - (oldQtyByMenu.get(mid) || 0);
-                        if (delta !== 0) {
-                            await menu.update(
-                                { stock: Number(menu.stock) - delta },
-                                { transaction }
-                            );
-                        }
+                    if (effectiveOrderItemsCount + effectiveUnitItemsCount === 0) {
+                        throw new RequisicaoIncorreta(
+                            'O pedido deve manter ao menos um item do cardápio ou peça unitária'
+                        );
                     }
 
-                    let newItemsSubtotal = 0;
-                    const bulkRows = requestedNextItems.map((reqItem) => {
-                        const menu = menuById.get(Number(reqItem.menu_item_id));
-                        const unitPrice = Number(Number(menu.price).toFixed(2));
-                        const qty = Number(reqItem.quantity || 1);
-                        const subtotal = Number((unitPrice * qty).toFixed(2));
-                        newItemsSubtotal = Number((newItemsSubtotal + subtotal).toFixed(2));
-                        return {
-                            order_id: id,
-                            menu_item_id: Number(menu.id),
-                            quantity: qty,
-                            unit_price: unitPrice,
-                            subtotal,
-                            notes: reqItem.notes || null,
-                        };
-                    });
-
-                    await dataSource.Order_item.destroy({ where: { order_id: id }, transaction });
-                    const createdReplacementItems = await dataSource.Order_item.bulkCreate(bulkRows, {
-                        transaction,
-                    });
-
-                    updatedOrderItemsResult = createdReplacementItems.map((oi) => {
-                        const menu = menuById.get(Number(oi.menu_item_id));
-                        return {
-                            ...oi.toJSON(),
-                            menuItem: menu
-                                ? {
-                                      id: menu.id,
-                                      name: menu.name,
-                                      category: menu.category,
-                                      ingredients: menu.ingredients || null,
-                                      price: menu.price,
-                                  }
-                                : null,
-                        };
-                    });
-
-                    updatePayload.order_items_id = Number(requestedNextItems[0].menu_item_id);
-                    if (!explicitTotalProvided) {
-                        const currentBaseTotal =
-                            updatePayload.total_amount !== undefined
-                                ? Number(updatePayload.total_amount)
-                                : Number(existing.total_amount || 0);
-                        if (oldOrderItems.length > 0) {
-                            updatePayload.total_amount = Number(
-                                Math.max(0.01, currentBaseTotal - oldItemsSubtotal + newItemsSubtotal).toFixed(2)
-                            );
-                        } else {
-                            const currentFee =
-                                updatePayload.delivery_fee !== undefined
-                                    ? Number(updatePayload.delivery_fee)
-                                    : Number(existing.delivery_fee || 0);
-                            updatePayload.total_amount = Number(
-                                Math.max(0.01, newItemsSubtotal + currentFee).toFixed(2)
-                            );
-                        }
-                    }
+                    effectiveItemsSubtotal = Number(
+                        (nextItemsSubtotal + nextUnitsSubtotal + nextAddonsSubtotal).toFixed(2)
+                    );
                 }
+
+                const feeOrTypeChanged =
+                    updatePayload.delivery_fee !== undefined || effectiveOrderType !== prevOrderType;
+
+                if (hasDiscountUpdate) {
+                    const discRes = resolveOrderDiscount({
+                        itemsSubtotal: effectiveItemsSubtotal,
+                        deliveryFee: effectiveDeliveryFee,
+                        discountType: requestedDiscountType || 'amount',
+                        discountValue:
+                            requestedDiscountValue !== undefined ? requestedDiscountValue : 0,
+                    });
+                    updatePayload.discount_amount = discRes.discountAmount;
+                    updatedDiscountAmountResult = discRes.discountAmount;
+                    if (!explicitTotalProvided) {
+                        updatePayload.total_amount = discRes.finalTotalAmount;
+                    }
+                } else if ((hasAnyItemsEdit || feeOrTypeChanged) && !explicitTotalProvided) {
+                    const discRes = resolveOrderDiscount({
+                        itemsSubtotal: effectiveItemsSubtotal,
+                        deliveryFee: effectiveDeliveryFee,
+                        discountType: 'amount',
+                        discountValue: prevDiscount,
+                    });
+                    updatePayload.discount_amount = discRes.discountAmount;
+                    updatedDiscountAmountResult = discRes.discountAmount;
+                    updatePayload.total_amount = discRes.finalTotalAmount;
+                } else {
+                    updatedDiscountAmountResult = prevDiscount;
+                }
+
+                finalOrderStatus = updatePayload.status || existing.status;
 
                 const effectivePaymentMethod = updatePayload.payment_method || existing.payment_method;
                 const effectiveTotal = Number(
@@ -1049,7 +1343,9 @@ class OrderController extends Controller {
                 msg: "Alterado com sucesso",
                 update: true,
                 ...(updatedTotalAmountResult !== null ? { total_amount: updatedTotalAmountResult } : {}),
+                ...(updatedDiscountAmountResult !== null ? { discount_amount: updatedDiscountAmountResult } : {}),
                 ...(updatedOrderItemsResult ? { order_items: updatedOrderItemsResult } : {}),
+                ...(updatedUnitItemsResult ? { unit_items: updatedUnitItemsResult } : {}),
             };
 
             const nextStatus = updatePayload.status;
@@ -1060,7 +1356,13 @@ class OrderController extends Controller {
                 previousStatus !== 'Entregue';
 
             if (shouldNotifyConfirmed) {
-                this._triggerAutoPrint(id);
+                this._triggerAutoPrint(id, { orderType: finalOrderType });
+            } else if (
+                addedItemsForPrint.length > 0 &&
+                finalOrderStatus !== 'Cancelado' &&
+                finalOrderStatus !== 'Pendente'
+            ) {
+                this._triggerAdditionPrint(id, { addedItems: addedItemsForPrint });
             }
 
             if (shouldNotifyConfirmed || shouldNotifyDispatched) {
@@ -1216,6 +1518,8 @@ class OrderController extends Controller {
                 table_number,
                 table_token,
                 customer_name,
+                order_id,
+                append_to_open_order,
                 order_items,
                 order_items_id,
                 unit_items,
@@ -1289,18 +1593,39 @@ class OrderController extends Controller {
             }
             const uniqueUnitIds = Array.from(qtyByUnitId.keys()).sort((a, b) => a - b);
 
+            const wantsAppendToOpen = Boolean(order_id || append_to_open_order === true);
+            let appendedAdditionPrintItems = [];
+
             const createdOrderPayload = await dataSource.sequelize.transaction(async (transaction) => {
-                const customer = await dataSource.Customer.create(
-                    {
-                        name: customer_name,
-                        phone: null,
-                        password: null,
-                        cpf: null,
-                        address: null,
-                        role: 'user',
-                    },
-                    { transaction }
-                );
+                let openOrder = null;
+                if (wantsAppendToOpen) {
+                    if (order_id) {
+                        openOrder = await dataSource.Order.findOne({
+                            where: {
+                                id: Number(order_id),
+                                order_type: 'dine_in',
+                                table_number: String(verifiedTable),
+                                paid: false,
+                                status: { [Op.ne]: 'Cancelado' },
+                            },
+                            lock: transaction.LOCK.UPDATE,
+                            transaction,
+                        });
+                    }
+                    if (!openOrder && append_to_open_order === true) {
+                        openOrder = await dataSource.Order.findOne({
+                            where: {
+                                order_type: 'dine_in',
+                                table_number: String(verifiedTable),
+                                paid: false,
+                                status: { [Op.ne]: 'Cancelado' },
+                            },
+                            order: [['id', 'DESC']],
+                            lock: transaction.LOCK.UPDATE,
+                            transaction,
+                        });
+                    }
+                }
 
                 const lockedMenuItems =
                     uniqueMenuItemIds.length > 0
@@ -1365,6 +1690,7 @@ class OrderController extends Controller {
 
                 let serverTotalAmount = 0;
                 const orderItemPayloads = [];
+                const additionPrintItems = [];
                 for (const reqItem of requestedItems) {
                     const menuItem = menuItemById.get(reqItem.menu_item_id);
                     const unitPrice = Number(Number(menuItem.price).toFixed(2));
@@ -1373,6 +1699,15 @@ class OrderController extends Controller {
                     orderItemPayloads.push({
                         menu_item_id: Number(menuItem.id),
                         quantity: reqItem.quantity,
+                        unit_price: unitPrice,
+                        subtotal,
+                        notes: reqItem.notes || null,
+                    });
+                    additionPrintItems.push({
+                        quantity: reqItem.quantity,
+                        name: menuItem.name,
+                        category: menuItem.category || null,
+                        ingredients: menuItem.ingredients || null,
                         unit_price: unitPrice,
                         subtotal,
                         notes: reqItem.notes || null,
@@ -1393,6 +1728,15 @@ class OrderController extends Controller {
                         unit_price: unitPrice,
                         subtotal,
                     });
+                    additionPrintItems.push({
+                        quantity: reqUnit.quantity,
+                        name: unit.name,
+                        category: unit.category || 'Monte seu Combo',
+                        ingredients: null,
+                        unit_price: unitPrice,
+                        subtotal,
+                        notes: null,
+                    });
                 }
 
                 const resolvedAddons = [];
@@ -1405,6 +1749,15 @@ class OrderController extends Controller {
                         quantity: reqAddon.quantity,
                         unit_price: unitPrice,
                         subtotal,
+                    });
+                    additionPrintItems.push({
+                        quantity: reqAddon.quantity,
+                        name: `Adicional: ${reqAddon.name}`,
+                        category: 'Adicionais',
+                        ingredients: null,
+                        unit_price: unitPrice,
+                        subtotal,
+                        notes: null,
                     });
                 }
 
@@ -1431,6 +1784,106 @@ class OrderController extends Controller {
                     }
                 }
 
+                if (openOrder) {
+                    appendedAdditionPrintItems = additionPrintItems;
+                    if (orderItemPayloads.length > 0) {
+                        await dataSource.Order_item.bulkCreate(
+                            orderItemPayloads.map((row) => ({ ...row, order_id: openOrder.id })),
+                            { transaction }
+                        );
+                    }
+                    if (
+                        resolvedUnitItems.length > 0 &&
+                        typeof this.entityService.createOrderUnitItems === 'function'
+                    ) {
+                        await this.entityService.createOrderUnitItems(
+                            resolvedUnitItems.map((u) => ({
+                                order_id: openOrder.id,
+                                unit_id: u.unit_id,
+                                name: u.name,
+                                category: u.category || null,
+                                quantity: u.quantity,
+                                unit_price: u.unit_price,
+                                subtotal: u.subtotal,
+                            })),
+                            { transaction }
+                        );
+                    }
+
+                    const nextTotal = Number(
+                        (Number(openOrder.total_amount || 0) + serverTotalAmount).toFixed(2)
+                    );
+                    const nextOrderFields = {
+                        total_amount: nextTotal,
+                        order_items_id:
+                            openOrder.order_items_id ||
+                            (requestedItems.length > 0
+                                ? Number(requestedItems[0].menu_item_id)
+                                : null),
+                    };
+                    if (openOrder.status === 'Entregue') {
+                        nextOrderFields.status = 'Em preparo';
+                    }
+                    if (resolvedNotes) {
+                        const prevNotes = openOrder.notes ? String(openOrder.notes).trim() : '';
+                        nextOrderFields.notes = (
+                            prevNotes ? `${prevNotes} | ${resolvedNotes}` : resolvedNotes
+                        ).slice(0, 1000);
+                    }
+                    await openOrder.update(nextOrderFields, { transaction });
+
+                    const [existingCust, allItems, allUnits] = await Promise.all([
+                        dataSource.Customer.findByPk(openOrder.customer_id, {
+                            attributes: ['id', 'name', 'phone'],
+                            transaction,
+                        }),
+                        dataSource.Order_item.findAll({
+                            where: { order_id: openOrder.id },
+                            order: [['id', 'ASC']],
+                            include: [
+                                {
+                                    model: dataSource.Menu_item,
+                                    as: 'menuItem',
+                                    attributes: ['id', 'name', 'category', 'ingredients', 'price'],
+                                },
+                            ],
+                            transaction,
+                        }),
+                        dataSource.Order_unit_item
+                            ? dataSource.Order_unit_item.findAll({
+                                  where: { order_id: openOrder.id },
+                                  order: [['id', 'ASC']],
+                                  transaction,
+                              })
+                            : Promise.resolve([]),
+                    ]);
+
+                    return {
+                        ...openOrder.toJSON(),
+                        appended: true,
+                        Customer: existingCust
+                            ? existingCust.toJSON()
+                            : { id: openOrder.customer_id, name: customer_name, phone: null },
+                        order_items: allItems.map((oi) => oi.toJSON()),
+                        unit_items: allUnits.map((ui) =>
+                            typeof ui.toJSON === 'function' ? ui.toJSON() : ui
+                        ),
+                        addons: resolvedAddons,
+                    };
+                }
+
+                const customer = await dataSource.Customer.create(
+                    {
+                        name: customer_name,
+                        phone: null,
+                        password: null,
+                        cpf: null,
+                        address: null,
+                        role: 'user',
+                    },
+                    { transaction }
+                );
+
                 const newOrder = await this.entityService.createRegistry(
                     {
                         customer_id: Number(customer.id),
@@ -1441,6 +1894,7 @@ class OrderController extends Controller {
                                 ? Number(requestedItems[0].menu_item_id)
                                 : null,
                         total_amount: serverTotalAmount,
+                        discount_amount: 0,
                         delivery_fee: 0,
                         delivery_fee_to_be_arranged: false,
                         delivery_address: null,
@@ -1492,6 +1946,7 @@ class OrderController extends Controller {
 
                 return {
                     ...newOrder.toJSON(),
+                    appended: false,
                     Customer: {
                         id: customer.id,
                         name: customer.name,
@@ -1517,7 +1972,14 @@ class OrderController extends Controller {
                 };
             });
 
-            this._triggerAutoPrint(createdOrderPayload.id);
+            if (createdOrderPayload.appended) {
+                this._triggerAdditionPrint(createdOrderPayload.id, {
+                    addedItems: appendedAdditionPrintItems,
+                    additionNote: notes || null,
+                });
+            } else {
+                this._triggerAutoPrint(createdOrderPayload.id, { orderType: 'dine_in' });
+            }
             return res.status(201).json(createdOrderPayload);
         } catch (erro) {
             return next(erro);
@@ -1558,25 +2020,63 @@ class OrderController extends Controller {
                 }
 
                 const now = new Date();
-                let totalAmount = 0;
+                let grossTableTotal = 0;
                 const orderIds = [];
 
                 for (const order of openOrders) {
-                    totalAmount = Number((totalAmount + Number(order.total_amount || 0)).toFixed(2));
+                    const orderGross = Number(
+                        (
+                            Number(order.total_amount || 0) + Number(order.discount_amount || 0)
+                        ).toFixed(2)
+                    );
+                    grossTableTotal = Number((grossTableTotal + orderGross).toFixed(2));
                     orderIds.push(Number(order.id));
                 }
+
+                const { discountAmount: totalDiscountAmount, finalTotalAmount: totalAmount } =
+                    resolveOrderDiscount({
+                        itemsSubtotal: grossTableTotal,
+                        deliveryFee: 0,
+                        discountType: req.body ? req.body.discount_type : null,
+                        discountValue: req.body ? req.body.discount_value : null,
+                    });
 
                 if (splitPayments) {
                     validateAndNormalizeOrderPayments(splitPayments, totalAmount);
                 }
 
-                for (const order of openOrders) {
+                let remainingDiscount = totalDiscountAmount;
+                const netByOrderId = new Map();
+                for (let idx = 0; idx < openOrders.length; idx += 1) {
+                    const order = openOrders[idx];
+                    const orderGross = Number(
+                        (
+                            Number(order.total_amount || 0) + Number(order.discount_amount || 0)
+                        ).toFixed(2)
+                    );
+                    let orderDiscount = 0;
+                    if (totalDiscountAmount > 0 && grossTableTotal > 0) {
+                        if (idx === openOrders.length - 1) {
+                            orderDiscount = Number(remainingDiscount.toFixed(2));
+                        } else {
+                            orderDiscount = Number(
+                                ((orderGross / grossTableTotal) * totalDiscountAmount).toFixed(2)
+                            );
+                            const maxForOrder = Math.max(0, Number((orderGross - 0.01).toFixed(2)));
+                            orderDiscount = Math.min(orderDiscount, maxForOrder);
+                            remainingDiscount = Number((remainingDiscount - orderDiscount).toFixed(2));
+                        }
+                    }
+                    const orderNet = Number(Math.max(0.01, orderGross - orderDiscount).toFixed(2));
+                    netByOrderId.set(Number(order.id), orderNet);
                     await order.update(
                         {
                             paid: true,
                             paid_at: now,
                             status: 'Entregue',
                             payment_method: paymentMethod,
+                            discount_amount: orderDiscount,
+                            total_amount: orderNet,
                         },
                         { transaction }
                     );
@@ -1599,7 +2099,7 @@ class OrderController extends Controller {
                         await this.cashRegisterServices.recordOrderPaymentsIfOpen({
                             order: {
                                 id: order.id,
-                                total_amount: Number(order.total_amount || 0),
+                                total_amount: netByOrderId.get(Number(order.id)) || Number(order.total_amount || 0),
                                 payment_method: paymentMethod,
                                 paid: true,
                             },
@@ -1612,6 +2112,7 @@ class OrderController extends Controller {
                 return {
                     table_number: Number(tableNum),
                     closed_count: openOrders.length,
+                    discount_amount: totalDiscountAmount,
                     total_amount: totalAmount,
                     order_ids: orderIds,
                     payment_method: paymentMethod,

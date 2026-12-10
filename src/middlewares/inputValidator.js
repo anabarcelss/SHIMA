@@ -1,6 +1,7 @@
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
 const { resolveCanonicalAddon } = require('../cfg/addonCatalog.js');
 const { validateBusinessHours } = require('../cfg/storeSchedule.js');
+const { normalizeDiscountType } = require('../cfg/discountRules.js');
 
 const DEFAULT_PAGE_LIMIT = 20;
 const MAX_PAGE_LIMIT = 100;
@@ -859,6 +860,68 @@ function extractValidatedAddonsList(rawAddons) {
     return { items };
 }
 
+// Sanitiza e valida campos opcionais de desconto (discount_type + discount_value / discount_amount / discount_percent)
+function extractValidatedDiscountFields(raw, cleaned) {
+    const rawTypeCandidate =
+        raw.discount_type !== undefined ? raw.discount_type : raw.discountType;
+    const rawValCandidate =
+        raw.discount_value !== undefined ? raw.discount_value : raw.discountValue;
+    const hasAmountShortcut = raw.discount_amount !== undefined;
+    const hasPercentShortcut = raw.discount_percent !== undefined;
+
+    if (
+        rawTypeCandidate === undefined &&
+        rawValCandidate === undefined &&
+        !hasAmountShortcut &&
+        !hasPercentShortcut
+    ) {
+        return null;
+    }
+
+    let resolvedType = 'amount';
+    let candidateValue = rawValCandidate;
+
+    if (hasPercentShortcut && hasAmountShortcut) {
+        return 'Informe apenas discount_amount ou discount_percent, não ambos.';
+    }
+    if (hasPercentShortcut) {
+        resolvedType = 'percent';
+        if (candidateValue === undefined) candidateValue = raw.discount_percent;
+    } else if (hasAmountShortcut) {
+        resolvedType = 'amount';
+        if (candidateValue === undefined) candidateValue = raw.discount_amount;
+    }
+
+    if (rawTypeCandidate !== undefined && rawTypeCandidate !== null && String(rawTypeCandidate).trim() !== '') {
+        const normalized = normalizeDiscountType(String(rawTypeCandidate));
+        if (!normalized) {
+            return 'Tipo de desconto inválido. Use valor (amount) ou porcentagem (percent).';
+        }
+        resolvedType = normalized;
+    }
+
+    if (candidateValue === null || candidateValue === '' || candidateValue === undefined) {
+        cleaned.discount_type = resolvedType;
+        cleaned.discount_value = 0;
+        return null;
+    }
+
+    if (typeof candidateValue === 'string') {
+        candidateValue = candidateValue.replace(/R\$|%/gi, '').replace(/\s+/g, '').replace(',', '.');
+    }
+    const parsed = parseValidNumber(candidateValue);
+    if (Number.isNaN(parsed) || parsed < 0 || parsed > 100000) {
+        return 'Valor de desconto inválido.';
+    }
+    if (resolvedType === 'percent' && parsed > 100) {
+        return 'Porcentagem de desconto inválida: informe entre 0% e 100%.';
+    }
+
+    cleaned.discount_type = resolvedType;
+    cleaned.discount_value = Number(parsed.toFixed(2));
+    return null;
+}
+
 // Sanitiza e valida os campos base do model Order (usado em criação e atualização)
 function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
     const cleaned = {};
@@ -978,19 +1041,50 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         } else {
             return { error: 'order_items_id deve ser um inteiro positivo' };
         }
-    } else if (raw.order_items !== undefined || raw.order_items_id !== undefined) {
-        if (raw.order_items !== undefined) {
-            const { items, error } = extractValidatedOrderItemsList(raw.order_items);
-            if (error) {
-                return { error };
+    } else {
+        if (raw.unit_items !== undefined) {
+            if (Array.isArray(raw.unit_items) && raw.unit_items.length === 0) {
+                cleaned.unit_items = [];
+            } else {
+                const { items: unitItems, error: unitError } = extractValidatedUnitItemsList(raw.unit_items);
+                if (unitError) {
+                    return { error: unitError };
+                }
+                cleaned.unit_items = unitItems;
             }
-            cleaned.order_items = items;
-            cleaned.order_items_id = items[0].menu_item_id;
-        } else {
-            if (!isValidPositiveInt(raw.order_items_id)) {
-                return { error: 'order_items_id deve ser um inteiro positivo' };
+        }
+
+        if (raw.addons !== undefined) {
+            if (Array.isArray(raw.addons) && raw.addons.length === 0) {
+                cleaned.addons = [];
+            } else {
+                const { items: addonsList, error: addonsError } = extractValidatedAddonsList(raw.addons);
+                if (addonsError) {
+                    return { error: addonsError };
+                }
+                cleaned.addons = addonsList;
             }
-            cleaned.order_items_id = Number(String(raw.order_items_id).trim());
+        }
+
+        if (raw.order_items !== undefined || raw.order_items_id !== undefined) {
+            if (raw.order_items !== undefined) {
+                if (Array.isArray(raw.order_items) && raw.order_items.length === 0) {
+                    cleaned.order_items = [];
+                    cleaned.order_items_id = null;
+                } else {
+                    const { items, error } = extractValidatedOrderItemsList(raw.order_items);
+                    if (error) {
+                        return { error };
+                    }
+                    cleaned.order_items = items;
+                    cleaned.order_items_id = items[0].menu_item_id;
+                }
+            } else {
+                if (!isValidPositiveInt(raw.order_items_id)) {
+                    return { error: 'order_items_id deve ser um inteiro positivo' };
+                }
+                cleaned.order_items_id = Number(String(raw.order_items_id).trim());
+            }
         }
     }
 
@@ -1250,6 +1344,11 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
             ...cleanedDeliveryAddr,
             _needsViaCepAutoFill: Boolean(needsViaCepAutoFill),
         };
+    }
+
+    const discountError = extractValidatedDiscountFields(raw, cleaned);
+    if (discountError) {
+        return { error: discountError };
     }
 
     return { cleaned, usedItemsAsOrderItems };
@@ -3555,6 +3654,20 @@ function validatePublicTableOrderInput(req, res, next) {
         cleaned.order_items_id = null;
     }
 
+    if (raw.order_id !== undefined && raw.order_id !== null) {
+        if (!isValidPositiveInt(raw.order_id)) {
+            return next(new RequisicaoIncorreta('order_id deve ser um inteiro positivo'));
+        }
+        cleaned.order_id = Number(String(raw.order_id).trim());
+    }
+
+    if (raw.append_to_open_order !== undefined) {
+        if (typeof raw.append_to_open_order !== 'boolean') {
+            return next(new RequisicaoIncorreta('Campo append_to_open_order deve ser booleano'));
+        }
+        cleaned.append_to_open_order = raw.append_to_open_order;
+    }
+
     if (raw.notes !== undefined && raw.notes !== null) {
         if (typeof raw.notes !== 'string') {
             return next(new RequisicaoIncorreta('Formato inválido para observações'));
@@ -3633,6 +3746,11 @@ function validateCloseTableInput(req, res, next) {
         }
     }
 
+    const closeDiscountErr = extractValidatedDiscountFields(raw, cleaned);
+    if (closeDiscountErr) {
+        return next(new RequisicaoIncorreta(closeDiscountErr));
+    }
+
     req.body = cleaned;
     return next();
 }
@@ -3658,6 +3776,20 @@ function validateOpenCashRegisterInput(req, res, next) {
         initial_balance: Number(parsedInitial.toFixed(2)),
     };
 
+    if (raw.order_id !== undefined && raw.order_id !== null) {
+        if (!isValidPositiveInt(raw.order_id)) {
+            return next(new RequisicaoIncorreta('order_id deve ser um inteiro positivo'));
+        }
+        cleaned.order_id = Number(String(raw.order_id).trim());
+    }
+
+    if (raw.append_to_open_order !== undefined) {
+        if (typeof raw.append_to_open_order !== 'boolean') {
+            return next(new RequisicaoIncorreta('Campo append_to_open_order deve ser booleano'));
+        }
+        cleaned.append_to_open_order = raw.append_to_open_order;
+    }
+
     if (raw.notes !== undefined && raw.notes !== null) {
         if (typeof raw.notes !== 'string') {
             return next(new RequisicaoIncorreta('Formato inválido para observação'));
@@ -3681,6 +3813,20 @@ function validateCloseCashRegisterInput(req, res, next) {
     }
     const raw = stripDangerousKeys(rawBody);
     const cleaned = {};
+
+    if (raw.order_id !== undefined && raw.order_id !== null) {
+        if (!isValidPositiveInt(raw.order_id)) {
+            return next(new RequisicaoIncorreta('order_id deve ser um inteiro positivo'));
+        }
+        cleaned.order_id = Number(String(raw.order_id).trim());
+    }
+
+    if (raw.append_to_open_order !== undefined) {
+        if (typeof raw.append_to_open_order !== 'boolean') {
+            return next(new RequisicaoIncorreta('Campo append_to_open_order deve ser booleano'));
+        }
+        cleaned.append_to_open_order = raw.append_to_open_order;
+    }
 
     if (raw.notes !== undefined && raw.notes !== null) {
         if (typeof raw.notes !== 'string') {

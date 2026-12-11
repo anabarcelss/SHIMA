@@ -1523,7 +1523,11 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                     targetCustomerId = existingSilent.id
                 }
-                if (authUser.role === 'admin' && body.require_open_cash_register === true) {
+                const preResolvedPaid =
+                    body.paid !== undefined
+                        ? Boolean(body.paid)
+                        : (body.payment_method || body.paymentMethod) !== 'Não confirmada'
+                if (authUser.role === 'admin' && body.require_open_cash_register === true && preResolvedPaid !== false) {
                     if (!state.cashRegisters.some((r) => r.status === 'open')) {
                         sendJson(res, 409, {
                             msg: 'Caixa fechado. Abra o caixa antes de registrar recebimentos ou movimentações no PDV.',
@@ -1549,7 +1553,9 @@ async function createMockBackendServer(initialOptions = {}) {
                     typeof body.preorder_note === 'string' && body.preorder_note.trim()
                         ? body.preorder_note.trim().slice(0, 255)
                         : null
-                const metodo = body.payment_method || body.paymentMethod || 'Pix'
+                const defaultMethodUnpaid =
+                    body.paid === false || String(body.origin || '').trim().toLowerCase() === 'pdv'
+                const metodo = body.payment_method || body.paymentMethod || (defaultMethodUnpaid ? 'Não confirmada' : 'Pix')
                 const metodosAuto = new Set(['Dinheiro', 'Cartão Crédito', 'Cartão Débito', 'Cartão Crédito e Débito', 'Voucher'])
                 let statusInicial = isPreorder ? 'Pendente' : (metodosAuto.has(metodo) ? 'Confirmado' : 'Pendente')
                 if (authUser.role === 'admin' && body.status) {
@@ -2287,7 +2293,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     const splitPayments = Array.isArray(nextPayload.payments) ? nextPayload.payments : null
                     delete nextPayload.payments
                     delete nextPayload.require_open_cash_register
-                    if (body.require_open_cash_register === true && (nextPayload.paid === true || Boolean(prevOrder.paid))) {
+                    if (body.require_open_cash_register === true && nextPayload.paid === true) {
                         const openRegCheck = state.cashRegisters.find((r) => r.status === 'open')
                         if (!openRegCheck) {
                             sendJson(res, 409, {
@@ -2305,13 +2311,32 @@ async function createMockBackendServer(initialOptions = {}) {
                         }
                     }
 
+                    const nextTotalFinal =
+                        nextPayload.total_amount !== undefined ? Number(nextPayload.total_amount) : Number(prevOrder.total_amount || 0)
+                    const totalAumentouSemPagar =
+                        Boolean(prevOrder.paid) &&
+                        nextTotalFinal > Number(prevOrder.total_amount || 0) + 0.009 &&
+                        nextPayload.paid !== true &&
+                        !(Array.isArray(splitPayments) && splitPayments.length > 0) &&
+                        (nextPayload.status || prevOrder.status) !== 'Cancelado'
+                    if (totalAumentouSemPagar) {
+                        nextPayload.paid = false
+                        nextPayload.paid_at = null
+                        if (!nextPayload.payment_method) {
+                            nextPayload.payment_method = 'Não confirmada'
+                        }
+                    } else if (nextPayload.paid === false && !nextPayload.payment_method) {
+                        nextPayload.payment_method = 'Não confirmada'
+                    }
+
                     state.orders[idx] = { ...prevOrder, ...nextPayload }
                     const totalMudou = Math.abs(Number(state.orders[idx].total_amount || 0) - Number(prevOrder.total_amount || 0)) > 0.009
-                    const recobrandoPedidoPago =
-                        Boolean(prevOrder.paid) &&
-                        nextPayload.paid !== false &&
+                    const quitandoOuRecobrando =
                         state.orders[idx].status !== 'Cancelado' &&
-                        (totalMudou || (Array.isArray(splitPayments) && splitPayments.length > 0))
+                        (nextPayload.paid === true ||
+                            (Boolean(prevOrder.paid) &&
+                                nextPayload.paid !== false &&
+                                (totalMudou || (Array.isArray(splitPayments) && splitPayments.length > 0))))
                     if (body.status === 'Cancelado' && prevStatus !== 'Cancelado') {
                         for (const mov of state.cashMovements) {
                             if (Number(mov.order_id) === Number(orderId) && !mov.is_reversed) {
@@ -2325,23 +2350,15 @@ async function createMockBackendServer(initialOptions = {}) {
                                 menu.stock += Number(oi.quantity || 1)
                             }
                         }
-                    } else if (recobrandoPedidoPago) {
+                    } else if (quitandoOuRecobrando) {
+                        if (!prevOrder.paid) {
+                            state.orders[idx].paid_at = new Date().toISOString()
+                        }
                         for (const mov of state.cashMovements) {
                             if (Number(mov.order_id) === Number(orderId) && !mov.is_reversed) {
                                 mov.is_reversed = true
                             }
                         }
-                        const openReg = state.cashRegisters.find((r) => r.status === 'open')
-                        registrarPagamentosCaixaMock(
-                            openReg,
-                            orderId,
-                            state.orders[idx].total_amount,
-                            state.orders[idx].payment_method || 'Pix',
-                            splitPayments,
-                            authUser.name
-                        )
-                    } else if (nextPayload.paid === true && !prevOrder.paid && state.orders[idx].status !== 'Cancelado') {
-                        state.orders[idx].paid_at = new Date().toISOString()
                         const openReg = state.cashRegisters.find((r) => r.status === 'open')
                         registrarPagamentosCaixaMock(
                             openReg,
@@ -2764,6 +2781,8 @@ async function createMockBackendServer(initialOptions = {}) {
                         ticketType: t,
                         reprint: isManualReprint,
                         courier_name: order.courier_name || null,
+                        paid: order.paid !== false,
+                        payment_method: order.paid === false ? 'Não confirmada' : (order.payment_method || 'Não confirmada'),
                     })
                 }
                 sendJson(res, 200, { msg: `Impressão enviada para pedido #${orderId}.`, orderId, ticketTypes: types })
@@ -2993,7 +3012,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     origin: 'site',
                     whatsapp_status: 'skipped',
                     whatsapp_error: null,
-                    payment_method: 'Pix',
+                    payment_method: 'Não confirmada',
                     paid: false,
                     paid_at: null,
                     notes: body.notes ?? null,

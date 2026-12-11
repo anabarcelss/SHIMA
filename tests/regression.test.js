@@ -3746,4 +3746,36 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal(parsedDrafts[0].customer.password, undefined)
         assert.deepEqual(Object.keys(parsedDrafts[0].customer).sort(), ['id', 'name'])
     })
+
+    it('REG-069: html/pdv.html remove seleção automática de pagamento no F12 e api.js exibe mensagens reais para erros HTTP 409 sem mascarar caixa fechado', () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+
+        assert.equal(pdvHtml.includes('id="pdvPagamento"'), false, 'html/pdv.html não deve pré-selecionar pagamento no F12')
+        assert.equal(pdvHtml.includes('id="pdvPixConfirmado"'), false, 'html/pdv.html não deve ter checkbox automático de pagamento confirmado no F12')
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false)
+        assert.equal(/\.innerHTML\b/.test(pdvJs), false)
+
+        const loginPage = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        const api = loginPage.context.window.SHIMA_API
+
+        assert.equal(
+            api.obterMensagemErroSegura(409, {
+                msg: 'Caixa fechado. Abra o caixa antes de registrar recebimentos ou movimentações no PDV.',
+            }),
+            'Caixa fechado. Abra o caixa antes de registrar recebimentos ou movimentações no PDV.'
+        )
+        assert.equal(
+            api.obterMensagemErroSegura(409, { msg: 'Já existe um caixa aberto no momento.' }),
+            'Já existe um caixa aberto no momento.'
+        )
+        assert.equal(
+            api.obterMensagemErroSegura(409, { msg: 'Envio de WhatsApp já está em andamento para este pedido.' }),
+            'Envio de WhatsApp já está em andamento para este pedido.'
+        )
+        assert.equal(
+            api.obterMensagemErroSegura(409, { msg: 'ER_ROW_IS_REFERENCED_2 SequelizeForeignKeyConstraintError' }),
+            'Este registro está vinculado a outros dados e não pode ser removido.'
+        )
+    })
 })

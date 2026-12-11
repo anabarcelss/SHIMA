@@ -252,6 +252,8 @@
             'Não há nenhum caixa aberto para fechar.',
         'Não é possível excluir o saldo inicial de abertura do caixa.':
             'Não é possível excluir o saldo inicial de abertura do caixa.',
+        'Envio de WhatsApp já está em andamento para este pedido.':
+            'Envio de WhatsApp já está em andamento para este pedido.',
         'QR Code ou token da mesa inválido ou expirado.':
             'QR Code da mesa inválido ou expirado. Escaneie o código da sua mesa novamente.',
         'Informe seu nome para o pedido na mesa':
@@ -636,6 +638,12 @@
             return 'Registro não encontrado.'
         }
         if (status === 409) {
+            if (dados && typeof dados.msg === 'string') {
+                const msgLimpa = dados.msg.trim()
+                if (Object.prototype.hasOwnProperty.call(MENSAGENS_VALIDACAO_SEGURAS, msgLimpa)) {
+                    return MENSAGENS_VALIDACAO_SEGURAS[msgLimpa]
+                }
+            }
             return 'Este registro está vinculado a outros dados e não pode ser removido.'
         }
         if (status === 413) {

@@ -1807,12 +1807,11 @@ function abrirModalPagamentoPdv() {
     if (BTN_PDV_PAGAMENTO_TAXAS_F10) BTN_PDV_PAGAMENTO_TAXAS_F10.hidden = false
     sincronizarCamposDescontoPdv()
 
-    // Ao reabrir pedido já pago, pré-carrega o valor pago anteriormente para o campo "Falta" exibir apenas a diferença
+    // Ao reabrir pedido já pago ou parcialmente pago (após adição de item), pré-carrega os valores já pagos
+    // para que o campo "Falta" exiba apenas a diferença pendente
     if (
         Number.isInteger(pedidoEmEdicaoId) &&
         pedidoEmEdicaoId >= 1 &&
-        pedidoEmEdicaoPagoOriginalPdv &&
-        pedidoEmEdicaoTotalOriginalPdv > 0 &&
         !pedidoEmEdicaoPagamentosPreCarregadosPdv &&
         pagamentosPdv.length === 0
     ) {
@@ -1828,7 +1827,7 @@ function abrirModalPagamentoPdv() {
                 : []
         const somaMovs = Math.round(movsCaixa.reduce((acc, m) => acc + Number(m.amount || 0), 0) * 100) / 100
 
-        if (movsCaixa.length > 0 && Math.abs(somaMovs - pedidoEmEdicaoTotalOriginalPdv) <= 0.02) {
+        if (movsCaixa.length > 0 && somaMovs > 0) {
             for (const mov of movsCaixa) {
                 const metodoApiMov = String(mov.payment_method || 'Pix')
                 const chaveMov = mapearMetodoApiParaChavePdv(metodoApiMov)
@@ -1846,7 +1845,8 @@ function abrirModalPagamentoPdv() {
                     nsu: '',
                 })
             }
-        } else {
+            pedidoEmEdicaoPagamentosPreCarregadosPdv = true
+        } else if (pedidoEmEdicaoPagoOriginalPdv && pedidoEmEdicaoTotalOriginalPdv > 0) {
             const chaveOrig = mapearMetodoApiParaChavePdv(pedidoEmEdicaoMetodoOriginalPdv)
             const cfgOrig = METODOS_PAGAMENTO_PDV[chaveOrig] || METODOS_PAGAMENTO_PDV.pix
             pagamentosPdv.push({
@@ -1861,8 +1861,8 @@ function abrirModalPagamentoPdv() {
                 aut: '',
                 nsu: '',
             })
+            pedidoEmEdicaoPagamentosPreCarregadosPdv = true
         }
-        pedidoEmEdicaoPagamentosPreCarregadosPdv = true
     }
 
     if (TITULO_MODAL_PDV_PAGAMENTO) {
@@ -2141,28 +2141,26 @@ async function finalizarPedidoPdv(opcoes = {}) {
 
     const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
     const encomendaAtiva = Boolean(PDV_ENCOMENDA && PDV_ENCOMENDA.checked)
-    const pixConfirmado = Boolean(PDV_PIX_CONFIRMADO && PDV_PIX_CONFIRMADO.checked)
 
+    // Pagamento só é considerado realizado quando o caixa conclui pela tela PAGAMENTO (F5)
     const consolidado = viaModalPag && pagamentosPdv.length > 0 ? consolidarPagamentoModalPdv() : null
-    const pagamento = consolidado ? consolidado.metodoApi : (PDV_PAGAMENTO ? PDV_PAGAMENTO.value : 'Pix')
+    const pagamentoRealizado = Boolean(viaModalPag && consolidado && !manterEmAberto)
+    const pagamento = pagamentoRealizado ? consolidado.metodoApi : 'Não confirmada'
     const estaEditando = Number.isInteger(pedidoEmEdicaoId) && pedidoEmEdicaoId >= 1
-    const ehContaMesaEmAberto = manterEmAberto || (modalidade === 'dine_in' && !viaModalPag && !pixConfirmado)
 
     const corpo = {
         order_type: modalidade,
         payment_method: pagamento,
-        status: ehContaMesaEmAberto
-            ? 'Em preparo'
-            : encomendaAtiva || (!viaModalPag && pagamento === 'Pix' && !pixConfirmado)
-              ? (modalidade === 'dine_in' ? 'Em preparo' : 'Pendente')
-              : 'Confirmado',
-        paid: !ehContaMesaEmAberto,
+        status: pagamentoRealizado
+            ? (encomendaAtiva ? (modalidade === 'dine_in' ? 'Em preparo' : 'Pendente') : 'Confirmado')
+            : (encomendaAtiva ? 'Pendente' : 'Em preparo'),
+        paid: pagamentoRealizado,
     }
     if (!estaEditando) {
         corpo.origin = 'pdv'
         corpo.customer_id = Number(clientePdvSelecionado.id)
     }
-    if (corpo.paid) {
+    if (pagamentoRealizado) {
         corpo.require_open_cash_register = true
     }
     if (viaModalPag && Array.isArray(pagamentosPdv) && pagamentosPdv.length > 0) {

@@ -815,15 +815,8 @@
                         </select>
                     </label>
                     <label class="field-col">
-                        Pagamento rápido
-                        <select id="pdvPagamento">
-                            <option value="Pix">Pix</option>
-                            <option value="Dinheiro">Dinheiro</option>
-                            <option value="Cartão Crédito">Cartão Crédito</option>
-                            <option value="Cartão Débito">Cartão Débito</option>
-                            <option value="Cartão Crédito e Débito">Cartão Crédito e Débito</option>
-                            <option value="Voucher">Voucher</option>
-                        </select>
+                        Troco para (opcional)
+                        <input type="text" id="pdvTrocoPara" inputmode="decimal" placeholder="Ex: 100,00">
                     </label>
                 </div>
 
@@ -875,17 +868,6 @@
                     <label class="field-col">
                         Número da mesa *
                         <input type="text" id="pdvMesa" maxlength="20" value="01" placeholder="Ex: 04">
-                    </label>
-                </div>
-
-                <div class="form-grid-2">
-                    <label class="order-check-inline">
-                        <input type="checkbox" id="pdvPixConfirmado" checked>
-                        <span>Pagamento já confirmado no caixa</span>
-                    </label>
-                    <label class="field-col">
-                        Troco para (opcional)
-                        <input type="text" id="pdvTrocoPara" inputmode="decimal" placeholder="Ex: 100,00">
                     </label>
                 </div>
 

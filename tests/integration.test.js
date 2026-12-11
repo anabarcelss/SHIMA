@@ -4015,4 +4015,174 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('229,90'))
         assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
     })
+
+    it('T-FE-19: PDV sem pagamento automático na criação, F9 imprime como Não confirmada mesmo com caixa fechado, erro 409 real de caixa fechado e adição pendente em pedido já pago', async () => {
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+        mockServer.state.sentPrints.length = 0
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(91)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin TFE19',
+            cpf: cpfAdmin,
+            phone: '5527999997791',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente Fluxo Pagamento TFE19',
+            cpf: null,
+            phone: '27999771919',
+            role: 'user',
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin TFE19' }) },
+        })
+        await pdvPage.flushAsync(140)
+
+        // 1) Caixa FECHADO: cria comanda (Retirada, 1x Yakisoba R$ 38) e clica em Imprimir (F9) antes de pagar
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Fluxo Pagamento TFE19')
+        await pdvPage.flushAsync(260)
+        await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(60)
+        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
+        await pdvPage.setInput('#pdvModalidade', 'pickup')
+        await pdvPage.document.querySelector('#btnPdvAplicarOpcoes').click()
+
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(140)
+
+        assert.equal(mockServer.state.orders.length, 1, 'F9 antes do pagamento deve criar o pedido mesmo com caixa fechado')
+        const pedido1 = mockServer.state.orders[0]
+        assert.equal(pedido1.paid, false, 'Pedido impresso antes do pagamento deve ficar paid: false')
+        assert.equal(pedido1.payment_method, 'Não confirmada')
+        const printAntesPag = mockServer.state.sentPrints.at(-1)
+        assert.ok(printAntesPag)
+        assert.equal(printAntesPag.payment_method, 'Não confirmada')
+
+        // 2) Reabre via F6 e tenta fechar pagamento com Caixa ainda FECHADO -> mostra erro REAL de caixa fechado (não 'vinculado a outros dados')
+        await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+        await pdvPage.flushAsync(100)
+        const rowPed1 = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedido1.id}"]`)
+        assert.ok(rowPed1 && rowPed1.textContent.includes('Não'))
+        await rowPed1.click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(100)
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(120)
+
+        assert.equal(pdvPage.document.querySelector('#modalPdvPagamento').open, true)
+        const msgCaixaFechado = pdvPage.document.querySelector('#mensagemModalPdvPagamento').textContent
+        assert.ok(
+            msgCaixaFechado.includes('Caixa fechado'),
+            `Deveria mostrar mensagem real de caixa fechado, mostrou: ${msgCaixaFechado}`
+        )
+        assert.equal(msgCaixaFechado.includes('vinculado a outros dados'), false)
+        await pdvPage.document.querySelector('#btnPdvPagamentoVoltar').click()
+        await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+        await pdvPage.flushAsync(80)
+
+        // 3) Abre o Caixa com R$ 100,00, reabre o pedido via F6 e paga R$ 38,00 no Pix
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.setInput('#pdvCaixaSaldoInicial', '100,00')
+        await pdvPage.document.querySelector('#btnPdvAbrirCaixaF2').click()
+        await pdvPage.flushAsync(120)
+
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedido1.id}"]`).click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(100)
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(140)
+
+        assert.equal(mockServer.state.orders[0].paid, true)
+        assert.equal(mockServer.state.orders[0].payment_method, 'Pix')
+
+        // 4) Reabre o pedido já pago, adiciona 1x Temaki (29,50 -> 67,50) e clica em Imprimir (F9) SEM pagar a diferença
+        await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedido1.id}"]`).click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(100)
+
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Temaki')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(140)
+
+        assert.equal(mockServer.state.orders[0].paid, false, 'Adicionar item sem pagar diferença deve voltar paid para false')
+        assert.equal(mockServer.state.orders[0].payment_method, 'Não confirmada')
+        assert.equal(mockServer.state.sentPrints.at(-1).payment_method, 'Não confirmada')
+
+        // Caixa preserva os R$ 38,00 já pagos (TUDO = 138,00)
+        await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(100)
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('138,00'))
+
+        // 5) Reabre via F6, abre F5 -> pré-carrega R$ 38,00 já pagos e mostra Falta: R$ 29,50 -> quita em Dinheiro
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedido1.id}"]`).click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(100)
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        assert.ok(
+            pdvPage.document.querySelector('#pdvPagamentoTotalPago').textContent.includes('38,00'),
+            `Deveria pré-carregar R$ 38,00 já pagos, mostrou: ${pdvPage.document.querySelector('#pdvPagamentoTotalPago').textContent}`
+        )
+        assert.ok(
+            pdvPage.document.querySelector('#pdvPagamentoFalta').textContent.includes('29,50'),
+            `Falta deveria mostrar R$ 29,50, mostrou: ${pdvPage.document.querySelector('#pdvPagamentoFalta').textContent}`
+        )
+
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="dinheiro"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(140)
+
+        assert.equal(mockServer.state.orders[0].paid, true)
+        await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(100)
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoDinheiro').textContent.includes('129,50'))
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('167,50'))
+    })
 })

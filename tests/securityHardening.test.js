@@ -2481,4 +2481,353 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         await discountMigration.down(fakeQi);
         assert.equal(cols.discount_amount, undefined);
     });
+
+    it('BOT-DEDUP-01 (offline): deduplicação em memória no bot/serviço, trava in_progress contra manual:true, /acompanhar-whatsapp e reabertura de comanda paga no Caixa', async () => {
+        const whatsappMod = require('../src/cfg/whatsappWeb.js');
+        const OrderServices = require('../src/services/OrderServices.js');
+        const {
+            acquireDispatchLock,
+            hasActiveOrSentDispatchLock,
+        } = require('../src/services/OrderDispatchLockServices.js');
+        const { dispatchOrderWhatsApp } = require('../src/services/OrderWhatsAppServices.js');
+
+        // 1) whatsappWeb.js deve exportar clearWhatsAppDedupCache e deduplicar chamadas concorrentes/sequenciais e retry pós-timeout
+        assert.equal(typeof whatsappMod.clearWhatsAppDedupCache, 'function');
+        assert.equal(typeof hasActiveOrSentDispatchLock, 'function');
+        whatsappMod.clearWhatsAppDedupCache();
+
+        const origGetOrder = OrderServices.prototype.getOrderWithDetailsById;
+        const origSendMessage = whatsappMod.bot.sendMessage;
+        const origGetNumberId = whatsappMod.bot.getNumberId;
+        const origInfo = whatsappMod.bot.info;
+        const origPupPage = whatsappMod.bot.pupPage;
+        const sendCalls = [];
+
+        try {
+            whatsappMod.bot.info = { wid: { _serialized: '5527999999999@c.us' } };
+            whatsappMod.bot.pupPage = {};
+            whatsappMod.bot.emit('ready');
+            whatsappMod.bot.getNumberId = async (digits) => ({ _serialized: `${digits}@c.us` });
+            whatsappMod.bot.sendMessage = async (chatId, text, opts) => {
+                await new Promise((r) => setTimeout(r, 25));
+                sendCalls.push({ chatId, text, opts });
+                return { id: { _serialized: `dedup-msg-${sendCalls.length}` }, body: text };
+            };
+            OrderServices.prototype.getOrderWithDetailsById = async (orderId) => ({
+                id: Number(orderId),
+                order_date: new Date('2026-12-10T20:00:00.000-03:00'),
+                total_amount: 48.0,
+                delivery_fee: 10.0,
+                discount_amount: 0,
+                order_type: 'delivery',
+                delivery_address: 'Rua Aleixo Netto, 10 - Praia do Canto, Vitória/ES',
+                status: 'Confirmado',
+                payment_method: 'Pix',
+                Customer: { id: 701, name: 'Cliente Dedup', phone: '27999112233' },
+                order_items: [
+                    {
+                        quantity: 1,
+                        unit_price: 38.0,
+                        subtotal: 38.0,
+                        menuItem: { name: 'Yakisoba Clássico', price: 38.0 },
+                    },
+                ],
+                unit_items: [],
+            });
+
+            // (a) Duas chamadas concorrentes + 1 sequencial imediata para o mesmo pedido -> apenas 1 sendMessage
+            const [resA, resB] = await Promise.all([
+                whatsappMod.sendCustomerOrder(7001),
+                whatsappMod.sendCustomerOrder(7001),
+            ]);
+            assert.equal(sendCalls.length, 1, 'Chamadas concorrentes para mesmo orderId devem enviar 1 única mensagem');
+            assert.equal(resA.orderId, 7001);
+            assert.equal(resB.orderId, 7001);
+
+            const resSeq = await whatsappMod.sendCustomerOrder(7001);
+            assert.equal(sendCalls.length, 1, 'Chamada sequencial dentro da janela de deduplicação não deve reenviar');
+            assert.equal(resSeq.deduplicated, true);
+
+            // (b) forceResend: true ou skipDedup: true permite reenvio manual explícito
+            await whatsappMod.sendCustomerOrder(7001, { forceResend: true });
+            assert.equal(sendCalls.length, 2, 'Reenvio manual com forceResend:true deve enviar nova mensagem');
+
+            // (c) Timeout 504 ambíguo em sendMessage protege retry imediato sem duplicar
+            whatsappMod.clearWhatsAppDedupCache();
+            let timeoutCalls = 0;
+            whatsappMod.bot.sendMessage = async () => {
+                timeoutCalls += 1;
+                const err = new Error('Tempo esgotado ao enviar mensagem no WhatsApp.');
+                err.status = 504;
+                throw err;
+            };
+            await assert.rejects(
+                () => whatsappMod.sendCustomerOrder(7002),
+                (err) => err && err.status === 504
+            );
+            const resAfterTimeout = await whatsappMod.sendCustomerOrder(7002);
+            assert.equal(timeoutCalls, 1, 'Retry imediato após timeout 504 ambíguo deve ser deduplicado sem reenviar');
+            assert.equal(resAfterTimeout.deduplicated, true);
+        } finally {
+            OrderServices.prototype.getOrderWithDetailsById = origGetOrder;
+            whatsappMod.bot.sendMessage = origSendMessage;
+            whatsappMod.bot.getNumberId = origGetNumberId;
+            whatsappMod.bot.info = origInfo;
+            whatsappMod.bot.pupPage = origPupPage;
+            whatsappMod.clearWhatsAppDedupCache();
+        }
+
+        // 2) OrderDispatchLockServices.acquireDispatchLock deve bloquear in_progress recente mesmo com manual: true
+        const fakeExistingLock = {
+            order_id: 7003,
+            channel: 'whatsapp',
+            event_type: 'confirmation',
+            status: 'in_progress',
+            attempts: 1,
+            locked_at: new Date(),
+            update: async () => {
+                throw new Error('Não deveria sobrescrever lock in_progress ativo');
+            },
+        };
+        const fakeDbLock = {
+            Order_dispatch_lock: {
+                create: async () => {
+                    const err = new Error('Duplicate');
+                    err.name = 'SequelizeUniqueConstraintError';
+                    throw err;
+                },
+                findOne: async () => fakeExistingLock,
+            },
+            sequelize: {
+                transaction: async (fn) => fn({ LOCK: { UPDATE: 'UPDATE' } }),
+            },
+        };
+        const lockAuto = await acquireDispatchLock(7003, 'whatsapp', 'confirmation', {
+            manual: false,
+            db: fakeDbLock,
+        });
+        assert.equal(lockAuto.acquired, false);
+        assert.equal(lockAuto.reason, 'in_progress');
+
+        const lockManual = await acquireDispatchLock(7003, 'whatsapp', 'confirmation', {
+            manual: true,
+            db: fakeDbLock,
+        });
+        assert.equal(lockManual.acquired, false, 'manual:true também não pode furar um lock in_progress ativo');
+        assert.equal(lockManual.reason, 'in_progress');
+
+        // 3) OrderWhatsAppServices.dispatchOrderWhatsApp com Order_dispatch_lock ausente deduplica concorrentes em memória
+        const origLockModel = dataSource.Order_dispatch_lock;
+        const origOrderFindByPk = dataSource.Order.findByPk;
+        const origOrderUpdate = dataSource.Order.update;
+        let fakeBotCalls = 0;
+        try {
+            dataSource.Order_dispatch_lock = null;
+            dataSource.Order.findByPk = async (id) => ({
+                id: Number(id),
+                status: 'Confirmado',
+                courier_name: null,
+                order_type: 'delivery',
+                whatsapp_status: 'pending',
+                Customer: { id: 10, phone: '27999112233' },
+            });
+            dataSource.Order.update = async () => [1];
+            const fakeBotClient = {
+                getHealth: async () => ({ botReady: true }),
+                sendCustomerOrder: async (oid) => {
+                    fakeBotCalls += 1;
+                    await new Promise((r) => setTimeout(r, 25));
+                    return { orderId: oid, chatId: '5527999112233@c.us' };
+                },
+            };
+            const [d1, d2] = await Promise.all([
+                dispatchOrderWhatsApp(7004, 'confirmation', { botClient: fakeBotClient }),
+                dispatchOrderWhatsApp(7004, 'confirmation', { botClient: fakeBotClient }),
+            ]);
+            assert.equal(fakeBotCalls, 1, 'Fallback em memória deve deduplicar chamadas concorrentes quando tabela de lock estiver indisponível');
+            assert.equal(d1.ok, true);
+            assert.equal(d2.ok, true);
+            assert.equal(Boolean(d1.deduplicated || d2.deduplicated), true);
+        } finally {
+            dataSource.Order_dispatch_lock = origLockModel;
+            dataSource.Order.findByPk = origOrderFindByPk;
+            dataSource.Order.update = origOrderUpdate;
+        }
+
+        // 4) OrderController.trackOrderViaWhatsApp não reenvia se confirmation já foi 'sent'
+        const origTrackLockModel = dataSource.Order_dispatch_lock;
+        let trackBotCalls = 0;
+        try {
+            dataSource.Order_dispatch_lock = {
+                findOne: async ({ where }) => {
+                    if (where && where.event_type === 'confirmation') {
+                        return { status: 'sent', locked_at: new Date() };
+                    }
+                    return null;
+                },
+            };
+            const ctrlTrack = new OrderController({
+                botClient: {
+                    sendCustomerOrder: async () => {
+                        trackBotCalls += 1;
+                        return { orderId: 7005, chatId: '5527@c.us' };
+                    },
+                },
+            });
+            ctrlTrack.entityService = {
+                getOrderWithDetailsById: async () => ({ id: 7005, status: 'Confirmado' }),
+            };
+            let trackStatus = null;
+            let trackBody = null;
+            const fakeRes = {
+                status(code) {
+                    trackStatus = code;
+                    return this;
+                },
+                json(payload) {
+                    trackBody = payload;
+                    return this;
+                },
+            };
+            let trackErr = null;
+            await ctrlTrack.trackOrderViaWhatsApp(
+                { params: { id: '7005' }, user: { id: 10, role: 'user' } },
+                fakeRes,
+                (err) => {
+                    trackErr = err;
+                }
+            );
+            assert.equal(trackErr, null);
+            assert.equal(trackStatus, 200);
+            assert.equal(trackBody && trackBody.skipped, true);
+            assert.equal(trackBotCalls, 0, 'trackOrderViaWhatsApp não deve reenviar quando confirmation já está sent');
+        } finally {
+            dataSource.Order_dispatch_lock = origTrackLockModel;
+        }
+
+        // 5) OrderController.updateData reabrindo pedido já pago: estorna movimentações antigas e grava novo total líquido (e bloqueia 409 com caixa fechado)
+        const origSeqTx = dataSource.sequelize.transaction;
+        const origOrderFindPk = dataSource.Order.findByPk;
+        const origOrderItemFindAll = dataSource.Order_item.findAll;
+        const origOrderItemDestroy = dataSource.Order_item.destroy;
+        const origOrderItemBulkCreate = dataSource.Order_item.bulkCreate;
+        const origOrderUnitFindAll = dataSource.Order_unit_item.findAll;
+        const origMenuItemFindAll = dataSource.Menu_item.findAll;
+        const origMenuItemFindByPk = dataSource.Menu_item.findByPk;
+        try {
+            const reversedIds = [];
+            const recordedCalls = [];
+            let cashOpen = true;
+
+            dataSource.sequelize.transaction = async (fn) => fn({ LOCK: { UPDATE: 'UPDATE' } });
+            dataSource.Order.findByPk = async () => ({
+                id: 7006,
+                customer_id: 20,
+                status: 'Confirmado',
+                order_type: 'delivery',
+                delivery_fee: 10,
+                delivery_fee_to_be_arranged: false,
+                discount_amount: 0,
+                total_amount: 48,
+                payment_method: 'Pix',
+                paid: true,
+                paid_at: new Date(),
+                address_id: 1,
+                delivery_address: 'Rua Aleixo, 10',
+            });
+            dataSource.Order_item.findAll = async () => [
+                { menu_item_id: 2, quantity: 1, unit_price: 38, subtotal: 38, notes: null },
+            ];
+            dataSource.Order_item.destroy = async () => 1;
+            dataSource.Order_item.bulkCreate = async (rows) =>
+                rows.map((r) => ({ ...r, toJSON: () => ({ ...r }) }));
+            dataSource.Order_unit_item.findAll = async () => [];
+            const menuCatalog = {
+                2: { id: 2, name: 'Yakisoba Clássico', price: 38, stock: 20, update: async () => {} },
+                3: { id: 3, name: 'Temaki Salmão', price: 29.5, stock: 20, update: async () => {} },
+            };
+            dataSource.Menu_item.findAll = async ({ where }) =>
+                (where && where.id ? where.id : []).map((mid) => menuCatalog[mid]).filter(Boolean);
+            dataSource.Menu_item.findByPk = async (mid) => menuCatalog[mid] || null;
+
+            const ctrlReopen = new OrderController({ botClient: {} });
+            ctrlReopen.entityService = { updateRegistry: async () => [1] };
+            ctrlReopen._triggerAdditionPrint = () => {};
+            ctrlReopen._triggerAutoPrint = () => {};
+            ctrlReopen.cashRegisterServices = {
+                requireOpenCashRegister: async () => {
+                    if (!cashOpen) {
+                        const BaseError = require('../src/errors/BaseError.js');
+                        throw new BaseError('Abra o caixa antes de registrar pagamentos ou fechar contas.', 409);
+                    }
+                    return { id: 99 };
+                },
+                reverseOrderMovements: async (orderId) => {
+                    reversedIds.push(orderId);
+                    return 1;
+                },
+                recordOrderPaymentsIfOpen: async (payload) => {
+                    recordedCalls.push(payload);
+                    return [{ id: 1 }];
+                },
+            };
+
+            let reopenStatus = null;
+            let reopenBody = null;
+            let reopenErr = null;
+            const reqReopen = {
+                params: { id: '7006' },
+                user: { id: 1, role: 'admin', name: 'Admin Teste' },
+                body: {
+                    order_items: [
+                        { menu_item_id: 2, quantity: 1 },
+                        { menu_item_id: 3, quantity: 1 },
+                    ],
+                    paid: true,
+                    payment_method: 'Pix',
+                    require_open_cash_register: true,
+                    payments: [
+                        { payment_method: 'Pix', amount: 48 },
+                        { payment_method: 'Dinheiro', amount: 30 },
+                    ],
+                },
+            };
+            const resReopen = {
+                status(c) {
+                    reopenStatus = c;
+                    return this;
+                },
+                json(b) {
+                    reopenBody = b;
+                    return this;
+                },
+            };
+            await ctrlReopen.updateData(reqReopen, resReopen, (e) => {
+                reopenErr = e;
+            });
+            assert.equal(reopenErr, null);
+            assert.equal(reopenStatus, 200);
+            assert.equal(Number(reopenBody.total_amount), 77.5);
+            assert.deepEqual(reversedIds, [7006], 'Reabertura de pedido já pago deve estornar movimentações antigas no caixa');
+            assert.equal(recordedCalls.length, 1, 'Reabertura de pedido já pago deve gravar novos pagamentos consolidados no caixa');
+            assert.equal(Number(recordedCalls[0].order.total_amount), 77.5);
+
+            // Com caixa fechado -> 409
+            cashOpen = false;
+            let closedErr = null;
+            await ctrlReopen.updateData(reqReopen, resReopen, (e) => {
+                closedErr = e;
+            });
+            assert.ok(closedErr && closedErr.status === 409, 'Recobrança com caixa fechado deve retornar 409');
+        } finally {
+            dataSource.sequelize.transaction = origSeqTx;
+            dataSource.Order.findByPk = origOrderFindPk;
+            dataSource.Order_item.findAll = origOrderItemFindAll;
+            dataSource.Order_item.destroy = origOrderItemDestroy;
+            dataSource.Order_item.bulkCreate = origOrderItemBulkCreate;
+            dataSource.Order_unit_item.findAll = origOrderUnitFindAll;
+            dataSource.Menu_item.findAll = origMenuItemFindAll;
+            dataSource.Menu_item.findByPk = origMenuItemFindByPk;
+        }
+    });
 });

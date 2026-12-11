@@ -56,7 +56,8 @@ async function acquireDispatchLock(
         return { acquired: false, reason: 'in_progress', signatureHash };
       }
 
-      if (!manual && existing.status === 'in_progress') {
+      const blockInProgress = !manual || channel === 'whatsapp';
+      if (blockInProgress && existing.status === 'in_progress') {
         const lockedAtMs = existing.locked_at ? new Date(existing.locked_at).getTime() : 0;
         if (lockedAtMs > 0 && now.getTime() - lockedAtMs < staleMs) {
           return { acquired: false, reason: 'in_progress', lock: existing, signatureHash };
@@ -177,10 +178,44 @@ async function getLockedPrintTicketTypes(orderId, { db = dataSource } = {}) {
   return locked;
 }
 
+async function hasActiveOrSentDispatchLock(
+  orderId,
+  channel,
+  eventType,
+  { staleMs = 120000, db = dataSource } = {}
+) {
+  const numericOrderId = Number(orderId);
+  if (!Number.isInteger(numericOrderId) || numericOrderId < 1 || !db || !db.Order_dispatch_lock) {
+    return { exists: false, reason: null };
+  }
+  const existing = await db.Order_dispatch_lock.findOne({
+    where: {
+      order_id: numericOrderId,
+      channel,
+      event_type: String(eventType),
+    },
+    attributes: ['status', 'locked_at', 'sent_at'],
+  });
+  if (!existing) {
+    return { exists: false, reason: null };
+  }
+  if (existing.status === 'sent') {
+    return { exists: true, reason: 'already_sent' };
+  }
+  if (existing.status === 'in_progress') {
+    const lockedAtMs = existing.locked_at ? new Date(existing.locked_at).getTime() : 0;
+    if (lockedAtMs > 0 && Date.now() - lockedAtMs < staleMs) {
+      return { exists: true, reason: 'in_progress' };
+    }
+  }
+  return { exists: false, reason: null };
+}
+
 module.exports = {
   computeDispatchSignature,
   acquireDispatchLock,
   markDispatchLockSent,
   markDispatchLockFailed,
   getLockedPrintTicketTypes,
+  hasActiveOrSentDispatchLock,
 };

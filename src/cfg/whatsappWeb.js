@@ -64,8 +64,49 @@ let queuedOperations = 0;
 const chatIdCache = new Map();
 const MAX_CHATID_CACHE_ENTRIES = 500;
 
+// Deduplicação em memória contra disparos duplicados do mesmo pedido/conteúdo no bot
+const inFlightOrderSends = new Map();
+const recentOrderSends = new Map();
+const recentMessageContentSends = new Map();
+const MAX_DEDUP_CACHE_ENTRIES = 1000;
+
 function clearChatIdCache() {
     chatIdCache.clear();
+}
+
+function clearWhatsAppDedupCache() {
+    inFlightOrderSends.clear();
+    recentOrderSends.clear();
+    recentMessageContentSends.clear();
+}
+
+function resolveDedupWindowMs() {
+    return parsePositiveIntEnv('WHATSAPP_DEDUP_WINDOW_MS', 120000);
+}
+
+function resolveTimeoutDedupWindowMs() {
+    return parsePositiveIntEnv('WHATSAPP_TIMEOUT_DEDUP_MS', 60000);
+}
+
+function pruneExpiredCacheEntries(cacheMap, maxSize = MAX_DEDUP_CACHE_ENTRIES) {
+    const now = Date.now();
+    for (const [k, v] of cacheMap.entries()) {
+        if (!v || v.expiresAt <= now) {
+            cacheMap.delete(k);
+        }
+    }
+    while (cacheMap.size >= maxSize) {
+        const oldestKey = cacheMap.keys().next().value;
+        if (oldestKey === undefined) break;
+        cacheMap.delete(oldestKey);
+    }
+}
+
+function computeMessageContentKey(chatId, messageText) {
+    return crypto
+        .createHash('sha256')
+        .update(`${String(chatId || '')}|${String(messageText || '')}`)
+        .digest('hex');
 }
 
 function resolveChatIdCacheTtlMs() {
@@ -733,8 +774,22 @@ async function resolveWhatsAppChatId(rawPhone, { lookupTimeoutMs } = {}) {
     return resolvedChatId;
 }
 
-// Envia mensagem no WhatsApp com timeout explícito e tratamento de falhas de sessão Puppeteer
-async function sendWhatsAppMessage(chatId, messageText, { sendTimeoutMs } = {}) {
+// Envia mensagem no WhatsApp com timeout explícito, deduplicação por conteúdo e tratamento de falhas Puppeteer
+async function sendWhatsAppMessage(chatId, messageText, { sendTimeoutMs, skipDedup = false } = {}) {
+    const contentKey = computeMessageContentKey(chatId, messageText);
+    if (!skipDedup) {
+        const cached = recentMessageContentSends.get(contentKey);
+        if (cached && cached.expiresAt > Date.now()) {
+            return {
+                ...(cached.sentMessage || {}),
+                deduplicated: true,
+            };
+        }
+        if (cached) {
+            recentMessageContentSends.delete(contentKey);
+        }
+    }
+
     const effectiveSendTimeoutMs =
         sendTimeoutMs ?? parsePositiveIntEnv('WHATSAPP_SEND_TIMEOUT_MS', 15000);
     const startedAt = Date.now();
@@ -746,6 +801,11 @@ async function sendWhatsAppMessage(chatId, messageText, { sendTimeoutMs } = {}) 
             504
         );
         consecutiveTimeouts = 0;
+        pruneExpiredCacheEntries(recentMessageContentSends);
+        recentMessageContentSends.set(contentKey, {
+            expiresAt: Date.now() + resolveDedupWindowMs(),
+            sentMessage: sent,
+        });
         return sent;
     } catch (err) {
         const elapsedMs = Date.now() - startedAt;
@@ -753,7 +813,13 @@ async function sendWhatsAppMessage(chatId, messageText, { sendTimeoutMs } = {}) 
         if (!isTestRunner) {
             console.error(`[WhatsApp] Falha em sendMessage após ${elapsedMs}ms:`, lastError);
         }
-        if (err instanceof BaseError && err.status === 504) {
+        if (err && err.status === 504) {
+            // Timeout 504 é ambíguo: o WhatsApp Web pode já ter entregue a mensagem; bloqueia retry imediato
+            pruneExpiredCacheEntries(recentMessageContentSends);
+            recentMessageContentSends.set(contentKey, {
+                expiresAt: Date.now() + resolveTimeoutDedupWindowMs(),
+                sentMessage: { ambiguousTimeout: true },
+            });
             if (!isSyncInProgress()) {
                 consecutiveTimeouts += 1;
                 if (consecutiveTimeouts >= 4) {
@@ -1218,51 +1284,121 @@ async function sendCustomerOrder(orderInput, appOrderData = {}) {
         throw new RequisicaoIncorreta('ID do pedido não informado.');
     }
 
-    const order = await orderServices.getOrderWithDetailsById(orderId);
-    if (!order) {
-        throw new NotFound(`Pedido #${orderId} não encontrado.`);
+    const skipDedup = Boolean(mergedAppData.skipDedup || mergedAppData.forceResend);
+    const numericOrderId = Number(orderId);
+    const dedupKey =
+        Number.isInteger(numericOrderId) && numericOrderId >= 1
+            ? `confirmation:${numericOrderId}`
+            : null;
+
+    if (!skipDedup && dedupKey) {
+        const inFlight = inFlightOrderSends.get(dedupKey);
+        if (inFlight) {
+            const firstRes = await inFlight;
+            return {
+                ...firstRes,
+                deduplicated: true,
+            };
+        }
+        const recent = recentOrderSends.get(dedupKey);
+        if (recent && recent.expiresAt > Date.now()) {
+            return {
+                ...recent.result,
+                deduplicated: true,
+            };
+        }
+        if (recent) {
+            recentOrderSends.delete(dedupKey);
+        }
     }
 
-    const isProdEnv = String(process.env.APP_ENV || '').trim().toLowerCase() === 'production';
-    const rawPhone = isProdEnv
-        ? order.Customer?.phone
-        : (
-              mergedAppData.phone ||
-              mergedAppData.customerPhone ||
-              mergedAppData.customer_phone ||
-              order.Customer?.phone
-          );
-    if (!rawPhone) {
-        throw new RequisicaoIncorreta(
-            'Telefone do cliente não encontrado para envio no WhatsApp.'
-        );
-    }
+    const runSend = async () => {
+        const order = await orderServices.getOrderWithDetailsById(orderId);
+        if (!order) {
+            throw new NotFound(`Pedido #${orderId} não encontrado.`);
+        }
 
-    return enqueueWhatsAppOperation(async () => {
-        await ensureBotSessionReady();
-
-        const lookupStart = Date.now();
-        const chatId = await resolveWhatsAppChatId(rawPhone);
-        const lookupMs = Date.now() - lookupStart;
-
-        const messageText = formatOrderMessage(order, mergedAppData);
-        const sendStart = Date.now();
-        const sentMessage = await sendWhatsAppMessage(chatId, messageText);
-        const sendMs = Date.now() - sendStart;
-
-        if (!isTestRunner) {
-            console.log(
-                `[WhatsApp] Confirmação do pedido #${order.id} enviada (lookup=${lookupMs}ms, send=${sendMs}ms).`
+        const isProdEnv = String(process.env.APP_ENV || '').trim().toLowerCase() === 'production';
+        const rawPhone = isProdEnv
+            ? order.Customer?.phone
+            : (
+                  mergedAppData.phone ||
+                  mergedAppData.customerPhone ||
+                  mergedAppData.customer_phone ||
+                  order.Customer?.phone
+              );
+        if (!rawPhone) {
+            throw new RequisicaoIncorreta(
+                'Telefone do cliente não encontrado para envio no WhatsApp.'
             );
         }
 
-        return {
-            orderId: order.id,
-            chatId,
-            message: messageText,
-            sentMessage,
-        };
-    });
+        return enqueueWhatsAppOperation(async () => {
+            await ensureBotSessionReady();
+
+            const lookupStart = Date.now();
+            const chatId = await resolveWhatsAppChatId(rawPhone);
+            const lookupMs = Date.now() - lookupStart;
+
+            const messageText = formatOrderMessage(order, mergedAppData);
+            const sendStart = Date.now();
+            let sentMessage;
+            try {
+                sentMessage = await sendWhatsAppMessage(chatId, messageText, { skipDedup });
+            } catch (err) {
+                if (err && err.status === 504 && dedupKey) {
+                    pruneExpiredCacheEntries(recentOrderSends);
+                    recentOrderSends.set(dedupKey, {
+                        expiresAt: Date.now() + resolveTimeoutDedupWindowMs(),
+                        result: {
+                            orderId: order.id,
+                            chatId,
+                            message: messageText,
+                            sentMessage: null,
+                            ambiguousTimeout: true,
+                        },
+                    });
+                }
+                throw err;
+            }
+            const sendMs = Date.now() - sendStart;
+
+            if (!isTestRunner) {
+                console.log(
+                    `[WhatsApp] Confirmação do pedido #${order.id} enviada (lookup=${lookupMs}ms, send=${sendMs}ms).`
+                );
+            }
+
+            const result = {
+                orderId: order.id,
+                chatId,
+                message: messageText,
+                sentMessage,
+            };
+            if (dedupKey) {
+                pruneExpiredCacheEntries(recentOrderSends);
+                recentOrderSends.set(dedupKey, {
+                    expiresAt: Date.now() + resolveDedupWindowMs(),
+                    result,
+                });
+            }
+            return result;
+        });
+    };
+
+    if (!skipDedup && dedupKey) {
+        const promise = runSend();
+        inFlightOrderSends.set(dedupKey, promise);
+        try {
+            return await promise;
+        } finally {
+            if (inFlightOrderSends.get(dedupKey) === promise) {
+                inFlightOrderSends.delete(dedupKey);
+            }
+        }
+    }
+
+    return runSend();
 }
 
 /**
@@ -1287,6 +1423,7 @@ async function sendRandomCustomerOrder(phone, appOrderData = {}) {
     return sendCustomerOrder(selectedOrderId, {
         ...appOrderData,
         phone,
+        forceResend: true,
     });
 }
 
@@ -1317,7 +1454,38 @@ async function dispatchOrderForDelivery(orderInput, dispatchData = {}) {
         throw new RequisicaoIncorreta('ID do pedido não informado.');
     }
 
-    return enqueueWhatsAppOperation(async () => {
+    const skipDedup =
+        mergedData.skipDedup !== undefined
+            ? Boolean(mergedData.skipDedup)
+            : Boolean(mergedData.forceResend);
+    const numericOrderId = Number(orderId);
+    const dedupKey =
+        Number.isInteger(numericOrderId) && numericOrderId >= 1
+            ? `dispatch:${numericOrderId}`
+            : null;
+
+    if (!skipDedup && dedupKey) {
+        const inFlight = inFlightOrderSends.get(dedupKey);
+        if (inFlight) {
+            const firstRes = await inFlight;
+            return {
+                ...firstRes,
+                deduplicated: true,
+            };
+        }
+        const recent = recentOrderSends.get(dedupKey);
+        if (recent && recent.expiresAt > Date.now()) {
+            return {
+                ...recent.result,
+                deduplicated: true,
+            };
+        }
+        if (recent) {
+            recentOrderSends.delete(dedupKey);
+        }
+    }
+
+    const runDispatch = () => enqueueWhatsAppOperation(async () => {
         await ensureBotSessionReady();
 
         const existingOrder = await orderServices.getOrderWithDetailsById(orderId);
@@ -1377,7 +1545,26 @@ async function dispatchOrderForDelivery(orderInput, dispatchData = {}) {
         });
 
         const sendStart = Date.now();
-        const sentMessage = await sendWhatsAppMessage(chatId, messageText);
+        let sentMessage;
+        try {
+            sentMessage = await sendWhatsAppMessage(chatId, messageText, { skipDedup });
+        } catch (err) {
+            if (err && err.status === 504 && dedupKey) {
+                pruneExpiredCacheEntries(recentOrderSends);
+                recentOrderSends.set(dedupKey, {
+                    expiresAt: Date.now() + resolveTimeoutDedupWindowMs(),
+                    result: {
+                        orderId: existingOrder.id,
+                        status: targetStatus,
+                        chatId,
+                        message: messageText,
+                        sentMessage: null,
+                        ambiguousTimeout: true,
+                    },
+                });
+            }
+            throw err;
+        }
         const sendMs = Date.now() - sendStart;
 
         const dbStart = Date.now();
@@ -1390,14 +1577,36 @@ async function dispatchOrderForDelivery(orderInput, dispatchData = {}) {
             );
         }
 
-        return {
+        const result = {
             orderId: order.id,
             status: order.status,
             chatId,
             message: messageText,
             sentMessage,
         };
+        if (dedupKey) {
+            pruneExpiredCacheEntries(recentOrderSends);
+            recentOrderSends.set(dedupKey, {
+                expiresAt: Date.now() + resolveDedupWindowMs(),
+                result,
+            });
+        }
+        return result;
     });
+
+    if (!skipDedup && dedupKey) {
+        const promise = runDispatch();
+        inFlightOrderSends.set(dedupKey, promise);
+        try {
+            return await promise;
+        } finally {
+            if (inFlightOrderSends.get(dedupKey) === promise) {
+                inFlightOrderSends.delete(dedupKey);
+            }
+        }
+    }
+
+    return runDispatch();
 }
 
 /**
@@ -1656,6 +1865,7 @@ module.exports = {
     getBotDiagnostics,
     runWatchdogCheck,
     clearChatIdCache,
+    clearWhatsAppDedupCache,
     disconnectBot,
     resolveWhatsAppChatId,
     formatPhoneDisplay,

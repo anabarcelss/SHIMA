@@ -18,6 +18,7 @@ const {
     acquireDispatchLock,
     markDispatchLockSent,
     markDispatchLockFailed,
+    hasActiveOrSentDispatchLock,
 } = require("../services/OrderDispatchLockServices.js");
 const BaseError = require("../errors/BaseError.js");
 const NotFound = require("../errors/NotFound.js");
@@ -781,7 +782,7 @@ class OrderController extends Controller {
                 }
                 previousStatus = existing.status;
 
-                if (requireOpenCash && updatePayload.paid === true) {
+                if (requireOpenCash && (updatePayload.paid === true || Boolean(existing.paid))) {
                     await this.cashRegisterServices.requireOpenCashRegister({ transaction });
                 }
 
@@ -1318,8 +1319,30 @@ class OrderController extends Controller {
                         ? Number(updatePayload.total_amount)
                         : Number(existing.total_amount || 0);
 
+                const previousTotalAmount = Number(existing.total_amount || 0);
+                const totalChanged = Math.abs(updatedTotalAmountResult - previousTotalAmount) > 0.009;
+                const hasExplicitPayments = Array.isArray(splitPayments) && splitPayments.length > 0;
+                const isRechargingPaidOrder =
+                    Boolean(existing.paid) &&
+                    updatePayload.paid !== false &&
+                    (updatePayload.status || existing.status) !== 'Cancelado' &&
+                    (totalChanged || hasExplicitPayments);
+
                 if (updatePayload.status === 'Cancelado' && previousStatus !== 'Cancelado') {
                     await this.cashRegisterServices.reverseOrderMovements(id, { transaction });
+                } else if (isRechargingPaidOrder) {
+                    await this.cashRegisterServices.reverseOrderMovements(id, { transaction });
+                    await this.cashRegisterServices.recordOrderPaymentsIfOpen({
+                        order: {
+                            id,
+                            total_amount: updatedTotalAmountResult,
+                            payment_method: updatePayload.payment_method || existing.payment_method || 'Pix',
+                            paid: true,
+                        },
+                        payments: splitPayments,
+                        createdByName: (req.user && req.user.name) || 'Admin',
+                        transaction,
+                    });
                 } else if (
                     updatePayload.paid === true &&
                     !existing.paid &&
@@ -2155,6 +2178,15 @@ class OrderController extends Controller {
             }
             if (existing.status === 'Cancelado') {
                 return next(new RequisicaoIncorreta(`O pedido #${orderId} está cancelado.`));
+            }
+            const confirmLock = await hasActiveOrSentDispatchLock(orderId, 'whatsapp', 'confirmation');
+            if (confirmLock.exists) {
+                return res.status(200).json({
+                    msg: `Resumo do pedido #${orderId} já foi enviado anteriormente.`,
+                    orderId,
+                    skipped: true,
+                    reason: confirmLock.reason,
+                });
             }
             const lockRes = await acquireDispatchLock(orderId, 'whatsapp', 'track', {
                 manual: false,

@@ -11,6 +11,9 @@ const dataSource = require('../models');
 
 const BOT_DISCONNECTED_MSG = 'Bot desconectado. Verifique a leitura do QR Code no container bot.';
 
+// Trava local em memória por processo como fallback de deduplicação concorrente
+const inFlightOrderDispatches = new Map();
+
 class WhatsAppDispatchError extends BaseError {
     constructor(message, status = 503) {
         super(message, status);
@@ -133,18 +136,15 @@ async function dispatchOrderWhatsApp(orderOrId, messageType = 'auto', options = 
     }
 
     const effectiveType = resolveWhatsAppMessageType(order, messageType);
-    const lockRes = await acquireDispatchLock(order.id, 'whatsapp', effectiveType, {
-        manual: Boolean(manual),
-    });
-
-    if (!lockRes.acquired) {
-        if (throwOnError && lockRes.reason === 'in_progress') {
+    const inFlightKey = `${order.id}:${effectiveType}`;
+    if (inFlightOrderDispatches.has(inFlightKey)) {
+        if (throwOnError) {
             throw new BaseError('Envio de WhatsApp já está em andamento para este pedido.', 409);
         }
         return {
             ok: true,
             deduplicated: true,
-            lockReason: lockRes.reason,
+            lockReason: 'in_progress',
             orderId: order.id,
             chatId: null,
             messageType: effectiveType,
@@ -153,68 +153,97 @@ async function dispatchOrderWhatsApp(orderOrId, messageType = 'auto', options = 
         };
     }
 
-    const botClient = customBotClient || createBotClient({ waitReadyMs });
-
+    inFlightOrderDispatches.set(inFlightKey, Date.now());
     try {
-        if (typeof botClient.getHealth === 'function') {
-            const health = await botClient.getHealth();
-            if (!health || health.botReady === false) {
-                throw new BaseError(BOT_DISCONNECTED_MSG, 503);
+        const lockRes = await acquireDispatchLock(order.id, 'whatsapp', effectiveType, {
+            manual: Boolean(manual),
+        });
+
+        if (!lockRes.acquired) {
+            if (throwOnError && lockRes.reason === 'in_progress') {
+                throw new BaseError('Envio de WhatsApp já está em andamento para este pedido.', 409);
             }
+            return {
+                ok: true,
+                deduplicated: true,
+                lockReason: lockRes.reason,
+                orderId: order.id,
+                chatId: null,
+                messageType: effectiveType,
+                whatsapp_status: order.whatsapp_status || 'sent',
+                whatsapp_error: null,
+            };
         }
 
-        let result;
-        if (effectiveType === 'dispatch') {
-            result = await botClient.dispatchOrderForDelivery(order.id, {
-                adminRole: 'admin',
-                forceResend: true,
-                ...(order.courier_name ? { courierName: order.courier_name } : {}),
-                ...extraData,
-            });
-        } else {
-            result = await botClient.sendCustomerOrder(order.id, extraData);
-        }
+        const botClient = customBotClient || createBotClient({ waitReadyMs });
 
-        await markDispatchLockSent(order.id, 'whatsapp', effectiveType);
-        await dataSource.Order.update(
-            {
+        try {
+            if (typeof botClient.getHealth === 'function') {
+                const health = await botClient.getHealth();
+                if (!health || health.botReady === false) {
+                    throw new BaseError(BOT_DISCONNECTED_MSG, 503);
+                }
+            }
+
+            let result;
+            if (effectiveType === 'dispatch') {
+                result = await botClient.dispatchOrderForDelivery(order.id, {
+                    adminRole: 'admin',
+                    forceResend: true,
+                    skipDedup: Boolean(manual),
+                    ...(order.courier_name ? { courierName: order.courier_name } : {}),
+                    ...extraData,
+                });
+            } else {
+                result = await botClient.sendCustomerOrder(order.id, {
+                    ...extraData,
+                    ...(manual ? { forceResend: true, skipDedup: true } : {}),
+                });
+            }
+
+            await markDispatchLockSent(order.id, 'whatsapp', effectiveType);
+            await dataSource.Order.update(
+                {
+                    whatsapp_status: 'sent',
+                    whatsapp_error: null,
+                },
+                { where: { id: order.id } }
+            );
+
+            return {
+                ok: true,
+                orderId: order.id,
+                chatId: result && result.chatId ? result.chatId : null,
+                messageType: effectiveType,
                 whatsapp_status: 'sent',
                 whatsapp_error: null,
-            },
-            { where: { id: order.id } }
-        );
+            };
+        } catch (err) {
+            const safeReason = sanitizeWhatsAppErrorReason(err);
+            await markDispatchLockFailed(order.id, 'whatsapp', effectiveType, safeReason).catch(() => {});
+            await dataSource.Order.update(
+                {
+                    whatsapp_status: 'failed',
+                    whatsapp_error: safeReason,
+                },
+                { where: { id: order.id } }
+            ).catch(() => {});
 
-        return {
-            ok: true,
-            orderId: order.id,
-            chatId: result && result.chatId ? result.chatId : null,
-            messageType: effectiveType,
-            whatsapp_status: 'sent',
-            whatsapp_error: null,
-        };
-    } catch (err) {
-        const safeReason = sanitizeWhatsAppErrorReason(err);
-        await markDispatchLockFailed(order.id, 'whatsapp', effectiveType, safeReason).catch(() => {});
-        await dataSource.Order.update(
-            {
+            if (throwOnError) {
+                const outStatus = err && err.status === 404 ? 404 : (err && err.status === 504 ? 504 : 503);
+                throw new WhatsAppDispatchError(safeReason, outStatus);
+            }
+
+            return {
+                ok: false,
+                orderId: order.id,
+                messageType: effectiveType,
                 whatsapp_status: 'failed',
                 whatsapp_error: safeReason,
-            },
-            { where: { id: order.id } }
-        ).catch(() => {});
-
-        if (throwOnError) {
-            const outStatus = err && err.status === 404 ? 404 : (err && err.status === 504 ? 504 : 503);
-            throw new WhatsAppDispatchError(safeReason, outStatus);
+            };
         }
-
-        return {
-            ok: false,
-            orderId: order.id,
-            messageType: effectiveType,
-            whatsapp_status: 'failed',
-            whatsapp_error: safeReason,
-        };
+    } finally {
+        inFlightOrderDispatches.delete(inFlightKey);
     }
 }
 

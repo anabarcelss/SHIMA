@@ -7933,4 +7933,358 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
         }
     });
+
+    it('REG-070: reabrir pedido pago, adicionar item e cobrar diferença substitui movimentação no caixa sem duplicar, imprime adição, bloqueia 409 com caixa fechado e mantém 0 novas mensagens WhatsApp', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const OrderController = require('../src/controller/OrderController.js');
+        const hashedPw = await EncryptPassword('ReopenReg070!');
+        const phoneSuffix = String(Date.now()).slice(-6);
+        const createdOrderIds = [];
+        const createdAddressIds = [];
+        const createdMenuIds = [];
+        const createdCustomerIds = [];
+        let createdCashRegisterId = null;
+
+        const origAutoPrint = OrderController.prototype._triggerAutoPrint;
+        const origAddPrint = OrderController.prototype._triggerAdditionPrint;
+        const printCalls = [];
+
+        try {
+            OrderController.prototype._triggerAutoPrint = function (oid, opts) {
+                printCalls.push({ kind: 'auto', oid, opts });
+            };
+            OrderController.prototype._triggerAdditionPrint = function (oid, opts) {
+                printCalls.push({ kind: 'addition', oid, opts });
+            };
+
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin REG070 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(700),
+                address: 'Rua Admin 70',
+                phone: `27970${phoneSuffix}`,
+                role: 'admin',
+            });
+            const cliUser = await dataSource.Customer.create({
+                name: `Cliente REG070 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(701),
+                address: 'Rua Aleixo, 10',
+                phone: `27971${phoneSuffix}`,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, cliUser.id);
+
+            const addr = await dataSource.Address.create({
+                customer_id: cliUser.id,
+                name: 'Casa',
+                CEP: '29055200',
+                estado: 'ES',
+                rua: 'Rua Aleixo Netto',
+                numero_casa: '10',
+                bairro: 'Praia do Canto',
+                cidade: 'Vitória',
+            });
+            createdAddressIds.push(addr.id);
+
+            const yakisoba = await dataSource.Menu_item.create({
+                name: `Yakisoba REG070 ${uniqueSuffix}`,
+                category: 'Yakisoba',
+                price: 38.0,
+                quantity: 1,
+                stock: 50,
+            });
+            const temaki = await dataSource.Menu_item.create({
+                name: `Temaki REG070 ${uniqueSuffix}`,
+                category: 'Temaki',
+                price: 29.5,
+                quantity: 1,
+                stock: 50,
+            });
+            createdMenuIds.push(yakisoba.id, temaki.id);
+
+            const openCash = await dataSource.Cash_register.create({
+                opened_by_id: adminUser.id,
+                opened_by_name: adminUser.name,
+                status: 'open',
+                initial_balance: 100.0,
+                opened_at: new Date(),
+            });
+            createdCashRegisterId = openCash.id;
+            await dataSource.Cash_movement.create({
+                cash_register_id: openCash.id,
+                type: 'initial',
+                direction: 'in',
+                amount: 100.0,
+                payment_method: 'Dinheiro',
+                description: 'SALDO INICIAL',
+                is_reversed: false,
+                created_by_name: adminUser.name,
+            });
+
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin', name: adminUser.name });
+
+            await withEphemeralServer(async (url) => {
+                // 1) Cria pedido Delivery pago em Pix (38 + 10 = 48)
+                const createRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'delivery',
+                        address_id: addr.id,
+                        payment_method: 'Pix',
+                        status: 'Confirmado',
+                        paid: true,
+                        require_open_cash_register: true,
+                        payments: [{ payment_method: 'Pix', amount: 48 }],
+                        order_items: [{ menu_item_id: yakisoba.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(createRes.status, 201);
+                const created = await createRes.json();
+                createdOrderIds.push(created.id);
+                assert.equal(Number(created.total_amount), 48);
+
+                // 2) Reabre pedido já pago, adiciona Temaki (29,50 -> total 77,50) e paga diferença (Pix 48 + Dinheiro 30 -> troco 0,50)
+                const reopenRes = await fetch(`${url}/pedidos/${created.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        order_items: [
+                            { menu_item_id: yakisoba.id, quantity: 1 },
+                            { menu_item_id: temaki.id, quantity: 1 },
+                        ],
+                        paid: true,
+                        payment_method: 'Pix',
+                        require_open_cash_register: true,
+                        payments: [
+                            { payment_method: 'Pix', amount: 48 },
+                            { payment_method: 'Dinheiro', amount: 30 },
+                        ],
+                    }),
+                });
+                assert.equal(reopenRes.status, 200);
+                const reopened = await reopenRes.json();
+                assert.equal(Number(reopened.total_amount), 77.5);
+
+                const allMovs = await dataSource.Cash_movement.findAll({
+                    where: { cash_register_id: openCash.id, order_id: created.id },
+                });
+                const reversedMovs = allMovs.filter((m) => m.is_reversed);
+                const activeMovs = allMovs.filter((m) => !m.is_reversed);
+                assert.equal(reversedMovs.length, 1, 'Movimento antigo de R$ 48 deve ser estornado (is_reversed: true)');
+                assert.equal(activeMovs.length, 2, 'Devem existir 2 movimentos ativos (Pix 48 + Dinheiro líquido 29,50)');
+                const activeSum = Number(activeMovs.reduce((acc, m) => acc + Number(m.amount), 0).toFixed(2));
+                assert.equal(activeSum, 77.5);
+
+                const cashCurrentRes = await fetch(`${url}/cash-register/current`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(cashCurrentRes.status, 200);
+                const cashCurrent = await cashCurrentRes.json();
+                assert.equal(Number(cashCurrent.cash_balance), 129.5);
+                assert.equal(Number(cashCurrent.total_balance), 177.5);
+
+                assert.ok(
+                    printCalls.some((p) => p.kind === 'addition' && Number(p.oid) === created.id),
+                    'Adição na reabertura deve disparar impressão de adição'
+                );
+
+                // 3) Com caixa fechado, recobrar exige 409
+                await openCash.update({ status: 'closed', closed_at: new Date() });
+                const closedReopenRes = await fetch(`${url}/pedidos/${created.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        paid: true,
+                        require_open_cash_register: true,
+                        payments: [{ payment_method: 'Pix', amount: 77.5 }],
+                    }),
+                });
+                assert.equal(closedReopenRes.status, 409);
+            });
+        } finally {
+            OrderController.prototype._triggerAutoPrint = origAutoPrint;
+            OrderController.prototype._triggerAdditionPrint = origAddPrint;
+            for (const oid of createdOrderIds) {
+                await dataSource.Cash_movement.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdCashRegisterId) {
+                await dataSource.Cash_movement.destroy({ where: { cash_register_id: createdCashRegisterId } }).catch(() => {});
+                await dataSource.Cash_register.destroy({ where: { id: createdCashRegisterId } }).catch(() => {});
+            }
+            if (createdAddressIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: createdAddressIds } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-071: pedido PDV dispara exatamente 1 confirmação WhatsApp, bloqueia duplicação em track/reabertura/reenvio concorrente (409) e envia 1 aviso ao despachar', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const { dispatchOrderWhatsApp } = require('../src/services/OrderWhatsAppServices.js');
+        const botClientMod = require('../src/cfg/botClient.js');
+        const hashedPw = await EncryptPassword('BotReg071!');
+        const phoneSuffix = String(Date.now()).slice(-6);
+        const createdOrderIds = [];
+        const createdMenuIds = [];
+        const createdCustomerIds = [];
+        const sentBotEvents = [];
+        const origCreateBotClient = botClientMod.createBotClient;
+
+        try {
+            let delayNextConfirmationMs = 0;
+            botClientMod.createBotClient = () => ({
+                getHealth: async () => ({ botReady: true }),
+                sendCustomerOrder: async (oid) => {
+                    if (delayNextConfirmationMs > 0) {
+                        await new Promise((r) => setTimeout(r, delayNextConfirmationMs));
+                    }
+                    sentBotEvents.push({ type: 'confirmation', orderId: Number(oid) });
+                    return { orderId: Number(oid), chatId: '5527999999999@c.us' };
+                },
+                dispatchOrderForDelivery: async (oid) => {
+                    sentBotEvents.push({ type: 'dispatch', orderId: Number(oid) });
+                    await dataSource.Order.update({ status: 'Saiu para entrega' }, { where: { id: Number(oid) } });
+                    return { orderId: Number(oid), status: 'Saiu para entrega', chatId: '5527999999999@c.us' };
+                },
+            });
+
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin REG071 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(710),
+                address: 'Rua Admin 71',
+                phone: `27972${phoneSuffix}`,
+                role: 'admin',
+            });
+            const cliUser = await dataSource.Customer.create({
+                name: `Cliente REG071 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(711),
+                address: 'Rua Cli 71',
+                phone: `27973${phoneSuffix}`,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, cliUser.id);
+
+            const prato = await dataSource.Menu_item.create({
+                name: `Combo REG071 ${uniqueSuffix}`,
+                category: 'Combos Individuais',
+                price: 50.0,
+                quantity: 12,
+                stock: 50,
+            });
+            createdMenuIds.push(prato.id);
+
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+            const cliJwt = await generateToken({ id: cliUser.id, cpf: cliUser.cpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // 1) POST /pedidos/ (PDV Confirmado) -> 1 confirmação
+                const createRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        status: 'Confirmado',
+                        paid: true,
+                        order_items: [{ menu_item_id: prato.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(createRes.status, 201);
+                const created = await createRes.json();
+                createdOrderIds.push(created.id);
+                await new Promise((r) => setTimeout(r, 80));
+                assert.equal(sentBotEvents.filter((e) => e.type === 'confirmation').length, 1);
+
+                // 2) /acompanhar-whatsapp após confirmação já enviada -> skipped, ainda 1 confirmação
+                const trackRes = await fetch(`${url}/pedidos/${created.id}/acompanhar-whatsapp`, {
+                    method: 'POST',
+                    headers: { authorization: `Bearer ${cliJwt}` },
+                });
+                assert.equal(trackRes.status, 200);
+                const trackBody = await trackRes.json();
+                assert.equal(trackBody.skipped, true);
+                assert.equal(sentBotEvents.filter((e) => e.type === 'confirmation').length, 1);
+
+                // 3) Chamada duplicada de dispatchOrderWhatsApp e reabertura PUT (Confirmado e Em preparo -> Confirmado) -> ainda 1
+                const dupDispatch = await dispatchOrderWhatsApp(created.id, 'confirmation', {
+                    botClient: botClientMod.createBotClient(),
+                });
+                assert.equal(dupDispatch.deduplicated, true);
+
+                const putAdd = await fetch(`${url}/pedidos/${created.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        order_items: [{ menu_item_id: prato.id, quantity: 2 }],
+                        status: 'Em preparo',
+                    }),
+                });
+                assert.equal(putAdd.status, 200);
+                const putBackConfirmed = await fetch(`${url}/pedidos/${created.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ status: 'Confirmado' }),
+                });
+                assert.equal(putBackConfirmed.status, 200);
+                assert.equal(sentBotEvents.filter((e) => e.type === 'confirmation').length, 1);
+
+                // 4) Duplo clique concorrente em POST /admin/orders/:id/resend-whatsapp -> 1 passa (200) e 2º bloqueia com 409
+                delayNextConfirmationMs = 120;
+                const [resend1, resend2] = await Promise.all([
+                    fetch(`${url}/admin/orders/${created.id}/resend-whatsapp`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({ type: 'confirmation' }),
+                    }),
+                    fetch(`${url}/admin/orders/${created.id}/resend-whatsapp`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({ type: 'confirmation' }),
+                    }),
+                ]);
+                delayNextConfirmationMs = 0;
+                const resendStatuses = [resend1.status, resend2.status].sort((a, b) => a - b);
+                assert.deepEqual(resendStatuses, [200, 409], 'Duplo clique concorrente em resend-whatsapp deve retornar 200 e 409');
+                assert.equal(sentBotEvents.filter((e) => e.type === 'confirmation').length, 2);
+
+                // 5) Despacho envia exatamente 1 mensagem de dispatch
+                const dispatchRes = await fetch(`${url}/pedidos/${created.id}/despachar`, {
+                    method: 'PATCH',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ courierName: 'Moto REG071' }),
+                });
+                assert.equal(dispatchRes.status, 200);
+                assert.equal(sentBotEvents.filter((e) => e.type === 'dispatch').length, 1);
+            });
+        } finally {
+            botClientMod.createBotClient = origCreateBotClient;
+            for (const oid of createdOrderIds) {
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
 });

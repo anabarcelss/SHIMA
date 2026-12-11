@@ -723,5 +723,28 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
             assert.equal(formatOrderMessage(orderNoDiscount).includes('*Desconto:*'), false);
             assert.equal(formatDispatchMessage(orderNoDiscount).includes('*Desconto:*'), false);
         });
+
+        it('BOT-DEDUP-01: chamadas concorrentes e sequenciais de sendCustomerOrder enviam 1 única mensagem e forceResend permite reenvio manual', async () => {
+            const whatsappMod = require('../src/cfg/whatsappWeb.js');
+            assert.equal(typeof whatsappMod.clearWhatsAppDedupCache, 'function');
+            whatsappMod.clearWhatsAppDedupCache();
+            mockWhatsAppState.sendMessageCalls.length = 0;
+
+            const [r1, r2] = await Promise.all([
+                sendCustomerOrder(firstOrderId, { deliveryFee: 6.5 }),
+                sendCustomerOrder(firstOrderId, { deliveryFee: 6.5 }),
+            ]);
+            assert.equal(r1.orderId, firstOrderId);
+            assert.equal(r2.orderId, firstOrderId);
+            assert.equal(mockWhatsAppState.sendMessageCalls.length, 1);
+
+            const r3 = await sendCustomerOrder(firstOrderId, { deliveryFee: 6.5 });
+            assert.equal(r3.deduplicated, true);
+            assert.equal(mockWhatsAppState.sendMessageCalls.length, 1);
+
+            const rManual = await sendCustomerOrder(firstOrderId, { deliveryFee: 6.5, forceResend: true });
+            assert.equal(rManual.orderId, firstOrderId);
+            assert.equal(mockWhatsAppState.sendMessageCalls.length, 2);
+        });
     });
 });

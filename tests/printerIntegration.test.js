@@ -972,4 +972,73 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
         assert.equal(noDiscountJob.order.discount_amount, 0);
         assert.equal(noDiscountJob.order.notes, 'Sem gergelim');
     });
+
+    it('PRINT-07: comanda impressa antes do pagamento ou com saldo parcial pendente exibe forma de pagamento "Não confirmada" e destaca diferença pendente', () => {
+        // 1) Comanda impressa antes do pagamento (paid: false) -> payment_method: 'Não confirmada'
+        const unpaidOrder = {
+            ...state.orders[0],
+            id: 972,
+            paid: false,
+            payment_method: 'Não confirmada',
+            total_amount: 38.0,
+            delivery_fee: 0,
+            discount_amount: 0,
+            notes: null,
+        };
+        const unpaidJob = buildPrintJobPayload(unpaidOrder, { ticketType: 'kitchen', reprint: false });
+        assert.equal(unpaidJob.order.paid, false);
+        assert.equal(unpaidJob.order.payment_method, 'Não confirmada');
+        assert.equal(unpaidJob.order.paid_amount, 0);
+        assert.equal(unpaidJob.order.pending_amount, 38);
+
+        // Mesmo que um pedido legado não pago tenha 'Pix' gravado no banco, com paid: false imprime 'Não confirmada'
+        const legacyUnpaidJob = buildPrintJobPayload(
+            { ...unpaidOrder, payment_method: 'Pix' },
+            { ticketType: 'kitchen', reprint: false }
+        );
+        assert.equal(legacyUnpaidJob.order.payment_method, 'Não confirmada');
+        assert.equal(legacyUnpaidJob.order.paid, false);
+
+        // 2) Comanda já paga parcialmente (R$ 48,00) que recebeu novo item (+R$ 29,50 -> total R$ 77,50)
+        const partialOrder = {
+            ...state.orders[0],
+            id: 973,
+            paid: false,
+            payment_method: 'Não confirmada',
+            total_amount: 77.5,
+            delivery_fee: 10.0,
+            discount_amount: 0,
+            notes: 'Sem cebolinha',
+        };
+        const partialJob = buildPrintJobPayload(partialOrder, {
+            ticketType: 'kitchen',
+            reprint: true,
+            paidAmount: 48.0,
+        });
+        assert.equal(partialJob.order.paid, false);
+        assert.equal(partialJob.order.payment_method, 'Não confirmada');
+        assert.equal(partialJob.order.paid_amount, 48);
+        assert.equal(partialJob.order.pending_amount, 29.5);
+        assert.ok(
+            String(partialJob.order.notes || '').includes('Pagamento pendente: falta R$ 29,50 (já pago R$ 48,00)'),
+            `Notas deveriam destacar pagamento pendente, recebeu: ${partialJob.order.notes}`
+        );
+
+        // 3) Comanda totalmente quitada no fechamento -> exibe forma escolhida e paid: true
+        const paidOrder = {
+            ...state.orders[0],
+            id: 974,
+            paid: true,
+            payment_method: 'Pix',
+            total_amount: 77.5,
+            delivery_fee: 10.0,
+            discount_amount: 0,
+            notes: 'Sem cebolinha',
+        };
+        const paidJob = buildPrintJobPayload(paidOrder, { ticketType: 'delivery', reprint: false });
+        assert.equal(paidJob.order.paid, true);
+        assert.equal(paidJob.order.payment_method, 'Pix');
+        assert.equal(paidJob.order.pending_amount, 0);
+        assert.equal(String(paidJob.order.notes || '').includes('Pagamento pendente'), false);
+    });
 });

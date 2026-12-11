@@ -9,7 +9,8 @@ const ALLOWED_PAYMENT_METHODS = [
   'Cartão Crédito e Débito',
   'Pix',
   'Voucher',
-  'Dinheiro'
+  'Dinheiro',
+  'Não confirmada'
 ];
 
 const ALLOWED_ORDER_TYPES = [

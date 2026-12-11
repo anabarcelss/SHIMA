@@ -2830,4 +2830,203 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             dataSource.Menu_item.findByPk = origMenuItemFindByPk;
         }
     });
+
+    it('REG-072 (offline): PDV/mesa sem pagamento nasce com "Não confirmada" (paid:false), adicionar item em pedido pago marca paid:false preservando Caixa e quitação posterior não duplica', async () => {
+        const {
+            validateCreateOrderInput,
+            validateUpdateOrderInput,
+            ALLOWED_PAYMENT_METHODS,
+        } = require('../src/middlewares/inputValidator.js');
+
+        // 1) 'Não confirmada' permitida; PDV sem payment_method assume 'Não confirmada'; null explícito continua 400
+        assert.ok(ALLOWED_PAYMENT_METHODS.includes('Não confirmada'));
+        const runMw = (mw, body) => {
+            const req = { body };
+            let capturedErr = null;
+            mw(req, {}, (err) => {
+                capturedErr = err || null;
+            });
+            return { req, err: capturedErr };
+        };
+
+        const pdvNoPay = runMw(validateCreateOrderInput, {
+            origin: 'pdv',
+            order_type: 'pickup',
+            paid: false,
+            order_items: [{ menu_item_id: 2, quantity: 1 }],
+        });
+        assert.equal(pdvNoPay.err, null);
+        assert.equal(pdvNoPay.req.body.payment_method, 'Não confirmada');
+
+        const explicitNull = runMw(validateCreateOrderInput, {
+            order_items_id: 2,
+            payment_method: null,
+        });
+        assert.equal(explicitNull.err && explicitNull.err.status, 400);
+
+        const updUnconfirmed = runMw(validateUpdateOrderInput, {
+            paid: false,
+            payment_method: 'Não confirmada',
+        });
+        assert.equal(updUnconfirmed.err, null);
+        assert.equal(updUnconfirmed.req.body.payment_method, 'Não confirmada');
+
+        // 2) OrderController.updateData: adicionar item em pedido já pago sem quitar marca paid:false preservando Caixa;
+        //    quitar depois chama reverseOrderMovements antes de recordOrderPaymentsIfOpen (sem duplicar)
+        const origSeqTx = dataSource.sequelize.transaction;
+        const origOrderFindPk = dataSource.Order.findByPk;
+        const origOrderItemFindAll = dataSource.Order_item.findAll;
+        const origOrderItemDestroy = dataSource.Order_item.destroy;
+        const origOrderItemBulkCreate = dataSource.Order_item.bulkCreate;
+        const origOrderUnitFindAll = dataSource.Order_unit_item.findAll;
+        const origMenuItemFindAll = dataSource.Menu_item.findAll;
+        const origMenuItemFindByPk = dataSource.Menu_item.findByPk;
+        try {
+            let currentOrderState = {
+                id: 7072,
+                customer_id: 20,
+                status: 'Confirmado',
+                order_type: 'delivery',
+                delivery_fee: 10,
+                delivery_fee_to_be_arranged: false,
+                discount_amount: 0,
+                total_amount: 48,
+                payment_method: 'Pix',
+                paid: true,
+                paid_at: new Date(),
+                address_id: 1,
+                delivery_address: 'Rua Aleixo, 10',
+            };
+            const reversedIds = [];
+            const recordedCalls = [];
+            const savedPayloads = [];
+            let requireCashCalls = 0;
+
+            dataSource.sequelize.transaction = async (fn) => fn({ LOCK: { UPDATE: 'UPDATE' } });
+            dataSource.Order.findByPk = async () => ({ ...currentOrderState });
+            dataSource.Order_item.findAll = async () => [
+                { menu_item_id: 2, quantity: 1, unit_price: 38, subtotal: 38, notes: null },
+            ];
+            dataSource.Order_item.destroy = async () => 1;
+            dataSource.Order_item.bulkCreate = async (rows) =>
+                rows.map((r) => ({ ...r, toJSON: () => ({ ...r }) }));
+            dataSource.Order_unit_item.findAll = async () => [];
+            const menuCatalog = {
+                2: { id: 2, name: 'Yakisoba Clássico', price: 38, stock: 20, update: async () => {} },
+                3: { id: 3, name: 'Temaki Salmão', price: 29.5, stock: 20, update: async () => {} },
+            };
+            dataSource.Menu_item.findAll = async ({ where }) =>
+                (where && where.id ? where.id : []).map((mid) => menuCatalog[mid]).filter(Boolean);
+            dataSource.Menu_item.findByPk = async (mid) => menuCatalog[mid] || null;
+
+            const ctrl = new OrderController({ botClient: {} });
+            ctrl.entityService = {
+                updateRegistry: async (payload) => {
+                    savedPayloads.push({ ...payload });
+                    currentOrderState = { ...currentOrderState, ...payload };
+                    return [1];
+                },
+            };
+            ctrl._triggerAdditionPrint = () => {};
+            ctrl._triggerAutoPrint = () => {};
+            ctrl.cashRegisterServices = {
+                requireOpenCashRegister: async () => {
+                    requireCashCalls += 1;
+                    return { id: 99 };
+                },
+                reverseOrderMovements: async (oid) => {
+                    reversedIds.push(oid);
+                    return 1;
+                },
+                recordOrderPaymentsIfOpen: async (payload) => {
+                    recordedCalls.push(payload);
+                    return [{ id: 1 }];
+                },
+            };
+
+            const makeRes = () => {
+                const stateRes = { status: null, body: null };
+                return {
+                    stateRes,
+                    res: {
+                        status(c) {
+                            stateRes.status = c;
+                            return this;
+                        },
+                        json(b) {
+                            stateRes.body = b;
+                            return this;
+                        },
+                    },
+                };
+            };
+
+            // (a) Adiciona Temaki (+29,50 -> 77,50) sem pagar (como F9 antes de cobrar diferença)
+            const r1 = makeRes();
+            let err1 = null;
+            await ctrl.updateData(
+                {
+                    params: { id: '7072' },
+                    user: { id: 1, role: 'admin', name: 'Admin Teste' },
+                    body: {
+                        order_items: [
+                            { menu_item_id: 2, quantity: 1 },
+                            { menu_item_id: 3, quantity: 1 },
+                        ],
+                        paid: false,
+                        payment_method: 'Não confirmada',
+                    },
+                },
+                r1.res,
+                (e) => {
+                    err1 = e;
+                }
+            );
+            assert.equal(err1, null);
+            assert.equal(r1.stateRes.status, 200);
+            assert.equal(savedPayloads[0].paid, false);
+            assert.equal(savedPayloads[0].payment_method, 'Não confirmada');
+            assert.equal(requireCashCalls, 0, 'Salvar adição sem cobrar não deve exigir caixa aberto');
+            assert.equal(reversedIds.length, 0, 'Valor R$ 48 já pago no Caixa deve ser preservado (não estornado)');
+            assert.equal(recordedCalls.length, 0);
+
+            // (b) Agora quita a diferença (paid: true, payments: [Pix 48, Dinheiro 29.50]) -> estorna 48 antigo e grava 77,50 sem duplicar
+            const r2 = makeRes();
+            let err2 = null;
+            await ctrl.updateData(
+                {
+                    params: { id: '7072' },
+                    user: { id: 1, role: 'admin', name: 'Admin Teste' },
+                    body: {
+                        paid: true,
+                        payment_method: 'Pix',
+                        require_open_cash_register: true,
+                        payments: [
+                            { payment_method: 'Pix', amount: 48 },
+                            { payment_method: 'Dinheiro', amount: 29.5 },
+                        ],
+                    },
+                },
+                r2.res,
+                (e) => {
+                    err2 = e;
+                }
+            );
+            assert.equal(err2, null);
+            assert.equal(r2.stateRes.status, 200);
+            assert.equal(requireCashCalls, 1);
+            assert.deepEqual(reversedIds, [7072], 'Ao quitar pedido parcialmente pago, deve estornar pagamento parcial antigo antes de gravar o consolidado');
+            assert.equal(recordedCalls.length, 1);
+            assert.equal(Number(recordedCalls[0].order.total_amount), 77.5);
+        } finally {
+            dataSource.sequelize.transaction = origSeqTx;
+            dataSource.Order.findByPk = origOrderFindPk;
+            dataSource.Order_item.findAll = origOrderItemFindAll;
+            dataSource.Order_item.destroy = origOrderItemDestroy;
+            dataSource.Order_item.bulkCreate = origOrderItemBulkCreate;
+            dataSource.Order_unit_item.findAll = origOrderUnitFindAll;
+            dataSource.Menu_item.findAll = origMenuItemFindAll;
+            dataSource.Menu_item.findByPk = origMenuItemFindByPk;
+        }
+    });
 });

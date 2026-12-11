@@ -238,7 +238,10 @@ class OrderController extends Controller {
                 req.body.payment_method !== undefined
                     ? req.body.payment_method
                     : req.body.paymentMethod;
-            let resolvedPaymentMethod = 'Pix';
+            const isPdvOrUnpaidDefault =
+                req.body.paid === false ||
+                String(req.body.origin || '').trim().toLowerCase() === 'pdv';
+            let resolvedPaymentMethod = isPdvOrUnpaidDefault ? 'Não confirmada' : 'Pix';
             if (rawPayment !== undefined) {
                 resolvedPaymentMethod = normalizePaymentMethod(rawPayment);
                 if (!resolvedPaymentMethod) {
@@ -280,7 +283,15 @@ class OrderController extends Controller {
                     });
                 }
 
-                if (authUser.role === 'admin' && req.body.require_open_cash_register === true) {
+                const preResolvedPaid =
+                    req.body.paid !== undefined
+                        ? Boolean(req.body.paid)
+                        : resolvedPaymentMethod !== 'Não confirmada';
+                if (
+                    authUser.role === 'admin' &&
+                    req.body.require_open_cash_register === true &&
+                    preResolvedPaid !== false
+                ) {
                     await this.cashRegisterServices.requireOpenCashRegister({ transaction });
                 }
 
@@ -576,7 +587,9 @@ class OrderController extends Controller {
                 }
 
                 const resolvedPaid =
-                    req.body.paid !== undefined ? Boolean(req.body.paid) : true;
+                    req.body.paid !== undefined
+                        ? Boolean(req.body.paid)
+                        : resolvedPaymentMethod !== 'Não confirmada';
                 const resolvedPaidAt = resolvedPaid ? new Date() : null;
                 const hasCustomerPhone = Boolean(customer && customer.phone);
 
@@ -782,7 +795,7 @@ class OrderController extends Controller {
                 }
                 previousStatus = existing.status;
 
-                if (requireOpenCash && (updatePayload.paid === true || Boolean(existing.paid))) {
+                if (requireOpenCash && updatePayload.paid === true) {
                     await this.cashRegisterServices.requireOpenCashRegister({ transaction });
                 }
 
@@ -1313,41 +1326,48 @@ class OrderController extends Controller {
                     validateAndNormalizeOrderPayments(splitPayments, finalTotalForValidation);
                 }
 
-                await this.entityService.updateRegistry(updatePayload, id, { transaction });
-                updatedTotalAmountResult =
+                const previousTotalAmount = Number(existing.total_amount || 0);
+                const nextTotalAmountCalc =
                     updatePayload.total_amount !== undefined
                         ? Number(updatePayload.total_amount)
-                        : Number(existing.total_amount || 0);
-
-                const previousTotalAmount = Number(existing.total_amount || 0);
-                const totalChanged = Math.abs(updatedTotalAmountResult - previousTotalAmount) > 0.009;
+                        : previousTotalAmount;
                 const hasExplicitPayments = Array.isArray(splitPayments) && splitPayments.length > 0;
-                const isRechargingPaidOrder =
+
+                // Se um pedido já pago recebeu novos itens (total aumentou) sem quitar a diferença agora,
+                // marca como pagamento pendente preservando o valor já recebido no Caixa
+                if (
                     Boolean(existing.paid) &&
-                    updatePayload.paid !== false &&
-                    (updatePayload.status || existing.status) !== 'Cancelado' &&
-                    (totalChanged || hasExplicitPayments);
+                    nextTotalAmountCalc > previousTotalAmount + 0.009 &&
+                    updatePayload.paid !== true &&
+                    !hasExplicitPayments &&
+                    (updatePayload.status || existing.status) !== 'Cancelado'
+                ) {
+                    updatePayload.paid = false;
+                    updatePayload.paid_at = null;
+                    if (!updatePayload.payment_method) {
+                        updatePayload.payment_method = 'Não confirmada';
+                    }
+                } else if (updatePayload.paid === false && !updatePayload.payment_method) {
+                    updatePayload.payment_method = 'Não confirmada';
+                }
+
+                await this.entityService.updateRegistry(updatePayload, id, { transaction });
+                updatedTotalAmountResult = nextTotalAmountCalc;
+
+                const totalChanged = Math.abs(updatedTotalAmountResult - previousTotalAmount) > 0.009;
+                const finalStatusTx = updatePayload.status || existing.status;
+                const isSettlingOrRechargingPaid =
+                    finalStatusTx !== 'Cancelado' &&
+                    (updatePayload.paid === true ||
+                        (Boolean(existing.paid) &&
+                            updatePayload.paid !== false &&
+                            (totalChanged || hasExplicitPayments)));
 
                 if (updatePayload.status === 'Cancelado' && previousStatus !== 'Cancelado') {
                     await this.cashRegisterServices.reverseOrderMovements(id, { transaction });
-                } else if (isRechargingPaidOrder) {
+                } else if (isSettlingOrRechargingPaid) {
+                    // Estorna movimentações anteriores (parciais ou totais) de forma idempotente antes de lançar o consolidado
                     await this.cashRegisterServices.reverseOrderMovements(id, { transaction });
-                    await this.cashRegisterServices.recordOrderPaymentsIfOpen({
-                        order: {
-                            id,
-                            total_amount: updatedTotalAmountResult,
-                            payment_method: updatePayload.payment_method || existing.payment_method || 'Pix',
-                            paid: true,
-                        },
-                        payments: splitPayments,
-                        createdByName: (req.user && req.user.name) || 'Admin',
-                        transaction,
-                    });
-                } else if (
-                    updatePayload.paid === true &&
-                    !existing.paid &&
-                    (updatePayload.status || existing.status) !== 'Cancelado'
-                ) {
                     await this.cashRegisterServices.recordOrderPaymentsIfOpen({
                         order: {
                             id,
@@ -1927,7 +1947,7 @@ class OrderController extends Controller {
                         origin: 'site',
                         whatsapp_status: 'skipped',
                         whatsapp_error: null,
-                        payment_method: 'Pix',
+                        payment_method: 'Não confirmada',
                         paid: false,
                         paid_at: null,
                         notes: resolvedNotes,

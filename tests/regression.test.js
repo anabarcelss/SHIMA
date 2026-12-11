@@ -8287,4 +8287,215 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
         }
     });
+
+    it('REG-072: pedido PDV/mesa sem pagamento nasce com "Não confirmada" (paid:false), adicionar item em pedido pago volta para paid:false preservando Caixa e quitação posterior consolida sem duplicar', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const PrintServices = require('../src/services/PrintServices.js');
+        const OrderController = require('../src/controller/OrderController.js');
+        const hashedPw = await EncryptPassword('PayFlowReg072!');
+        const phoneSuffix = String(Date.now()).slice(-6);
+        const createdOrderIds = [];
+        const createdAddressIds = [];
+        const createdMenuIds = [];
+        const createdCustomerIds = [];
+        let createdCashRegisterId = null;
+        const origAutoPrint = OrderController.prototype._triggerAutoPrint;
+        const origAddPrint = OrderController.prototype._triggerAdditionPrint;
+
+        try {
+            OrderController.prototype._triggerAutoPrint = () => {};
+            OrderController.prototype._triggerAdditionPrint = () => {};
+
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin REG072 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(720),
+                address: 'Rua Admin 72',
+                phone: `27974${phoneSuffix}`,
+                role: 'admin',
+            });
+            const cliUser = await dataSource.Customer.create({
+                name: `Cliente REG072 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(721),
+                address: 'Rua Aleixo, 72',
+                phone: `27975${phoneSuffix}`,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, cliUser.id);
+
+            const addr = await dataSource.Address.create({
+                customer_id: cliUser.id,
+                name: 'Casa',
+                CEP: '29055200',
+                estado: 'ES',
+                rua: 'Rua Aleixo Netto',
+                numero_casa: '72',
+                bairro: 'Praia do Canto',
+                cidade: 'Vitória',
+            });
+            createdAddressIds.push(addr.id);
+
+            const yakisoba = await dataSource.Menu_item.create({
+                name: `Yakisoba REG072 ${uniqueSuffix}`,
+                category: 'Yakisoba',
+                price: 38.0,
+                quantity: 1,
+                stock: 50,
+            });
+            const temaki = await dataSource.Menu_item.create({
+                name: `Temaki REG072 ${uniqueSuffix}`,
+                category: 'Temaki',
+                price: 29.5,
+                quantity: 1,
+                stock: 50,
+            });
+            createdMenuIds.push(yakisoba.id, temaki.id);
+
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin', name: adminUser.name });
+
+            await withEphemeralServer(async (url) => {
+                // 1) Pedido PDV sem pagamento e com caixa fechado -> 201 com paid:false e payment_method:'Não confirmada'
+                const unpaidRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'pickup',
+                        paid: false,
+                        status: 'Em preparo',
+                        order_items: [{ menu_item_id: yakisoba.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(unpaidRes.status, 201);
+                const unpaidOrder = await unpaidRes.json();
+                createdOrderIds.push(unpaidOrder.id);
+                assert.equal(unpaidOrder.paid, false);
+                assert.equal(unpaidOrder.payment_method, 'Não confirmada');
+
+                // 2) Abre caixa com R$ 100 e cria pedido Delivery pago no Pix (38 + 10 = 48)
+                const openCash = await dataSource.Cash_register.create({
+                    opened_by_id: adminUser.id,
+                    opened_by_name: adminUser.name,
+                    status: 'open',
+                    initial_balance: 100.0,
+                    opened_at: new Date(),
+                });
+                createdCashRegisterId = openCash.id;
+                await dataSource.Cash_movement.create({
+                    cash_register_id: openCash.id,
+                    type: 'initial',
+                    direction: 'in',
+                    amount: 100.0,
+                    payment_method: 'Dinheiro',
+                    description: 'SALDO INICIAL',
+                    is_reversed: false,
+                    created_by_name: adminUser.name,
+                });
+
+                const paidRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'delivery',
+                        address_id: addr.id,
+                        payment_method: 'Pix',
+                        status: 'Confirmado',
+                        paid: true,
+                        require_open_cash_register: true,
+                        payments: [{ payment_method: 'Pix', amount: 48 }],
+                        order_items: [{ menu_item_id: yakisoba.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(paidRes.status, 201);
+                const paidOrder = await paidRes.json();
+                createdOrderIds.push(paidOrder.id);
+                assert.equal(paidOrder.paid, true);
+
+                // 3) Adiciona Temaki (+29,50 -> 77,50) SEM pagar a diferença -> vira paid:false, payment_method:'Não confirmada' e preserva R$ 48 no Caixa
+                const addPendingRes = await fetch(`${url}/pedidos/${paidOrder.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        order_items: [
+                            { menu_item_id: yakisoba.id, quantity: 1 },
+                            { menu_item_id: temaki.id, quantity: 1 },
+                        ],
+                        paid: false,
+                        payment_method: 'Não confirmada',
+                    }),
+                });
+                assert.equal(addPendingRes.status, 200);
+                const orderPendingDb = await dataSource.Order.findByPk(paidOrder.id);
+                assert.equal(orderPendingDb.paid, false);
+                assert.equal(orderPendingDb.payment_method, 'Não confirmada');
+
+                const movsParcial = await dataSource.Cash_movement.findAll({
+                    where: { cash_register_id: openCash.id, order_id: paidOrder.id, is_reversed: false },
+                });
+                assert.equal(movsParcial.length, 1);
+                assert.equal(Number(movsParcial[0].amount), 48);
+
+                // Print payload deve sair com 'Não confirmada' e pending_amount: 29.5
+                const detailedPending = await orderServices.getOrderWithDetailsById(paidOrder.id);
+                const printPayload = PrintServices.buildPrintJobPayload(detailedPending, {
+                    ticketType: 'kitchen',
+                    paidAmount: 48,
+                });
+                assert.equal(printPayload.order.payment_method, 'Não confirmada');
+                assert.equal(printPayload.order.pending_amount, 29.5);
+
+                // 4) Quita os R$ 29,50 restantes em Dinheiro -> estorna 48 antigo e grava consolidado Pix 48 + Dinheiro 29,50 sem duplicar
+                const settleRes = await fetch(`${url}/pedidos/${paidOrder.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        paid: true,
+                        payment_method: 'Pix',
+                        require_open_cash_register: true,
+                        payments: [
+                            { payment_method: 'Pix', amount: 48 },
+                            { payment_method: 'Dinheiro', amount: 29.5 },
+                        ],
+                    }),
+                });
+                assert.equal(settleRes.status, 200);
+                const settledOrderDb = await dataSource.Order.findByPk(paidOrder.id);
+                assert.equal(settledOrderDb.paid, true);
+                assert.equal(settledOrderDb.payment_method, 'Pix');
+
+                const cashCurrentRes = await fetch(`${url}/cash-register/current`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                const cashCurrent = await cashCurrentRes.json();
+                assert.equal(Number(cashCurrent.cash_balance), 129.5);
+                assert.equal(Number(cashCurrent.total_balance), 177.5);
+            });
+        } finally {
+            OrderController.prototype._triggerAutoPrint = origAutoPrint;
+            OrderController.prototype._triggerAdditionPrint = origAddPrint;
+            for (const oid of createdOrderIds) {
+                await dataSource.Cash_movement.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdCashRegisterId) {
+                await dataSource.Cash_movement.destroy({ where: { cash_register_id: createdCashRegisterId } }).catch(() => {});
+                await dataSource.Cash_register.destroy({ where: { id: createdCashRegisterId } }).catch(() => {});
+            }
+            if (createdAddressIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: createdAddressIds } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
 });

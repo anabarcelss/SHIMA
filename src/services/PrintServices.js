@@ -192,6 +192,7 @@ function buildPrintJobPayload(
         isAddition = false,
         addedItems = null,
         additionNote = null,
+        paidAmount = null,
         paperConfig,
         jobId,
     } = {}
@@ -216,11 +217,32 @@ function buildPrintJobPayload(
             : Number(Math.max(0, fullComandaTotal - deliveryFee + discountAmount).toFixed(2));
     const totalAmount = isAdditionJob ? subtotalItems : fullComandaTotal;
 
+    const isPaid = rawOrder.paid !== false;
+    const rawPaymentMethodText = String(rawOrder.payment_method || '').trim();
+    const isUnconfirmedMethod =
+        !rawPaymentMethodText ||
+        rawPaymentMethodText.toLowerCase() === 'não confirmada' ||
+        rawPaymentMethodText.toLowerCase() === 'nao confirmada' ||
+        rawPaymentMethodText.toLowerCase() === 'não confirmado' ||
+        rawPaymentMethodText.toLowerCase() === 'nao confirmado';
+    const resolvedPrintPaymentMethod = !isPaid || isUnconfirmedMethod ? 'Não confirmada' : rawPaymentMethodText;
+    const resolvedPaidAmount =
+        paidAmount !== null && paidAmount !== undefined && Number.isFinite(Number(paidAmount))
+            ? Number(Number(paidAmount).toFixed(2))
+            : rawOrder.paid_amount !== null && rawOrder.paid_amount !== undefined && Number.isFinite(Number(rawOrder.paid_amount))
+              ? Number(Number(rawOrder.paid_amount).toFixed(2))
+              : isPaid
+                ? Number(fullComandaTotal.toFixed(2))
+                : 0;
+    const pendingAmount = isPaid
+        ? 0
+        : Math.max(0, Number((fullComandaTotal - resolvedPaidAmount).toFixed(2)));
+
     const changeFor =
-        !isAdditionJob && rawOrder.change_for !== null && rawOrder.change_for !== undefined
+        !isAdditionJob && isPaid && rawOrder.change_for !== null && rawOrder.change_for !== undefined
             ? Number(Number(rawOrder.change_for).toFixed(2))
             : null;
-    const isCash = String(rawOrder.payment_method || '').toLowerCase() === 'dinheiro';
+    const isCash = resolvedPrintPaymentMethod.toLowerCase() === 'dinheiro';
     const changeToReturn =
         isCash && changeFor !== null && changeFor >= totalAmount
             ? Number((changeFor - totalAmount).toFixed(2))
@@ -239,6 +261,12 @@ function buildPrintJobPayload(
         const discountLabel = `Desconto: -R$ ${formatBrlAmount(discountAmount)}`;
         if (!resolvedNotes || !String(resolvedNotes).includes('Desconto:')) {
             resolvedNotes = (resolvedNotes ? `${resolvedNotes} | ${discountLabel}` : discountLabel).slice(0, 1000);
+        }
+    }
+    if (!isPaid && resolvedPaidAmount > 0 && pendingAmount > 0) {
+        const pendingLabel = `Pagamento pendente: falta R$ ${formatBrlAmount(pendingAmount)} (já pago R$ ${formatBrlAmount(resolvedPaidAmount)})`;
+        if (!resolvedNotes || !String(resolvedNotes).includes('Pagamento pendente:')) {
+            resolvedNotes = (resolvedNotes ? `${resolvedNotes} | ${pendingLabel}` : pendingLabel).slice(0, 1000);
         }
     }
 
@@ -261,7 +289,10 @@ function buildPrintJobPayload(
             table_number: delivery.table_number,
             is_preorder: Boolean(rawOrder.is_preorder),
             preorder_note: rawOrder.preorder_note || null,
-            payment_method: rawOrder.payment_method || 'Pix',
+            paid: isPaid,
+            paid_amount: resolvedPaidAmount,
+            pending_amount: pendingAmount,
+            payment_method: resolvedPrintPaymentMethod,
             subtotal_items: subtotalItems,
             delivery_fee: Number(deliveryFee.toFixed(2)),
             delivery_fee_to_be_arranged: Boolean(rawOrder.delivery_fee_to_be_arranged),
@@ -308,6 +339,38 @@ class PrintServices {
         return this.storeSettingServices;
     }
 
+    async _resolvePaidAmountForPrint(order) {
+        const raw = toPlainOrder(order);
+        if (!raw || raw.paid !== false) {
+            return null;
+        }
+        if (
+            !this.db ||
+            !this.db.Cash_movement ||
+            typeof this.db.Cash_movement.findAll !== 'function'
+        ) {
+            return 0;
+        }
+        try {
+            const movs = await this.db.Cash_movement.findAll({
+                where: {
+                    order_id: Number(raw.id),
+                    type: 'order_payment',
+                    direction: 'in',
+                    is_reversed: false,
+                },
+                attributes: ['amount'],
+            });
+            const sum = (Array.isArray(movs) ? movs : []).reduce(
+                (acc, m) => acc + Number(m.amount || 0),
+                0
+            );
+            return Number(sum.toFixed(2));
+        } catch (_err) {
+            return 0;
+        }
+    }
+
     async dispatchOrderPrintJobs(
         orderId,
         { ticketTypes = ['kitchen', 'delivery'], reprint = false, waitAckMs = 0 } = {}
@@ -319,6 +382,7 @@ class PrintServices {
 
         const settings = await this._getStoreSettingServices().getPrinterSettings();
         const paperConfig = resolvePaperConfig(settings);
+        const paidAmount = await this._resolvePaidAmountForPrint(order);
         const results = [];
 
         for (const ticketType of ticketTypes) {
@@ -339,6 +403,7 @@ class PrintServices {
             const job = buildPrintJobPayload(order, {
                 ticketType,
                 reprint,
+                paidAmount,
                 paperConfig,
             });
 
@@ -422,12 +487,14 @@ class PrintServices {
 
         const settings = await this._getStoreSettingServices().getPrinterSettings();
         const paperConfig = resolvePaperConfig(settings);
+        const paidAmount = await this._resolvePaidAmountForPrint(order);
         const job = buildPrintJobPayload(order, {
             ticketType: 'kitchen',
             reprint: false,
             isAddition: true,
             addedItems: normalizedAdded,
             additionNote,
+            paidAmount,
             paperConfig,
         });
 

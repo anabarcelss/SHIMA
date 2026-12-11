@@ -23,6 +23,7 @@ const ALLOWED_PAYMENT_METHODS = [
     'Pix',
     'Voucher',
     'Dinheiro',
+    'Não confirmada',
 ];
 
 const ALLOWED_ORDER_TYPES = ['delivery', 'pickup', 'dine_in'];
@@ -62,6 +63,8 @@ const PAYMENT_METHOD_MAP = {
     pix: 'Pix',
     voucher: 'Voucher',
     dinheiro: 'Dinheiro',
+    'nao confirmada': 'Não confirmada',
+    'nao confirmado': 'Não confirmada',
 };
 
 function isPlainObject(value) {
@@ -1192,7 +1195,10 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         }
         cleaned.payment_method = normalizedValues[0];
     } else if (requireAllCoreFields) {
-        cleaned.payment_method = 'Pix';
+        const isUnpaidOrPdv =
+            raw.paid === false ||
+            String(raw.origin || '').trim().toLowerCase() === 'pdv';
+        cleaned.payment_method = isUnpaidOrPdv ? 'Não confirmada' : 'Pix';
     }
 
     if (raw.change_for !== undefined) {

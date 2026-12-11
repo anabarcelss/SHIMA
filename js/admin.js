@@ -4473,6 +4473,9 @@ async function finalizarPedidoPdv(opcoes = {}) {
         const notaEnc = lerTexto(PDV_ENCOMENDA_NOTA)
         if (notaEnc) corpo.preorder_note = notaEnc
     }
+    if (opcoes && opcoes.imprimir === true) {
+        corpo.skip_auto_print = true
+    }
 
     enviandoPdv = true
     if (BTN_PDV_FINALIZAR) BTN_PDV_FINALIZAR.disabled = true

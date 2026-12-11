@@ -1868,6 +1868,8 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                 }
 
+                const skipAutoPrintCreate = authUser.role === 'admin' && body.skip_auto_print === true
+                const willAutoPrintCreate = statusInicial === 'Confirmado' && state.printerOnline && !skipAutoPrintCreate
                 const novoPedido = {
                     id: state.nextOrderId++,
                     customer_id: targetCustomerId,
@@ -1893,8 +1895,8 @@ async function createMockBackendServer(initialOptions = {}) {
                     change_for: resolvedChangeFor,
                     courier_name: authUser.role === 'admin' && body.courier_name ? String(body.courier_name).trim() : null,
                     estimated_delivery_at: estimatedDeliveryAt,
-                    kitchen_printed_at: statusInicial === 'Confirmado' && state.printerOnline ? new Date().toISOString() : null,
-                    delivery_printed_at: statusInicial === 'Confirmado' && state.printerOnline ? new Date().toISOString() : null,
+                    kitchen_printed_at: willAutoPrintCreate ? new Date().toISOString() : null,
+                    delivery_printed_at: willAutoPrintCreate && resolvedOrderType !== 'dine_in' ? new Date().toISOString() : null,
                     last_print_error: null,
                     order_date: new Date().toISOString(),
                     order_items: itensSalvos,
@@ -1917,13 +1919,19 @@ async function createMockBackendServer(initialOptions = {}) {
                         })
                     }
                 }
-                if (statusInicial === 'Confirmado' && state.printerOnline) {
-                    state.dispatchLocks.add(`${novoPedido.id}:print:kitchen`)
-                    state.dispatchLocks.add(`${novoPedido.id}:print:delivery`)
-                    state.sentPrints.push(
-                        { orderId: novoPedido.id, ticketType: 'kitchen', reprint: false },
-                        { orderId: novoPedido.id, ticketType: 'delivery', reprint: false }
-                    )
+                if (willAutoPrintCreate) {
+                    const autoTypes = resolvedOrderType === 'dine_in' ? ['kitchen'] : ['kitchen', 'delivery']
+                    for (const t of autoTypes) {
+                        state.dispatchLocks.add(`${novoPedido.id}:print:${t}`)
+                        state.sentPrints.push({
+                            orderId: novoPedido.id,
+                            ticketType: t,
+                            reprint: false,
+                            isAddition: false,
+                            paid: resolvedPaid,
+                            payment_method: resolvedPaid ? metodo : 'Não confirmada',
+                        })
+                    }
                 }
                 sendJson(res, 201, enriquecerPedido(novoPedido))
                 return
@@ -2291,6 +2299,8 @@ async function createMockBackendServer(initialOptions = {}) {
                     const nextTotalForVal =
                         nextPayload.total_amount !== undefined ? Number(nextPayload.total_amount) : Number(prevOrder.total_amount || 0)
                     const splitPayments = Array.isArray(nextPayload.payments) ? nextPayload.payments : null
+                    const skipAutoPrintUpdate = nextPayload.skip_auto_print === true
+                    delete nextPayload.skip_auto_print
                     delete nextPayload.payments
                     delete nextPayload.require_open_cash_register
                     if (body.require_open_cash_register === true && nextPayload.paid === true) {
@@ -2371,6 +2381,64 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                     const owner = state.users.find((u) => u.id === state.orders[idx].customer_id)
                     const nextStatus = body.status
+                    const finalStatusAfterPut = state.orders[idx].status
+                    const finalOrderTypeAfterPut = state.orders[idx].order_type || 'delivery'
+                    let addedItemsCountPut = 0
+                    if (Array.isArray(body.order_items)) {
+                        const prevQtyMap = new Map()
+                        for (const oldIt of Array.isArray(prevOrder.order_items) ? prevOrder.order_items : []) {
+                            const mid = Number(oldIt.menu_item_id)
+                            prevQtyMap.set(mid, (prevQtyMap.get(mid) || 0) + Number(oldIt.quantity || 1))
+                        }
+                        const nextQtyMap = new Map()
+                        for (const newIt of body.order_items) {
+                            const mid = Number(newIt.menu_item_id)
+                            nextQtyMap.set(mid, (nextQtyMap.get(mid) || 0) + Number(newIt.quantity || 1))
+                        }
+                        for (const [mid, qty] of nextQtyMap.entries()) {
+                            if (qty > (prevQtyMap.get(mid) || 0)) {
+                                addedItemsCountPut += qty - (prevQtyMap.get(mid) || 0)
+                            }
+                        }
+                    }
+                    if (!skipAutoPrintUpdate && state.printerOnline) {
+                        const nowIsoPut = new Date().toISOString()
+                        const paidAfterPut = state.orders[idx].paid !== false
+                        const payMethodPrintPut = paidAfterPut
+                            ? (state.orders[idx].payment_method || 'Não confirmada')
+                            : 'Não confirmada'
+                        if (nextStatus === 'Confirmado' && prevStatus !== 'Confirmado') {
+                            const autoTypesPut = finalOrderTypeAfterPut === 'dine_in' ? ['kitchen'] : ['kitchen', 'delivery']
+                            for (const t of autoTypesPut) {
+                                const lockKey = `${orderId}:print:${t}`
+                                if (state.dispatchLocks.has(lockKey)) continue
+                                state.dispatchLocks.add(lockKey)
+                                if (t === 'kitchen') state.orders[idx].kitchen_printed_at = nowIsoPut
+                                if (t === 'delivery') state.orders[idx].delivery_printed_at = nowIsoPut
+                                state.sentPrints.push({
+                                    orderId,
+                                    ticketType: t,
+                                    reprint: false,
+                                    isAddition: false,
+                                    paid: paidAfterPut,
+                                    payment_method: payMethodPrintPut,
+                                })
+                            }
+                        } else if (
+                            addedItemsCountPut > 0 &&
+                            finalStatusAfterPut !== 'Cancelado' &&
+                            finalStatusAfterPut !== 'Pendente'
+                        ) {
+                            state.sentPrints.push({
+                                orderId,
+                                ticketType: 'kitchen',
+                                reprint: false,
+                                isAddition: true,
+                                paid: paidAfterPut,
+                                payment_method: payMethodPrintPut,
+                            })
+                        }
+                    }
                     if (nextStatus === 'Confirmado' && prevStatus !== 'Confirmado') {
                         if (!state.botReady) {
                             sendJson(res, 200, {

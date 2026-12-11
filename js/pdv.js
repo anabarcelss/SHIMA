@@ -364,6 +364,7 @@ let filtroTipoPedidoPdv = ''
 let filtroStatusPedidoPdv = ''
 const pedidosSelecionadosLote = new Set()
 let acaoListaEmAndamento = false
+const imprimindoMesaIdsPdv = new Set()
 
 let caixaAtualEstado = { is_open: false, cashRegister: null, movements: [], summary: {} }
 let subAbaCaixaAtual = 'atual'
@@ -2163,6 +2164,9 @@ async function finalizarPedidoPdv(opcoes = {}) {
     if (pagamentoRealizado) {
         corpo.require_open_cash_register = true
     }
+    if (opcoes && opcoes.imprimir === true) {
+        corpo.skip_auto_print = true
+    }
     if (viaModalPag && Array.isArray(pagamentosPdv) && pagamentosPdv.length > 0) {
         corpo.payments = pagamentosPdv.map((p) => ({
             payment_method: p.metodoApi,
@@ -3129,26 +3133,32 @@ async function imprimirPedidoSelecionadoLista() {
 }
 
 async function imprimirComandaMesaPdv(orderId, tableNumber) {
-    if (!orderId) return
+    const oid = Number(orderId)
+    if (!Number.isInteger(oid) || oid < 1 || imprimindoMesaIdsPdv.has(oid)) return
+    imprimindoMesaIdsPdv.add(oid)
     mostrarMensagemElemento(MENSAGEM_PDV_MESAS, '', null)
-    const res = await requisicaoApi(`/pedidos/${Number(orderId)}/imprimir`, {
-        method: 'POST',
-        comAuth: true,
-        body: { ticketType: 'kitchen', reprint: true },
-    })
-    if (!res.ok) {
+    try {
+        const res = await requisicaoApi(`/pedidos/${oid}/imprimir`, {
+            method: 'POST',
+            comAuth: true,
+            body: { ticketType: 'kitchen', reprint: true },
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_PDV_MESAS,
+                res.erro || `Não foi possível reimprimir a comanda da Mesa ${String(tableNumber).padStart(2, '0')}.`,
+                'erro'
+            )
+            return
+        }
         mostrarMensagemElemento(
             MENSAGEM_PDV_MESAS,
-            res.erro || `Não foi possível reimprimir a comanda da Mesa ${String(tableNumber).padStart(2, '0')}.`,
-            'erro'
+            `Comanda completa #${oid} da Mesa ${String(tableNumber).padStart(2, '0')} enviada para impressão.`,
+            'sucesso'
         )
-        return
+    } finally {
+        imprimindoMesaIdsPdv.delete(oid)
     }
-    mostrarMensagemElemento(
-        MENSAGEM_PDV_MESAS,
-        `Comanda completa #${orderId} da Mesa ${String(tableNumber).padStart(2, '0')} enviada para impressão.`,
-        'sucesso'
-    )
 }
 
 async function finalizarPedidosEmLoteLista() {

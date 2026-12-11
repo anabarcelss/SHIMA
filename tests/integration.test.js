@@ -4185,4 +4185,196 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoDinheiro').textContent.includes('129,50'))
         assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('167,50'))
     })
+
+    it('T-FE-20: PDV não imprime comanda duplicada ao finalizar pedido novo, finalizar pedido editado, adicionar item com F9 ou duplo clique em Imprimir Comanda', async () => {
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+        mockServer.state.sentPrints.length = 0
+        mockServer.state.requests.length = 0
+        mockServer.state.dispatchLocks.clear()
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(90)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin TFE20',
+            cpf: cpfAdmin,
+            phone: '5527999997790',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente Sem Duplicata TFE20',
+            cpf: null,
+            phone: '27999772020',
+            role: 'user',
+        })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: cliId,
+            name: 'Casa',
+            CEP: '29055200',
+            estado: 'ES',
+            rua: 'Rua Aleixo Netto',
+            numero_casa: '50',
+            bairro: 'Praia do Canto',
+            cidade: 'Vitória',
+            referencia: null,
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin TFE20' }) },
+        })
+        await pdvPage.flushAsync(140)
+
+        // Abre caixa para permitir fechamentos F5
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.setInput('#pdvCaixaSaldoInicial', '100,00')
+        await pdvPage.document.querySelector('#btnPdvAbrirCaixaF2').click()
+        await pdvPage.flushAsync(120)
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(80)
+
+        // 1) Novo pedido Delivery -> F5 Pagamento -> Finalizar e Imprimir (F9): envia skip_auto_print: true e gera exatamente 2 prints (1 kitchen + 1 delivery)
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Sem Duplicata TFE20')
+        await pdvPage.flushAsync(260)
+        await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(60)
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizarImprimir').click()
+        await pdvPage.flushAsync(160)
+
+        const pedNovo = mockServer.state.orders[0]
+        const reqPostNovo = mockServer.state.requests.find((r) => r.method === 'POST' && r.path === '/pedidos')
+        assert.equal(reqPostNovo.body.skip_auto_print, true, 'POST /pedidos de Finalizar e Imprimir deve enviar skip_auto_print: true')
+        const printsPedNovo = mockServer.state.sentPrints.filter((p) => p.orderId === pedNovo.id)
+        assert.equal(printsPedNovo.length, 2, `Pedido novo Finalizar e Imprimir deve gerar exatamente 2 vias, gerou ${printsPedNovo.length}`)
+        assert.deepEqual(printsPedNovo.map((p) => p.ticketType).sort(), ['delivery', 'kitchen'])
+
+        // 2) Novo pedido Mesa salvo em aberto (Salvar na Mesa -> 0 prints) -> reabre e finaliza via F5 -> Finalizar e Imprimir (F9): exatamente 1 print kitchen (nunca 2!)
+        await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="5"] button').click()
+        await pdvPage.flushAsync(60)
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Sem Duplicata TFE20')
+        await pdvPage.flushAsync(260)
+        await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(60)
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+        await pdvPage.document.querySelector('#btnPdvSalvarMesaAberto').click()
+        await pdvPage.flushAsync(140)
+
+        const pedMesa = mockServer.state.orders.find((o) => String(o.table_number) === '5')
+        assert.ok(pedMesa)
+        assert.equal(mockServer.state.sentPrints.filter((p) => p.orderId === pedMesa.id).length, 0)
+
+        // 3) Reabre Mesa 05, adiciona 1x Temaki e clica em Salvar na Mesa (sem imprimir) -> gera exatamente 1 print kitchen isAddition: true
+        await pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="5"] .btn-novo-pedido-mesa').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Temaki')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+        await pdvPage.document.querySelector('#btnPdvSalvarMesaAberto').click()
+        await pdvPage.flushAsync(140)
+
+        const printsMesaAposSalvar = mockServer.state.sentPrints.filter((p) => p.orderId === pedMesa.id)
+        assert.equal(printsMesaAposSalvar.length, 1, 'Salvar na Mesa com item adicionado deve imprimir 1 via de adição')
+        assert.equal(printsMesaAposSalvar[0].isAddition, true)
+        assert.equal(printsMesaAposSalvar[0].ticketType, 'kitchen')
+
+        // 4) Duplo clique rápido em Imprimir Comanda (.btn-imprimir-mesa) no card da Mesa 05 -> apenas 1 POST /imprimir
+        const btnPrintMesa5 = pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="5"] .btn-imprimir-mesa')
+        const reqsPrintAntesDbl = mockServer.state.requests.filter(
+            (r) => r.method === 'POST' && r.path === `/pedidos/${pedMesa.id}/imprimir`
+        ).length
+        btnPrintMesa5.click()
+        btnPrintMesa5.click()
+        await pdvPage.flushAsync(140)
+        const reqsPrintAposDbl = mockServer.state.requests.filter(
+            (r) => r.method === 'POST' && r.path === `/pedidos/${pedMesa.id}/imprimir`
+        ).length
+        assert.equal(reqsPrintAposDbl - reqsPrintAntesDbl, 1, 'Duplo clique rápido em Imprimir Comanda deve disparar apenas 1 impressão')
+
+        // 5) Reabre Mesa 05, adiciona mais 1x Coca-Cola e finaliza via F5 -> Finalizar e Imprimir (F9):
+        // deve enviar skip_auto_print: true e imprimir EXATAMENTE 1 via kitchen completa (ZERO duplicata de auto-print ou isAddition!)
+        await pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="5"] .btn-novo-pedido-mesa').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Coca-Cola')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        const printsAntesFecharMesa = mockServer.state.sentPrints.filter((p) => p.orderId === pedMesa.id).length
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizarImprimir').click()
+        await pdvPage.flushAsync(160)
+
+        const printsDeltaFecharMesa = mockServer.state.sentPrints
+            .filter((p) => p.orderId === pedMesa.id)
+            .slice(printsAntesFecharMesa)
+        assert.equal(
+            printsDeltaFecharMesa.length,
+            1,
+            `Finalizar e Imprimir comanda editada (Em preparo -> Confirmado com item novo) deve emitir exatamente 1 via kitchen, emitiu ${printsDeltaFecharMesa.length}`
+        )
+        assert.equal(printsDeltaFecharMesa[0].ticketType, 'kitchen')
+        assert.equal(printsDeltaFecharMesa[0].isAddition || false, false)
+
+        // 6) Reabre pedido Delivery #1, adiciona 1x Temaki e clica em Imprimir (F9) na comanda -> exatamente 2 vias completas (sem ticket isAddition extra!)
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedNovo.id}"]`).click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Temaki')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        const printsAntesF9Edit = mockServer.state.sentPrints.filter((p) => p.orderId === pedNovo.id).length
+        await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(160)
+
+        const printsDeltaF9Edit = mockServer.state.sentPrints
+            .filter((p) => p.orderId === pedNovo.id)
+            .slice(printsAntesF9Edit)
+        assert.equal(
+            printsDeltaF9Edit.length,
+            2,
+            `Adicionar item e clicar F9 em Delivery deve imprimir exatamente 1 Cozinha + 1 Motoboy (sem ticket isAddition extra), imprimiu ${printsDeltaF9Edit.length}`
+        )
+        assert.equal(printsDeltaF9Edit.some((p) => p.isAddition === true), false)
+    })
 })

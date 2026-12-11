@@ -3778,4 +3778,25 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             'Este registro está vinculado a outros dados e não pode ser removido.'
         )
     })
+
+    it('REG-070: pdv.js e admin.js enviam skip_auto_print: true quando imprimem na finalização e imprimirComandaMesaPdv bloqueia duplo clique', () => {
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+        const adminJs = fs.readFileSync(path.join(ROOT_DIR, 'js/admin.js'), 'utf8')
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+
+        assert.ok(
+            pdvJs.includes('corpo.skip_auto_print = true'),
+            'js/pdv.js deve enviar skip_auto_print: true ao salvar com imprimir: true para impedir dupla impressão'
+        )
+        assert.ok(
+            adminJs.includes('corpo.skip_auto_print = true'),
+            'js/admin.js deve enviar skip_auto_print: true ao criar pedido com imprimir: true'
+        )
+        assert.ok(
+            pdvJs.includes('imprimindoMesaIdsPdv'),
+            'js/pdv.js deve proteger imprimirComandaMesaPdv contra duplo clique concorrente'
+        )
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false)
+        assert.equal(/\.innerHTML\b/.test(pdvJs), false)
+    })
 })

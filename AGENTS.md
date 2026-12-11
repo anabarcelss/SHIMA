@@ -152,7 +152,7 @@ SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-067 / SEC-001..SEC-013
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-070 / SEC-001..SEC-014
 ├── .github/
 │   └── workflows/
 │       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)
@@ -204,13 +204,13 @@ SHIMA/
 │   ├── pagamento.js          # Envio autenticado POST /pedidos, fluxo Dinheiro/Cartão vs Pix, encomenda (403 RESTAURANT_CLOSED) e checkout público de Mesa enviando append_to_open_order/order_id para anexar novos itens na mesma comanda aberta
 │   ├── perfil.js             # Perfil do cliente em leitura/edição, modal de endereços ViaCEP, favoritos (Pedir novamente) e pedidos (incluindo order_items[].notes)
 │   ├── relatar-erro.js       # Envio e edição de relatos de erro e perfil de aparelho em modo desenvolvimento
-│   ├── pdv.js                # Guard admin + fluxo completo da rota dedicada PDV v2 (/html/pdv.html: Pedidos / Delivery com salvamento automático de comandas não fechadas em localStorage['shima_pdv_rascunhos'] como "Não Confirmado" sem PII, pagamento selecionado exclusivamente em PAGAMENTO F5, F9 antes do pagamento salvando como paid:false / "Não confirmada" sem exigir caixa aberto, Caixa MySQL, Mapa de Mesas com .btn-imprimir-mesa, QR Codes, Comanda F3/F5/F6/F9 com reprint: true na edição, preservação de endereço/frete e pré-carregamento de pagamentos anteriores/parciais na reabertura e desconto R$/% no modal de pagamento individual/agrupado) com retorno via ESC para admin.html
-│   └── admin.js              # Guarda admin + status da loja + Dashboard + PDV tela cheia estilo Consumer (telefone opcional no cadastro soft, impressão única F9 com reprint: false, pilha ESC + Enter) + #modalPedido multi-item (com trava enviandoPedidoModal contra duplo envio) + aba Horários + Pedidos + busca Full-Text
+│   ├── pdv.js                # Guard admin + fluxo completo da rota dedicada PDV v2 (/html/pdv.html: Pedidos / Delivery com salvamento automático de comandas não fechadas em localStorage['shima_pdv_rascunhos'] como "Não Confirmado" sem PII, pagamento selecionado exclusivamente em PAGAMENTO F5, F9 antes do pagamento salvando como paid:false / "Não confirmada" sem exigir caixa aberto, skip_auto_print: true quando imprime na finalização/edição para evitar comanda duplicada, trava anti-duplo-clique em .btn-imprimir-mesa, Caixa MySQL, Mapa de Mesas, QR Codes, Comanda F3/F5/F6/F9 com reprint: true na edição, preservação de endereço/frete e pré-carregamento de pagamentos anteriores/parciais na reabertura e desconto R$/% no modal de pagamento individual/agrupado) com retorno via ESC para admin.html
+│   └── admin.js              # Guarda admin + status da loja + Dashboard + PDV tela cheia estilo Consumer (telefone opcional no cadastro soft, impressão única F9 com skip_auto_print: true e reprint: false, pilha ESC + Enter) + #modalPedido multi-item (com trava enviandoPedidoModal contra duplo envio) + aba Horários + Pedidos + busca Full-Text
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
-    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (37 testes, incluindo T-FE-01..T-FE-19)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-069 (69 testes)
+    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (38 testes, incluindo T-FE-01..T-FE-20)
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-070 (70 testes)
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-014, 14 testes)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (5 testes, incluindo T-LIVE-05 e fluxo T-LIVE-06)

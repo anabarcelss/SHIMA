@@ -963,4 +963,72 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
         assert.ok(pdvPage.document.querySelector('#pdvPedidosTabelaBody').textContent.includes('<img src=x'))
     })
+
+    it('SEC-014: payload XSS em localStorage shima_pdv_rascunhos é renderizado como texto literal sem execução de script e sem innerHTML', async () => {
+        const cpfAdmin = gerarCpfValido(87)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin SEC014',
+            password: 'SenhaAdminSec014!',
+            cpf: cpfAdmin,
+            phone: '27999008877',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const rascunhoXss = [
+            {
+                draft_id: 'draft_xss_1',
+                draft_seq: 1,
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+                order_type: 'pickup',
+                table_number: '',
+                customer: { id: 999, name: '<img src=x onerror="window.xssDraft=1">' },
+                address_id: null,
+                delivery_fee: 0,
+                delivery_fee_to_be_arranged: false,
+                notes: '<script>window.xssDraft=2</script>',
+                discount_type: 'amount',
+                discount_value: 0,
+                items: [
+                    {
+                        uid: 'it_1',
+                        tipo: 'menu',
+                        menu_item_id: 2,
+                        unit_id: null,
+                        nome: '<svg onload="window.xssDraft=3">Yakisoba XSS</svg>',
+                        quantidade: 1,
+                        precoUnitario: 38.0,
+                        obs: '<img src=x onerror="window.xssDraft=4">',
+                        retiradas: [],
+                        adicionais: [],
+                    },
+                ],
+            },
+        ]
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC014' }),
+                shima_pdv_rascunhos: JSON.stringify(rascunhoXss),
+            },
+        })
+        await pdvPage.flushAsync(120)
+
+        const rowDraft = pdvPage.document.querySelector('#pdvPedidosTabelaBody tr.is-draft')
+        assert.ok(rowDraft, 'Rascunho XSS deve aparecer na tabela como .is-draft')
+        assert.ok(rowDraft.textContent.includes('<img src=x onerror="window.xssDraft=1">'))
+        assert.equal(pdvPage.context.window.xssDraft, undefined)
+
+        // Reabrir na comanda para garantir que item/obs também não executam XSS
+        await rowDraft.click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(80)
+        assert.ok(pdvPage.document.querySelector('#pdvListaComanda').textContent.includes('<svg onload="window.xssDraft=3">'))
+        assert.equal(pdvPage.context.window.xssDraft, undefined)
+        assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+    })
 })

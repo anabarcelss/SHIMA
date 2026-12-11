@@ -796,6 +796,16 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
     box-shadow: inset 3px 0 0 var(--shima-gold);
 }
 
+.pdv-table tbody tr.is-draft {
+    background-color: rgba(245, 158, 11, 0.08);
+    box-shadow: inset 3px 0 0 var(--color-warning);
+}
+
+.pdv-table tbody tr.is-draft.is-selected {
+    background-color: var(--row-selected-bg);
+    box-shadow: inset 4px 0 0 var(--color-warning);
+}
+
 .col-check {
     width: 36px;
     text-align: center;
@@ -864,6 +874,12 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
 .origin-badge--pdv {
     background-color: rgba(201, 164, 99, 0.18);
     color: var(--color-primary);
+}
+
+.status-badge--nao-confirmado {
+    background-color: var(--color-warning-bg);
+    color: var(--color-warning);
+    border: 1px dashed var(--color-warning);
 }
 
 .status-badge--pendente {

@@ -362,6 +362,7 @@ async function createMockBackendServer(initialOptions = {}) {
         addresses: Array.isArray(initialOptions.addresses) ? [...initialOptions.addresses] : [],
         orders: [],
         sentOrders: [],
+        sentWhatsApp: [],
         sentDispatches: [],
         sentTexts: [],
         otpCooldowns: new Map(),
@@ -1899,6 +1900,17 @@ async function createMockBackendServer(initialOptions = {}) {
                     const openReg = state.cashRegisters.find((r) => r.status === 'open')
                     registrarPagamentosCaixaMock(openReg, novoPedido.id, finalTotalAmount, metodo, body.payments, authUser.name)
                 }
+                if (hasTargetPhone && statusInicial === 'Confirmado' && state.botReady) {
+                    const waConfirmKey = `${novoPedido.id}:whatsapp:confirmation`
+                    if (!state.dispatchLocks.has(waConfirmKey)) {
+                        state.dispatchLocks.add(waConfirmKey)
+                        state.sentWhatsApp.push({
+                            orderId: novoPedido.id,
+                            type: 'confirmation',
+                            phone: targetUser.phone,
+                        })
+                    }
+                }
                 if (statusInicial === 'Confirmado' && state.printerOnline) {
                     state.dispatchLocks.add(`${novoPedido.id}:print:kitchen`)
                     state.dispatchLocks.add(`${novoPedido.id}:print:delivery`)
@@ -2227,7 +2239,10 @@ async function createMockBackendServer(initialOptions = {}) {
                         nextPayload.order_items = nextItemsBuilt
                         nextPayload.order_items_id = nextItemsBuilt[0].menu_item_id
                         if (body.total_amount === undefined) {
-                            const baseTotal = nextPayload.total_amount !== undefined ? Number(nextPayload.total_amount) : Number(prevOrder.total_amount || 0)
+                            const baseTotal =
+                                nextPayload.total_amount !== undefined
+                                    ? Number(nextPayload.total_amount)
+                                    : Number(prevOrder.total_amount || 0) + Number(prevOrder.discount_amount || 0)
                             nextPayload.total_amount = oldItems.length > 0
                                 ? Number(Math.max(0.01, baseTotal - oldSubtotal + newSubtotal).toFixed(2))
                                 : Number(Math.max(0.01, newSubtotal + Number(nextPayload.delivery_fee !== undefined ? nextPayload.delivery_fee : (prevOrder.delivery_fee || 0))).toFixed(2))
@@ -2235,7 +2250,10 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                     if (nextPayload.discount_value !== undefined || nextPayload.discount_type !== undefined) {
                         const effFee = Number(nextPayload.delivery_fee !== undefined ? nextPayload.delivery_fee : (prevOrder.delivery_fee || 0))
-                        const curTotalBeforeDisc = Number(nextPayload.total_amount !== undefined ? nextPayload.total_amount : Number(prevOrder.total_amount || 0)) + Number(prevOrder.discount_amount || 0)
+                        const itemsJaRecalculados = Array.isArray(nextPayload.order_items)
+                        const curTotalBeforeDisc = itemsJaRecalculados
+                            ? Number(nextPayload.total_amount)
+                            : Number(nextPayload.total_amount !== undefined ? nextPayload.total_amount : Number(prevOrder.total_amount || 0)) + Number(prevOrder.discount_amount || 0)
                         const itemsSubForDisc = Math.max(0, Number((curTotalBeforeDisc - effFee).toFixed(2)))
                         let rawDVal = nextPayload.discount_value
                         if (typeof rawDVal === 'string') rawDVal = rawDVal.replace(/R\$|%/gi, '').replace(/\s+/g, '').replace(',', '.')
@@ -2269,7 +2287,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     const splitPayments = Array.isArray(nextPayload.payments) ? nextPayload.payments : null
                     delete nextPayload.payments
                     delete nextPayload.require_open_cash_register
-                    if (body.require_open_cash_register === true && nextPayload.paid === true) {
+                    if (body.require_open_cash_register === true && (nextPayload.paid === true || Boolean(prevOrder.paid))) {
                         const openRegCheck = state.cashRegisters.find((r) => r.status === 'open')
                         if (!openRegCheck) {
                             sendJson(res, 409, {
@@ -2288,6 +2306,12 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
 
                     state.orders[idx] = { ...prevOrder, ...nextPayload }
+                    const totalMudou = Math.abs(Number(state.orders[idx].total_amount || 0) - Number(prevOrder.total_amount || 0)) > 0.009
+                    const recobrandoPedidoPago =
+                        Boolean(prevOrder.paid) &&
+                        nextPayload.paid !== false &&
+                        state.orders[idx].status !== 'Cancelado' &&
+                        (totalMudou || (Array.isArray(splitPayments) && splitPayments.length > 0))
                     if (body.status === 'Cancelado' && prevStatus !== 'Cancelado') {
                         for (const mov of state.cashMovements) {
                             if (Number(mov.order_id) === Number(orderId) && !mov.is_reversed) {
@@ -2301,6 +2325,21 @@ async function createMockBackendServer(initialOptions = {}) {
                                 menu.stock += Number(oi.quantity || 1)
                             }
                         }
+                    } else if (recobrandoPedidoPago) {
+                        for (const mov of state.cashMovements) {
+                            if (Number(mov.order_id) === Number(orderId) && !mov.is_reversed) {
+                                mov.is_reversed = true
+                            }
+                        }
+                        const openReg = state.cashRegisters.find((r) => r.status === 'open')
+                        registrarPagamentosCaixaMock(
+                            openReg,
+                            orderId,
+                            state.orders[idx].total_amount,
+                            state.orders[idx].payment_method || 'Pix',
+                            splitPayments,
+                            authUser.name
+                        )
                     } else if (nextPayload.paid === true && !prevOrder.paid && state.orders[idx].status !== 'Cancelado') {
                         state.orders[idx].paid_at = new Date().toISOString()
                         const openReg = state.cashRegisters.find((r) => r.status === 'open')
@@ -2325,7 +2364,12 @@ async function createMockBackendServer(initialOptions = {}) {
                             })
                             return
                         }
-                        state.sentOrders.push({ orderId, phone: owner ? owner.phone : null, status: 'Confirmado' })
+                        const waConfirmKey = `${orderId}:whatsapp:confirmation`
+                        if (!state.dispatchLocks.has(waConfirmKey)) {
+                            state.dispatchLocks.add(waConfirmKey)
+                            state.sentOrders.push({ orderId, phone: owner ? owner.phone : null, status: 'Confirmado' })
+                            state.sentWhatsApp.push({ orderId, type: 'confirmation', phone: owner ? owner.phone : null })
+                        }
                         sendJson(res, 200, { msg: 'Alterado com sucesso', update: true, whatsappNotified: true })
                         return
                     }

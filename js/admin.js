@@ -2464,9 +2464,15 @@ if (BTN_ADICIONAR_ITEM_MODAL_PEDIDO) {
     })
 }
 
+let enviandoPedidoModal = false
 if (FORM_PEDIDO) {
     FORM_PEDIDO.addEventListener('submit', async (evento) => {
         evento.preventDefault()
+        if (enviandoPedidoModal) return
+        enviandoPedidoModal = true
+        const btnSubmitPedido = FORM_PEDIDO.querySelector('button[type="submit"]')
+        if (btnSubmitPedido) btnSubmitPedido.disabled = true
+        try {
         mostrarMensagemElemento(MENSAGEM_MODAL_PEDIDO, '', null)
         mostrarMensagemAdmin('', null)
 
@@ -2555,6 +2561,10 @@ if (FORM_PEDIDO) {
         fecharModalAdmin(MODAL_PEDIDO)
         mostrarMensagemAdmin('Pedido criado com sucesso!', 'sucesso')
         await Promise.all([carregarPedidos(), carregarDashboard(), carregarMenuItems()])
+        } finally {
+            enviandoPedidoModal = false
+            if (btnSubmitPedido) btnSubmitPedido.disabled = false
+        }
     })
 }
 

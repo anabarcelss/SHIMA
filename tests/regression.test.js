@@ -3675,4 +3675,75 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(apiJs.includes('Porcentagem de desconto inválida: informe entre 0% e 100%.'))
         assert.ok(apiJs.includes('O desconto não pode zerar ou superar o valor do pedido (mínimo R$ 0,01).'))
     })
+
+    it('REG-068: rascunhos PDV (Não Confirmado) sem PII/style/innerHTML, tolerância a JSON corrompido e trava de duplo envio em #formPedido', async () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+        const adminJs = fs.readFileSync(path.join(ROOT_DIR, 'js/admin.js'), 'utf8')
+
+        assert.ok(pdvHtml.includes('data-status="Não Confirmado"'), 'html/pdv.html deve conter pílula Não Confirmado')
+        assert.ok(pdvHtml.includes('id="btnPdvAcaoCancelarRascunho"'), 'html/pdv.html deve conter #btnPdvAcaoCancelarRascunho')
+        assert.ok(pdvHtml.includes('id="btnPdvCancelarRascunhoComanda"'), 'html/pdv.html deve conter #btnPdvCancelarRascunhoComanda')
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false, 'html/pdv.html não pode conter style= inline')
+        assert.ok(pdvCss.includes('.status-badge--nao-confirmado'), 'css/pdv.css deve estilizar .status-badge--nao-confirmado')
+        assert.ok(pdvJs.includes('shima_pdv_rascunhos'), 'js/pdv.js deve persistir rascunhos em shima_pdv_rascunhos')
+        assert.equal(/\.innerHTML\b/.test(pdvJs), false, 'js/pdv.js não pode conter innerHTML')
+        assert.equal(pdvJs.includes('createElementNS'), false, 'js/pdv.js não pode conter createElementNS')
+        assert.ok(adminJs.includes('enviandoPedidoModal'), 'js/admin.js deve possuir trava enviandoPedidoModal em #formPedido')
+
+        // Teste dinâmico: JSON corrompido não quebra o PDV e rascunho salvo não contém PII (cpf, phone, password, role, token)
+        const cpfAdmin = gerarCpfValido(96)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG068',
+            password: 'SenhaAdminReg068!',
+            cpf: cpfAdmin,
+            phone: '27999009668',
+            role: 'admin',
+        })
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente PII REG068',
+            password: 'SenhaSecreta123!',
+            cpf: gerarCpfValido(97),
+            phone: '27999119988',
+            role: 'user',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG068' }),
+                shima_pdv_rascunhos: '{json_corrompido_que_nao_pode_quebrar',
+            },
+        })
+        await pdvPage.flushAsync(120)
+
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente PII REG068')
+        await pdvPage.flushAsync(260)
+        await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(60)
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        const rawDrafts = pdvPage.localStorage.getItem('shima_pdv_rascunhos') || '[]'
+        const parsedDrafts = JSON.parse(rawDrafts)
+        assert.equal(parsedDrafts.length, 1)
+        assert.equal(rawDrafts.includes('27999119988'), false, 'Telefone não pode vazar para localStorage de rascunhos')
+        assert.equal(rawDrafts.includes('SenhaSecreta123'), false, 'Senha não pode vazar para localStorage de rascunhos')
+        assert.equal(parsedDrafts[0].customer.cpf, undefined)
+        assert.equal(parsedDrafts[0].customer.phone, undefined)
+        assert.equal(parsedDrafts[0].customer.role, undefined)
+        assert.equal(parsedDrafts[0].customer.password, undefined)
+        assert.deepEqual(Object.keys(parsedDrafts[0].customer).sort(), ['id', 'name'])
+    })
 })

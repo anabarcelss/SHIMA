@@ -197,6 +197,7 @@
                     </div>
                     <div id="pdvFiltrosStatus" class="filter-pills-group" role="group" aria-label="Filtrar por status do pedido">
                         <button type="button" class="filter-pill is-active" data-status="">Todos Status</button>
+                        <button type="button" class="filter-pill" data-status="Não Confirmado">Não Confirmado</button>
                         <button type="button" class="filter-pill" data-status="Pendente">Pendente</button>
                         <button type="button" class="filter-pill" data-status="Em preparo">Em preparo</button>
                         <button type="button" class="filter-pill" data-status="Saiu para entrega">Em Rota</button>
@@ -235,6 +236,7 @@
                         <button type="button" id="btnPdvAcaoDespachar" class="btn-secondary-solid" disabled>Despachar</button>
                         <button type="button" id="btnPdvAcaoImprimir" class="btn-secondary-solid" disabled>Imprimir</button>
                         <button type="button" id="btnPdvAcaoFinalizarLote" class="btn-primary-solid" disabled>Finalizar em Lote</button>
+                        <button type="button" id="btnPdvAcaoCancelarRascunho" class="btn-danger-solid" disabled>Cancelar Rascunho</button>
                     </div>
                     <div class="pdv-action-bar__right">
                         <div class="pdv-footer-stats">
@@ -643,6 +645,7 @@
                     </svg>
                     <span><strong>Voltar</strong> (ESC)</span>
                 </button>
+                <button type="button" id="btnPdvCancelarRascunhoComanda" class="btn-danger-solid" hidden>Cancelar Pedido</button>
             </div>
             <div class="order-footer__right">
                 <button type="button" id="btnPdvImprimirF9" class="btn-footer-link">

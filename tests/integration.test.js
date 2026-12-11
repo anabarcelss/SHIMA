@@ -3572,4 +3572,447 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(Number(movMesa4.amount), 70)
         assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
     })
+
+    it('T-FE-17: Comandas não fechadas salvam automaticamente no localStorage como Não Confirmado, sobrevivem ao F5, filtram sem somar no total e somem apenas ao finalizar ou cancelar', async () => {
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(98)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Rascunhos TFE17',
+            cpf: cpfAdmin,
+            phone: '5527999997798',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const openRegId = mockServer.state.nextCashRegisterId++
+        mockServer.state.cashRegisters.push({
+            id: openRegId,
+            opened_by_id: adminId,
+            opened_by_name: 'Admin Rascunhos TFE17',
+            status: 'open',
+            initial_balance: 100.0,
+            opened_at: new Date().toISOString(),
+        })
+        mockServer.state.cashMovements.push({
+            id: mockServer.state.nextCashMovementId++,
+            cash_register_id: openRegId,
+            order_id: null,
+            type: 'initial',
+            direction: 'in',
+            amount: 100.0,
+            payment_method: 'Dinheiro',
+            description: 'SALDO INICIAL',
+            is_reversed: false,
+            created_by_name: 'Admin Rascunhos TFE17',
+            createdAt: new Date().toISOString(),
+        })
+
+        const cli1Id = mockServer.state.nextId++
+        const cli2Id = mockServer.state.nextId++
+        mockServer.state.users.push(
+            { id: cli1Id, name: 'Ana Rascunho', cpf: null, phone: '27999110001', role: 'user' },
+            { id: cli2Id, name: 'Bruno Rascunho', cpf: null, phone: '27999110002', role: 'user' }
+        )
+        const addr1Id = mockServer.state.nextAddressId++
+        mockServer.state.addresses.push({
+            id: addr1Id,
+            customer_id: cli1Id,
+            name: 'Casa Ana',
+            CEP: '29055200',
+            estado: 'ES',
+            rua: 'Rua Aleixo Netto',
+            numero_casa: '15',
+            bairro: 'Praia do Canto',
+            cidade: 'Vitória',
+            referencia: null,
+        })
+
+        // Pedido confirmado real já existente no dia (R$ 76,00) para checar que rascunhos NÃO entram no total do rodapé
+        mockServer.state.orders.push({
+            id: mockServer.state.nextOrderId++,
+            customer_id: cli1Id,
+            order_items_id: 2,
+            total_amount: 76.0,
+            order_type: 'pickup',
+            status: 'Confirmado',
+            origin: 'pdv',
+            payment_method: 'Pix',
+            paid: true,
+            order_date: new Date().toISOString(),
+            order_items: [
+                { id: 1, menu_item_id: 2, quantity: 2, unit_price: 38.0, subtotal: 76.0, menuItem: { id: 2, name: 'Yakisoba Clássico', price: 38.0 } },
+            ],
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Rascunhos TFE17' }) },
+        })
+        await pdvPage.flushAsync(140)
+
+        // 1) Abrir comanda vazia e sair -> NÃO cria rascunho no localStorage
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+        await pdvPage.flushAsync(60)
+        const rascVazio = JSON.parse(pdvPage.localStorage.getItem('shima_pdv_rascunhos') || '[]')
+        assert.equal(rascVazio.length, 0, 'Comanda vazia (0 itens) não deve criar rascunho')
+
+        // 2) Rascunho #1 (Ana Rascunho, Delivery, 1x Yakisoba = 38 + 10 = 48) e sair com ESC
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await pdvPage.setInput('#pdvBuscaCliente', 'Ana Rascunho')
+        await pdvPage.flushAsync(260)
+        await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        await pdvPage.flushAsync(80)
+
+        // 3) Rascunho #2 (Bruno Rascunho, Balcão/Retirada, 1x Combo Salmão = 49,90) e sair clicando Voltar
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await pdvPage.setInput('#pdvBuscaCliente', 'Bruno Rascunho')
+        await pdvPage.flushAsync(260)
+        await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(60)
+        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
+        await pdvPage.setInput('#pdvModalidade', 'pickup')
+        await pdvPage.document.querySelector('#btnPdvAplicarOpcoes').click()
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Combo Salmão')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+        await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+        await pdvPage.flushAsync(80)
+
+        const rascSalvosAntesReload = JSON.parse(pdvPage.localStorage.getItem('shima_pdv_rascunhos') || '[]')
+        assert.equal(rascSalvosAntesReload.length, 2, 'Devem existir 2 rascunhos simultâneos no localStorage')
+
+        // 4) Simular F5 (recarregar pdv.html mantendo localStorage)
+        const storageAposF5 = {
+            shima_usuario: pdvPage.localStorage.getItem('shima_usuario'),
+            shima_pdv_rascunhos: pdvPage.localStorage.getItem('shima_pdv_rascunhos'),
+        }
+        const pdvReload = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: storageAposF5,
+        })
+        await pdvReload.flushAsync(140)
+
+        const linhasTabela = pdvReload.document.querySelectorAll('#pdvPedidosTabelaBody tr')
+        assert.equal(linhasTabela.length, 3, 'Tabela deve listar os 2 rascunhos + 1 pedido confirmado')
+        const linhasRascunho = pdvReload.document.querySelectorAll('#pdvPedidosTabelaBody tr.is-draft')
+        assert.equal(linhasRascunho.length, 2, 'Os 2 rascunhos devem estar marcados com classe .is-draft')
+        assert.ok(pdvReload.document.querySelector('#pdvPedidosTabelaBody').textContent.includes('Não Confirmado'))
+        assert.ok(
+            pdvReload.document.querySelector('#pdvPedidosResumoTotal').textContent.includes('76,00'),
+            'Rascunhos Não Confirmado NÃO devem somar no Total do rodapé'
+        )
+
+        // 5) Pílula de filtro Não Confirmado + busca
+        const pillNaoConf = pdvReload.document
+            .querySelectorAll('#pdvFiltrosStatus .filter-pill')
+            .find((b) => b.getAttribute('data-status') === 'Não Confirmado')
+        assert.ok(pillNaoConf, 'Deve existir pílula de filtro Não Confirmado')
+        await pillNaoConf.click()
+        await pdvReload.flushAsync(40)
+        assert.equal(pdvReload.document.querySelectorAll('#pdvPedidosTabelaBody tr').length, 2)
+
+        await pdvReload.setInput('#pdvPedidosBusca', 'Bruno')
+        await pdvReload.flushAsync(40)
+        assert.equal(pdvReload.document.querySelectorAll('#pdvPedidosTabelaBody tr').length, 1)
+        await pdvReload.setInput('#pdvPedidosBusca', '')
+        const pillTodosStatus = pdvReload.document
+            .querySelectorAll('#pdvFiltrosStatus .filter-pill')
+            .find((b) => b.getAttribute('data-status') === '')
+        await pillTodosStatus.click()
+        await pdvReload.flushAsync(40)
+
+        // 6) Selecionar rascunho da Ana: Despachar/Imprimir/Lote desabilitados; Cancelar Rascunho habilitado; reabrir via F6, adicionar item e finalizar
+        const rowAna = pdvReload.document
+            .querySelectorAll('#pdvPedidosTabelaBody tr.is-draft')
+            .find((r) => r.textContent.includes('Ana Rascunho'))
+        assert.ok(rowAna)
+        await rowAna.click()
+        assert.equal(pdvReload.document.querySelector('#btnPdvAcaoEditar').disabled, false)
+        assert.equal(pdvReload.document.querySelector('#btnPdvAcaoDespachar').disabled, true)
+        assert.equal(pdvReload.document.querySelector('#btnPdvAcaoImprimir').disabled, true)
+        assert.equal(pdvReload.document.querySelector('#btnPdvAcaoFinalizarLote').disabled, true)
+        assert.equal(pdvReload.document.querySelector('#btnPdvAcaoCancelarRascunho').disabled, false)
+
+        await pdvReload.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvReload.flushAsync(80)
+        assert.equal(pdvReload.document.querySelector('#btnPdvCancelarRascunhoComanda').hidden, false)
+
+        // Adiciona 1x Coca-Cola (R$ 7,00 -> total 55,00) e finaliza no Pix (F7)
+        await pdvReload.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvReload.setInput('#pdvBuscaItem', 'Coca-Cola')
+        await pdvReload.flushAsync(40)
+        await pdvReload.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvReload.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await pdvReload.document.querySelector('#btnPdvAbrirPagamento').click()
+        await pdvReload.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvReload.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvReload.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvReload.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvReload.flushAsync(140)
+
+        const rascAposFinalizarAna = JSON.parse(pdvReload.localStorage.getItem('shima_pdv_rascunhos') || '[]')
+        assert.equal(rascAposFinalizarAna.length, 1, 'Finalizar rascunho da Ana deve remover apenas ele do localStorage')
+        assert.equal(rascAposFinalizarAna[0].customer.name, 'Bruno Rascunho')
+
+        // 7) Criar um 3º rascunho e cancelar dentro da comanda (#btnPdvCancelarRascunhoComanda)
+        await pdvReload.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvReload.flushAsync(80)
+        await pdvReload.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvReload.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvReload.setInput('#pdvBuscaItem', 'Água')
+        await pdvReload.flushAsync(40)
+        await pdvReload.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvReload.document.querySelector('#btnPdvItemConfirmar').click()
+        assert.equal(JSON.parse(pdvReload.localStorage.getItem('shima_pdv_rascunhos') || '[]').length, 2)
+        await pdvReload.document.querySelector('#btnPdvCancelarRascunhoComanda').click()
+        await pdvReload.flushAsync(80)
+        assert.equal(JSON.parse(pdvReload.localStorage.getItem('shima_pdv_rascunhos') || '[]').length, 1)
+
+        // 8) Cancelar rascunho restante (Bruno) pela barra de ações da tabela (#btnPdvAcaoCancelarRascunho)
+        const rowBruno = pdvReload.document
+            .querySelectorAll('#pdvPedidosTabelaBody tr.is-draft')
+            .find((r) => r.textContent.includes('Bruno Rascunho'))
+        assert.ok(rowBruno)
+        await rowBruno.click()
+        await pdvReload.document.querySelector('#btnPdvAcaoCancelarRascunho').click()
+        await pdvReload.flushAsync(80)
+        assert.equal(JSON.parse(pdvReload.localStorage.getItem('shima_pdv_rascunhos') || '[]').length, 0)
+        assert.equal(pdvReload.document.querySelectorAll('#pdvPedidosTabelaBody tr.is-draft').length, 0)
+    })
+
+    it('T-FE-18: Turno realista de atendente — abrir caixa, criar Delivery, rascunho paralelo, reabrir paga 2x (com acréscimo, troco e desconto), conferir Caixa sem duplicar e 1 única mensagem WhatsApp', async () => {
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+        mockServer.state.sentPrints.length = 0
+        if (Array.isArray(mockServer.state.sentWhatsApp)) {
+            mockServer.state.sentWhatsApp.length = 0
+        }
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(99)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Atendente Turno TFE18',
+            cpf: cpfAdmin,
+            phone: '5527999997799',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const cliAId = mockServer.state.nextId++
+        const cliBId = mockServer.state.nextId++
+        mockServer.state.users.push(
+            { id: cliAId, name: 'Cliente A Turno', cpf: null, phone: '27999880001', role: 'user' },
+            { id: cliBId, name: 'Cliente B Turno', cpf: null, phone: '27999880002', role: 'user' }
+        )
+        const addrAId = mockServer.state.nextAddressId++
+        mockServer.state.addresses.push({
+            id: addrAId,
+            customer_id: cliAId,
+            name: 'Casa Cliente A',
+            CEP: '29055200',
+            estado: 'ES',
+            rua: 'Rua Aleixo Netto',
+            numero_casa: '100',
+            bairro: 'Praia do Canto',
+            cidade: 'Vitória',
+            referencia: null,
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Atendente Turno TFE18' }) },
+        })
+        await pdvPage.flushAsync(140)
+
+        // 1) Abrir caixa com R$ 100,00
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.setInput('#pdvCaixaSaldoInicial', '100,00')
+        await pdvPage.document.querySelector('#btnPdvAbrirCaixaF2').click()
+        await pdvPage.flushAsync(120)
+
+        // 2) Criar Delivery do Cliente A: 1x Yakisoba (38) + frete Praia do Canto (10) = R$ 48,00 -> Pix 48 -> Finalizar (F7)
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente A Turno')
+        await pdvPage.flushAsync(260)
+        await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(80)
+
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        assert.equal(pdvPage.document.querySelector('#pdvSubmodalValor').value, '48,00')
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(140)
+
+        const pedidoA = mockServer.state.orders.find((o) => Number(o.customer_id) === cliAId)
+        assert.ok(pedidoA, 'Pedido A deve ter sido criado')
+        assert.equal(Number(pedidoA.total_amount), 48)
+        assert.equal(Number(pedidoA.delivery_fee), 10)
+        assert.equal(pedidoA.paid, true)
+        assert.equal(
+            (mockServer.state.sentWhatsApp || []).filter((w) => w.orderId === pedidoA.id && w.type === 'confirmation').length,
+            1,
+            'Pedido A deve disparar exatamente 1 confirmação WhatsApp na criação'
+        )
+
+        // 3) Iniciar comanda do Cliente B (Balcão, 1x Combo Salmão 49,90) e sair com ESC (rascunho Não Confirmado)
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente B Turno')
+        await pdvPage.flushAsync(260)
+        await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(60)
+        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
+        await pdvPage.setInput('#pdvModalidade', 'pickup')
+        await pdvPage.document.querySelector('#btnPdvAplicarOpcoes').click()
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Combo Salmão')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        await pdvPage.flushAsync(80)
+
+        // 4) Reabrir Pedido A (já pago!) via F6: deve preservar taxa R$ 10,00 e endereço, adicionar 1x Temaki (29,50 -> 77,50),
+        // abrir pagamento (Pix 48,00 já pré-carregado e Falta: 29,50), cobrar 30,00 em Dinheiro (troco 0,50) e fechar com F9
+        const rowPedidoA = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedidoA.id}"]`)
+        assert.ok(rowPedidoA)
+        await rowPedidoA.click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(100)
+        assert.ok(pdvPage.document.querySelector('#pdvTaxaPreview').textContent.includes('10,00'), 'Reabertura deve preservar taxa de entrega R$ 10,00')
+
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Temaki')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+        assert.ok(pdvPage.document.querySelector('#pdvTotalPreview').textContent.includes('77,50'))
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        assert.ok(
+            pdvPage.document.querySelector('#pdvPagamentoFalta').textContent.includes('29,50'),
+            `Falta deve mostrar apenas a diferença R$ 29,50, mostrou: ${pdvPage.document.querySelector('#pdvPagamentoFalta').textContent}`
+        )
+        assert.ok(pdvPage.document.querySelector('#pdvPagamentoTotalPago').textContent.includes('48,00'))
+
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="dinheiro"]').click()
+        await pdvPage.setInput('#pdvSubmodalValor', '30,00')
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        assert.ok(pdvPage.document.querySelector('#pdvPagamentoTrocoInfo').textContent.includes('0,50'))
+
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizarImprimir').click()
+        await pdvPage.flushAsync(160)
+
+        const pedidoAApos1 = mockServer.state.orders.find((o) => o.id === pedidoA.id)
+        assert.equal(Number(pedidoAApos1.total_amount), 77.5)
+        assert.equal(
+            (mockServer.state.sentWhatsApp || []).filter((w) => w.orderId === pedidoA.id && w.type === 'confirmation').length,
+            1,
+            'Reabrir e cobrar diferença NÃO deve disparar nova confirmação no WhatsApp'
+        )
+
+        // Conferir Caixa: Dinheiro = 129,50 (100 inicial + 29,50 líquido) e TUDO = 177,50
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(100)
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoDinheiro').textContent.includes('129,50'))
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('177,50'))
+
+        // 5) Reabrir Pedido A pela 2ª vez: adicionar 1x Coca-Cola (7,00 -> bruto 84,50) + desconto R$ 4,50 -> líquido 80,00 (Falta 2,50) -> pagar 2,50 no Débito
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(100)
+        const rowPedidoA2 = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedidoA.id}"]`)
+        await rowPedidoA2.click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(100)
+
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Coca-Cola')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await pdvPage.setInput('#pdvDescontoTipo', 'amount')
+        await pdvPage.setInput('#pdvDescontoValor', '4,50')
+        await pdvPage.document.querySelector('#btnPdvAplicarDesconto').click()
+        assert.ok(pdvPage.document.querySelector('#pdvPagamentoTotalPagar').textContent.includes('80,00'))
+        assert.ok(pdvPage.document.querySelector('#pdvPagamentoFalta').textContent.includes('2,50'))
+
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="debito"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(160)
+
+        assert.equal(
+            (mockServer.state.sentWhatsApp || []).filter((w) => w.orderId === pedidoA.id && w.type === 'confirmation').length,
+            1,
+            '2ª reabertura também deve manter exatamente 1 confirmação WhatsApp'
+        )
+
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(100)
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('180,00'))
+
+        // 6) Reabrir rascunho do Cliente B (Não Confirmado) e finalizar no Pix (49,90) -> localStorage vazio e Caixa TUDO = 229,90
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(100)
+        const rowDraftB = pdvPage.document
+            .querySelectorAll('#pdvPedidosTabelaBody tr.is-draft')
+            .find((r) => r.textContent.includes('Cliente B Turno'))
+        assert.ok(rowDraftB, 'Rascunho do Cliente B deve continuar salvo na tabela')
+        await rowDraftB.click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(80)
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(160)
+
+        assert.equal(JSON.parse(pdvPage.localStorage.getItem('shima_pdv_rascunhos') || '[]').length, 0)
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(100)
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('229,90'))
+        assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+    })
 })

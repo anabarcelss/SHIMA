@@ -692,10 +692,14 @@ class OrderController extends Controller {
                 };
             });
 
+            const skipAutoPrint =
+                authUser.role === 'admin' && req.body.skip_auto_print === true;
             if (createdOrderPayload.status === 'Confirmado') {
-                this._triggerAutoPrint(createdOrderPayload.id, {
-                    orderType: createdOrderPayload.order_type,
-                });
+                if (!skipAutoPrint) {
+                    this._triggerAutoPrint(createdOrderPayload.id, {
+                        orderType: createdOrderPayload.order_type,
+                    });
+                }
                 const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 300;
                 const waResult = await dispatchOrderWhatsApp(createdOrderPayload.id, 'confirmation', {
                     throwOnError: false,
@@ -757,8 +761,10 @@ class OrderController extends Controller {
         }
 
         const requireOpenCash = updatePayload.require_open_cash_register === true;
+        const skipAutoPrint = updatePayload.skip_auto_print === true;
         const splitPayments = Array.isArray(updatePayload.payments) ? updatePayload.payments : null;
         delete updatePayload.require_open_cash_register;
+        delete updatePayload.skip_auto_print;
         delete updatePayload.payments;
 
         const explicitTotalProvided = updatePayload.total_amount !== undefined;
@@ -1398,14 +1404,16 @@ class OrderController extends Controller {
                 previousStatus !== 'Saiu para entrega' &&
                 previousStatus !== 'Entregue';
 
-            if (shouldNotifyConfirmed) {
-                this._triggerAutoPrint(id, { orderType: finalOrderType });
-            } else if (
-                addedItemsForPrint.length > 0 &&
-                finalOrderStatus !== 'Cancelado' &&
-                finalOrderStatus !== 'Pendente'
-            ) {
-                this._triggerAdditionPrint(id, { addedItems: addedItemsForPrint });
+            if (!skipAutoPrint) {
+                if (shouldNotifyConfirmed) {
+                    this._triggerAutoPrint(id, { orderType: finalOrderType });
+                } else if (
+                    addedItemsForPrint.length > 0 &&
+                    finalOrderStatus !== 'Cancelado' &&
+                    finalOrderStatus !== 'Pendente'
+                ) {
+                    this._triggerAdditionPrint(id, { addedItems: addedItemsForPrint });
+                }
             }
 
             if (shouldNotifyConfirmed || shouldNotifyDispatched) {

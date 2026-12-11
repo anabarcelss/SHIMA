@@ -270,9 +270,10 @@ function buildPrintJobPayload(
         }
     }
 
+    const jobRand = crypto.randomBytes(3).toString('hex');
     const defaultJobId = isAdditionJob
-        ? `order-${rawOrder.id}-${ticketType}-add-${Date.now()}`
-        : `order-${rawOrder.id}-${ticketType}-${Date.now()}`;
+        ? `order-${rawOrder.id}-${ticketType}-add-${Date.now()}-${jobRand}`
+        : `order-${rawOrder.id}-${ticketType}-${Date.now()}-${jobRand}`;
 
     return {
         jobId: jobId || defaultJobId,
@@ -412,10 +413,12 @@ class PrintServices {
                     timeoutMs: waitAckMs,
                 });
                 if (!outcome.ok) {
-                    const reason =
-                        (outcome.error && outcome.error.errorMessage) ||
-                        'Falha ou timeout na impressão';
-                    await markDispatchLockFailed(order.id, 'print', ticketType, reason, { db: this.db }).catch(() => {});
+                    if (!outcome.timeout) {
+                        const reason =
+                            (outcome.error && outcome.error.errorMessage) ||
+                            'Falha na impressão';
+                        await markDispatchLockFailed(order.id, 'print', ticketType, reason, { db: this.db }).catch(() => {});
+                    }
                 } else {
                     await markDispatchLockSent(order.id, 'print', ticketType, { db: this.db }).catch(() => {});
                 }
@@ -503,10 +506,12 @@ class PrintServices {
                 timeoutMs: waitAckMs,
             });
             if (!outcome.ok) {
-                const reason =
-                    (outcome.error && outcome.error.errorMessage) ||
-                    'Falha ou timeout na impressão';
-                await markDispatchLockFailed(rawOrder.id, 'print', eventType, reason, { db: this.db }).catch(() => {});
+                if (!outcome.timeout) {
+                    const reason =
+                        (outcome.error && outcome.error.errorMessage) ||
+                        'Falha na impressão';
+                    await markDispatchLockFailed(rawOrder.id, 'print', eventType, reason, { db: this.db }).catch(() => {});
+                }
             } else {
                 await markDispatchLockSent(rawOrder.id, 'print', eventType, { db: this.db }).catch(() => {});
             }

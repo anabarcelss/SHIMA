@@ -1041,4 +1041,497 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
         assert.equal(paidJob.order.pending_amount, 0);
         assert.equal(String(paidJob.order.notes || '').includes('Pagamento pendente'), false);
     });
+
+    it('REG-073: skip_auto_print elimina dupla impressão na finalização/edição PDV (POST/PUT + /imprimir), ignora para não-admin e timeout de ack não libera duplicata', async () => {
+        const OrderController = require('../src/controller/OrderController.js');
+        const {
+            validateCreateOrderInput,
+            validateUpdateOrderInput,
+        } = require('../src/middlewares/inputValidator.js');
+
+        const lockRows = new Map();
+        const ordersMap = new Map();
+        let nextOrderId = 980;
+        const menuItemsCatalog = new Map([
+            [1, { id: 1, name: 'Yakisoba Clássico', category: 'Yakisobas', ingredients: 'Macarrão, legumes', price: 38.0, stock: 50 }],
+            [2, { id: 2, name: 'Temaki Salmão', category: 'Temakis', ingredients: 'Salmão, arroz', price: 29.5, stock: 50 }],
+        ]);
+        const customersCatalog = new Map([
+            [99, { id: 99, name: 'Admin Shima', phone: null, role: 'admin', toJSON() { return this; } }],
+            [1, { id: 1, name: 'Cliente Comum', phone: null, role: 'user', toJSON() { return this; } }],
+        ]);
+
+        const makeMenuRow = (m) => ({
+            ...m,
+            async update(fields) {
+                Object.assign(m, fields);
+                return this;
+            },
+        });
+
+        const makeOrderRow = (o) => ({
+            ...o,
+            toJSON() {
+                return { ...o };
+            },
+            async update(fields) {
+                Object.assign(o, fields);
+                return this;
+            },
+        });
+
+        const mockDb = {
+            sequelize: {
+                LOCK: { UPDATE: 'UPDATE' },
+                async transaction(fn) {
+                    return fn({ LOCK: { UPDATE: 'UPDATE' } });
+                },
+            },
+            Customer: {
+                async findByPk(cid) {
+                    return customersCatalog.get(Number(cid)) || null;
+                },
+            },
+            Menu_item: {
+                async findAll({ where }) {
+                    const ids = Array.isArray(where.id) ? where.id : [where.id];
+                    return ids
+                        .map((id) => menuItemsCatalog.get(Number(id)))
+                        .filter(Boolean)
+                        .map(makeMenuRow);
+                },
+            },
+            Order: {
+                async findByPk(oid) {
+                    const found = ordersMap.get(Number(oid));
+                    return found ? makeOrderRow(found) : null;
+                },
+                async findAll() {
+                    return Array.from(ordersMap.values()).filter(
+                        (o) =>
+                            (o.status === 'Confirmado' || (o.status === 'Em preparo' && o.order_type === 'dine_in')) &&
+                            (!o.kitchen_printed_at || !o.delivery_printed_at)
+                    );
+                },
+                async update(fields, { where }) {
+                    const found = ordersMap.get(Number(where.id));
+                    if (!found) return [0];
+                    Object.assign(found, fields);
+                    return [1];
+                },
+            },
+            Order_item: {
+                async findAll({ where }) {
+                    const found = ordersMap.get(Number(where.order_id));
+                    return found ? found.order_items : [];
+                },
+                async destroy({ where }) {
+                    const found = ordersMap.get(Number(where.order_id));
+                    if (found) found.order_items = [];
+                    return 1;
+                },
+                async bulkCreate(rows) {
+                    const built = rows.map((r, i) => ({
+                        id: i + 1,
+                        ...r,
+                        menuItem: menuItemsCatalog.get(Number(r.menu_item_id)) || null,
+                        toJSON() {
+                            return { id: this.id, ...r };
+                        },
+                    }));
+                    if (rows[0]) {
+                        const found = ordersMap.get(Number(rows[0].order_id));
+                        if (found) found.order_items = built;
+                    }
+                    return built;
+                },
+            },
+            Order_unit_item: {
+                async findAll() {
+                    return [];
+                },
+            },
+            Order_dispatch_lock: {
+                async create(data) {
+                    if (lockRows.has(data.signature_hash)) {
+                        const dupErr = new Error('Duplicate signature_hash');
+                        dupErr.name = 'SequelizeUniqueConstraintError';
+                        throw dupErr;
+                    }
+                    const row = {
+                        ...data,
+                        id: lockRows.size + 1,
+                        async update(fields) {
+                            Object.assign(row, fields);
+                            return row;
+                        },
+                    };
+                    lockRows.set(data.signature_hash, row);
+                    return row;
+                },
+                async findOne({ where }) {
+                    return lockRows.get(where.signature_hash) || null;
+                },
+                async findAll({ where }) {
+                    return Array.from(lockRows.values()).filter(
+                        (r) =>
+                            Number(r.order_id) === Number(where.order_id) &&
+                            r.channel === where.channel
+                    );
+                },
+                async update(fields, { where }) {
+                    const row = lockRows.get(where.signature_hash);
+                    if (!row) return [0];
+                    Object.assign(row, fields);
+                    return [1];
+                },
+            },
+        };
+
+        const localOrderServices = {
+            async getOrderWithDetailsById(orderId) {
+                const found = ordersMap.get(Number(orderId));
+                if (!found) return null;
+                return {
+                    ...found,
+                    Customer: customersCatalog.get(Number(found.customer_id)) || { id: found.customer_id, name: 'Cliente', phone: null },
+                    order_items: (found.order_items || []).map((oi) => ({
+                        ...oi,
+                        menuItem: menuItemsCatalog.get(Number(oi.menu_item_id)) || oi.menuItem || null,
+                    })),
+                    unit_items: [],
+                };
+            },
+            async createRegistry(data) {
+                const id = nextOrderId++;
+                const record = {
+                    id,
+                    ...data,
+                    kitchen_printed_at: null,
+                    delivery_printed_at: null,
+                    last_print_error: null,
+                    createdAt: new Date(),
+                    order_items: [],
+                    unit_items: [],
+                };
+                ordersMap.set(id, record);
+                return makeOrderRow(record);
+            },
+            async updateRegistry(fields, oid) {
+                const found = ordersMap.get(Number(oid));
+                if (!found) return false;
+                Object.assign(found, fields);
+                return true;
+            },
+        };
+
+        const localStoreSettings = {
+            async getPrinterSettings() {
+                return { default_delivery_minutes: 50, printer_paper_size_mm: '80', printer_columns: 48 };
+            },
+        };
+
+        const localCashRegister = {
+            async requireOpenCashRegister() {
+                return { id: 1, status: 'open' };
+            },
+            async reverseOrderMovements() {
+                return 0;
+            },
+            async recordOrderPaymentsIfOpen() {
+                return [];
+            },
+        };
+
+        const origTx = dataSource.sequelize.transaction;
+        const origCustFind = dataSource.Customer.findByPk;
+        const origMenuFindAll = dataSource.Menu_item.findAll;
+        const origOrderFindPk = dataSource.Order.findByPk;
+        const origOrderItemFindAll = dataSource.Order_item.findAll;
+        const origOrderItemDestroy = dataSource.Order_item.destroy;
+        const origOrderItemBulk = dataSource.Order_item.bulkCreate;
+        const origUnitFindAll = dataSource.Order_unit_item.findAll;
+
+        await printSocket.closePrintSocket();
+        const localPrintServices = new PrintServices({
+            orderServices: localOrderServices,
+            storeSettingServices: localStoreSettings,
+            printSocket,
+            db: mockDb,
+        });
+        const localPrinterCtrl = new PrinterController({
+            orderServices: localOrderServices,
+            storeSettingServices: localStoreSettings,
+            printServices: localPrintServices,
+            printSocket,
+        });
+        const localOrderCtrl = new OrderController({
+            printServices: localPrintServices,
+            storeSettingServices: localStoreSettings,
+            cashRegisterServices: localCashRegister,
+        });
+        localOrderCtrl.entityService = localOrderServices;
+
+        const { tokenValidate } = require('../src/middlewares/jwToken.js');
+        const { requireRole } = require('../src/middlewares/authorize.js');
+        const { validateIdParam } = require('../src/middlewares/inputValidator.js');
+
+        const localApp = express();
+        localApp.use(express.json({ limit: '16kb' }));
+        localApp.post('/pedidos', tokenValidate, validateCreateOrderInput, (req, res, next) =>
+            localOrderCtrl.createData(req, res, next)
+        );
+        localApp.put('/pedidos/:id', tokenValidate, validateIdParam, requireRole('admin'), validateUpdateOrderInput, (req, res, next) =>
+            localOrderCtrl.updateData(req, res, next)
+        );
+        localApp.post('/pedidos/:id/imprimir', tokenValidate, validateIdParam, requireRole('admin'), validateManualPrintInput, (req, res, next) =>
+            localPrinterCtrl.printOrderManual(req, res, next)
+        );
+        localApp.use(handler404);
+        localApp.use(errorHandler);
+
+        const httpSrv = http.createServer(localApp);
+        let agentClient;
+        let autoAckEnabled = true;
+
+        try {
+            dataSource.sequelize.transaction = mockDb.sequelize.transaction;
+            dataSource.Customer.findByPk = mockDb.Customer.findByPk;
+            dataSource.Menu_item.findAll = mockDb.Menu_item.findAll;
+            dataSource.Order.findByPk = mockDb.Order.findByPk;
+            dataSource.Order_item.findAll = mockDb.Order_item.findAll;
+            dataSource.Order_item.destroy = mockDb.Order_item.destroy;
+            dataSource.Order_item.bulkCreate = mockDb.Order_item.bulkCreate;
+            dataSource.Order_unit_item.findAll = mockDb.Order_unit_item.findAll;
+
+            printSocket.initPrintSocket(httpSrv, {
+                tokenResolver: () => 'tok_reg073',
+                onPrintAck: async ({ orderId, ticketType, printedAt }) => {
+                    await localPrintServices.markOrderTicketPrinted({ orderId, ticketType, printedAt });
+                },
+                onPrintError: async ({ orderId, ticketType, errorMessage }) => {
+                    await localPrintServices.recordOrderPrintError({ orderId, ticketType, errorMessage });
+                },
+            });
+            await new Promise((resolve) => httpSrv.listen(0, '127.0.0.1', resolve));
+            const localUrl = `http://127.0.0.1:${httpSrv.address().port}`;
+
+            const receivedJobs = [];
+            agentClient = ioClient(localUrl, {
+                auth: { token: 'tok_reg073' },
+                reconnection: false,
+                transports: ['websocket'],
+            });
+            await new Promise((resolve) => {
+                agentClient.on('connect', () => {
+                    agentClient.emit('agent:hello', { mode: 'mock', paperSizeMm: '80', columns: 48 });
+                    setTimeout(resolve, 40);
+                });
+            });
+            agentClient.on('print:job', (job) => {
+                receivedJobs.push(job);
+                if (autoAckEnabled) {
+                    agentClient.emit('print:ack', {
+                        jobId: job.jobId,
+                        orderId: job.order.id,
+                        ticketType: job.ticketType,
+                        printedAt: new Date().toISOString(),
+                    });
+                }
+            });
+
+            // (a) Novo pedido PDV Confirmado com skip_auto_print: true + POST /imprimir (reprint: false) -> exatamente 2 jobs (1 kitchen + 1 delivery)
+            const createNewRes = await fetch(`${localUrl}/pedidos`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                body: JSON.stringify({
+                    origin: 'pdv',
+                    customer_id: 1,
+                    order_type: 'pickup',
+                    payment_method: 'Pix',
+                    status: 'Confirmado',
+                    paid: true,
+                    skip_auto_print: true,
+                    order_items: [{ menu_item_id: 1, quantity: 1 }],
+                }),
+            });
+            assert.equal(createNewRes.status, 201);
+            const orderNew = await createNewRes.json();
+            await new Promise((r) => setTimeout(r, 60));
+            assert.equal(
+                receivedJobs.filter((j) => j.order.id === orderNew.id).length,
+                0,
+                'POST /pedidos com skip_auto_print: true não deve disparar auto-print em paralelo'
+            );
+
+            const printNewRes = await fetch(`${localUrl}/pedidos/${orderNew.id}/imprimir`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                body: JSON.stringify({ ticketType: 'both', reprint: false }),
+            });
+            assert.equal(printNewRes.status, 200);
+            const jobsOrderNew = receivedJobs.filter((j) => j.order.id === orderNew.id);
+            assert.equal(jobsOrderNew.length, 2, 'Finalizar e Imprimir pedido novo deve emitir exatamente 2 vias (kitchen + delivery)');
+
+            // (b) Pedido criado sem pagamento (Em preparo) -> finalizado via PUT (Confirmado, skip_auto_print: true) + POST /imprimir (reprint: true) -> exatamente 2 vias (nunca 4!)
+            const createUnpaidRes = await fetch(`${localUrl}/pedidos`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                body: JSON.stringify({
+                    origin: 'pdv',
+                    customer_id: 1,
+                    order_type: 'pickup',
+                    payment_method: 'Não confirmada',
+                    status: 'Em preparo',
+                    paid: false,
+                    order_items: [{ menu_item_id: 1, quantity: 1 }],
+                }),
+            });
+            assert.equal(createUnpaidRes.status, 201);
+            const orderUnpaid = await createUnpaidRes.json();
+            await new Promise((r) => setTimeout(r, 40));
+            assert.equal(receivedJobs.filter((j) => j.order.id === orderUnpaid.id).length, 0);
+
+            const finalizePutRes = await fetch(`${localUrl}/pedidos/${orderUnpaid.id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                body: JSON.stringify({
+                    order_type: 'pickup',
+                    payment_method: 'Pix',
+                    status: 'Confirmado',
+                    paid: true,
+                    require_open_cash_register: true,
+                    skip_auto_print: true,
+                    order_items: [{ menu_item_id: 1, quantity: 1 }],
+                }),
+            });
+            assert.equal(finalizePutRes.status, 200);
+            const finalizePrintRes = await fetch(`${localUrl}/pedidos/${orderUnpaid.id}/imprimir`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                body: JSON.stringify({ ticketType: 'both', reprint: true }),
+            });
+            assert.equal(finalizePrintRes.status, 200);
+            await new Promise((r) => setTimeout(r, 60));
+            const jobsOrderUnpaid = receivedJobs.filter((j) => j.order.id === orderUnpaid.id);
+            assert.equal(
+                jobsOrderUnpaid.length,
+                2,
+                `Finalizar pedido editado (Em preparo -> Confirmado) com F9 deve imprimir exatamente 2 vias (1 kitchen + 1 delivery), recebeu ${jobsOrderUnpaid.length}`
+            );
+
+            // (c) Edição adicionando novo item com skip_auto_print: true + POST /imprimir (reprint: true) -> 0 adições duplicadas + 1 conjunto completo (2 vias)
+            const beforeAddCount = receivedJobs.filter((j) => j.order.id === orderUnpaid.id).length;
+            const addWithSkipRes = await fetch(`${localUrl}/pedidos/${orderUnpaid.id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                body: JSON.stringify({
+                    order_type: 'pickup',
+                    payment_method: 'Não confirmada',
+                    status: 'Em preparo',
+                    paid: false,
+                    skip_auto_print: true,
+                    order_items: [
+                        { menu_item_id: 1, quantity: 1 },
+                        { menu_item_id: 2, quantity: 1 },
+                    ],
+                }),
+            });
+            assert.equal(addWithSkipRes.status, 200);
+            const reprintAfterAddRes = await fetch(`${localUrl}/pedidos/${orderUnpaid.id}/imprimir`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                body: JSON.stringify({ ticketType: 'both', reprint: true }),
+            });
+            assert.equal(reprintAfterAddRes.status, 200);
+            await new Promise((r) => setTimeout(r, 60));
+            const jobsAfterAddSkip = receivedJobs.filter((j) => j.order.id === orderUnpaid.id).slice(beforeAddCount);
+            assert.equal(
+                jobsAfterAddSkip.length,
+                2,
+                `Adicionar item + F9 deve imprimir apenas 1 comanda completa (2 vias), sem ticket de adição duplicado; recebeu ${jobsAfterAddSkip.length}`
+            );
+            assert.equal(jobsAfterAddSkip.some((j) => j.isAddition === true), false);
+
+            // E sem skip_auto_print (ex.: Salvar na Mesa), PUT adicionando item continua disparando 1 via Cozinha de adição
+            const beforeAutoAdd = receivedJobs.filter((j) => j.order.id === orderUnpaid.id).length;
+            const addNoSkipRes = await fetch(`${localUrl}/pedidos/${orderUnpaid.id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+                body: JSON.stringify({
+                    order_items: [
+                        { menu_item_id: 1, quantity: 1 },
+                        { menu_item_id: 2, quantity: 2 },
+                    ],
+                }),
+            });
+            assert.equal(addNoSkipRes.status, 200);
+            await new Promise((r) => setTimeout(r, 60));
+            const jobsAutoAdd = receivedJobs.filter((j) => j.order.id === orderUnpaid.id).slice(beforeAutoAdd);
+            assert.equal(jobsAutoAdd.length, 1);
+            assert.equal(jobsAutoAdd[0].ticketType, 'kitchen');
+            assert.equal(jobsAutoAdd[0].isAddition, true);
+
+            // (d) Cliente comum (não-admin) enviando skip_auto_print: true tem o campo ignorado -> auto-print continua disparando
+            const userOrderRes = await fetch(`${localUrl}/pedidos`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userToken}` },
+                body: JSON.stringify({
+                    order_type: 'pickup',
+                    payment_method: 'Dinheiro',
+                    skip_auto_print: true,
+                    order_items: [{ menu_item_id: 1, quantity: 1 }],
+                }),
+            });
+            assert.equal(userOrderRes.status, 201);
+            const userOrder = await userOrderRes.json();
+            await new Promise((r) => setTimeout(r, 80));
+            assert.equal(
+                receivedJobs.filter((j) => j.order.id === userOrder.id).length,
+                2,
+                'skip_auto_print deve ser ignorado para cliente não-admin (auto-print continua ativo)'
+            );
+
+            // (e) Timeout de waitAckMs mantém lock em in_progress (não marca failed nem reemite em getPendingPrintJobs)
+            autoAckEnabled = false;
+            const timeoutOrder = await localOrderServices.createRegistry({
+                customer_id: 1,
+                order_date: new Date(),
+                order_items_id: 1,
+                total_amount: 38.0,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'pickup',
+                status: 'Confirmado',
+                payment_method: 'Pix',
+                paid: true,
+            });
+            const timeoutOut = await localPrintServices.dispatchOrderPrintJobs(timeoutOrder.id, {
+                ticketTypes: ['kitchen'],
+                reprint: false,
+                waitAckMs: 60,
+            });
+            assert.equal(timeoutOut.results[0].ok, false);
+            assert.equal(timeoutOut.results[0].timeout, true);
+
+            const pendingAfterTimeout = await localPrintServices.getPendingPrintJobs({ hoursWindow: 12 });
+            assert.equal(
+                pendingAfterTimeout.some((j) => j.order.id === timeoutOrder.id && j.ticketType === 'kitchen'),
+                false,
+                'Timeout de ack de job já emitido não pode marcar lock como failed nem liberar duplicata em getPendingPrintJobs'
+            );
+        } finally {
+            dataSource.sequelize.transaction = origTx;
+            dataSource.Customer.findByPk = origCustFind;
+            dataSource.Menu_item.findAll = origMenuFindAll;
+            dataSource.Order.findByPk = origOrderFindPk;
+            dataSource.Order_item.findAll = origOrderItemFindAll;
+            dataSource.Order_item.destroy = origOrderItemDestroy;
+            dataSource.Order_item.bulkCreate = origOrderItemBulk;
+            dataSource.Order_unit_item.findAll = origUnitFindAll;
+            if (agentClient) agentClient.disconnect();
+            await printSocket.closePrintSocket();
+            await new Promise((resolve) => httpSrv.close(resolve));
+        }
+    });
 });

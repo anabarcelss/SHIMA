@@ -8498,4 +8498,147 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
         }
     });
+
+    it('REG-073: skip_auto_print em POST/PUT /pedidos evita dupla impressão ao finalizar/editar no PDV e é ignorado para cliente não-admin', async () => {
+        const OrderController = require('../src/controller/OrderController.js');
+        const createdOrderIds = [];
+        const createdMenuIds = [];
+        const createdCustomerIds = [];
+        const autoPrintCalls = [];
+        const additionPrintCalls = [];
+        const origAutoPrint = OrderController.prototype._triggerAutoPrint;
+        const origAddPrint = OrderController.prototype._triggerAdditionPrint;
+
+        OrderController.prototype._triggerAutoPrint = function (oid, opts) {
+            autoPrintCalls.push({ oid, opts });
+        };
+        OrderController.prototype._triggerAdditionPrint = function (oid, opts) {
+            additionPrintCalls.push({ oid, opts });
+        };
+
+        try {
+            const adminCpf = generateCpf(7301);
+            const cliCpf = generateCpf(7302);
+            const adminUser = await dataSource.Customer.create({
+                name: 'Admin Reg073',
+                password: await bcryptHash('SenhaReg073!'),
+                cpf: adminCpf,
+                phone: '27999730101',
+                role: 'admin',
+            });
+            const cliUser = await dataSource.Customer.create({
+                name: 'Cliente Reg073',
+                password: await bcryptHash('SenhaReg073!'),
+                cpf: cliCpf,
+                phone: null,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, cliUser.id);
+
+            const yakisoba = await dataSource.Menu_item.create({
+                name: 'Yakisoba Reg073',
+                price: 38.0,
+                category: 'Yakisobas',
+                stock: 20,
+            });
+            const temaki = await dataSource.Menu_item.create({
+                name: 'Temaki Reg073',
+                price: 29.5,
+                category: 'Temakis',
+                stock: 20,
+            });
+            createdMenuIds.push(yakisoba.id, temaki.id);
+
+            const adminJwt = signAuthToken(adminUser);
+            const cliJwt = signAuthToken(cliUser);
+
+            await withServer(async (url) => {
+                // 1) Admin cria pedido Confirmado com skip_auto_print: true -> não dispara _triggerAutoPrint
+                const resNewSkip = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        status: 'Confirmado',
+                        paid: true,
+                        skip_auto_print: true,
+                        order_items: [{ menu_item_id: yakisoba.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(resNewSkip.status, 201);
+                const orderNewSkip = await resNewSkip.json();
+                createdOrderIds.push(orderNewSkip.id);
+                assert.equal(autoPrintCalls.filter((c) => c.oid === orderNewSkip.id).length, 0);
+
+                // 2) Admin cria pedido não pago (Em preparo) e depois finaliza via PUT (Confirmado) com skip_auto_print: true -> 0 auto-print
+                const resUnpaid = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: cliUser.id,
+                        order_type: 'pickup',
+                        payment_method: 'Não confirmada',
+                        status: 'Em preparo',
+                        paid: false,
+                        order_items: [{ menu_item_id: yakisoba.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(resUnpaid.status, 201);
+                const orderUnpaid = await resUnpaid.json();
+                createdOrderIds.push(orderUnpaid.id);
+
+                const resPutConfirmSkip = await fetch(`${url}/pedidos/${orderUnpaid.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        status: 'Confirmado',
+                        paid: true,
+                        payment_method: 'Pix',
+                        skip_auto_print: true,
+                        order_items: [
+                            { menu_item_id: yakisoba.id, quantity: 1 },
+                            { menu_item_id: temaki.id, quantity: 1 },
+                        ],
+                    }),
+                });
+                assert.equal(resPutConfirmSkip.status, 200);
+                assert.equal(autoPrintCalls.filter((c) => c.oid === orderUnpaid.id).length, 0);
+                assert.equal(additionPrintCalls.filter((c) => c.oid === orderUnpaid.id).length, 0);
+
+                // 3) Cliente não-admin enviando skip_auto_print: true -> ignorado, _triggerAutoPrint continua disparando
+                const resUserOrder = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${cliJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        skip_auto_print: true,
+                        order_items: [{ menu_item_id: yakisoba.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(resUserOrder.status, 201);
+                const userOrder = await resUserOrder.json();
+                createdOrderIds.push(userOrder.id);
+                assert.equal(autoPrintCalls.filter((c) => c.oid === userOrder.id).length, 1);
+            });
+        } finally {
+            OrderController.prototype._triggerAutoPrint = origAutoPrint;
+            OrderController.prototype._triggerAdditionPrint = origAddPrint;
+            for (const oid of createdOrderIds) {
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
 });

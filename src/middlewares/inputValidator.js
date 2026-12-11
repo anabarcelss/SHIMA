@@ -1268,6 +1268,13 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
         cleaned.require_open_cash_register = raw.require_open_cash_register;
     }
 
+    if (raw.skip_auto_print !== undefined) {
+        if (typeof raw.skip_auto_print !== 'boolean') {
+            return { error: 'Campo skip_auto_print deve ser booleano' };
+        }
+        cleaned.skip_auto_print = raw.skip_auto_print;
+    }
+
     if (raw.payments !== undefined) {
         if (!Array.isArray(raw.payments) || raw.payments.length === 0 || raw.payments.length > 20) {
             return { error: 'Lista de pagamentos dividida inválida' };
@@ -1503,7 +1510,8 @@ function validateUpdateOrderInput(req, res, next) {
         return next(new RequisicaoIncorreta(error));
     }
 
-    if (Object.keys(cleaned).length === 0) {
+    const meaningfulKeys = Object.keys(cleaned).filter((k) => k !== 'skip_auto_print');
+    if (meaningfulKeys.length === 0) {
         return next(new RequisicaoIncorreta('Nenhum dado válido informado para atualização do pedido'));
     }
 

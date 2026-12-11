@@ -3029,4 +3029,50 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             dataSource.Menu_item.findByPk = origMenuItemFindByPk;
         }
     });
+
+    it('REG-073 (offline): validadores aceitam skip_auto_print booleano em POST/PUT /pedidos, rejeitam tipo inválido e PUT vazio só com skip_auto_print', () => {
+        const {
+            validateCreateOrderInput,
+            validateUpdateOrderInput,
+        } = require('../src/middlewares/inputValidator.js');
+
+        const runMw = (mw, body) => {
+            const req = { body };
+            let capturedErr = null;
+            mw(req, {}, (err) => {
+                capturedErr = err || null;
+            });
+            return { req, err: capturedErr };
+        };
+
+        const createOk = runMw(validateCreateOrderInput, {
+            order_items: [{ menu_item_id: 1, quantity: 1 }],
+            order_type: 'pickup',
+            payment_method: 'Pix',
+            skip_auto_print: true,
+        });
+        assert.equal(createOk.err, null);
+        assert.equal(createOk.req.body.skip_auto_print, true);
+
+        const createBad = runMw(validateCreateOrderInput, {
+            order_items: [{ menu_item_id: 1, quantity: 1 }],
+            order_type: 'pickup',
+            payment_method: 'Pix',
+            skip_auto_print: 'sim',
+        });
+        assert.equal(createBad.err && createBad.err.status, 400);
+
+        const updateOk = runMw(validateUpdateOrderInput, {
+            status: 'Confirmado',
+            paid: true,
+            skip_auto_print: true,
+        });
+        assert.equal(updateOk.err, null);
+        assert.equal(updateOk.req.body.skip_auto_print, true);
+
+        const updateOnlyFlag = runMw(validateUpdateOrderInput, {
+            skip_auto_print: true,
+        });
+        assert.equal(updateOnlyFlag.err && updateOnlyFlag.err.status, 400);
+    });
 });

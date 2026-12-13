@@ -57,33 +57,33 @@ function verifyCliValidation() {
 function runAutomatedSuite() {
     const results = [];
 
-    console.log('\n[1/8] Executando bateria dos endpoints da API (tests/api.test.js)...');
+    console.log('\n[1/9] Executando bateria dos endpoints da API (tests/api.test.js)...');
     const apiRes = runNodeScript(['--test', path.join(__dirname, 'api.test.js')]);
     results.push({ name: 'API Endpoints (tests/api.test.js)', ok: apiRes.status === 0 });
 
-    console.log('\n[2/8] Executando bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)...');
+    console.log('\n[2/9] Executando bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)...');
     const botRes = runNodeScript(['--test', path.join(__dirname, 'whatsappBot.test.js')]);
     results.push({ name: 'Bot WhatsApp (tests/whatsappBot.test.js)', ok: botRes.status === 0 });
 
-    console.log('\n[3/8] Executando bateria de não-regressão (tests/regression.test.js)...');
+    console.log('\n[3/9] Executando bateria de não-regressão (tests/regression.test.js)...');
     const regRes = runNodeScript(['--test', path.join(__dirname, 'regression.test.js')]);
     results.push({ name: 'Não-Regressão (tests/regression.test.js)', ok: regRes.status === 0 });
 
-    console.log('\n[4/8] Executando suíte de sanitização e validação (tests/inputValidation.test.js)...');
+    console.log('\n[4/9] Executando suíte de sanitização e validação (tests/inputValidation.test.js)...');
     const valRes = runNodeScript(['--test', path.join(__dirname, 'inputValidation.test.js')]);
     results.push({
         name: 'Sanitização e Validação (tests/inputValidation.test.js)',
         ok: valRes.status === 0,
     });
 
-    console.log('\n[5/8] Executando suíte de hardening de segurança (tests/securityHardening.test.js)...');
+    console.log('\n[5/9] Executando suíte de hardening de segurança (tests/securityHardening.test.js)...');
     const secRes = runNodeScript(['--test', path.join(__dirname, 'securityHardening.test.js')]);
     results.push({
         name: 'Hardening de Segurança (tests/securityHardening.test.js)',
         ok: secRes.status === 0,
     });
 
-    console.log('\n[6/8] Executando suíte da esteira CI/CD (tests/cicd.test.js)...');
+    console.log('\n[6/9] Executando suíte da esteira CI/CD (tests/cicd.test.js)...');
     const cicdRes = runNodeScript(['--test', path.join(__dirname, 'cicd.test.js')]);
     results.push({
         name: 'Esteira CI/CD (tests/cicd.test.js)',

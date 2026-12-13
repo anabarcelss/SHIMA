@@ -16,6 +16,19 @@ const RequisicaoIncorreta = require('../src/errors/RequisicaoIncorreta.js');
 
 const rootDir = path.resolve(__dirname, '..');
 
+function resolveBashExecutable() {
+    if (process.platform !== 'win32') return 'bash';
+    const candidates = [
+        process.env.GIT_BASH_PATH,
+        'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+        'C:\\Program Files (x86)\\Git\\usr\\bin\\bash.exe',
+    ].filter(Boolean);
+    for (const candidate of candidates) {
+        if (fs.existsSync(candidate)) return candidate;
+    }
+    return 'bash';
+}
+
 const mockState = {
     getNumberIdCalls: [],
     sendMessageCalls: [],
@@ -87,6 +100,7 @@ const {
     dispatchOrderForDelivery,
     sendTextMessage,
     waitUntilBotReady,
+    clearWhatsAppDedupCache,
     disconnectBot,
 } = require('../src/cfg/whatsappWeb.js');
 
@@ -1414,7 +1428,21 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             fs.mkdirSync(sessionDir, { recursive: true });
             const lockSymlink = path.join(sessionDir, 'SingletonLock');
             const activePortFile = path.join(sessionDir, 'DevToolsActivePort');
-            fs.symlinkSync('dead-container-9999', lockSymlink);
+            try {
+                fs.symlinkSync('dead-container-9999', lockSymlink);
+            } catch (symlinkErr) {
+                if (symlinkErr && symlinkErr.code === 'EPERM' && process.platform === 'win32') {
+                    // Windows sem privilégio de symlink: valida remoção do arquivo de lock e uso explícito de lstatSync para symlinks quebrados no Linux/Docker
+                    fs.writeFileSync(lockSymlink, 'dead-container-9999', 'utf8');
+                    const botAuthSource = fs.readFileSync(
+                        path.join(rootDir, 'src/cfg/botInternalAuth.js'),
+                        'utf8'
+                    );
+                    assert.ok(botAuthSource.includes('fs.lstatSync(targetPath)'));
+                } else {
+                    throw symlinkErr;
+                }
+            }
             fs.writeFileSync(activePortFile, '9222\n/devtools/browser/1', 'utf8');
 
             const removed = cleanStaleChromiumLocks(tmpAuthDir);
@@ -2233,18 +2261,28 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             const fakeGz = path.join(tmpVerifyDir, 'corrupt.sql.gz');
             fs.writeFileSync(fakeGz, 'not-a-valid-gzip');
             fs.writeFileSync(`${fakeGz}.sha256`, `${'0'.repeat(64)}  corrupt.sql.gz\n`);
-            const badRestore = spawnSync('bash', ['scripts/restore-mysql.sh', fakeGz], {
+            const bashExe = resolveBashExecutable();
+            const bashEnv = path.isAbsolute(bashExe)
+                ? { ...process.env, PATH: `${path.dirname(bashExe)}${path.delimiter}${process.env.PATH || ''}` }
+                : process.env;
+            const badRestore = spawnSync(bashExe, ['scripts/restore-mysql.sh', fakeGz], {
                 cwd: rootDir,
                 encoding: 'utf8',
+                env: bashEnv,
             });
             assert.notEqual(badRestore.status, 0);
         } finally {
             fs.rmSync(tmpVerifyDir, { recursive: true, force: true });
         }
 
-        const verifyRes = spawnSync('bash', ['scripts/verify-backup-restore.sh'], {
+        const verifyBashExe = resolveBashExecutable();
+        const verifyBashEnv = path.isAbsolute(verifyBashExe)
+            ? { ...process.env, PATH: `${path.dirname(verifyBashExe)}${path.delimiter}${process.env.PATH || ''}` }
+            : process.env;
+        const verifyRes = spawnSync(verifyBashExe, ['scripts/verify-backup-restore.sh'], {
             cwd: rootDir,
             encoding: 'utf8',
+            env: verifyBashEnv,
             timeout: 60000,
         });
         assert.equal(
@@ -3002,7 +3040,8 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
 
         try {
             await withEphemeralServer(async (url) => {
-                // 2) Dinheiro cria Confirmado com notes; Pix cria Pendente
+                // 2) Dinheiro cria Confirmado com notes (enviando 1 confirmação automática sem dados sensíveis); Pix cria Pendente
+                mockState.sendMessageCalls.length = 0;
                 const cashRes = await fetch(`${url}/pedidos/`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', authorization: `Bearer ${userJwt}` },
@@ -3017,6 +3056,13 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 createdOrderIds.push(cashOrder.id);
                 assert.equal(cashOrder.status, 'Confirmado');
                 assert.equal(cashOrder.notes, '2x Molho tarê; Troco para R$ 100,00');
+                assert.equal(mockState.sendMessageCalls.length, 1);
+                const msgAutoConfirm = mockState.sendMessageCalls[0].text;
+                assert.ok(msgAutoConfirm.includes(`#${cashOrder.id}`));
+                assert.ok(msgAutoConfirm.includes('Confirmado'));
+                assert.ok(msgAutoConfirm.includes('2x Molho tarê; Troco para R$ 100,00'));
+                assert.equal(msgAutoConfirm.includes(clientCpf), false, 'Mensagem nunca deve expor CPF');
+                assert.equal(msgAutoConfirm.includes('SenhaClientReg29'), false);
 
                 const pixRes = await fetch(`${url}/pedidos/`, {
                     method: 'POST',
@@ -3032,7 +3078,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 createdOrderIds.push(pixOrder.id);
                 assert.equal(pixOrder.status, 'Pendente');
 
-                // 3) Acompanhar pelo WhatsApp bloqueia outro usuário comum (403 anti-IDOR) e envia dados não-sensíveis ao dono
+                // 3) Acompanhar pelo WhatsApp bloqueia outro usuário comum (403 anti-IDOR), evita duplicar confirmação já enviada (skipped: true) e envia dados não-sensíveis ao dono para pedido ainda não enviado (Pix)
                 const adminOwnRes = await fetch(`${url}/pedidos/`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', authorization: `Bearer ${adminJwt}` },
@@ -3048,16 +3094,25 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 assert.equal(idorTrack.status, 403);
 
                 mockState.sendMessageCalls.length = 0;
-                const trackRes = await fetch(`${url}/pedidos/${cashOrder.id}/acompanhar-whatsapp`, {
+                const cashTrackRes = await fetch(`${url}/pedidos/${cashOrder.id}/acompanhar-whatsapp`, {
+                    method: 'POST',
+                    headers: { authorization: `Bearer ${userJwt}` },
+                });
+                assert.equal(cashTrackRes.status, 200);
+                const cashTrackBody = await cashTrackRes.json();
+                assert.equal(cashTrackBody.skipped, true);
+                assert.equal(mockState.sendMessageCalls.length, 0);
+
+                const trackRes = await fetch(`${url}/pedidos/${pixOrder.id}/acompanhar-whatsapp`, {
                     method: 'POST',
                     headers: { authorization: `Bearer ${userJwt}` },
                 });
                 assert.equal(trackRes.status, 200);
                 assert.equal(mockState.sendMessageCalls.length, 1);
                 const msgAcompanhamento = mockState.sendMessageCalls[0].text;
-                assert.ok(msgAcompanhamento.includes(`#${cashOrder.id}`));
-                assert.ok(msgAcompanhamento.includes('Confirmado'));
-                assert.ok(msgAcompanhamento.includes('2x Molho tarê; Troco para R$ 100,00'));
+                assert.ok(msgAcompanhamento.includes(`#${pixOrder.id}`));
+                assert.ok(msgAcompanhamento.includes('Pendente'));
+                assert.ok(msgAcompanhamento.includes('Sem cebolinha'));
                 assert.equal(msgAcompanhamento.includes(clientCpf), false, 'Mensagem nunca deve expor CPF');
                 assert.equal(msgAcompanhamento.includes('SenhaClientReg29'), false);
 
@@ -3985,11 +4040,16 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         assert.ok(syncScript.includes('--skip-networking'));
         assert.equal(syncScript.includes('down -v'), false);
 
-        const helpRes = spawnSync('bash', [syncScriptPath, '--help'], {
+        const helpBashExe = resolveBashExecutable();
+        const helpBashEnv = path.isAbsolute(helpBashExe)
+            ? { ...process.env, PATH: `${path.dirname(helpBashExe)}${path.delimiter}${process.env.PATH || ''}` }
+            : process.env;
+        const helpRes = spawnSync(helpBashExe, [syncScriptPath, '--help'], {
             cwd: rootDir,
             encoding: 'utf8',
+            env: helpBashEnv,
         });
-        assert.equal(helpRes.status, 0);
+        assert.equal(helpRes.status, 0, `sync-mysql-root.sh --help falhou (${helpRes.status}): ${helpRes.stderr || helpRes.stdout}`);
 
         const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
         assert.equal(pkg.scripts['db:sync-root'], 'bash ./scripts/sync-mysql-root.sh');
@@ -8084,8 +8144,8 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 });
                 assert.equal(cashCurrentRes.status, 200);
                 const cashCurrent = await cashCurrentRes.json();
-                assert.equal(Number(cashCurrent.cash_balance), 129.5);
-                assert.equal(Number(cashCurrent.total_balance), 177.5);
+                assert.equal(Number(cashCurrent.summary.cash_balance), 129.5);
+                assert.equal(Number(cashCurrent.summary.total_balance), 177.5);
 
                 assert.ok(
                     printCalls.some((p) => p.kind === 'addition' && Number(p.oid) === created.id),
@@ -8471,8 +8531,8 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                     headers: { authorization: `Bearer ${adminJwt}` },
                 });
                 const cashCurrent = await cashCurrentRes.json();
-                assert.equal(Number(cashCurrent.cash_balance), 129.5);
-                assert.equal(Number(cashCurrent.total_balance), 177.5);
+                assert.equal(Number(cashCurrent.summary.cash_balance), 129.5);
+                assert.equal(Number(cashCurrent.summary.total_balance), 177.5);
             });
         } finally {
             OrderController.prototype._triggerAutoPrint = origAutoPrint;
@@ -8500,7 +8560,9 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
     });
 
     it('REG-073: skip_auto_print em POST/PUT /pedidos evita dupla impressão ao finalizar/editar no PDV e é ignorado para cliente não-admin', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
         const OrderController = require('../src/controller/OrderController.js');
+        const phoneSuffix = String(Date.now()).slice(-6);
         const createdOrderIds = [];
         const createdMenuIds = [];
         const createdCustomerIds = [];
@@ -8517,42 +8579,56 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         };
 
         try {
-            const adminCpf = generateCpf(7301);
-            const cliCpf = generateCpf(7302);
+            const adminCpf = buildValidCpf(7301);
+            const cliCpf = buildValidCpf(7302);
             const adminUser = await dataSource.Customer.create({
-                name: 'Admin Reg073',
-                password: await bcryptHash('SenhaReg073!'),
+                name: `Admin Reg073 ${uniqueSuffix}`,
+                password: await EncryptPassword('SenhaReg073!'),
                 cpf: adminCpf,
-                phone: '27999730101',
+                address: 'Rua Admin 73',
+                phone: `27973${phoneSuffix}`,
                 role: 'admin',
             });
             const cliUser = await dataSource.Customer.create({
-                name: 'Cliente Reg073',
-                password: await bcryptHash('SenhaReg073!'),
+                name: `Cliente Reg073 ${uniqueSuffix}`,
+                password: await EncryptPassword('SenhaReg073!'),
                 cpf: cliCpf,
+                address: 'Rua Cli 73',
                 phone: null,
                 role: 'user',
             });
             createdCustomerIds.push(adminUser.id, cliUser.id);
 
             const yakisoba = await dataSource.Menu_item.create({
-                name: 'Yakisoba Reg073',
+                name: `Yakisoba Reg073 ${uniqueSuffix}`,
                 price: 38.0,
                 category: 'Yakisobas',
+                quantity: 1,
                 stock: 20,
             });
             const temaki = await dataSource.Menu_item.create({
-                name: 'Temaki Reg073',
+                name: `Temaki Reg073 ${uniqueSuffix}`,
                 price: 29.5,
                 category: 'Temakis',
+                quantity: 1,
                 stock: 20,
             });
             createdMenuIds.push(yakisoba.id, temaki.id);
 
-            const adminJwt = signAuthToken(adminUser);
-            const cliJwt = signAuthToken(cliUser);
+            const adminJwt = await generateToken({
+                id: adminUser.id,
+                cpf: adminUser.cpf,
+                role: 'admin',
+                name: adminUser.name,
+            });
+            const cliJwt = await generateToken({
+                id: cliUser.id,
+                cpf: cliUser.cpf,
+                role: 'user',
+                name: cliUser.name,
+            });
 
-            await withServer(async (url) => {
+            await withEphemeralServer(async (url) => {
                 // 1) Admin cria pedido Confirmado com skip_auto_print: true -> não dispara _triggerAutoPrint
                 const resNewSkip = await fetch(`${url}/pedidos/`, {
                     method: 'POST',
@@ -8638,6 +8714,411 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
             if (createdCustomerIds.length > 0) {
                 await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-074: POST /addresses por admin com customer_id, PDV sem pagamento nasce paid:false, GET /pedidos/:id retorna Customer.addresses sem PII e DELETE /pedidos/:id estorna Caixa e devolve estoque sem duplicar', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const OrderController = require('../src/controller/OrderController.js');
+        const hashedPw = await EncryptPassword('PdvFlowReg074!');
+        const phoneSuffix = String(Date.now()).slice(-6);
+        const createdOrderIds = [];
+        const createdAddressIds = [];
+        const createdMenuIds = [];
+        const createdCustomerIds = [];
+        let createdCashRegisterId = null;
+        const origAutoPrint = OrderController.prototype._triggerAutoPrint;
+        const origAddPrint = OrderController.prototype._triggerAdditionPrint;
+
+        try {
+            OrderController.prototype._triggerAutoPrint = () => {};
+            OrderController.prototype._triggerAdditionPrint = () => {};
+
+            const adminUser = await dataSource.Customer.create({
+                name: `Admin REG074 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(740),
+                address: 'Rua Admin 74',
+                phone: `27971${phoneSuffix}`,
+                role: 'admin',
+            });
+            const otherUser = await dataSource.Customer.create({
+                name: `Cliente Comum REG074 ${uniqueSuffix}`,
+                password: hashedPw,
+                cpf: buildValidCpf(741),
+                address: 'Rua Comum 74',
+                phone: `27972${phoneSuffix}`,
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, otherUser.id);
+
+            const menuItem = await dataSource.Menu_item.create({
+                name: `Yakisoba REG074 ${uniqueSuffix}`,
+                category: 'Yakisoba',
+                price: 38.0,
+                quantity: 1,
+                stock: 20,
+            });
+            createdMenuIds.push(menuItem.id);
+
+            const adminJwt = await generateToken({
+                id: adminUser.id,
+                cpf: adminUser.cpf,
+                role: 'admin',
+                name: adminUser.name,
+            });
+            const otherUserJwt = await generateToken({
+                id: otherUser.id,
+                cpf: otherUser.cpf,
+                role: 'user',
+                name: otherUser.name,
+            });
+
+            await withEphemeralServer(async (url) => {
+                // 1) Admin cria cliente soft e cadastra 2 endereços via POST /addresses com customer_id
+                const softRes = await fetch(`${url}/admin/customers/soft`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        name: `Cliente Soft REG074 ${uniqueSuffix}`,
+                        phone: `27973${phoneSuffix}`,
+                    }),
+                });
+                assert.equal(softRes.status, 201);
+                const softData = await softRes.json();
+                const softCustomer = softData.customer || softData;
+                createdCustomerIds.push(softCustomer.id);
+
+                const addr1Res = await fetch(`${url}/addresses/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        customer_id: softCustomer.id,
+                        name: 'Casa',
+                        CEP: '29055200',
+                        estado: 'ES',
+                        rua: 'Rua Aleixo Netto',
+                        numero_casa: '100',
+                        bairro: 'Praia do Canto',
+                        cidade: 'Vitória',
+                    }),
+                });
+                assert.equal(addr1Res.status, 201);
+                const addr1 = await addr1Res.json();
+                createdAddressIds.push(addr1.id);
+
+                const addr2Res = await fetch(`${url}/addresses/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        customer_id: softCustomer.id,
+                        name: 'Trabalho',
+                        CEP: '29010000',
+                        estado: 'ES',
+                        rua: 'Av. Jerônimo Monteiro',
+                        numero_casa: '250',
+                        bairro: 'Centro',
+                        cidade: 'Vitória',
+                    }),
+                });
+                assert.equal(addr2Res.status, 201);
+                const addr2 = await addr2Res.json();
+                createdAddressIds.push(addr2.id);
+
+                // Cliente comum tentando cadastrar endereço para outro customer_id -> 403
+                const forbiddenAddrRes = await fetch(`${url}/addresses/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${otherUserJwt}` },
+                    body: JSON.stringify({
+                        customer_id: softCustomer.id,
+                        name: 'Invasor',
+                        CEP: '29010000',
+                        estado: 'ES',
+                        rua: 'Rua Invasor',
+                        numero_casa: '1',
+                        bairro: 'Centro',
+                        cidade: 'Vitória',
+                    }),
+                });
+                assert.equal(forbiddenAddrRes.status, 403);
+
+                // Abre caixa para validar que pedido não pago não gera movimentação e pedido pago é estornado no DELETE
+                await dataSource.Cash_register.update(
+                    { status: 'closed', closed_at: new Date() },
+                    { where: { status: 'open' } }
+                );
+                const openCash = await dataSource.Cash_register.create({
+                    opened_by_id: adminUser.id,
+                    opened_by_name: adminUser.name,
+                    status: 'open',
+                    initial_balance: 100.0,
+                    opened_at: new Date(),
+                });
+                createdCashRegisterId = openCash.id;
+                await dataSource.Cash_movement.create({
+                    cash_register_id: openCash.id,
+                    type: 'initial',
+                    direction: 'in',
+                    amount: 100.0,
+                    payment_method: 'Dinheiro',
+                    description: 'SALDO INICIAL',
+                    is_reversed: false,
+                    created_by_name: adminUser.name,
+                });
+
+                // 2) Pedido PDV sem payment_method e sem paid -> nasce paid:false, 'Não confirmada', zero movimentação no Caixa
+                const unpaidPdvRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: softCustomer.id,
+                        order_type: 'delivery',
+                        address_id: addr1.id,
+                        status: 'Em preparo',
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(unpaidPdvRes.status, 201);
+                const unpaidPdv = await unpaidPdvRes.json();
+                createdOrderIds.push(unpaidPdv.id);
+                assert.equal(unpaidPdv.paid, false);
+                assert.equal(unpaidPdv.payment_method, 'Não confirmada');
+
+                const movsUnpaid = await dataSource.Cash_movement.findAll({
+                    where: { order_id: unpaidPdv.id },
+                });
+                assert.equal(movsUnpaid.length, 0);
+
+                // 3) GET /pedidos/:id retorna Customer.addresses com os 2 endereços e sem expor password/cpf/reset_*
+                const detailRes = await fetch(`${url}/pedidos/${unpaidPdv.id}`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(detailRes.status, 200);
+                const detailOrder = await detailRes.json();
+                assert.ok(detailOrder.Customer, 'GET /pedidos/:id deve retornar Customer');
+                assert.equal(detailOrder.Customer.password, undefined);
+                assert.equal(detailOrder.Customer.cpf, undefined);
+                assert.equal(detailOrder.Customer.reset_code_hash, undefined);
+                assert.ok(
+                    Array.isArray(detailOrder.Customer.addresses) && detailOrder.Customer.addresses.length === 2,
+                    `GET /pedidos/:id deve incluir Customer.addresses com 2 endereços, recebeu: ${JSON.stringify(detailOrder.Customer.addresses)}`
+                );
+
+                // 4) Pedido PDV pago (2 un. -> estoque cai de 19 para 17, Caixa sobe para 176): DELETE por user -> 403; DELETE por admin -> 200, estorna Caixa e devolve estoque
+                const stockBeforePaid = (await dataSource.Menu_item.findByPk(menuItem.id)).stock;
+                const paidPdvRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: softCustomer.id,
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        status: 'Confirmado',
+                        paid: true,
+                        require_open_cash_register: true,
+                        payments: [{ payment_method: 'Pix', amount: 76.0 }],
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 2 }],
+                    }),
+                });
+                assert.equal(paidPdvRes.status, 201);
+                const paidPdv = await paidPdvRes.json();
+                createdOrderIds.push(paidPdv.id);
+
+                assert.equal((await dataSource.Menu_item.findByPk(menuItem.id)).stock, stockBeforePaid - 2);
+                const cashBeforeDelete = await (
+                    await fetch(`${url}/cash-register/current`, {
+                        headers: { authorization: `Bearer ${adminJwt}` },
+                    })
+                ).json();
+                assert.equal(Number(cashBeforeDelete.summary.total_balance), 176.0);
+
+                // Cliente comum tenta excluir -> 403
+                const delForbiddenRes = await fetch(`${url}/pedidos/${paidPdv.id}`, {
+                    method: 'DELETE',
+                    headers: { authorization: `Bearer ${otherUserJwt}` },
+                });
+                assert.equal(delForbiddenRes.status, 403);
+
+                // Admin exclui pedido pago -> 200, 404 ao consultar, Caixa volta a 100.00, estoque volta para stockBeforePaid
+                const delPaidRes = await fetch(`${url}/pedidos/${paidPdv.id}`, {
+                    method: 'DELETE',
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(delPaidRes.status, 200);
+
+                const afterDelGet = await fetch(`${url}/pedidos/${paidPdv.id}`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(afterDelGet.status, 404);
+
+                const cashAfterDelete = await (
+                    await fetch(`${url}/cash-register/current`, {
+                        headers: { authorization: `Bearer ${adminJwt}` },
+                    })
+                ).json();
+                assert.equal(
+                    Number(cashAfterDelete.summary.total_balance),
+                    100.0,
+                    `DELETE /pedidos/:id deve estornar movimentação no Caixa (esperado 100.00, obtido ${cashAfterDelete.summary.total_balance})`
+                );
+                assert.equal(
+                    (await dataSource.Menu_item.findByPk(menuItem.id)).stock,
+                    stockBeforePaid,
+                    'DELETE /pedidos/:id deve devolver o estoque dos itens do pedido'
+                );
+
+                // 5) Pedido já Cancelado antes do DELETE não pode devolver estoque em duplicidade
+                const stockBeforeCanceled = (await dataSource.Menu_item.findByPk(menuItem.id)).stock;
+                const toCancelRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: softCustomer.id,
+                        order_type: 'pickup',
+                        paid: false,
+                        status: 'Em preparo',
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(toCancelRes.status, 201);
+                const toCancelOrder = await toCancelRes.json();
+                createdOrderIds.push(toCancelOrder.id);
+                assert.equal((await dataSource.Menu_item.findByPk(menuItem.id)).stock, stockBeforeCanceled - 1);
+
+                const cancelPutRes = await fetch(`${url}/pedidos/${toCancelOrder.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ status: 'Cancelado' }),
+                });
+                assert.equal(cancelPutRes.status, 200);
+                assert.equal((await dataSource.Menu_item.findByPk(menuItem.id)).stock, stockBeforeCanceled);
+
+                const delCanceledRes = await fetch(`${url}/pedidos/${toCancelOrder.id}`, {
+                    method: 'DELETE',
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(delCanceledRes.status, 200);
+                assert.equal(
+                    (await dataSource.Menu_item.findByPk(menuItem.id)).stock,
+                    stockBeforeCanceled,
+                    'DELETE /pedidos/:id em pedido já Cancelado não pode devolver estoque duas vezes'
+                );
+            });
+        } finally {
+            OrderController.prototype._triggerAutoPrint = origAutoPrint;
+            OrderController.prototype._triggerAdditionPrint = origAddPrint;
+            for (const oid of createdOrderIds) {
+                await dataSource.Cash_movement.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdCashRegisterId) {
+                await dataSource.Cash_movement.destroy({ where: { cash_register_id: createdCashRegisterId } }).catch(() => {});
+                await dataSource.Cash_register.destroy({ where: { id: createdCashRegisterId } }).catch(() => {});
+            }
+            if (createdAddressIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: createdAddressIds } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-075: dispatchOrderForDelivery valida prontidão (503) e status já despachado (400) antes do cache de deduplicação e permite concluir despacho no MySQL após timeout 504', async () => {
+        const origSendMessage = bot.sendMessage;
+        const origPupPage = bot.pupPage;
+        const prevSendTimeout = process.env.WHATSAPP_SEND_TIMEOUT_MS;
+        const createdOrderIds = [];
+
+        clearWhatsAppDedupCache();
+        mockState.sendMessageCalls.length = 0;
+
+        try {
+            const orderA = await dataSource.Order.create({
+                customer_id: tempCustomerId,
+                order_date: new Date(),
+                order_items_id: tempMenuItemId,
+                total_amount: 45.0,
+                status: 'Em preparo',
+                payment_method: 'Pix',
+            });
+            const orderB = await dataSource.Order.create({
+                customer_id: tempCustomerId,
+                order_date: new Date(),
+                order_items_id: tempMenuItemId,
+                total_amount: 45.0,
+                status: 'Em preparo',
+                payment_method: 'Dinheiro',
+            });
+            createdOrderIds.push(orderA.id, orderB.id);
+
+            // 1) Pedido A: 1º despacho -> 'Saiu para entrega' (1 msg); 2º sem forceResend -> 400; automático -> deduplicated; manual -> 2ª msg
+            const resA1 = await dispatchOrderForDelivery(orderA.id, { adminRole: 'admin' });
+            assert.equal(resA1.status, 'Saiu para entrega');
+            assert.equal(mockState.sendMessageCalls.length, 1);
+
+            await assert.rejects(
+                () => dispatchOrderForDelivery(orderA.id, { adminRole: 'admin' }),
+                (err) => err && err.status === 400
+            );
+            assert.equal(mockState.sendMessageCalls.length, 1);
+
+            const resAAuto = await dispatchOrderForDelivery(orderA.id, {
+                adminRole: 'admin',
+                forceResend: true,
+                skipDedup: false,
+            });
+            assert.equal(resAAuto.deduplicated, true);
+            assert.equal(mockState.sendMessageCalls.length, 1);
+
+            const resAManual = await dispatchOrderForDelivery(orderA.id, {
+                adminRole: 'admin',
+                forceResend: true,
+            });
+            assert.equal(resAManual.status, 'Saiu para entrega');
+            assert.equal(mockState.sendMessageCalls.length, 2);
+
+            // 2) Pedido B: timeout 504 mantém 'Em preparo'; página fechada retorna 503; recuperação conclui atualização no MySQL
+            process.env.WHATSAPP_SEND_TIMEOUT_MS = '60';
+            bot.sendMessage = () => new Promise(() => {});
+            await assert.rejects(
+                () => dispatchOrderForDelivery(orderB.id, { adminRole: 'admin' }),
+                (err) => err && err.status === 504
+            );
+            const orderBAfter504 = await dataSource.Order.findByPk(orderB.id);
+            assert.equal(orderBAfter504.status, 'Em preparo');
+
+            bot.sendMessage = origSendMessage;
+            if (prevSendTimeout === undefined) delete process.env.WHATSAPP_SEND_TIMEOUT_MS;
+            else process.env.WHATSAPP_SEND_TIMEOUT_MS = prevSendTimeout;
+            bot.pupPage = { isClosed: () => true };
+            await assert.rejects(
+                () => dispatchOrderForDelivery(orderB.id, { adminRole: 'admin' }),
+                (err) => err && err.status === 503
+            );
+
+            bot.pupPage = origPupPage;
+            const resBRecovered = await dispatchOrderForDelivery(orderB.id, { adminRole: 'admin' });
+            assert.equal(resBRecovered.status, 'Saiu para entrega');
+            const orderBFinal = await dataSource.Order.findByPk(orderB.id);
+            assert.equal(orderBFinal.status, 'Saiu para entrega');
+        } finally {
+            bot.sendMessage = origSendMessage;
+            bot.pupPage = origPupPage;
+            if (prevSendTimeout === undefined) delete process.env.WHATSAPP_SEND_TIMEOUT_MS;
+            else process.env.WHATSAPP_SEND_TIMEOUT_MS = prevSendTimeout;
+            clearWhatsAppDedupCache();
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
             }
         }
     });

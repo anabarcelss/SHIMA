@@ -1285,10 +1285,11 @@ async function sendCustomerOrder(orderInput, appOrderData = {}) {
     }
 
     const skipDedup = Boolean(mergedAppData.skipDedup || mergedAppData.forceResend);
+    const dedupScope = mergedAppData.dedupScope === 'track' ? 'track' : 'confirmation';
     const numericOrderId = Number(orderId);
     const dedupKey =
         Number.isInteger(numericOrderId) && numericOrderId >= 1
-            ? `confirmation:${numericOrderId}`
+            ? `${dedupScope}:${numericOrderId}`
             : null;
 
     if (!skipDedup && dedupKey) {
@@ -1473,16 +1474,6 @@ async function dispatchOrderForDelivery(orderInput, dispatchData = {}) {
                 deduplicated: true,
             };
         }
-        const recent = recentOrderSends.get(dedupKey);
-        if (recent && recent.expiresAt > Date.now()) {
-            return {
-                ...recent.result,
-                deduplicated: true,
-            };
-        }
-        if (recent) {
-            recentOrderSends.delete(dedupKey);
-        }
     }
 
     const runDispatch = () => enqueueWhatsAppOperation(async () => {
@@ -1506,6 +1497,19 @@ async function dispatchOrderForDelivery(orderInput, dispatchData = {}) {
             throw new RequisicaoIncorreta(
                 `O pedido #${existingOrder.id} já foi liberado para entrega (status: ${existingOrder.status}).`
             );
+        }
+
+        if (!skipDedup && dedupKey) {
+            const recent = recentOrderSends.get(dedupKey);
+            if (recent && recent.expiresAt > Date.now() && !(recent.result && recent.result.ambiguousTimeout)) {
+                return {
+                    ...recent.result,
+                    deduplicated: true,
+                };
+            }
+            if (recent && recent.expiresAt <= Date.now()) {
+                recentOrderSends.delete(dedupKey);
+            }
         }
 
         const isProdEnv = String(process.env.APP_ENV || '').trim().toLowerCase() === 'production';
@@ -1545,26 +1549,7 @@ async function dispatchOrderForDelivery(orderInput, dispatchData = {}) {
         });
 
         const sendStart = Date.now();
-        let sentMessage;
-        try {
-            sentMessage = await sendWhatsAppMessage(chatId, messageText, { skipDedup });
-        } catch (err) {
-            if (err && err.status === 504 && dedupKey) {
-                pruneExpiredCacheEntries(recentOrderSends);
-                recentOrderSends.set(dedupKey, {
-                    expiresAt: Date.now() + resolveTimeoutDedupWindowMs(),
-                    result: {
-                        orderId: existingOrder.id,
-                        status: targetStatus,
-                        chatId,
-                        message: messageText,
-                        sentMessage: null,
-                        ambiguousTimeout: true,
-                    },
-                });
-            }
-            throw err;
-        }
+        const sentMessage = await sendWhatsAppMessage(chatId, messageText, { skipDedup });
         const sendMs = Date.now() - sendStart;
 
         const dbStart = Date.now();

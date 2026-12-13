@@ -3075,4 +3075,171 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         });
         assert.equal(updateOnlyFlag.err && updateOnlyFlag.err.status, 400);
     });
+
+    it('REG-075 (offline): dispatchOrderForDelivery valida prontidão (503) e status já despachado (400) antes do cache de deduplicação, permite concluir despacho após timeout 504 e isola dedupScope track vs confirmation', async () => {
+        const whatsappMod = require('../src/cfg/whatsappWeb.js');
+        const OrderServices = require('../src/services/OrderServices.js');
+
+        const origGetOrder = OrderServices.prototype.getOrderWithDetailsById;
+        const origRelease = OrderServices.prototype.releaseOrderForDelivery;
+        const origSendMessage = whatsappMod.bot.sendMessage;
+        const origGetNumberId = whatsappMod.bot.getNumberId;
+        const origInfo = whatsappMod.bot.info;
+        const origPupPage = whatsappMod.bot.pupPage;
+        const prevSendTimeout = process.env.WHATSAPP_SEND_TIMEOUT_MS;
+
+        const ordersMap = new Map([
+            [
+                7501,
+                {
+                    id: 7501,
+                    order_date: new Date('2026-12-12T20:00:00.000-03:00'),
+                    total_amount: 48.0,
+                    delivery_fee: 10.0,
+                    discount_amount: 0,
+                    order_type: 'delivery',
+                    delivery_address: 'Rua Aleixo Netto, 10 - Praia do Canto, Vitória/ES',
+                    status: 'Em preparo',
+                    payment_method: 'Pix',
+                    Customer: { id: 751, name: 'Cliente Reg075 A', phone: '27999750101' },
+                    order_items: [
+                        { quantity: 1, unit_price: 38.0, subtotal: 38.0, menuItem: { name: 'Yakisoba', price: 38.0 } },
+                    ],
+                    unit_items: [],
+                },
+            ],
+            [
+                7502,
+                {
+                    id: 7502,
+                    order_date: new Date('2026-12-12T20:05:00.000-03:00'),
+                    total_amount: 48.0,
+                    delivery_fee: 10.0,
+                    discount_amount: 0,
+                    order_type: 'delivery',
+                    delivery_address: 'Rua Aleixo Netto, 20 - Praia do Canto, Vitória/ES',
+                    status: 'Em preparo',
+                    payment_method: 'Dinheiro',
+                    Customer: { id: 752, name: 'Cliente Reg075 B', phone: '27999750202' },
+                    order_items: [
+                        { quantity: 1, unit_price: 38.0, subtotal: 38.0, menuItem: { name: 'Yakisoba', price: 38.0 } },
+                    ],
+                    unit_items: [],
+                },
+            ],
+            [
+                7503,
+                {
+                    id: 7503,
+                    order_date: new Date('2026-12-12T20:10:00.000-03:00'),
+                    total_amount: 48.0,
+                    delivery_fee: 0,
+                    discount_amount: 0,
+                    order_type: 'pickup',
+                    status: 'Pendente',
+                    payment_method: 'Pix',
+                    Customer: { id: 753, name: 'Cliente Reg075 C', phone: '27999750303' },
+                    order_items: [
+                        { quantity: 1, unit_price: 48.0, subtotal: 48.0, menuItem: { name: 'Combo', price: 48.0 } },
+                    ],
+                    unit_items: [],
+                },
+            ],
+        ]);
+
+        const sendCalls = [];
+        whatsappMod.clearWhatsAppDedupCache();
+
+        try {
+            whatsappMod.bot.info = { wid: { _serialized: '5527999999999@c.us' } };
+            whatsappMod.bot.pupPage = { isClosed: () => false };
+            whatsappMod.bot.emit('ready');
+            whatsappMod.bot.getNumberId = async (digits) => ({ _serialized: `${digits}@c.us` });
+            const normalSend = async (chatId, text, opts) => {
+                sendCalls.push({ chatId, text, opts });
+                return { id: { _serialized: `reg075-msg-${sendCalls.length}` }, body: text };
+            };
+            whatsappMod.bot.sendMessage = normalSend;
+
+            OrderServices.prototype.getOrderWithDetailsById = async (orderId) => {
+                const found = ordersMap.get(Number(orderId));
+                return found ? { ...found } : null;
+            };
+            OrderServices.prototype.releaseOrderForDelivery = async (orderId) => {
+                const found = ordersMap.get(Number(orderId));
+                if (!found) return { order: null, alreadyDispatched: false };
+                const already = found.status === 'Saiu para entrega' || found.status === 'Entregue';
+                if (!already) found.status = 'Saiu para entrega';
+                return { order: { ...found }, alreadyDispatched: already };
+            };
+
+            // 1) Pedido 7501: 1º despacho -> 1 msg; 2º sem forceResend -> 400; automático (forceResend + skipDedup:false) -> deduplicated; manual -> 2ª msg
+            const firstDispatch = await whatsappMod.dispatchOrderForDelivery(7501, { adminRole: 'admin' });
+            assert.equal(firstDispatch.status, 'Saiu para entrega');
+            assert.equal(sendCalls.length, 1);
+
+            await assert.rejects(
+                () => whatsappMod.dispatchOrderForDelivery(7501, { adminRole: 'admin' }),
+                (err) => err && err.status === 400,
+                'Reenvio de despacho sem forceResend deve rejeitar com 400 mesmo dentro da janela de deduplicação'
+            );
+            assert.equal(sendCalls.length, 1);
+
+            const autoDedup = await whatsappMod.dispatchOrderForDelivery(7501, {
+                adminRole: 'admin',
+                forceResend: true,
+                skipDedup: false,
+            });
+            assert.equal(autoDedup.deduplicated, true);
+            assert.equal(sendCalls.length, 1);
+
+            const manualResend = await whatsappMod.dispatchOrderForDelivery(7501, {
+                adminRole: 'admin',
+                forceResend: true,
+            });
+            assert.equal(manualResend.status, 'Saiu para entrega');
+            assert.equal(sendCalls.length, 2);
+
+            // 2) Pedido 7502: timeout 504 mantém 'Em preparo'; página fechada retorna 503; recuperação conclui despacho
+            process.env.WHATSAPP_SEND_TIMEOUT_MS = '40';
+            whatsappMod.bot.sendMessage = () => new Promise(() => {});
+            await assert.rejects(
+                () => whatsappMod.dispatchOrderForDelivery(7502, { adminRole: 'admin' }),
+                (err) => err && err.status === 504
+            );
+            assert.equal(ordersMap.get(7502).status, 'Em preparo');
+
+            process.env.WHATSAPP_SEND_TIMEOUT_MS = '2000';
+            whatsappMod.bot.sendMessage = normalSend;
+            whatsappMod.bot.pupPage = { isClosed: () => true };
+            await assert.rejects(
+                () => whatsappMod.dispatchOrderForDelivery(7502, { adminRole: 'admin' }),
+                (err) => err && err.status === 503,
+                'Página fechada após timeout 504 deve retornar 503 imediatamente sem devolver cache'
+            );
+
+            whatsappMod.bot.pupPage = { isClosed: () => false };
+            const recovered = await whatsappMod.dispatchOrderForDelivery(7502, { adminRole: 'admin' });
+            assert.equal(recovered.status, 'Saiu para entrega');
+            assert.equal(ordersMap.get(7502).status, 'Saiu para entrega');
+
+            // 3) Pedido 7503: sendCustomerOrder com dedupScope: 'track' não bloqueia confirmação posterior
+            const callsBeforeTrack = sendCalls.length;
+            await whatsappMod.sendCustomerOrder(7503, { dedupScope: 'track' });
+            assert.equal(sendCalls.length, callsBeforeTrack + 1);
+            ordersMap.get(7503).status = 'Confirmado';
+            await whatsappMod.sendCustomerOrder(7503);
+            assert.equal(sendCalls.length, callsBeforeTrack + 2, 'Confirmação após acompanhamento (dedupScope: track) deve enviar normalmente');
+        } finally {
+            OrderServices.prototype.getOrderWithDetailsById = origGetOrder;
+            OrderServices.prototype.releaseOrderForDelivery = origRelease;
+            whatsappMod.bot.sendMessage = origSendMessage;
+            whatsappMod.bot.getNumberId = origGetNumberId;
+            whatsappMod.bot.info = origInfo;
+            whatsappMod.bot.pupPage = origPupPage;
+            if (prevSendTimeout === undefined) delete process.env.WHATSAPP_SEND_TIMEOUT_MS;
+            else process.env.WHATSAPP_SEND_TIMEOUT_MS = prevSendTimeout;
+            whatsappMod.clearWhatsAppDedupCache();
+        }
+    });
 });

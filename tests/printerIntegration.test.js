@@ -278,8 +278,12 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
         dataSource.Customer.findByPk = origCustomerFindByPk;
         await printSocket.closePrintSocket();
         if (server) {
+            if (typeof server.closeAllConnections === 'function') {
+                server.closeAllConnections();
+            }
             await new Promise((resolve) => server.close(resolve));
         }
+        await dataSource.sequelize.close().catch(() => {});
     });
 
     it('PRINT-01: buildPrintJobPayload e resolvePaperConfig geram payload completo com troco, ingredientes, ETA e retirada', () => {
@@ -655,6 +659,9 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
             if (c1) c1.disconnect();
             if (c2) c2.disconnect();
             await printSocket.closePrintSocket();
+            if (typeof httpSrv.closeAllConnections === 'function') {
+                httpSrv.closeAllConnections();
+            }
             await new Promise((resolve) => httpSrv.close(resolve));
         }
     });
@@ -930,6 +937,9 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
         } finally {
             if (agentClient) agentClient.disconnect();
             await printSocket.closePrintSocket();
+            if (typeof httpSrv.closeAllConnections === 'function') {
+                httpSrv.closeAllConnections();
+            }
             await new Promise((resolve) => httpSrv.close(resolve));
         }
     });
@@ -1247,6 +1257,7 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
         const origCustFind = dataSource.Customer.findByPk;
         const origMenuFindAll = dataSource.Menu_item.findAll;
         const origOrderFindPk = dataSource.Order.findByPk;
+        const origOrderUpdate = dataSource.Order.update;
         const origOrderItemFindAll = dataSource.Order_item.findAll;
         const origOrderItemDestroy = dataSource.Order_item.destroy;
         const origOrderItemBulk = dataSource.Order_item.bulkCreate;
@@ -1299,6 +1310,7 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
             dataSource.Customer.findByPk = mockDb.Customer.findByPk;
             dataSource.Menu_item.findAll = mockDb.Menu_item.findAll;
             dataSource.Order.findByPk = mockDb.Order.findByPk;
+            dataSource.Order.update = mockDb.Order.update;
             dataSource.Order_item.findAll = mockDb.Order_item.findAll;
             dataSource.Order_item.destroy = mockDb.Order_item.destroy;
             dataSource.Order_item.bulkCreate = mockDb.Order_item.bulkCreate;
@@ -1525,12 +1537,16 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
             dataSource.Customer.findByPk = origCustFind;
             dataSource.Menu_item.findAll = origMenuFindAll;
             dataSource.Order.findByPk = origOrderFindPk;
+            dataSource.Order.update = origOrderUpdate;
             dataSource.Order_item.findAll = origOrderItemFindAll;
             dataSource.Order_item.destroy = origOrderItemDestroy;
             dataSource.Order_item.bulkCreate = origOrderItemBulk;
             dataSource.Order_unit_item.findAll = origUnitFindAll;
             if (agentClient) agentClient.disconnect();
             await printSocket.closePrintSocket();
+            if (typeof httpSrv.closeAllConnections === 'function') {
+                httpSrv.closeAllConnections();
+            }
             await new Promise((resolve) => httpSrv.close(resolve));
         }
     });

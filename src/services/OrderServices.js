@@ -44,6 +44,19 @@ const CUSTOMER_PUBLIC_INCLUDE = {
     attributes: ['id', 'name', 'phone', 'address'],
 };
 
+const CUSTOMER_WITH_ADDRESSES_INCLUDE = {
+    model: dataSource.Customer,
+    attributes: ['id', 'name', 'phone', 'address'],
+    include: [
+        {
+            model: dataSource.Address,
+            as: 'addresses',
+            separate: true,
+            order: [['id', 'ASC']],
+        },
+    ],
+};
+
 const ADDRESS_PUBLIC_INCLUDE = {
     model: dataSource.Address,
     as: 'deliveryAddressRecord',
@@ -291,7 +304,7 @@ class OrderServices extends Services {
 
     async getRegistryById(id) {
         return dataSource[this.model].findByPk(id, {
-            include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE],
+            include: [CUSTOMER_WITH_ADDRESSES_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE],
         });
     }
 

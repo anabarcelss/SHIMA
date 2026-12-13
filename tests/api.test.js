@@ -1817,6 +1817,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                 assert.equal(cashRes.data.status, 'Confirmado');
                 assert.equal(cashRes.data.notes, 'Troco para R$ 100,00; Sem cebolinha');
                 tempOrderIds.push(cashRes.data.id);
+                assert.ok(whatsappStubState.sentOrders.some((entry) => entry.orderId === cashRes.data.id));
 
                 const pixRes = await apiRequest('/pedidos/', {
                     method: 'POST',
@@ -1830,7 +1831,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                 assert.equal(pixRes.data.status, 'Pendente');
                 tempOrderIds.push(pixRes.data.id);
 
-                // Acompanhar pedido pelo WhatsApp: bloqueia anônimo (401), outro cliente (403 IDOR), bot offline (503) e envia ao dono (200)
+                // Acompanhar pedido pelo WhatsApp: bloqueia anônimo (401), outro cliente (403 IDOR), evita duplicar confirmação já enviada (skipped: true), bloqueia bot offline (503) e envia ao dono (200) para pedido ainda não enviado (Pix)
                 assert.equal((await apiRequest(`/pedidos/${cashRes.data.id}/acompanhar-whatsapp`, { method: 'POST' })).status, 401);
 
                 const adminOwnOrder = await apiRequest('/pedidos/', {
@@ -1847,21 +1848,30 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                 });
                 assert.equal(idorTrack.status, 403);
 
+                const sentCountBeforeCashTrack = whatsappStubState.sentOrders.length;
+                const cashAlreadySentTrack = await apiRequest(`/pedidos/${cashRes.data.id}/acompanhar-whatsapp`, {
+                    method: 'POST',
+                    token: userToken,
+                });
+                assert.equal(cashAlreadySentTrack.status, 200);
+                assert.equal(cashAlreadySentTrack.data.skipped, true);
+                assert.equal(whatsappStubState.sentOrders.length, sentCountBeforeCashTrack);
+
                 whatsappStubState.botReady = false;
-                const offlineTrack = await apiRequest(`/pedidos/${cashRes.data.id}/acompanhar-whatsapp`, {
+                const offlineTrack = await apiRequest(`/pedidos/${pixRes.data.id}/acompanhar-whatsapp`, {
                     method: 'POST',
                     token: userToken,
                 });
                 assert.equal(offlineTrack.status, 503);
                 whatsappStubState.botReady = true;
 
-                const trackOk = await apiRequest(`/pedidos/${cashRes.data.id}/acompanhar-whatsapp`, {
+                const trackOk = await apiRequest(`/pedidos/${pixRes.data.id}/acompanhar-whatsapp`, {
                     method: 'POST',
                     token: userToken,
                 });
                 assert.equal(trackOk.status, 200);
-                assert.equal(trackOk.data.orderId, cashRes.data.id);
-                assert.ok(whatsappStubState.sentOrders.some((entry) => entry.orderId === cashRes.data.id));
+                assert.equal(trackOk.data.orderId, pixRes.data.id);
+                assert.ok(whatsappStubState.sentOrders.some((entry) => entry.orderId === pixRes.data.id));
 
                 // Admin confirma Pix (Pendente -> Confirmado): aciona bot automaticamente
                 const confirmPix = await apiRequest(`/pedidos/${pixRes.data.id}`, {

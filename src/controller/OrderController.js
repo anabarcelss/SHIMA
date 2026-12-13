@@ -35,7 +35,7 @@ const {
 const { resolveCanonicalAddon } = require("../cfg/addonCatalog.js");
 const { getUnitQuantityStep, formatHotUnitStepError } = require("../cfg/unitRules.js");
 const { resolveOrderDiscount } = require("../cfg/discountRules.js");
-const { createBotClient } = require("../cfg/botClient.js");
+const botClientModule = require("../cfg/botClient.js");
 const { lookupCep } = require("../cfg/viaCep.js");
 const dataSource = require("../models");
 
@@ -1451,6 +1451,78 @@ class OrderController extends Controller {
         }
     }
 
+    // Exclui pedido com estorno prévio das movimentações no Caixa (antes do ON DELETE SET NULL) e devolução de estoque se não cancelado
+    async deleteData(req, res, next) {
+        const id = Number(req.params.id);
+        try {
+            await dataSource.sequelize.transaction(async (transaction) => {
+                const existing = await dataSource.Order.findByPk(id, {
+                    lock: transaction.LOCK.UPDATE,
+                    transaction,
+                });
+                if (!existing) {
+                    throw new NotFound(`ID ${id} não encontrado`);
+                }
+
+                // Estorna movimentações no Caixa antes do destroy para que order_id não vire NULL antes da atualização
+                await this.cashRegisterServices.reverseOrderMovements(id, { transaction });
+
+                if (existing.status !== 'Cancelado') {
+                    const orderItems = await dataSource.Order_item.findAll({
+                        where: { order_id: id },
+                        transaction,
+                    });
+
+                    const restoreByMenuId = new Map();
+                    if (orderItems.length > 0) {
+                        for (const item of orderItems) {
+                            const menuId = Number(item.menu_item_id);
+                            restoreByMenuId.set(
+                                menuId,
+                                (restoreByMenuId.get(menuId) || 0) + Number(item.quantity || 0)
+                            );
+                        }
+                    } else if (existing.order_items_id) {
+                        restoreByMenuId.set(Number(existing.order_items_id), 1);
+                    }
+
+                    const menuIds = Array.from(restoreByMenuId.keys()).sort((a, b) => a - b);
+                    if (menuIds.length > 0) {
+                        const lockedMenus = await dataSource.Menu_item.findAll({
+                            where: { id: menuIds },
+                            order: [['id', 'ASC']],
+                            lock: transaction.LOCK.UPDATE,
+                            transaction,
+                        });
+
+                        for (const menuItem of lockedMenus) {
+                            const restoreQty = restoreByMenuId.get(Number(menuItem.id)) || 0;
+                            if (
+                                restoreQty > 0 &&
+                                menuItem.stock !== null &&
+                                menuItem.stock !== undefined
+                            ) {
+                                await menuItem.update(
+                                    { stock: Number(menuItem.stock) + restoreQty },
+                                    { transaction }
+                                );
+                            }
+                        }
+                    }
+                }
+
+                await dataSource.Order.destroy({
+                    where: { id },
+                    transaction,
+                });
+            });
+
+            return res.status(200).json({ msg: `ID ${id} deletado com sucesso` });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
     async _ensureAdmin(req) {
         const user = await loadAuthenticatedUser(req);
         if (user.role !== 'admin') {
@@ -1502,7 +1574,7 @@ class OrderController extends Controller {
                 }
                 acquiredTargetId = rawTargetId;
             }
-            const botClient = this.botClient || createBotClient();
+            const botClient = this.botClient || botClientModule.createBotClient();
             const result = await dispatchFn(botClient);
             const resolvedOrderId = (result && result.orderId) || acquiredTargetId;
             if (resolvedOrderId) {
@@ -2229,8 +2301,8 @@ class OrderController extends Controller {
             }
             acquiredLock = true;
             const defaultWait = process.env.BOT_INTERNAL_URL ? undefined : 1500;
-            const botClient = this.botClient || createBotClient({ waitReadyMs: defaultWait });
-            const result = await botClient.sendCustomerOrder(orderId, {});
+            const botClient = this.botClient || botClientModule.createBotClient({ waitReadyMs: defaultWait });
+            const result = await botClient.sendCustomerOrder(orderId, { dedupScope: 'track' });
             await markDispatchLockSent(orderId, 'whatsapp', 'track').catch(() => {});
             await dataSource.Order.update(
                 { whatsapp_status: 'sent', whatsapp_error: null },

@@ -48,7 +48,7 @@ is_mysql_container_running() {
     if ! command -v docker >/dev/null 2>&1; then
         return 1
     fi
-    docker ps --filter "name=^/${container}$" --filter "status=running" --format '{{.Names}}' 2>/dev/null | grep -qx "$container"
+    MSYS_NO_PATHCONV=1 docker ps --filter "name=^/${container}$" --filter "status=running" --format '{{.Names}}' 2>/dev/null | tr -d '\r' | grep -qx "$container"
 }
 
 resolve_mysql_connection() {
@@ -91,10 +91,10 @@ run_mysqldump_stdout() {
     local dump_opts=(--single-transaction --quick --routines --triggers --events --no-tablespaces --default-character-set=utf8mb4)
 
     if [ "$SHIMA_MYSQL_MODE" = "docker" ]; then
-        if docker exec "$SHIMA_MYSQL_CONTAINER" mysqldump --help 2>/dev/null | grep -q -- '--set-gtid-purged'; then
+        if MSYS_NO_PATHCONV=1 docker exec "$SHIMA_MYSQL_CONTAINER" mysqldump --help 2>/dev/null | grep -q -- '--set-gtid-purged'; then
             dump_opts+=(--set-gtid-purged=OFF)
         fi
-        docker exec -e "MYSQL_PWD=${SHIMA_DB_PASS}" "$SHIMA_MYSQL_CONTAINER" \
+        MSYS_NO_PATHCONV=1 docker exec -e "MYSQL_PWD=${SHIMA_DB_PASS}" "$SHIMA_MYSQL_CONTAINER" \
             mysqldump -h "$SHIMA_DB_HOST" -P "$SHIMA_DB_PORT" -u "$SHIMA_DB_USER" \
             "${dump_opts[@]}" "$db_name"
     else
@@ -121,7 +121,7 @@ run_mysql_stdin() {
     fi
 
     if [ "$SHIMA_MYSQL_MODE" = "docker" ]; then
-        docker exec -i -e "MYSQL_PWD=${SHIMA_DB_PASS}" "$SHIMA_MYSQL_CONTAINER" mysql "${extra_args[@]}"
+        MSYS_NO_PATHCONV=1 docker exec -i -e "MYSQL_PWD=${SHIMA_DB_PASS}" "$SHIMA_MYSQL_CONTAINER" mysql "${extra_args[@]}"
     else
         if ! command -v mysql >/dev/null 2>&1; then
             echo "Erro: cliente mysql não encontrado e container '${SHIMA_MYSQL_CONTAINER}' não está ativo." >&2
@@ -137,9 +137,9 @@ run_mysql_scalar() {
     validate_mysql_identifier "$db_name"
 
     if [ "$SHIMA_MYSQL_MODE" = "docker" ]; then
-        docker exec -e "MYSQL_PWD=${SHIMA_DB_PASS}" "$SHIMA_MYSQL_CONTAINER" \
-            mysql -h "$SHIMA_DB_HOST" -P "$SHIMA_DB_PORT" -u "$SHIMA_DB_USER" -Nse "$query" "$db_name"
+        MSYS_NO_PATHCONV=1 docker exec -e "MYSQL_PWD=${SHIMA_DB_PASS}" "$SHIMA_MYSQL_CONTAINER" \
+            mysql -h "$SHIMA_DB_HOST" -P "$SHIMA_DB_PORT" -u "$SHIMA_DB_USER" -Nse "$query" "$db_name" | tr -d '\r'
     else
-        MYSQL_PWD="$SHIMA_DB_PASS" mysql -h "$SHIMA_DB_HOST" -P "$SHIMA_DB_PORT" -u "$SHIMA_DB_USER" -Nse "$query" "$db_name"
+        MYSQL_PWD="$SHIMA_DB_PASS" mysql -h "$SHIMA_DB_HOST" -P "$SHIMA_DB_PORT" -u "$SHIMA_DB_USER" -Nse "$query" "$db_name" | tr -d '\r'
     fi
 }

@@ -1,7 +1,7 @@
 const BaseError = require('../errors/BaseError.js');
 const NotFound = require('../errors/NotFound.js');
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
-const { createBotClient } = require('../cfg/botClient.js');
+const botClientModule = require('../cfg/botClient.js');
 const {
     acquireDispatchLock,
     markDispatchLockSent,
@@ -175,7 +175,7 @@ async function dispatchOrderWhatsApp(orderOrId, messageType = 'auto', options = 
             };
         }
 
-        const botClient = customBotClient || createBotClient({ waitReadyMs });
+        const botClient = customBotClient || botClientModule.createBotClient({ waitReadyMs });
 
         try {
             if (typeof botClient.getHealth === 'function') {

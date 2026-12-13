@@ -12,6 +12,19 @@ const deployScriptPath = path.join(rootDir, 'deploy', 'deploy-frontend-vps.sh')
 const workflowPath = path.join(rootDir, '.github', 'workflows', 'deploy-frontend.yml')
 const cicdDocPath = path.join(rootDir, 'CICD.md')
 
+function resolveBashExecutable() {
+    if (process.platform !== 'win32') return 'bash'
+    const candidates = [
+        process.env.GIT_BASH_PATH,
+        'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+        'C:\\Program Files (x86)\\Git\\usr\\bin\\bash.exe',
+    ].filter(Boolean)
+    for (const candidate of candidates) {
+        if (fs.existsSync(candidate)) return candidate
+    }
+    return 'bash'
+}
+
 const tempDirs = []
 
 function createTempDir(prefix) {
@@ -135,9 +148,14 @@ exit 0
 
     function runDeploy({ deployBranch = 'frontend-dev', viaStdin = false, extraEnv = {} } = {}) {
         fs.writeFileSync(logFile, '')
+        const bashExe = resolveBashExecutable()
+        const extraPathParts = [binDir]
+        if (path.isAbsolute(bashExe)) {
+            extraPathParts.push(path.dirname(bashExe))
+        }
         const env = {
             ...process.env,
-            PATH: `${binDir}:${process.env.PATH || ''}`,
+            PATH: `${extraPathParts.join(path.delimiter)}${path.delimiter}${process.env.PATH || ''}`,
             FRONTEND_DIR: vpsDir,
             DEPLOY_BRANCH: deployBranch,
             SMOKE_TEST_SCRIPT: smokeScript,
@@ -147,7 +165,7 @@ exit 0
 
         if (viaStdin) {
             const scriptBody = fs.readFileSync(deployScriptPath, 'utf8')
-            return spawnSync('bash', ['-s'], {
+            return spawnSync(bashExe, ['-s'], {
                 cwd: tmpDir,
                 input: scriptBody,
                 encoding: 'utf8',
@@ -155,7 +173,7 @@ exit 0
             })
         }
 
-        return spawnSync('bash', [deployScriptPath], {
+        return spawnSync(bashExe, [deployScriptPath], {
             cwd: tmpDir,
             encoding: 'utf8',
             env,
@@ -190,7 +208,11 @@ describe('Esteira CI/CD — Frontend SHIMA (tests/cicd.test.js)', () => {
             'deploy/deploy-frontend-vps.sh deve existir'
         )
 
-        const helpRes = spawnSync('bash', [deployScriptPath, '--help'], { encoding: 'utf8' })
+        const helpBash = resolveBashExecutable()
+        const helpEnv = path.isAbsolute(helpBash)
+            ? { ...process.env, PATH: `${path.dirname(helpBash)}${path.delimiter}${process.env.PATH || ''}` }
+            : process.env
+        const helpRes = spawnSync(helpBash, [deployScriptPath, '--help'], { encoding: 'utf8', env: helpEnv })
         assert.equal(helpRes.status, 0, '--help deve retornar código 0')
         assert.match(helpRes.stdout, /DEPLOY_BRANCH/)
 

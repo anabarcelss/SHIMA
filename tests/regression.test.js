@@ -819,7 +819,10 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             apiUrl: mockServer.url,
             hash: '#monte_seu_combo',
         })
-        await cardapioPage.flushAsync(60)
+        await cardapioPage.waitFor(
+            () => cardapioPage.document.querySelectorAll('#lista_pecas_unitarias .peca__item').length === 2,
+            { timeoutMs: 2500 }
+        )
 
         const pecas = cardapioPage.document.querySelectorAll('#lista_pecas_unitarias .peca__item')
         assert.equal(pecas.length, 2)
@@ -2875,13 +2878,22 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             assert.equal(listaPedidos.textContent.includes(`Pedido #${ped3d.id}`), false)
 
             await adminPage.setInput('#buscaPedidos', 'Larissa')
-            await adminPage.flushAsync(470)
+            await adminPage.waitFor(
+                () => listaPedidos.textContent.includes(`Pedido #${ped30m.id}`)
+                    && !listaPedidos.textContent.includes(`Pedido #${ped2h.id}`)
+                    && !listaPedidos.textContent.includes(`Pedido #${ped5h.id}`),
+                { timeoutMs: 2500 }
+            )
             assert.equal(listaPedidos.textContent.includes(`Pedido #${ped30m.id}`), true)
             assert.equal(listaPedidos.textContent.includes(`Pedido #${ped2h.id}`), false)
             assert.equal(listaPedidos.textContent.includes(`Pedido #${ped5h.id}`), false)
 
             await adminPage.setInput('#buscaPedidos', `#${ped3d.id}`)
-            await adminPage.flushAsync(470)
+            await adminPage.waitFor(
+                () => listaPedidos.textContent.includes(`Pedido #${ped3d.id}`)
+                    && !listaPedidos.textContent.includes(`Pedido #${ped30m.id}`),
+                { timeoutMs: 2500 }
+            )
             assert.equal(listaPedidos.textContent.includes(`Pedido #${ped3d.id}`), true)
             assert.equal(listaPedidos.textContent.includes(`Pedido #${ped30m.id}`), false)
 
@@ -2984,7 +2996,12 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             initialCookies: { shima_access_token: tokenAdm },
             initialStorage: { shima_usuario: JSON.stringify({ id: 930, name: 'Admin REG053' }) },
         })
-        await adminPage.flushAsync(90)
+        await adminPage.waitFor(
+            () => adminPage.document
+                .querySelectorAll('#listaClientes .admin__card')
+                .some((c) => c.textContent.includes('Cliente Modal REG053')),
+            { timeoutMs: 2500 }
+        )
 
         // 1) Formulários inline permanecem apenas para criação (botões Cadastrar)
         assert.equal(adminPage.document.querySelector('#clienteId'), null)
@@ -3166,7 +3183,10 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             apiUrl: mockServer.url,
             hash: '#monte_seu_combo',
         })
-        await cardapioPage.flushAsync(60)
+        await cardapioPage.waitFor(
+            () => cardapioPage.document.querySelectorAll('#lista_pecas_unitarias .peca__item').length === 2,
+            { timeoutMs: 2500 }
+        )
 
         const pecas = cardapioPage.document.querySelectorAll('#lista_pecas_unitarias .peca__item')
         assert.equal(pecas.length, 2)
@@ -3476,7 +3496,7 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             'id="pdvApp"',
             'id="pdvPopoverProdutos"',
             'id="modalPdvItem"',
-            'id="modalPdvCliente"',
+            'id="modalPdvNovoEndereco"',
             'id="modalPdvNovoCliente"',
             'id="modalPdvOpcoes"',
             'id="modalPdvPagamento"',
@@ -3724,7 +3744,6 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await pdvPage.flushAsync(120)
 
         await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
         await pdvPage.setInput('#pdvBuscaCliente', 'Cliente PII REG068')
         await pdvPage.flushAsync(260)
         await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
@@ -3798,5 +3817,180 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         )
         assert.equal(/\sstyle\s*=/i.test(pdvHtml), false)
         assert.equal(/\.innerHTML\b/.test(pdvJs), false)
+    })
+
+    it('REG-071: sidebar do PDV ordena Modalidade -> Busca inline -> Endereços sem modal antigo, pré-preenche telefone curto/nome, reseta confirmação de exclusão e exibe Pago? apenas para paid === true', async () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+
+        // 1) Checagens estáticas de estrutura, ordem na sidebar e segurança
+        const idxSidebarIni = pdvHtml.indexOf('<aside class="order-sidebar">')
+        const idxSidebarFim = pdvHtml.indexOf('</aside>', idxSidebarIni)
+        assert.ok(idxSidebarIni > 0 && idxSidebarFim > idxSidebarIni)
+        const sidebarHtml = pdvHtml.slice(idxSidebarIni, idxSidebarFim)
+
+        const idxModalidade = sidebarHtml.indexOf('id="pdvModalidade"')
+        const idxBuscaCli = sidebarHtml.indexOf('id="pdvBuscaCliente"')
+        const idxSelectEnd = sidebarHtml.indexOf('id="pdvSelectEndereco"')
+        assert.ok(idxModalidade > 0, 'Sidebar deve conter dropdown #pdvModalidade')
+        assert.ok(idxBuscaCli > idxModalidade, '#pdvBuscaCliente deve ficar abaixo de #pdvModalidade na sidebar')
+        assert.ok(idxSelectEnd > idxBuscaCli, '#pdvSelectEndereco deve ficar abaixo de #pdvBuscaCliente na sidebar')
+
+        assert.equal(pdvHtml.includes('id="modalPdvCliente"'), false, 'Modal antigo #modalPdvCliente deve ser removido')
+        assert.equal(pdvHtml.includes('id="btnPdvVincularClienteF11"'), false, 'Botão antigo #btnPdvVincularClienteF11 deve ser removido')
+        for (const idReq of [
+            'id="pdvBadgePagoHeader"',
+            'id="modalPdvNovoEndereco"',
+            'id="btnPdvExcluirPedidoOpcoes"',
+            'id="pdvConfirmacaoExcluirPedido"',
+            'id="btnPdvConfirmarExcluirPedido"',
+            'id="btnPdvCancelarExcluirPedido"',
+        ]) {
+            assert.ok(pdvHtml.includes(idReq), `html/pdv.html deve conter ${idReq}`)
+        }
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false, 'html/pdv.html não pode conter style= inline')
+        assert.equal(/\.innerHTML\b/.test(pdvJs), false, 'js/pdv.js não pode conter innerHTML')
+        assert.equal(pdvJs.includes('createElementNS'), false, 'js/pdv.js não pode conter createElementNS')
+        assert.equal(/\bconfirm\s*\(/.test(pdvJs), false, 'js/pdv.js não deve usar window.confirm nativo')
+
+        // 2) Checagens dinâmicas na página html/pdv.html
+        mockServer.state.orders.length = 0
+        const cpfAdmin = gerarCpfValido(98)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG071',
+            password: 'SenhaAdminReg071!',
+            cpf: cpfAdmin,
+            phone: '27999009871',
+            role: 'admin',
+        })
+        const cliExistId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliExistId,
+            name: 'Cliente Existente REG071',
+            password: null,
+            cpf: null,
+            phone: '27999001122',
+            role: 'user',
+        })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: cliExistId,
+            name: 'Principal',
+            CEP: '29055200',
+            estado: 'ES',
+            rua: 'Rua Aleixo Netto',
+            numero_casa: '10',
+            bairro: 'Praia do Canto',
+            cidade: 'Vitória',
+            referencia: null,
+        })
+
+        // 3 pedidos na tabela: paid undefined, paid false e paid true
+        const idUndef = mockServer.state.nextOrderId++
+        const idFalse = mockServer.state.nextOrderId++
+        const idTrue = mockServer.state.nextOrderId++
+        mockServer.state.orders.push(
+            {
+                id: idUndef,
+                customer_id: cliExistId,
+                total_amount: 38.0,
+                order_type: 'pickup',
+                status: 'Em preparo',
+                origin: 'pdv',
+                payment_method: 'Não confirmada',
+                order_date: new Date().toISOString(),
+                order_items: [],
+            },
+            {
+                id: idFalse,
+                customer_id: cliExistId,
+                total_amount: 38.0,
+                order_type: 'pickup',
+                status: 'Em preparo',
+                origin: 'pdv',
+                payment_method: 'Não confirmada',
+                paid: false,
+                order_date: new Date().toISOString(),
+                order_items: [],
+            },
+            {
+                id: idTrue,
+                customer_id: cliExistId,
+                total_amount: 38.0,
+                order_type: 'pickup',
+                status: 'Confirmado',
+                origin: 'pdv',
+                payment_method: 'Pix',
+                paid: true,
+                order_date: new Date().toISOString(),
+                order_items: [],
+            }
+        )
+
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG071' }) },
+        })
+        await pdvPage.flushAsync(140)
+
+        // Coluna Pago? usa estritamente paid === true
+        const rowUndef = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${idUndef}"]`)
+        const rowFalse = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${idFalse}"]`)
+        const rowTrue = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${idTrue}"]`)
+        assert.equal(rowUndef.querySelector('.badge-pago').textContent.trim(), 'Não')
+        assert.equal(rowFalse.querySelector('.badge-pago').textContent.trim(), 'Não')
+        assert.equal(rowTrue.querySelector('.badge-pago').textContent.trim(), 'Sim')
+
+        // Abre comanda e valida F11 focando busca inline
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'F11' })
+        assert.equal(pdvPage.document.querySelector('#pdvBuscaCliente').focused, true)
+
+        // Busca número curto/parcial "27991" -> pré-preenche Telefone e deixa Nome vazio
+        await pdvPage.setInput('#pdvBuscaCliente', '27991')
+        await pdvPage.flushAsync(240)
+        assert.equal(pdvPage.document.querySelector('#btnPdvCadastrarTermo').hidden, false)
+        await pdvPage.document.querySelector('#btnPdvCadastrarTermo').click()
+        assert.equal(pdvPage.document.querySelector('#modalPdvNovoCliente').open, true)
+        assert.ok(pdvPage.document.querySelector('#pdvCadTelefone').value.replace(/\D/g, '').includes('27991'))
+        assert.equal(pdvPage.document.querySelector('#pdvCadNome').value, '')
+        await pdvPage.document.querySelector('#btnPdvCancelarNovoCliente').click()
+
+        // Busca nome inexistente "Beatriz Nova" -> pré-preenche Nome e deixa Telefone vazio
+        await pdvPage.setInput('#pdvBuscaCliente', 'Beatriz Nova')
+        await pdvPage.flushAsync(240)
+        await pdvPage.document.querySelector('#btnPdvCadastrarTermo').click()
+        assert.equal(pdvPage.document.querySelector('#pdvCadNome').value, 'Beatriz Nova')
+        assert.equal(pdvPage.document.querySelector('#pdvCadTelefone').value, '')
+        await pdvPage.document.querySelector('#btnPdvCancelarNovoCliente').click()
+
+        // Busca com resultado existente ainda exibe "+ Criar novo cliente" e Trocar limpa cliente/endereços
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Existente REG071')
+        await pdvPage.flushAsync(240)
+        assert.equal(pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item').length, 1)
+        assert.equal(pdvPage.document.querySelector('#btnPdvCadastrarTermo').hidden, false)
+        await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(60)
+        assert.equal(pdvPage.document.querySelector('#pdvBuscaClienteBox').hidden, true)
+        assert.equal(pdvPage.document.querySelector('#pdvResumoClientePill').hidden, false)
+
+        await pdvPage.document.querySelector('#btnPdvTrocarCliente').click()
+        assert.equal(pdvPage.document.querySelector('#pdvBuscaClienteBox').hidden, false)
+        assert.equal(pdvPage.document.querySelector('#pdvResumoClientePill').hidden, true)
+        assert.equal(pdvPage.document.querySelector('#pdvSelectEndereco').disabled, true)
+
+        // Reset automático da confirmação de exclusão ao fechar/reabrir #modalPdvOpcoes com Escape
+        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
+        await pdvPage.document.querySelector('#btnPdvExcluirPedidoOpcoes').click()
+        assert.equal(pdvPage.document.querySelector('#pdvConfirmacaoExcluirPedido').hidden, false)
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        assert.equal(pdvPage.document.querySelector('#modalPdvOpcoes').open, false)
+        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
+        assert.equal(pdvPage.document.querySelector('#pdvConfirmacaoExcluirPedido').hidden, true)
     })
 })

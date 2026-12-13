@@ -535,6 +535,7 @@
                     <div class="order-header__title-row">
                         <span>Pedido <strong id="pdvNumeroPedidoHeader">#Novo</strong></span>
                         <span class="badge-open">Em Aberto</span>
+                        <span id="pdvBadgePagoHeader" class="badge-pago is-nao">Pago: Não</span>
                     </div>
                     <p id="pdvHoraInicioComanda" class="order-started-at">Iniciado agora</p>
                 </div>
@@ -586,18 +587,49 @@
                         <span>Bloquear Pedido (F8)</span>
                     </label>
 
-                    <div id="pdvResumoClientePill" class="sidebar-summary-pill" hidden></div>
-                    <div id="pdvResumoEntregaPill" class="sidebar-summary-pill">Modalidade: Delivery (Entrega)</div>
+                    <div class="sidebar-field">
+                        <label for="pdvModalidade">Modalidade</label>
+                        <select id="pdvModalidade" aria-label="Modalidade do pedido">
+                            <option value="delivery">Delivery (Entrega)</option>
+                            <option value="pickup">Retirada no balcão</option>
+                            <option value="dine_in">Consumo na mesa</option>
+                        </select>
+                    </div>
+
+                    <div id="pdvGrupoMesa" class="sidebar-field" hidden>
+                        <label for="pdvMesa">Número da mesa</label>
+                        <input type="text" id="pdvMesa" maxlength="20" value="01" placeholder="Ex: 04">
+                    </div>
+
+                    <div id="pdvBlocoClienteSidebar" class="sidebar-field sidebar-client-box">
+                        <div id="pdvBuscaClienteBox" class="sidebar-client-search">
+                            <div class="sidebar-field__header">
+                                <label for="pdvBuscaCliente">Cliente (F11)</label>
+                                <button type="button" id="btnPdvAbrirNovoCliente" class="btn-sidebar-inline-link">+ Novo</button>
+                            </div>
+                            <input type="text" id="pdvBuscaCliente" maxlength="120" placeholder="Buscar por nome ou telefone...">
+                            <div id="pdvResultadosCliente" class="client-results client-results--inline" hidden></div>
+                            <button type="button" id="btnPdvCadastrarTermo" class="btn-secondary-solid btn-sidebar-create-client" hidden></button>
+                        </div>
+
+                        <div id="pdvResumoClientePill" class="sidebar-summary-pill sidebar-client-card" hidden>
+                            <span id="pdvResumoClienteTexto"></span>
+                            <button type="button" id="btnPdvTrocarCliente" class="btn-mini">Trocar</button>
+                        </div>
+                    </div>
+
+                    <div id="pdvGrupoEntregaSidebar" class="sidebar-field">
+                        <label for="pdvSelectEndereco">Endereço de entrega</label>
+                        <select id="pdvSelectEndereco" aria-label="Endereço de entrega do cliente" disabled>
+                            <option value="">Selecione um cliente para ver os endereços</option>
+                        </select>
+                        <p id="pdvTaxaInfo" class="options-hint"></p>
+                    </div>
+
+                    <div id="pdvResumoEntregaPill" class="sidebar-summary-pill">Modalidade: Delivery — Frete: R$ 0,00</div>
                 </div>
 
                 <div class="order-sidebar__links">
-                    <button type="button" id="btnPdvVincularClienteF11" class="order-link-btn">
-                        <svg class="icon-22 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                            <circle cx="12" cy="8" r="4" />
-                            <path d="M5 20c0-3.5 3.1-6 7-6s7 2.5 7 6" />
-                        </svg>
-                        <span><strong>Vincular Cliente</strong> (F11)</span>
-                    </button>
                     <button type="button" id="btnPdvMaisOpcoesF12" class="order-link-btn">
                         <svg class="icon-22 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                             <path d="M4 7h16M4 12h16M4 17h16" />
@@ -714,29 +746,6 @@
             </div>
         </dialog>
 
-        <!-- MODAL VINCULAR CLIENTE (F11) -->
-        <dialog id="modalPdvCliente" class="pdv-dialog" aria-labelledby="tituloModalPdvCliente">
-            <div class="dialog-topbar">
-                <span id="tituloModalPdvCliente">Vincular Cliente (F11)</span>
-                <button type="button" id="btnFecharModalPdvCliente" class="dialog-close" aria-label="Fechar busca de cliente">&times;</button>
-            </div>
-            <div class="dialog-card-body">
-                <div class="form-grid-2">
-                    <div class="field-col">
-                        <label for="pdvBuscaCliente">Pesquisar por nome ou telefone</label>
-                        <input type="text" id="pdvBuscaCliente" maxlength="120" placeholder="Nome ou WhatsApp com DDD...">
-                    </div>
-                    <div class="field-col field-col--bottom">
-                        <button type="button" id="btnPdvAbrirNovoCliente" class="btn-secondary-solid">+ Cadastrar novo cliente</button>
-                    </div>
-                </div>
-
-                <div id="pdvResultadosCliente" class="client-results" hidden></div>
-                <button type="button" id="btnPdvCadastrarTermo" class="btn-primary-solid" hidden></button>
-                <div id="pdvClienteSelecionadoModal" class="sidebar-summary-pill" hidden></div>
-            </div>
-        </dialog>
-
         <!-- MODAL CADASTRO RÁPIDO SOFT (SEM SENHA) -->
         <dialog id="modalPdvNovoCliente" class="pdv-dialog" aria-labelledby="tituloModalPdvNovoCliente">
             <div class="dialog-topbar">
@@ -798,76 +807,74 @@
             </form>
         </dialog>
 
-        <!-- MODAL MAIS OPÇÕES (F12) — MODALIDADE, ENTREGA, TAXA E ENCOMENDA -->
+        <!-- MODAL ADICIONAR NOVO ENDEREÇO DO CLIENTE -->
+        <dialog id="modalPdvNovoEndereco" class="pdv-dialog" aria-labelledby="tituloModalPdvNovoEndereco">
+            <div class="dialog-topbar">
+                <span id="tituloModalPdvNovoEndereco">Adicionar Novo Endereço</span>
+                <button type="button" id="btnFecharModalPdvNovoEndereco" class="dialog-close" aria-label="Fechar novo endereço">&times;</button>
+            </div>
+            <form id="formPdvNovoEndereco" class="dialog-card-body">
+                <p id="mensagemModalPdvNovoEndereco" class="pdv-msg" role="alert" aria-live="polite"></p>
+                <div class="form-grid-2">
+                    <label class="field-col">
+                        Apelido / Nome do endereço
+                        <input type="text" id="pdvEndApelido" maxlength="80" placeholder="Ex: Casa, Trabalho">
+                    </label>
+                    <label class="field-col">
+                        CEP * (busca ViaCEP)
+                        <input type="text" id="pdvEndCep" inputmode="numeric" maxlength="9" placeholder="00000-000">
+                    </label>
+                    <label class="field-col">
+                        UF *
+                        <input type="text" id="pdvEndEstado" maxlength="2" placeholder="ES">
+                    </label>
+                    <div class="field-col">
+                        <label for="pdvEndNumero">Número *</label>
+                        <div class="field-inline-action">
+                            <input type="text" id="pdvEndNumero" maxlength="30" placeholder="Ex: 120">
+                            <button type="button" id="btnPdvEndSemNumero" class="btn-secondary-solid">S/N</button>
+                        </div>
+                    </div>
+                    <label class="field-col">
+                        Rua *
+                        <input type="text" id="pdvEndRua" maxlength="120" placeholder="Nome da rua">
+                    </label>
+                    <label class="field-col">
+                        Bairro *
+                        <input type="text" id="pdvEndBairro" maxlength="80" placeholder="Bairro">
+                    </label>
+                    <label class="field-col">
+                        Cidade *
+                        <input type="text" id="pdvEndCidade" maxlength="80" placeholder="Cidade">
+                    </label>
+                    <label class="field-col">
+                        Referência (opcional)
+                        <input type="text" id="pdvEndReferencia" maxlength="120" placeholder="Ponto de referência">
+                    </label>
+                </div>
+                <div class="dialog-footer-between">
+                    <button type="button" id="btnPdvCancelarNovoEndereco" class="btn-secondary-solid">Cancelar (ESC)</button>
+                    <button type="submit" id="btnSalvarPdvNovoEndereco" class="btn-primary-solid">Salvar Endereço</button>
+                </div>
+            </form>
+        </dialog>
+
+        <!-- MODAL MAIS OPÇÕES (F12) — TAXA MANUAL, TROCO, ENCOMENDA E EXCLUSÃO -->
         <dialog id="modalPdvOpcoes" class="pdv-dialog" aria-labelledby="tituloModalPdvOpcoes">
             <div class="dialog-topbar">
-                <span id="tituloModalPdvOpcoes">Mais Opções (F12) — Modalidade, Entrega e Taxa</span>
+                <span id="tituloModalPdvOpcoes">Mais Opções (F12) — Taxa, Encomenda e Pedido</span>
                 <button type="button" id="btnFecharModalPdvOpcoes" class="dialog-close" aria-label="Fechar opções do pedido">&times;</button>
             </div>
             <div class="dialog-card-body">
+                <p id="mensagemModalPdvOpcoes" class="pdv-msg" role="alert" aria-live="polite"></p>
                 <div class="form-grid-2">
-                    <label class="field-col">
-                        Modalidade *
-                        <select id="pdvModalidade">
-                            <option value="delivery">Delivery (Entrega)</option>
-                            <option value="pickup">Retirada no balcão</option>
-                            <option value="dine_in">Consumo na mesa</option>
-                        </select>
+                    <label id="pdvGrupoTaxaManual" class="field-col">
+                        Taxa manual (R$)
+                        <input type="text" id="pdvTaxaManual" inputmode="decimal" placeholder="Automática pelo bairro">
                     </label>
                     <label class="field-col">
                         Troco para (opcional)
                         <input type="text" id="pdvTrocoPara" inputmode="decimal" placeholder="Ex: 100,00">
-                    </label>
-                </div>
-
-                <div id="pdvGrupoEntrega" class="options-block">
-                    <label class="field-col">
-                        Endereço salvo (opcional)
-                        <select id="pdvSelectEndereco">
-                            <option value="">Informar novo endereço abaixo</option>
-                        </select>
-                    </label>
-                    <div class="form-grid-2">
-                        <label class="field-col">
-                            CEP *
-                            <input type="text" id="pdvCep" inputmode="numeric" maxlength="9" placeholder="00000-000">
-                        </label>
-                        <div class="field-col">
-                            <label for="pdvNumero">Número *</label>
-                            <div class="field-inline-action">
-                                <input type="text" id="pdvNumero" maxlength="30" placeholder="Ex: 120">
-                                <button type="button" id="btnPdvSemNumero" class="btn-secondary-solid">S/N</button>
-                            </div>
-                        </div>
-                        <label class="field-col">
-                            Rua *
-                            <input type="text" id="pdvRua" maxlength="120" placeholder="Nome da rua">
-                        </label>
-                        <label class="field-col">
-                            Bairro *
-                            <input type="text" id="pdvBairro" maxlength="80" placeholder="Bairro">
-                        </label>
-                        <label class="field-col">
-                            Cidade *
-                            <input type="text" id="pdvCidade" maxlength="80" placeholder="Cidade">
-                        </label>
-                        <label class="field-col">
-                            Referência
-                            <input type="text" id="pdvReferencia" maxlength="120" placeholder="Ponto de referência">
-                        </label>
-                    </div>
-                    <input type="hidden" id="pdvEstado" value="ES">
-                    <p id="pdvTaxaInfo" class="options-hint"></p>
-                    <label class="field-col">
-                        Taxa manual (R$)
-                        <input type="text" id="pdvTaxaManual" inputmode="decimal" placeholder="Automática pelo bairro">
-                    </label>
-                </div>
-
-                <div id="pdvGrupoMesa" hidden>
-                    <label class="field-col">
-                        Número da mesa *
-                        <input type="text" id="pdvMesa" maxlength="20" value="01" placeholder="Ex: 04">
                     </label>
                 </div>
 
@@ -880,6 +887,17 @@
                         Observação / Horário da encomenda
                         <input type="text" id="pdvEncomendaNota" maxlength="200" placeholder="Ex: Retirar às 19h30">
                     </label>
+                </div>
+
+                <div class="options-danger-zone">
+                    <button type="button" id="btnPdvExcluirPedidoOpcoes" class="btn-danger-solid">Excluir Pedido</button>
+                    <div id="pdvConfirmacaoExcluirPedido" class="options-delete-confirm" hidden>
+                        <p id="pdvTextoConfirmacaoExcluir">Tem certeza que deseja excluir este pedido?</p>
+                        <div class="options-delete-confirm__actions">
+                            <button type="button" id="btnPdvCancelarExcluirPedido" class="btn-secondary-solid">Cancelar</button>
+                            <button type="button" id="btnPdvConfirmarExcluirPedido" class="btn-danger-solid">Sim, excluir</button>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="dialog-footer-between">

@@ -1715,7 +1715,11 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin PDV' }) },
         })
-        await adminPage.flushAsync(80)
+        await adminPage.waitFor(
+            () => adminPage.document.querySelector('#aba_pdv').hidden === false
+                && adminPage.document.body.classList.contains('modo-pdv-ativo'),
+            { timeoutMs: 2500 }
+        )
 
         // Abre a workspace PDV via #pdv (entra no modo tela cheia estilo Consumer com header acima do scroll)
         const tabPdv = adminPage.document.querySelector('#tabPdv')
@@ -2594,10 +2598,9 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(pdvPage.document.querySelectorAll('#pdvListaComanda .pdv__comanda__linha').length, 2)
         assert.ok(pdvPage.document.querySelector('#pdvSubtotalPreview').textContent.includes('67,50'))
 
-        // 4) Vincular Cliente (F11) -> busca termo inexistente -> Cadastrar termo -> Modal Soft sem senha + ViaCEP
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
-        const modalCliente = pdvPage.document.querySelector('#modalPdvCliente')
-        assert.equal(modalCliente.open, true)
+        // 4) Busca inline de Cliente (F11) -> busca termo inexistente -> Cadastrar termo -> Modal Soft sem senha + ViaCEP
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'F11' })
+        assert.equal(pdvPage.document.querySelector('#pdvBuscaCliente').focused, true)
         await pdvPage.setInput('#pdvBuscaCliente', 'Rafael Rota PDV')
         await pdvPage.flushAsync(250)
         const btnCadastrarTermo = pdvPage.document.querySelector('#btnPdvCadastrarTermo')
@@ -2615,17 +2618,16 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.flushAsync(90)
 
         assert.equal(modalNovoCli.open, false)
-        assert.equal(modalCliente.open, false)
         assert.ok(pdvPage.document.querySelector('#pdvResumoClientePill').textContent.includes('Rafael Rota PDV'))
 
-        // 5) Mais Opções (F12) -> altera modalidade para Retirada no balcão (pickup)
+        // 5) Dropdown de Modalidade direto na barra lateral -> altera para Retirada no balcão (pickup) e verifica Mais Opções (F12)
+        await pdvPage.setInput('#pdvModalidade', 'pickup')
+        assert.ok(pdvPage.document.querySelector('#pdvResumoEntregaPill').textContent.includes('Retirada'))
         await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
         const modalOpcoes = pdvPage.document.querySelector('#modalPdvOpcoes')
         assert.equal(modalOpcoes.open, true)
-        await pdvPage.setInput('#pdvModalidade', 'pickup')
         await pdvPage.document.querySelector('#btnPdvAplicarOpcoes').click()
         assert.equal(modalOpcoes.open, false)
-        assert.ok(pdvPage.document.querySelector('#pdvResumoEntregaPill').textContent.includes('Retirada'))
 
         // 6) F5 abre Pagamento split-screen -> 20,00 + SHIFT+10,00 Débito Visa + Pix Faltando + Enter -> .is-paid -> Finalizar
         await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'F5' })
@@ -2800,7 +2802,6 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.flushAsync(60)
         await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
         await pdvPage.flushAsync(40)
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
         await pdvPage.document.querySelector('#btnPdvAbrirNovoCliente').click()
         await pdvPage.setInput('#pdvCadNome', 'Cliente Balcao Sem Fone')
         await pdvPage.setInput('#pdvCadTelefone', '')
@@ -2987,7 +2988,10 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Ribbon PDV' }) },
         })
-        await pdvPage.flushAsync(140)
+        await pdvPage.waitFor(
+            () => pdvPage.document.querySelectorAll('#pdvPedidosTabelaBody tr[data-order-id]').length >= 2,
+            { timeoutMs: 2500 }
+        )
 
         // 1) Alternador de Tema Claro / Escuro persiste apenas 'light'/'dark'
         assert.equal(pdvPage.document.body.getAttribute('data-theme'), null)
@@ -3509,7 +3513,6 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         // 1) Novo pedido Delivery (2x Yakisoba = R$ 76 + R$ 10 frete Praia do Canto = R$ 86) -> 10% desconto = -R$ 7,60 -> Total Pagar R$ 78,40
         await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
         await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Desconto TFE16')
         await pdvPage.flushAsync(260)
         await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
@@ -3665,7 +3668,6 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         // 2) Rascunho #1 (Ana Rascunho, Delivery, 1x Yakisoba = 38 + 10 = 48) e sair com ESC
         await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
         await pdvPage.setInput('#pdvBuscaCliente', 'Ana Rascunho')
         await pdvPage.flushAsync(260)
         await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
@@ -3680,14 +3682,11 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         // 3) Rascunho #2 (Bruno Rascunho, Balcão/Retirada, 1x Combo Salmão = 49,90) e sair clicando Voltar
         await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
         await pdvPage.setInput('#pdvBuscaCliente', 'Bruno Rascunho')
         await pdvPage.flushAsync(260)
         await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
         await pdvPage.flushAsync(60)
-        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
         await pdvPage.setInput('#pdvModalidade', 'pickup')
-        await pdvPage.document.querySelector('#btnPdvAplicarOpcoes').click()
         await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
         await pdvPage.setInput('#pdvBuscaItem', 'Combo Salmão')
         await pdvPage.flushAsync(40)
@@ -3858,9 +3857,11 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
         await pdvPage.flushAsync(80)
         await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
         await pdvPage.setInput('#pdvBuscaCliente', 'Cliente A Turno')
-        await pdvPage.flushAsync(260)
+        await pdvPage.waitFor(
+            () => pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item').length > 0,
+            { timeoutMs: 2500 }
+        )
         await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
         await pdvPage.flushAsync(80)
 
@@ -3893,14 +3894,11 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
         await pdvPage.flushAsync(80)
         await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
         await pdvPage.setInput('#pdvBuscaCliente', 'Cliente B Turno')
         await pdvPage.flushAsync(260)
         await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
         await pdvPage.flushAsync(60)
-        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
         await pdvPage.setInput('#pdvModalidade', 'pickup')
-        await pdvPage.document.querySelector('#btnPdvAplicarOpcoes').click()
         await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
         await pdvPage.setInput('#pdvBuscaItem', 'Combo Salmão')
         await pdvPage.flushAsync(40)
@@ -4051,14 +4049,11 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         // 1) Caixa FECHADO: cria comanda (Retirada, 1x Yakisoba R$ 38) e clica em Imprimir (F9) antes de pagar
         await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
         await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Fluxo Pagamento TFE19')
         await pdvPage.flushAsync(260)
         await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
         await pdvPage.flushAsync(60)
-        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
         await pdvPage.setInput('#pdvModalidade', 'pickup')
-        await pdvPage.document.querySelector('#btnPdvAplicarOpcoes').click()
 
         await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
         await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
@@ -4244,7 +4239,6 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         // 1) Novo pedido Delivery -> F5 Pagamento -> Finalizar e Imprimir (F9): envia skip_auto_print: true e gera exatamente 2 prints (1 kitchen + 1 delivery)
         await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
         await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Sem Duplicata TFE20')
         await pdvPage.flushAsync(260)
         await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
@@ -4276,7 +4270,6 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.flushAsync(100)
         await pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="5"] button').click()
         await pdvPage.flushAsync(60)
-        await pdvPage.document.querySelector('#btnPdvVincularClienteF11').click()
         await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Sem Duplicata TFE20')
         await pdvPage.flushAsync(260)
         await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
@@ -4376,5 +4369,239 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             `Adicionar item e clicar F9 em Delivery deve imprimir exatamente 1 Cozinha + 1 Motoboy (sem ticket isAddition extra), imprimiu ${printsDeltaF9Edit.length}`
         )
         assert.equal(printsDeltaF9Edit.some((p) => p.isAddition === true), false)
+    })
+
+    it('T-FE-21: Nova barra lateral do PDV (modalidade dropdown, busca inline + telefone pré-preenchido, dropdown de endereços + novo endereço, Pago: Não inicial/ESC e Excluir Pedido em Mais Opções)', async () => {
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+        mockServer.state.sentPrints.length = 0
+        mockServer.state.requests.length = 0
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(92)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin PDV TFE21',
+            cpf: cpfAdmin,
+            phone: '5527999997792',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin PDV TFE21' }) },
+        })
+        await pdvPage.flushAsync(140)
+
+        // 1) Abrir Caixa com R$ 100,00 e iniciar Novo Pedido [F2] -> badge Pago: Não
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.setInput('#pdvCaixaSaldoInicial', '100,00')
+        await pdvPage.document.querySelector('#btnPdvAbrirCaixaF2').click()
+        await pdvPage.flushAsync(120)
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(80)
+
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.flushAsync(40)
+        const badgePago = pdvPage.document.querySelector('#pdvBadgePagoHeader')
+        assert.ok(badgePago, 'Comanda deve exibir badge #pdvBadgePagoHeader')
+        assert.equal(badgePago.textContent.trim(), 'Pago: Não')
+        assert.equal(badgePago.classList.contains('is-nao'), true)
+
+        // 2) Dropdown de Modalidade direto na barra lateral alterna Mesa e Endereço corretamente
+        await pdvPage.setInput('#pdvModalidade', 'dine_in')
+        assert.equal(pdvPage.document.querySelector('#pdvGrupoMesa').hidden, false)
+        assert.equal(pdvPage.document.querySelector('#pdvGrupoEntregaSidebar').hidden, true)
+
+        await pdvPage.setInput('#pdvModalidade', 'pickup')
+        assert.equal(pdvPage.document.querySelector('#pdvGrupoMesa').hidden, true)
+        assert.equal(pdvPage.document.querySelector('#pdvGrupoEntregaSidebar').hidden, true)
+
+        await pdvPage.setInput('#pdvModalidade', 'delivery')
+        assert.equal(pdvPage.document.querySelector('#pdvGrupoMesa').hidden, true)
+        assert.equal(pdvPage.document.querySelector('#pdvGrupoEntregaSidebar').hidden, false)
+
+        // 3) Busca inline por telefone inexistente -> "+ Criar novo cliente" pré-preenche Telefone e deixa Nome vazio
+        await pdvPage.setInput('#pdvBuscaCliente', '27998123456')
+        await pdvPage.flushAsync(260)
+        const btnCriarTermo = pdvPage.document.querySelector('#btnPdvCadastrarTermo')
+        assert.equal(btnCriarTermo.hidden, false)
+        await btnCriarTermo.click()
+
+        const modalNovoCli = pdvPage.document.querySelector('#modalPdvNovoCliente')
+        assert.equal(modalNovoCli.open, true)
+        assert.equal(pdvPage.document.querySelector('#pdvCadTelefone').value, '(27) 99812-3456')
+        assert.equal(pdvPage.document.querySelector('#pdvCadNome').value, '')
+
+        await pdvPage.setInput('#pdvCadNome', 'Marina Telefone TFE21')
+        await pdvPage.submitForm('#formPdvNovoCliente')
+        await pdvPage.flushAsync(120)
+        assert.equal(modalNovoCli.open, false)
+        assert.ok(pdvPage.document.querySelector('#pdvResumoClientePill').textContent.includes('Marina Telefone TFE21'))
+        assert.ok(pdvPage.document.querySelector('#btnPdvTrocarCliente'))
+
+        // 4) Dropdown de Endereços: escolher "+ Adicionar novo endereço..." (__new__) abre modal rápido e salva via POST /addresses
+        const selectEnd = pdvPage.document.querySelector('#pdvSelectEndereco')
+        assert.equal(selectEnd.disabled, false)
+        await pdvPage.setInput('#pdvSelectEndereco', '__new__')
+        await pdvPage.flushAsync(40)
+        const modalNovoEnd = pdvPage.document.querySelector('#modalPdvNovoEndereco')
+        assert.equal(modalNovoEnd.open, true)
+
+        await pdvPage.setInput('#pdvEndApelido', 'Trabalho')
+        await pdvPage.setInput('#pdvEndCep', '29055-200')
+        await pdvPage.flushAsync(80)
+        await pdvPage.setInput('#pdvEndNumero', '250')
+        await pdvPage.submitForm('#formPdvNovoEndereco')
+        await pdvPage.flushAsync(120)
+
+        assert.equal(modalNovoEnd.open, false)
+        const reqPostAddr1 = mockServer.state.requests.find((r) => r.method === 'POST' && r.path === '/addresses')
+        assert.ok(reqPostAddr1, 'Salvar novo endereço deve enviar POST /addresses')
+        assert.ok(Number(reqPostAddr1.body.customer_id) > 0, 'POST /addresses deve enviar customer_id do cliente vinculado')
+        assert.ok(pdvPage.document.querySelector('#pdvTaxaPreview').textContent.includes('10,00'))
+
+        // 5) Cadastrar 2º endereço ("Casa", Centro) -> dropdown lista ambos os endereços + "+ Adicionar novo endereço..."
+        await pdvPage.setInput('#pdvSelectEndereco', '__new__')
+        await pdvPage.flushAsync(40)
+        await pdvPage.setInput('#pdvEndApelido', 'Casa')
+        await pdvPage.setInput('#pdvEndCep', '29010-000')
+        await pdvPage.flushAsync(80)
+        await pdvPage.setInput('#pdvEndNumero', '100')
+        await pdvPage.submitForm('#formPdvNovoEndereco')
+        await pdvPage.flushAsync(120)
+
+        const opcoesEnd = selectEnd.querySelectorAll('option')
+        const opcoesSalvas = opcoesEnd.filter((o) => o.value && o.value !== '__new__')
+        assert.equal(opcoesSalvas.length, 2, 'Dropdown deve listar os 2 endereços cadastrados do cliente')
+        assert.ok(opcoesEnd.some((o) => o.value === '__new__'), 'Dropdown deve incluir opção + Adicionar novo endereço...')
+        const optTrabalho = opcoesSalvas.find((o) => o.textContent.includes('Trabalho'))
+        assert.ok(optTrabalho)
+        await pdvPage.setInput('#pdvSelectEndereco', optTrabalho.value)
+        await pdvPage.flushAsync(80)
+        assert.ok(pdvPage.document.querySelector('#pdvTaxaPreview').textContent.includes('10,00'))
+
+        // 6) Adiciona 1x Yakisoba (38 + 10 = 48), abre F5, lança Pix SEM Finalizar, dá ESC 2x -> pagamento descartado e Pago? = Não
+        const yakisobaMenu = mockServer.state.menuItems.find((m) => String(m.name || '').includes('Yakisoba'))
+        const estoqueAntes = yakisobaMenu.stock
+
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        assert.ok(pdvPage.document.querySelector('#pdvPagamentoTotalPago').textContent.includes('48,00'))
+
+        // ESC fecha modal de pagamento sem finalizar; segundo ESC sai da comanda salvando rascunho não pago
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' })
+        await pdvPage.flushAsync(100)
+
+        const rowDraft = pdvPage.document.querySelector('#pdvPedidosTabelaBody tr.is-draft')
+        assert.ok(rowDraft, 'Rascunho não finalizado deve aparecer na tabela')
+        assert.ok(rowDraft.textContent.includes('Não Confirmado'))
+        assert.equal(rowDraft.querySelector('.badge-pago').textContent.trim(), 'Não')
+
+        // 7) Reabre rascunho -> Pago: Não, 2 endereços recarregados via GET /users/:id, F5 vem limpo -> finaliza -> Pago? = Sim
+        await rowDraft.click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(120)
+
+        assert.equal(pdvPage.document.querySelector('#pdvBadgePagoHeader').textContent.trim(), 'Pago: Não')
+        const opcoesAposReabrir = pdvPage.document
+            .querySelector('#pdvSelectEndereco')
+            .querySelectorAll('option')
+            .filter((o) => o.value && o.value !== '__new__')
+        assert.equal(opcoesAposReabrir.length, 2, 'Reabrir rascunho deve recarregar todos os 2 endereços do cliente')
+
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        assert.ok(
+            pdvPage.document.querySelector('#pdvPagamentoTotalPago').textContent.includes('0,00'),
+            'Pagamento não finalizado antes do ESC deve ter sido descartado'
+        )
+        await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+        await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+        await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+        await pdvPage.flushAsync(140)
+
+        const pedidoCriado = mockServer.state.orders[0]
+        assert.ok(pedidoCriado)
+        assert.equal(pedidoCriado.paid, true)
+        assert.equal(yakisobaMenu.stock, estoqueAntes - 1)
+
+        await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+        await pdvPage.flushAsync(100)
+        const rowPedidoPago = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedidoCriado.id}"]`)
+        assert.ok(rowPedidoPago)
+        assert.equal(rowPedidoPago.querySelector('.badge-pago').textContent.trim(), 'Sim')
+
+        // 8) Excluir rascunho em Mais Opções (F12) com confirmação em 2 passos (sem DELETE HTTP)
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+        assert.equal(JSON.parse(pdvPage.localStorage.getItem('shima_pdv_rascunhos') || '[]').length, 1)
+
+        const deletesAntesRasc = mockServer.state.requests.filter((r) => r.method === 'DELETE').length
+        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
+        assert.equal(pdvPage.document.querySelector('#pdvConfirmacaoExcluirPedido').hidden, true)
+        await pdvPage.document.querySelector('#btnPdvExcluirPedidoOpcoes').click()
+        assert.equal(pdvPage.document.querySelector('#pdvConfirmacaoExcluirPedido').hidden, false)
+        await pdvPage.document.querySelector('#btnPdvConfirmarExcluirPedido').click()
+        await pdvPage.flushAsync(100)
+
+        assert.equal(JSON.parse(pdvPage.localStorage.getItem('shima_pdv_rascunhos') || '[]').length, 0)
+        assert.equal(pdvPage.document.querySelector('#pdvViewPedidos').hidden, false)
+        assert.equal(
+            mockServer.state.requests.filter((r) => r.method === 'DELETE').length,
+            deletesAntesRasc,
+            'Excluir rascunho local não deve chamar DELETE /pedidos/:id'
+        )
+
+        // 9) Reabrir pedido pago via F6 -> Pago: Sim e 2 endereços -> Mais Opções (F12) -> Cancelar 1x -> Confirmar exclusão -> DELETE + estorno Caixa + devolve estoque
+        await pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedidoCriado.id}"]`).click()
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(120)
+        assert.equal(pdvPage.document.querySelector('#pdvBadgePagoHeader').textContent.trim(), 'Pago: Sim')
+        assert.equal(
+            pdvPage.document
+                .querySelector('#pdvSelectEndereco')
+                .querySelectorAll('option')
+                .filter((o) => o.value && o.value !== '__new__').length,
+            2
+        )
+
+        await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
+        await pdvPage.document.querySelector('#btnPdvExcluirPedidoOpcoes').click()
+        assert.equal(pdvPage.document.querySelector('#pdvConfirmacaoExcluirPedido').hidden, false)
+        await pdvPage.document.querySelector('#btnPdvCancelarExcluirPedido').click()
+        assert.equal(pdvPage.document.querySelector('#pdvConfirmacaoExcluirPedido').hidden, true)
+        assert.equal(mockServer.state.orders.length, 1, 'Cancelar exclusão não pode excluir o pedido')
+
+        await pdvPage.document.querySelector('#btnPdvExcluirPedidoOpcoes').click()
+        await pdvPage.document.querySelector('#btnPdvConfirmarExcluirPedido').click()
+        await pdvPage.flushAsync(140)
+
+        assert.equal(mockServer.state.orders.length, 0, 'Confirmar exclusão deve remover pedido via DELETE /pedidos/:id')
+        assert.equal(yakisobaMenu.stock, estoqueAntes, 'Excluir pedido deve devolver estoque do item')
+        assert.equal(pdvPage.document.querySelector('#pdvViewPedidos').hidden, false)
+        assert.ok(pdvPage.document.querySelector('#mensagemPdvPedidos').textContent.includes('excluído'))
+
+        // Caixa volta ao saldo inicial de R$ 100,00 após estorno da exclusão
+        await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+        await pdvPage.flushAsync(100)
+        assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('100,00'))
     })
 })

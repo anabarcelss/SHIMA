@@ -147,6 +147,7 @@ const BTN_PDV_CANCELAR_RASCUNHO_COMANDA = document.querySelector('#btnPdvCancela
 
 const PDV_NUMERO_MESA_HEADER = document.querySelector('#pdvNumeroMesaHeader')
 const PDV_NUMERO_PEDIDO_HEADER = document.querySelector('#pdvNumeroPedidoHeader')
+const PDV_BADGE_PAGO_HEADER = document.querySelector('#pdvBadgePagoHeader')
 const PDV_HORA_INICIO_COMANDA = document.querySelector('#pdvHoraInicioComanda')
 const PDV_BUSCA_ITEM = document.querySelector('#pdvBuscaItem')
 const BTN_PDV_PRODUTOS_F3 = document.querySelector('#btnPdvProdutosF3')
@@ -159,9 +160,12 @@ const PDV_CRIADO_POR_NOME = document.querySelector('#pdvCriadoPorNome')
 const PDV_CRIADO_POR_SELECT = document.querySelector('#pdvCriadoPorSelect')
 const PDV_OBSERVACOES = document.querySelector('#pdvObservacoes')
 const PDV_BLOQUEAR_PEDIDO = document.querySelector('#pdvBloquearPedido')
+const PDV_BUSCA_CLIENTE_BOX = document.querySelector('#pdvBuscaClienteBox')
 const PDV_RESUMO_CLIENTE_PILL = document.querySelector('#pdvResumoClientePill')
+const PDV_RESUMO_CLIENTE_TEXTO = document.querySelector('#pdvResumoClienteTexto')
+const BTN_PDV_TROCAR_CLIENTE = document.querySelector('#btnPdvTrocarCliente')
+const PDV_GRUPO_ENTREGA_SIDEBAR = document.querySelector('#pdvGrupoEntregaSidebar')
 const PDV_RESUMO_ENTREGA_PILL = document.querySelector('#pdvResumoEntregaPill')
-const BTN_PDV_VINCULAR_CLIENTE_F11 = document.querySelector('#btnPdvVincularClienteF11')
 const BTN_PDV_MAIS_OPCOES_F12 = document.querySelector('#btnPdvMaisOpcoesF12')
 
 const PDV_TITULO_ITENS_PEDIDO = document.querySelector('#pdvTituloItensPedido')
@@ -190,13 +194,10 @@ const PDV_ITEM_COMPLEMENTOS = document.querySelector('#pdvItemComplementos')
 const BTN_PDV_ITEM_CANCELAR = document.querySelector('#btnPdvItemCancelar')
 const BTN_PDV_ITEM_CONFIRMAR = document.querySelector('#btnPdvItemConfirmar')
 
-const MODAL_PDV_CLIENTE = document.querySelector('#modalPdvCliente')
-const BTN_FECHAR_MODAL_PDV_CLIENTE = document.querySelector('#btnFecharModalPdvCliente')
 const PDV_BUSCA_CLIENTE = document.querySelector('#pdvBuscaCliente')
 const BTN_PDV_ABRIR_NOVO_CLIENTE = document.querySelector('#btnPdvAbrirNovoCliente')
 const PDV_RESULTADOS_CLIENTE = document.querySelector('#pdvResultadosCliente')
 const BTN_PDV_CADASTRAR_TERMO = document.querySelector('#btnPdvCadastrarTermo')
-const PDV_CLIENTE_SELECIONADO_MODAL = document.querySelector('#pdvClienteSelecionadoModal')
 
 const MODAL_PDV_NOVO_CLIENTE = document.querySelector('#modalPdvNovoCliente')
 const BTN_FECHAR_MODAL_PDV_NOVO_CLIENTE = document.querySelector('#btnFecharModalPdvNovoCliente')
@@ -217,30 +218,42 @@ const PDV_CAD_APELIDO = document.querySelector('#pdvCadApelido')
 const MENSAGEM_MODAL_PDV_NOVO_CLIENTE = document.querySelector('#mensagemModalPdvNovoCliente')
 const BTN_SALVAR_PDV_NOVO_CLIENTE = document.querySelector('#btnSalvarPdvNovoCliente')
 
+const MODAL_PDV_NOVO_ENDERECO = document.querySelector('#modalPdvNovoEndereco')
+const BTN_FECHAR_MODAL_PDV_NOVO_ENDERECO = document.querySelector('#btnFecharModalPdvNovoEndereco')
+const BTN_PDV_CANCELAR_NOVO_ENDERECO = document.querySelector('#btnPdvCancelarNovoEndereco')
+const FORM_PDV_NOVO_ENDERECO = document.querySelector('#formPdvNovoEndereco')
+const MENSAGEM_MODAL_PDV_NOVO_ENDERECO = document.querySelector('#mensagemModalPdvNovoEndereco')
+const PDV_END_APELIDO = document.querySelector('#pdvEndApelido')
+const PDV_END_CEP = document.querySelector('#pdvEndCep')
+const PDV_END_ESTADO = document.querySelector('#pdvEndEstado')
+const PDV_END_NUMERO = document.querySelector('#pdvEndNumero')
+const BTN_PDV_END_SEM_NUMERO = document.querySelector('#btnPdvEndSemNumero')
+const PDV_END_RUA = document.querySelector('#pdvEndRua')
+const PDV_END_BAIRRO = document.querySelector('#pdvEndBairro')
+const PDV_END_CIDADE = document.querySelector('#pdvEndCidade')
+const PDV_END_REFERENCIA = document.querySelector('#pdvEndReferencia')
+const BTN_SALVAR_PDV_NOVO_ENDERECO = document.querySelector('#btnSalvarPdvNovoEndereco')
+
 const MODAL_PDV_OPCOES = document.querySelector('#modalPdvOpcoes')
 const BTN_FECHAR_MODAL_PDV_OPCOES = document.querySelector('#btnFecharModalPdvOpcoes')
 const BTN_PDV_CANCELAR_OPCOES = document.querySelector('#btnPdvCancelarOpcoes')
 const BTN_PDV_APLICAR_OPCOES = document.querySelector('#btnPdvAplicarOpcoes')
+const MENSAGEM_MODAL_PDV_OPCOES = document.querySelector('#mensagemModalPdvOpcoes')
 const PDV_MODALIDADE = document.querySelector('#pdvModalidade')
-const PDV_PAGAMENTO = document.querySelector('#pdvPagamento')
-const PDV_GRUPO_ENTREGA = document.querySelector('#pdvGrupoEntrega')
 const PDV_SELECT_ENDERECO = document.querySelector('#pdvSelectEndereco')
-const PDV_CEP = document.querySelector('#pdvCep')
-const PDV_ESTADO = document.querySelector('#pdvEstado')
-const PDV_RUA = document.querySelector('#pdvRua')
-const PDV_NUMERO = document.querySelector('#pdvNumero')
-const BTN_PDV_SEM_NUMERO = document.querySelector('#btnPdvSemNumero')
-const PDV_BAIRRO = document.querySelector('#pdvBairro')
-const PDV_CIDADE = document.querySelector('#pdvCidade')
-const PDV_REFERENCIA = document.querySelector('#pdvReferencia')
 const PDV_TAXA_INFO = document.querySelector('#pdvTaxaInfo')
+const PDV_GRUPO_TAXA_MANUAL = document.querySelector('#pdvGrupoTaxaManual')
 const PDV_TAXA_MANUAL = document.querySelector('#pdvTaxaManual')
 const PDV_GRUPO_MESA = document.querySelector('#pdvGrupoMesa')
 const PDV_MESA = document.querySelector('#pdvMesa')
-const PDV_PIX_CONFIRMADO = document.querySelector('#pdvPixConfirmado')
 const PDV_TROCO_PARA = document.querySelector('#pdvTrocoPara')
 const PDV_ENCOMENDA = document.querySelector('#pdvEncomenda')
 const PDV_ENCOMENDA_NOTA = document.querySelector('#pdvEncomendaNota')
+const BTN_PDV_EXCLUIR_PEDIDO_OPCOES = document.querySelector('#btnPdvExcluirPedidoOpcoes')
+const PDV_CONFIRMACAO_EXCLUIR_PEDIDO = document.querySelector('#pdvConfirmacaoExcluirPedido')
+const PDV_TEXTO_CONFIRMACAO_EXCLUIR = document.querySelector('#pdvTextoConfirmacaoExcluir')
+const BTN_PDV_CANCELAR_EXCLUIR_PEDIDO = document.querySelector('#btnPdvCancelarExcluirPedido')
+const BTN_PDV_CONFIRMAR_EXCLUIR_PEDIDO = document.querySelector('#btnPdvConfirmarExcluirPedido')
 
 const MODAL_PDV_PAGAMENTO = document.querySelector('#modalPdvPagamento')
 const TITULO_MODAL_PDV_PAGAMENTO = document.querySelector('#tituloModalPdvPagamento')
@@ -324,6 +337,8 @@ let categoriaPdvAtual = 'Todas'
 let comandaPdvItens = []
 let itemPdvEmEdicao = null
 let clientePdvSelecionado = null
+let enderecoAtualPdv = null
+let ultimoEnderecoSelecionadoIdPdv = ''
 let pedidoPdvBloqueado = false
 let exibicaoCompletaPdv = true
 let pagamentosPdv = []
@@ -334,8 +349,12 @@ let taxaEntregaPdvCalculada = 0
 let taxaEntregaACombinarPdv = false
 let enviandoPdv = false
 let enviandoNovoClientePdv = false
+let enviandoNovoEnderecoPdv = false
+let excluindoPedidoPdv = false
 let sequenciaCepPdv = 0
 let sequenciaCepPdvCliente = 0
+let sequenciaCepNovoEnderecoPdv = 0
+let sequenciaEnderecosClientePdv = 0
 let sequenciaBuscaClientePdv = 0
 let timerBuscaClientePdv = null
 
@@ -807,6 +826,14 @@ function calcularTotalComandaPdv() {
     return Math.round((calcularSubtotalComandaPdv() + calcularTaxaEntregaComandaPdv()) * 100) / 100
 }
 
+function atualizarBadgePagoComandaPdv(pago) {
+    if (!PDV_BADGE_PAGO_HEADER) return
+    const estaPago = pago === true
+    PDV_BADGE_PAGO_HEADER.textContent = estaPago ? 'Pago: Sim' : 'Pago: Não'
+    PDV_BADGE_PAGO_HEADER.classList.toggle('is-sim', estaPago)
+    PDV_BADGE_PAGO_HEADER.classList.toggle('is-nao', !estaPago)
+}
+
 function atualizarResumoEntregaSidebarPdv() {
     const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
     const taxa = calcularTaxaEntregaComandaPdv()
@@ -817,7 +844,7 @@ function atualizarResumoEntregaSidebarPdv() {
             if (calcularTaxaManualPdv() !== undefined) {
                 textoTaxa = formatarMoeda(taxa)
             }
-            const bairro = lerTexto(PDV_BAIRRO)
+            const bairro = enderecoAtualPdv && enderecoAtualPdv.bairro ? String(enderecoAtualPdv.bairro).trim() : ''
             const localTxt = bairro ? ` (${bairro})` : ''
             PDV_RESUMO_ENTREGA_PILL.textContent = `Modalidade: Delivery${localTxt} — Frete: ${textoTaxa}`
         } else if (modalidade === 'pickup') {
@@ -1299,12 +1326,25 @@ function abrirPopoverProdutosPdv() {
 function preencherSelectEnderecosPdv(enderecos) {
     if (!PDV_SELECT_ENDERECO) return
     PDV_SELECT_ENDERECO.replaceChildren()
-    const optPadrao = document.createElement('option')
-    optPadrao.value = ''
-    optPadrao.textContent = 'Informar novo endereço abaixo'
-    PDV_SELECT_ENDERECO.appendChild(optPadrao)
 
+    if (!clientePdvSelecionado) {
+        const optSemCliente = document.createElement('option')
+        optSemCliente.value = ''
+        optSemCliente.textContent = 'Selecione um cliente para ver os endereços'
+        PDV_SELECT_ENDERECO.appendChild(optSemCliente)
+        PDV_SELECT_ENDERECO.disabled = true
+        return
+    }
+
+    PDV_SELECT_ENDERECO.disabled = false
     const lista = Array.isArray(enderecos) ? enderecos : []
+    if (lista.length === 0) {
+        const optVazio = document.createElement('option')
+        optVazio.value = ''
+        optVazio.textContent = 'Nenhum endereço cadastrado'
+        PDV_SELECT_ENDERECO.appendChild(optVazio)
+    }
+
     for (const end of lista) {
         const opt = document.createElement('option')
         opt.value = String(end.id)
@@ -1312,17 +1352,35 @@ function preencherSelectEnderecosPdv(enderecos) {
         opt.textContent = `${nomeLabel}${end.rua || ''}, ${end.numero_casa || 'S/N'} — ${end.bairro || ''}`
         PDV_SELECT_ENDERECO.appendChild(opt)
     }
+
+    const optNovo = document.createElement('option')
+    optNovo.value = '__new__'
+    optNovo.textContent = '+ Adicionar novo endereço...'
+    PDV_SELECT_ENDERECO.appendChild(optNovo)
 }
 
 async function buscarCepPdv(cepBruto, campos, chaveAlvo, elementoMensagemErro) {
     const cepLimpo = limparDigitos(cepBruto)
     if (cepLimpo.length !== 8) return null
 
-    const reqAtual = chaveAlvo === 'pdvCliente' ? ++sequenciaCepPdvCliente : ++sequenciaCepPdv
+    let reqAtual = 0
+    if (chaveAlvo === 'pdvCliente') {
+        reqAtual = ++sequenciaCepPdvCliente
+    } else if (chaveAlvo === 'pdvNovoEndereco') {
+        reqAtual = ++sequenciaCepNovoEnderecoPdv
+    } else {
+        reqAtual = ++sequenciaCepPdv
+    }
+
     const res = await requisicaoApi(`/cep/${cepLimpo}`, { method: 'GET' })
-    const seqAtual = chaveAlvo === 'pdvCliente' ? sequenciaCepPdvCliente : sequenciaCepPdv
+    let seqAtual = sequenciaCepPdv
+    if (chaveAlvo === 'pdvCliente') {
+        seqAtual = sequenciaCepPdvCliente
+    } else if (chaveAlvo === 'pdvNovoEndereco') {
+        seqAtual = sequenciaCepNovoEnderecoPdv
+    }
     if (reqAtual !== seqAtual) return null
-    if (campos.cep && limparDigitos(campos.cep.value) !== cepLimpo) return null
+    if (campos && campos.cep && limparDigitos(campos.cep.value) !== cepLimpo) return null
 
     const destino = elementoMensagemErro || MENSAGEM_PDV
     if (!res.ok || !res.dados) {
@@ -1330,29 +1388,28 @@ async function buscarCepPdv(cepBruto, campos, chaveAlvo, elementoMensagemErro) {
         return null
     }
 
-    if (campos.estado) campos.estado.value = String(res.dados.estado || 'ES').toUpperCase()
-    if (campos.rua) campos.rua.value = String(res.dados.rua || '')
-    if (campos.bairro) campos.bairro.value = String(res.dados.bairro || '')
-    if (campos.cidade) campos.cidade.value = String(res.dados.cidade || '')
+    if (campos && campos.estado) campos.estado.value = String(res.dados.estado || 'ES').toUpperCase()
+    if (campos && campos.rua) campos.rua.value = String(res.dados.rua || '')
+    if (campos && campos.bairro) campos.bairro.value = String(res.dados.bairro || '')
+    if (campos && campos.cidade) campos.cidade.value = String(res.dados.cidade || '')
     mostrarMensagemElemento(destino, '', null)
     return res.dados
 }
 
-async function consultarCepEntregaPdv() {
-    if (!PDV_CEP) return
-    const dadosCep = await buscarCepPdv(
-        PDV_CEP.value,
-        {
-            cep: PDV_CEP,
-            estado: PDV_ESTADO,
-            rua: PDV_RUA,
-            bairro: PDV_BAIRRO,
-            cidade: PDV_CIDADE,
-        },
-        'pdv',
-        MENSAGEM_PDV
-    )
-    if (!dadosCep) return
+async function consultarTaxaPorCepPdv(cepBruto) {
+    const cepLimpo = limparDigitos(cepBruto)
+    if (cepLimpo.length !== 8) {
+        atualizarPreviewTotalPdv()
+        return
+    }
+    const reqAtual = ++sequenciaCepPdv
+    const res = await requisicaoApi(`/cep/${cepLimpo}`, { method: 'GET' })
+    if (reqAtual !== sequenciaCepPdv) return
+    if (!res.ok || !res.dados) {
+        atualizarPreviewTotalPdv()
+        return
+    }
+    const dadosCep = res.dados
 
     if (dadosCep.delivery && dadosCep.delivery.to_be_arranged) {
         taxaEntregaPdvCalculada = 0
@@ -1374,18 +1431,64 @@ async function consultarCepEntregaPdv() {
 }
 
 function aplicarEnderecoPdv(end) {
-    if (!end) return
-    if (PDV_CEP) PDV_CEP.value = mascaraCep(end.CEP || '')
-    if (PDV_ESTADO) PDV_ESTADO.value = String(end.estado || 'ES').toUpperCase()
-    if (PDV_RUA) PDV_RUA.value = String(end.rua || '')
-    if (PDV_NUMERO) PDV_NUMERO.value = String(end.numero_casa || '')
-    if (PDV_BAIRRO) PDV_BAIRRO.value = String(end.bairro || '')
-    if (PDV_CIDADE) PDV_CIDADE.value = String(end.cidade || '')
-    if (PDV_REFERENCIA) PDV_REFERENCIA.value = String(end.referencia || '')
+    if (!end) {
+        enderecoAtualPdv = null
+        ultimoEnderecoSelecionadoIdPdv = ''
+        taxaEntregaPdvCalculada = 0
+        taxaEntregaACombinarPdv = false
+        if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = ''
+        atualizarPreviewTotalPdv()
+        return
+    }
+    enderecoAtualPdv = end
+    ultimoEnderecoSelecionadoIdPdv = String(end.id || '')
     if (limparDigitos(end.CEP || '').length === 8) {
-        consultarCepEntregaPdv()
+        consultarTaxaPorCepPdv(end.CEP)
     } else {
         atualizarPreviewTotalPdv()
+    }
+}
+
+async function carregarEnderecosClientePdv(customerId, opcoes = {}) {
+    if (!ehIdPositivo(customerId)) return
+    const seqAtual = ++sequenciaEnderecosClientePdv
+    const res = await requisicaoApi(`/users/${Number(customerId)}`, {
+        method: 'GET',
+        comAuth: true,
+    })
+    if (seqAtual !== sequenciaEnderecosClientePdv) return
+    if (!res.ok || !res.dados) return
+    if (!clientePdvSelecionado || Number(clientePdvSelecionado.id) !== Number(customerId)) return
+
+    const enderecos = Array.isArray(res.dados.addresses) ? res.dados.addresses : []
+    clientePdvSelecionado.addresses = enderecos
+    if (res.dados.phone && !clientePdvSelecionado.phone) {
+        clientePdvSelecionado.phone = res.dados.phone
+        atualizarResumoClientePdv()
+    }
+
+    preencherSelectEnderecosPdv(enderecos)
+    const alvoId = opcoes.addressIdSelecionar ? String(opcoes.addressIdSelecionar) : ''
+    if (alvoId && enderecos.some((e) => String(e.id) === alvoId)) {
+        if (PDV_SELECT_ENDERECO) PDV_SELECT_ENDERECO.value = alvoId
+        const endAlvo = enderecos.find((e) => String(e.id) === alvoId)
+        enderecoAtualPdv = endAlvo || null
+        ultimoEnderecoSelecionadoIdPdv = alvoId
+        if (!opcoes.preservarEntrega && endAlvo) {
+            aplicarEnderecoPdv(endAlvo)
+        } else {
+            atualizarResumoEntregaSidebarPdv()
+        }
+    } else if (!opcoes.preservarEntrega && enderecos.length > 0) {
+        if (PDV_SELECT_ENDERECO) PDV_SELECT_ENDERECO.value = String(enderecos[0].id)
+        aplicarEnderecoPdv(enderecos[0])
+    } else if (alvoId && PDV_SELECT_ENDERECO) {
+        const optSalvo = document.createElement('option')
+        optSalvo.value = alvoId
+        optSalvo.textContent = `Endereço #${alvoId}`
+        PDV_SELECT_ENDERECO.appendChild(optSalvo)
+        PDV_SELECT_ENDERECO.value = alvoId
+        ultimoEnderecoSelecionadoIdPdv = alvoId
     }
 }
 
@@ -1396,18 +1499,54 @@ function atualizarResumoClientePdv() {
           })`
         : ''
 
-    if (PDV_RESUMO_CLIENTE_PILL) {
+    if (PDV_RESUMO_CLIENTE_TEXTO) {
+        PDV_RESUMO_CLIENTE_TEXTO.textContent = resumo
+    } else if (PDV_RESUMO_CLIENTE_PILL) {
         PDV_RESUMO_CLIENTE_PILL.textContent = resumo
+    }
+    if (PDV_RESUMO_CLIENTE_PILL) {
         PDV_RESUMO_CLIENTE_PILL.hidden = !resumo
     }
-    if (PDV_CLIENTE_SELECIONADO_MODAL) {
-        PDV_CLIENTE_SELECIONADO_MODAL.textContent = resumo
-        PDV_CLIENTE_SELECIONADO_MODAL.hidden = !resumo
+    if (PDV_BUSCA_CLIENTE_BOX) {
+        PDV_BUSCA_CLIENTE_BOX.hidden = Boolean(resumo)
     }
+}
+
+function trocarClientePdv(focarBusca = true) {
+    clientePdvSelecionado = null
+    enderecoAtualPdv = null
+    ultimoEnderecoSelecionadoIdPdv = ''
+    taxaEntregaPdvCalculada = 0
+    taxaEntregaACombinarPdv = false
+    if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = ''
+    if (PDV_BUSCA_CLIENTE) PDV_BUSCA_CLIENTE.value = ''
+    if (PDV_RESULTADOS_CLIENTE) {
+        PDV_RESULTADOS_CLIENTE.replaceChildren()
+        PDV_RESULTADOS_CLIENTE.hidden = true
+    }
+    if (BTN_PDV_CADASTRAR_TERMO) {
+        BTN_PDV_CADASTRAR_TERMO.hidden = true
+    }
+    preencherSelectEnderecosPdv([])
+    atualizarResumoClientePdv()
+    atualizarPreviewTotalPdv()
+    sincronizarRascunhoComandaAtualPdv()
+    if (focarBusca && PDV_BUSCA_CLIENTE && typeof PDV_BUSCA_CLIENTE.focus === 'function') {
+        PDV_BUSCA_CLIENTE.focus()
+    }
+}
+
+function ehTermoTelefonePdv(termo) {
+    const texto = String(termo || '').trim()
+    if (!texto) return false
+    const semLetras = !/[A-Za-zÀ-ÿ]/.test(texto)
+    const digitos = limparDigitos(texto)
+    return semLetras && digitos.length >= 1
 }
 
 function selecionarClientePdv(cli, opcoes = {}) {
     clientePdvSelecionado = cli
+    if (PDV_BUSCA_CLIENTE) PDV_BUSCA_CLIENTE.value = ''
     if (PDV_RESULTADOS_CLIENTE) {
         PDV_RESULTADOS_CLIENTE.replaceChildren()
         PDV_RESULTADOS_CLIENTE.hidden = true
@@ -1417,13 +1556,29 @@ function selecionarClientePdv(cli, opcoes = {}) {
     }
     atualizarResumoClientePdv()
 
-    const enderecos = Array.isArray(cli && cli.addresses) ? cli.addresses : []
+    const temListaEnderecos = Array.isArray(cli && cli.addresses)
+    const enderecos = temListaEnderecos ? cli.addresses : []
     preencherSelectEnderecosPdv(enderecos)
-    if (!opcoes.preservarEntrega && enderecos.length > 0) {
-        if (PDV_SELECT_ENDERECO) PDV_SELECT_ENDERECO.value = String(enderecos[0].id)
-        aplicarEnderecoPdv(enderecos[0])
+    if (!opcoes.preservarEntrega) {
+        if (enderecos.length > 0) {
+            if (PDV_SELECT_ENDERECO) PDV_SELECT_ENDERECO.value = String(enderecos[0].id)
+            aplicarEnderecoPdv(enderecos[0])
+        } else {
+            aplicarEnderecoPdv(null)
+        }
+    } else if (opcoes.addressIdSelecionar && enderecos.length > 0) {
+        const alvoStr = String(opcoes.addressIdSelecionar)
+        const endAlvo = enderecos.find((e) => String(e.id) === alvoStr)
+        if (endAlvo && PDV_SELECT_ENDERECO) {
+            PDV_SELECT_ENDERECO.value = alvoStr
+            enderecoAtualPdv = endAlvo
+            ultimoEnderecoSelecionadoIdPdv = alvoStr
+        }
     }
-    fecharModalPdv(MODAL_PDV_CLIENTE)
+
+    if (!temListaEnderecos && cli && ehIdPositivo(cli.id)) {
+        carregarEnderecosClientePdv(cli.id, opcoes)
+    }
     sincronizarRascunhoComandaAtualPdv()
 }
 
@@ -1452,13 +1607,12 @@ async function buscarClientesPdv() {
         )
         PDV_RESULTADOS_CLIENTE.hidden = false
         if (BTN_PDV_CADASTRAR_TERMO) {
-            BTN_PDV_CADASTRAR_TERMO.textContent = `Cadastrar "${termo}"`
+            BTN_PDV_CADASTRAR_TERMO.textContent = `+ Criar novo cliente "${termo}"`
             BTN_PDV_CADASTRAR_TERMO.hidden = false
         }
         return
     }
 
-    if (BTN_PDV_CADASTRAR_TERMO) BTN_PDV_CADASTRAR_TERMO.hidden = true
     for (const cli of lista) {
         const btn = document.createElement('button')
         btn.type = 'button'
@@ -1471,6 +1625,98 @@ async function buscarClientesPdv() {
         PDV_RESULTADOS_CLIENTE.appendChild(btn)
     }
     PDV_RESULTADOS_CLIENTE.hidden = false
+    if (BTN_PDV_CADASTRAR_TERMO) {
+        BTN_PDV_CADASTRAR_TERMO.textContent = `+ Criar novo cliente "${termo}"`
+        BTN_PDV_CADASTRAR_TERMO.hidden = false
+    }
+}
+
+function abrirModalNovoEnderecoPdv() {
+    if (!clientePdvSelecionado) return
+    if (PDV_END_APELIDO) PDV_END_APELIDO.value = 'Casa'
+    if (PDV_END_CEP) PDV_END_CEP.value = ''
+    if (PDV_END_ESTADO) PDV_END_ESTADO.value = 'ES'
+    if (PDV_END_NUMERO) PDV_END_NUMERO.value = ''
+    if (PDV_END_RUA) PDV_END_RUA.value = ''
+    if (PDV_END_BAIRRO) PDV_END_BAIRRO.value = ''
+    if (PDV_END_CIDADE) PDV_END_CIDADE.value = ''
+    if (PDV_END_REFERENCIA) PDV_END_REFERENCIA.value = ''
+    abrirModalPdv(MODAL_PDV_NOVO_ENDERECO, MENSAGEM_MODAL_PDV_NOVO_ENDERECO)
+}
+
+function fecharModalNovoEnderecoComRestauracaoPdv() {
+    fecharModalPdv(MODAL_PDV_NOVO_ENDERECO)
+    if (PDV_SELECT_ENDERECO && PDV_SELECT_ENDERECO.value === '__new__') {
+        PDV_SELECT_ENDERECO.value = ultimoEnderecoSelecionadoIdPdv || ''
+    }
+}
+
+function resetarConfirmacaoExcluirPdv() {
+    if (PDV_CONFIRMACAO_EXCLUIR_PEDIDO) {
+        PDV_CONFIRMACAO_EXCLUIR_PEDIDO.hidden = true
+    }
+    mostrarMensagemElemento(MENSAGEM_MODAL_PDV_OPCOES, '', null)
+}
+
+function fecharModalOpcoesComLimpezaPdv() {
+    resetarConfirmacaoExcluirPdv()
+    fecharModalPdv(MODAL_PDV_OPCOES)
+}
+
+async function excluirPedidoAtualPdv() {
+    if (excluindoPedidoPdv) return
+    const estaEditandoServidor = Number.isInteger(pedidoEmEdicaoId) && pedidoEmEdicaoId >= 1
+
+    if (!estaEditandoServidor) {
+        if (rascunhoAtivoIdPdv) {
+            removerRascunhoPdvPorId(rascunhoAtivoIdPdv)
+        }
+        fecharModalOpcoesComLimpezaPdv()
+        const destino = vistaRetornoComandaPdv === 'mesas' ? 'mesas' : 'pedidos'
+        resetarComandaPdv()
+        alternarVistaPdv(destino)
+        if (destino === 'mesas') {
+            await carregarMapaMesasPdv()
+            mostrarMensagemElemento(MENSAGEM_PDV_MESAS, 'Pedido não finalizado excluído.', 'sucesso')
+        } else {
+            await carregarPedidosDoDia()
+            mostrarMensagemElemento(MENSAGEM_PDV_PEDIDOS, 'Pedido não finalizado excluído.', 'sucesso')
+        }
+        return
+    }
+
+    excluindoPedidoPdv = true
+    if (BTN_PDV_CONFIRMAR_EXCLUIR_PEDIDO) BTN_PDV_CONFIRMAR_EXCLUIR_PEDIDO.disabled = true
+    try {
+        const idAlvo = Number(pedidoEmEdicaoId)
+        const res = await requisicaoApi(`/pedidos/${idAlvo}`, {
+            method: 'DELETE',
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_PDV_OPCOES,
+                res.erro || 'Não foi possível excluir o pedido.',
+                'erro'
+            )
+            return
+        }
+        fecharModalOpcoesComLimpezaPdv()
+        pedidoEmEdicaoId = null
+        const destino = vistaRetornoComandaPdv === 'mesas' ? 'mesas' : 'pedidos'
+        resetarComandaPdv()
+        alternarVistaPdv(destino)
+        await Promise.allSettled([carregarEstadoCaixaPdv(), carregarPedidosDoDia(), carregarMapaMesasPdv()])
+        const msgSucesso = `Pedido #${idAlvo} excluído com sucesso.`
+        if (destino === 'mesas') {
+            mostrarMensagemElemento(MENSAGEM_PDV_MESAS, msgSucesso, 'sucesso')
+        } else {
+            mostrarMensagemElemento(MENSAGEM_PDV_PEDIDOS, msgSucesso, 'sucesso')
+        }
+    } finally {
+        excluindoPedidoPdv = false
+        if (BTN_PDV_CONFIRMAR_EXCLUIR_PEDIDO) BTN_PDV_CONFIRMAR_EXCLUIR_PEDIDO.disabled = false
+    }
 }
 
 function abrirModalNovoClientePdv(prefill) {
@@ -1491,8 +1737,11 @@ function abrirModalNovoClientePdv(prefill) {
 
 function atualizarVisibilidadeModalidadePdv() {
     const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
-    if (PDV_GRUPO_ENTREGA) {
-        PDV_GRUPO_ENTREGA.hidden = modalidade !== 'delivery'
+    if (PDV_GRUPO_ENTREGA_SIDEBAR) {
+        PDV_GRUPO_ENTREGA_SIDEBAR.hidden = modalidade !== 'delivery'
+    }
+    if (PDV_GRUPO_TAXA_MANUAL) {
+        PDV_GRUPO_TAXA_MANUAL.hidden = modalidade !== 'delivery'
     }
     if (PDV_GRUPO_MESA) {
         PDV_GRUPO_MESA.hidden = modalidade !== 'dine_in'
@@ -1989,6 +2238,8 @@ function resetarComandaPdv() {
         comandaPdvItens = []
         itemPdvEmEdicao = null
         clientePdvSelecionado = null
+        enderecoAtualPdv = null
+        ultimoEnderecoSelecionadoIdPdv = ''
         taxaEntregaPdvCalculada = 0
         taxaEntregaACombinarPdv = false
         pedidoPdvBloqueado = false
@@ -2006,11 +2257,19 @@ function resetarComandaPdv() {
         sincronizarCamposDescontoPdv()
         fecharSubmodalPagamentoPdv()
         fecharPopoverProdutosPdv()
+        resetarConfirmacaoExcluirPdv()
+        atualizarBadgePagoComandaPdv(false)
         if (MODAL_PDV_PAGAMENTO) MODAL_PDV_PAGAMENTO.classList.remove('is-paid')
         if (PDV_BLOQUEAR_PEDIDO) PDV_BLOQUEAR_PEDIDO.checked = false
         if (PDV_EXIBICAO_COMPLETA) PDV_EXIBICAO_COMPLETA.checked = true
         if (PDV_DIVIDIR_PESSOAS) PDV_DIVIDIR_PESSOAS.value = '1'
         if (PDV_BUSCA_ITEM) PDV_BUSCA_ITEM.value = ''
+        if (PDV_BUSCA_CLIENTE) PDV_BUSCA_CLIENTE.value = ''
+        if (PDV_RESULTADOS_CLIENTE) {
+            PDV_RESULTADOS_CLIENTE.replaceChildren()
+            PDV_RESULTADOS_CLIENTE.hidden = true
+        }
+        if (BTN_PDV_CADASTRAR_TERMO) BTN_PDV_CADASTRAR_TERMO.hidden = true
         if (PDV_OBSERVACOES) PDV_OBSERVACOES.value = ''
         if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = ''
         if (PDV_TAXA_MANUAL) PDV_TAXA_MANUAL.value = ''
@@ -2199,32 +2458,15 @@ async function finalizarPedidoPdv(opcoes = {}) {
         corpo.table_number = mesa
     } else if (modalidade === 'delivery') {
         const addressIdSelecionado = PDV_SELECT_ENDERECO ? Number(PDV_SELECT_ENDERECO.value) : 0
-        if (Number.isInteger(addressIdSelecionado) && addressIdSelecionado > 0) {
-            corpo.address_id = addressIdSelecionado
-        } else {
-            const cepLimpo = limparDigitos(PDV_CEP ? PDV_CEP.value : '')
-            const rua = lerTexto(PDV_RUA)
-            const numeroCasa = lerTexto(PDV_NUMERO) || 'S/N'
-            const bairro = lerTexto(PDV_BAIRRO)
-            const cidade = lerTexto(PDV_CIDADE)
-            const estado = lerTexto(PDV_ESTADO).toUpperCase() || 'ES'
-            const referencia = lerTexto(PDV_REFERENCIA)
-            if (cepLimpo.length !== 8 && !rua) {
-                mostrarMensagemElemento(
-                    alvoMensagem,
-                    'Informe o CEP ou o endereço para entrega em Mais Opções (F12).',
-                    'erro'
-                )
-                return
-            }
-            const enderecoData = { numero_casa: numeroCasa, estado }
-            if (cepLimpo.length === 8) enderecoData.CEP = cepLimpo
-            if (rua) enderecoData.rua = rua
-            if (bairro) enderecoData.bairro = bairro
-            if (cidade) enderecoData.cidade = cidade
-            if (referencia) enderecoData.referencia = referencia
-            corpo.delivery_address_data = enderecoData
+        if (!Number.isInteger(addressIdSelecionado) || addressIdSelecionado <= 0) {
+            mostrarMensagemElemento(
+                alvoMensagem,
+                'Selecione ou adicione um endereço de entrega para o cliente.',
+                'erro'
+            )
+            return
         }
+        corpo.address_id = addressIdSelecionado
 
         const taxaManual = calcularTaxaManualPdv()
         if (Number.isNaN(taxaManual)) {
@@ -2405,6 +2647,9 @@ async function verificarAcessoAdmin() {
 }
 
 function voltarDaComandaPdv() {
+    // Ao sair sem finalizar (ESC / Voltar), descarta lançamentos de pagamento não concluídos
+    pagamentosPdv = []
+    pedidoEmEdicaoPagamentosPreCarregadosPdv = false
     sincronizarRascunhoComandaAtualPdv()
     const destino = vistaRetornoComandaPdv === 'mesas' ? 'mesas' : 'pedidos'
     alternarVistaPdv(destino)
@@ -2486,16 +2731,8 @@ if (BTN_PDV_ITEM_CONFIRMAR) {
     BTN_PDV_ITEM_CONFIRMAR.addEventListener('click', confirmarItemPdv)
 }
 
-if (BTN_PDV_VINCULAR_CLIENTE_F11) {
-    BTN_PDV_VINCULAR_CLIENTE_F11.addEventListener('click', () => {
-        abrirModalPdv(MODAL_PDV_CLIENTE)
-        if (PDV_BUSCA_CLIENTE && typeof PDV_BUSCA_CLIENTE.focus === 'function') {
-            PDV_BUSCA_CLIENTE.focus()
-        }
-    })
-}
-if (BTN_FECHAR_MODAL_PDV_CLIENTE) {
-    BTN_FECHAR_MODAL_PDV_CLIENTE.addEventListener('click', () => fecharModalPdv(MODAL_PDV_CLIENTE))
+if (BTN_PDV_TROCAR_CLIENTE) {
+    BTN_PDV_TROCAR_CLIENTE.addEventListener('click', () => trocarClientePdv(true))
 }
 if (PDV_BUSCA_CLIENTE) {
     PDV_BUSCA_CLIENTE.addEventListener('input', () => {
@@ -2510,8 +2747,11 @@ if (BTN_PDV_CADASTRAR_TERMO) {
     BTN_PDV_CADASTRAR_TERMO.addEventListener('click', () => {
         const termo = lerTexto(PDV_BUSCA_CLIENTE)
         const digitos = limparDigitos(termo)
-        const ehFone = !/[A-Za-zÀ-ÿ]/.test(termo) && digitos.length >= 8
-        abrirModalNovoClientePdv(ehFone ? { telefone: mascaraTelefone(digitos) } : { nome: termo })
+        if (ehTermoTelefonePdv(termo)) {
+            abrirModalNovoClientePdv({ telefone: mascaraTelefone(digitos) })
+        } else {
+            abrirModalNovoClientePdv({ nome: termo })
+        }
     })
 }
 if (BTN_FECHAR_MODAL_PDV_NOVO_CLIENTE) {
@@ -2624,27 +2864,152 @@ if (FORM_PDV_NOVO_CLIENTE) {
     })
 }
 
+if (BTN_FECHAR_MODAL_PDV_NOVO_ENDERECO) {
+    BTN_FECHAR_MODAL_PDV_NOVO_ENDERECO.addEventListener('click', fecharModalNovoEnderecoComRestauracaoPdv)
+}
+if (BTN_PDV_CANCELAR_NOVO_ENDERECO) {
+    BTN_PDV_CANCELAR_NOVO_ENDERECO.addEventListener('click', fecharModalNovoEnderecoComRestauracaoPdv)
+}
+if (PDV_END_CEP) {
+    PDV_END_CEP.addEventListener('input', () => {
+        PDV_END_CEP.value = mascaraCep(PDV_END_CEP.value)
+        if (limparDigitos(PDV_END_CEP.value).length === 8) {
+            buscarCepPdv(
+                PDV_END_CEP.value,
+                {
+                    cep: PDV_END_CEP,
+                    estado: PDV_END_ESTADO,
+                    rua: PDV_END_RUA,
+                    bairro: PDV_END_BAIRRO,
+                    cidade: PDV_END_CIDADE,
+                },
+                'pdvNovoEndereco',
+                MENSAGEM_MODAL_PDV_NOVO_ENDERECO
+            )
+        }
+    })
+}
+if (BTN_PDV_END_SEM_NUMERO && PDV_END_NUMERO) {
+    BTN_PDV_END_SEM_NUMERO.addEventListener('click', () => {
+        PDV_END_NUMERO.value = 'S/N'
+    })
+}
+if (FORM_PDV_NOVO_ENDERECO) {
+    FORM_PDV_NOVO_ENDERECO.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        if (enviandoNovoEnderecoPdv || (BTN_SALVAR_PDV_NOVO_ENDERECO && BTN_SALVAR_PDV_NOVO_ENDERECO.disabled)) {
+            return
+        }
+        if (!clientePdvSelecionado || !ehIdPositivo(clientePdvSelecionado.id)) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_PDV_NOVO_ENDERECO,
+                'Selecione um cliente antes de cadastrar um endereço.',
+                'erro'
+            )
+            return
+        }
+        mostrarMensagemElemento(MENSAGEM_MODAL_PDV_NOVO_ENDERECO, '', null)
+
+        const corpoEndereco = {
+            customer_id: Number(clientePdvSelecionado.id),
+            name: lerTexto(PDV_END_APELIDO) || 'Principal',
+            CEP: limparDigitos(PDV_END_CEP ? PDV_END_CEP.value : ''),
+            estado: lerTexto(PDV_END_ESTADO).toUpperCase() || 'ES',
+            rua: lerTexto(PDV_END_RUA),
+            numero_casa: lerTexto(PDV_END_NUMERO) || 'S/N',
+            bairro: lerTexto(PDV_END_BAIRRO),
+            cidade: lerTexto(PDV_END_CIDADE),
+        }
+        const refTexto = lerTexto(PDV_END_REFERENCIA)
+        if (refTexto) {
+            corpoEndereco.referencia = refTexto
+        }
+
+        enviandoNovoEnderecoPdv = true
+        if (BTN_SALVAR_PDV_NOVO_ENDERECO) BTN_SALVAR_PDV_NOVO_ENDERECO.disabled = true
+        try {
+            const res = await requisicaoApi('/addresses', {
+                method: 'POST',
+                comAuth: true,
+                body: corpoEndereco,
+            })
+            if (!res.ok || !res.dados) {
+                mostrarMensagemElemento(
+                    MENSAGEM_MODAL_PDV_NOVO_ENDERECO,
+                    res.erro || 'Não foi possível salvar o endereço.',
+                    'erro'
+                )
+                return
+            }
+            const novoEnd = res.dados
+            if (!Array.isArray(clientePdvSelecionado.addresses)) {
+                clientePdvSelecionado.addresses = []
+            }
+            clientePdvSelecionado.addresses.push(novoEnd)
+            preencherSelectEnderecosPdv(clientePdvSelecionado.addresses)
+            if (PDV_SELECT_ENDERECO) {
+                PDV_SELECT_ENDERECO.value = String(novoEnd.id)
+            }
+            fecharModalPdv(MODAL_PDV_NOVO_ENDERECO)
+            aplicarEnderecoPdv(novoEnd)
+            sincronizarRascunhoComandaAtualPdv()
+        } finally {
+            enviandoNovoEnderecoPdv = false
+            if (BTN_SALVAR_PDV_NOVO_ENDERECO) BTN_SALVAR_PDV_NOVO_ENDERECO.disabled = false
+        }
+    })
+}
+
 if (BTN_PDV_MAIS_OPCOES_F12) {
     BTN_PDV_MAIS_OPCOES_F12.addEventListener('click', () => {
+        resetarConfirmacaoExcluirPdv()
         atualizarVisibilidadeModalidadePdv()
-        abrirModalPdv(MODAL_PDV_OPCOES)
+        abrirModalPdv(MODAL_PDV_OPCOES, MENSAGEM_MODAL_PDV_OPCOES)
     })
 }
 if (BTN_FECHAR_MODAL_PDV_OPCOES) {
-    BTN_FECHAR_MODAL_PDV_OPCOES.addEventListener('click', () => fecharModalPdv(MODAL_PDV_OPCOES))
+    BTN_FECHAR_MODAL_PDV_OPCOES.addEventListener('click', fecharModalOpcoesComLimpezaPdv)
 }
 if (BTN_PDV_CANCELAR_OPCOES) {
-    BTN_PDV_CANCELAR_OPCOES.addEventListener('click', () => fecharModalPdv(MODAL_PDV_OPCOES))
+    BTN_PDV_CANCELAR_OPCOES.addEventListener('click', fecharModalOpcoesComLimpezaPdv)
 }
 if (BTN_PDV_APLICAR_OPCOES) {
     BTN_PDV_APLICAR_OPCOES.addEventListener('click', () => {
         atualizarVisibilidadeModalidadePdv()
-        fecharModalPdv(MODAL_PDV_OPCOES)
+        fecharModalOpcoesComLimpezaPdv()
         sincronizarRascunhoComandaAtualPdv()
     })
 }
+if (BTN_PDV_EXCLUIR_PEDIDO_OPCOES) {
+    BTN_PDV_EXCLUIR_PEDIDO_OPCOES.addEventListener('click', () => {
+        mostrarMensagemElemento(MENSAGEM_MODAL_PDV_OPCOES, '', null)
+        const estaEditandoServidor = Number.isInteger(pedidoEmEdicaoId) && pedidoEmEdicaoId >= 1
+        if (PDV_TEXTO_CONFIRMACAO_EXCLUIR) {
+            if (estaEditandoServidor) {
+                PDV_TEXTO_CONFIRMACAO_EXCLUIR.textContent = `Excluir definitivamente o pedido #${pedidoEmEdicaoId}? Se estiver pago, o valor será estornado do caixa e o estoque devolvido.`
+            } else {
+                PDV_TEXTO_CONFIRMACAO_EXCLUIR.textContent = 'Descartar e excluir este pedido não finalizado?'
+            }
+        }
+        if (PDV_CONFIRMACAO_EXCLUIR_PEDIDO) {
+            PDV_CONFIRMACAO_EXCLUIR_PEDIDO.hidden = false
+        }
+    })
+}
+if (BTN_PDV_CANCELAR_EXCLUIR_PEDIDO) {
+    BTN_PDV_CANCELAR_EXCLUIR_PEDIDO.addEventListener('click', resetarConfirmacaoExcluirPdv)
+}
+if (BTN_PDV_CONFIRMAR_EXCLUIR_PEDIDO) {
+    BTN_PDV_CONFIRMAR_EXCLUIR_PEDIDO.addEventListener('click', excluirPedidoAtualPdv)
+}
 if (PDV_OBSERVACOES) {
     PDV_OBSERVACOES.addEventListener('input', sincronizarRascunhoComandaAtualPdv)
+}
+if (PDV_MESA) {
+    PDV_MESA.addEventListener('input', () => {
+        atualizarResumoEntregaSidebarPdv()
+        sincronizarRascunhoComandaAtualPdv()
+    })
 }
 if (PDV_MODALIDADE) {
     PDV_MODALIDADE.addEventListener('change', () => {
@@ -2657,26 +3022,25 @@ if (PDV_MODALIDADE) {
     })
 }
 if (PDV_SELECT_ENDERECO) {
-    PDV_SELECT_ENDERECO.addEventListener('change', () => {
+    const aoAlterarEnderecoPdv = () => {
+        const valor = String(PDV_SELECT_ENDERECO.value || '')
+        if (valor === '__new__') {
+            abrirModalNovoEnderecoPdv()
+            return
+        }
+        if (!valor) {
+            aplicarEnderecoPdv(null)
+            sincronizarRascunhoComandaAtualPdv()
+            return
+        }
         if (!clientePdvSelecionado || !Array.isArray(clientePdvSelecionado.addresses)) return
-        const end = clientePdvSelecionado.addresses.find((a) => String(a.id) === String(PDV_SELECT_ENDERECO.value))
+        const end = clientePdvSelecionado.addresses.find((a) => String(a.id) === valor)
         if (!end) return
         aplicarEnderecoPdv(end)
         sincronizarRascunhoComandaAtualPdv()
-    })
-}
-if (PDV_CEP) {
-    PDV_CEP.addEventListener('input', () => {
-        PDV_CEP.value = mascaraCep(PDV_CEP.value)
-        if (limparDigitos(PDV_CEP.value).length === 8) {
-            consultarCepEntregaPdv()
-        }
-    })
-}
-if (BTN_PDV_SEM_NUMERO && PDV_NUMERO) {
-    BTN_PDV_SEM_NUMERO.addEventListener('click', () => {
-        PDV_NUMERO.value = 'S/N'
-    })
+    }
+    PDV_SELECT_ENDERECO.addEventListener('change', aoAlterarEnderecoPdv)
+    PDV_SELECT_ENDERECO.addEventListener('input', aoAlterarEnderecoPdv)
 }
 if (PDV_TAXA_MANUAL) {
     PDV_TAXA_MANUAL.addEventListener('input', () => {
@@ -2700,10 +3064,10 @@ if (BTN_PDV_ABRIR_PAGAMENTO) {
 }
 function fecharModalPagamentoComLimpezaPdv() {
     fecharSubmodalPagamentoPdv()
-    if (mesaAgrupadaPagamentoPdv) {
-        mesaAgrupadaPagamentoPdv = null
-        pagamentosPdv = []
-    }
+    mesaAgrupadaPagamentoPdv = null
+    // Descarta lançamentos ainda não finalizados ao sair do modal de pagamento (ESC / Voltar)
+    pagamentosPdv = []
+    pedidoEmEdicaoPagamentosPreCarregadosPdv = false
     fecharModalPdv(MODAL_PDV_PAGAMENTO)
 }
 if (BTN_FECHAR_MODAL_PDV_PAGAMENTO) {
@@ -3066,7 +3430,7 @@ function renderizarTabelaPedidosDoDia() {
         tdStatus.appendChild(criarTexto('span', statusTexto, obterClasseStatusPedido(statusTexto)))
 
         const tdPago = document.createElement('td')
-        const pagoFlag = order.paid !== false
+        const pagoFlag = order.paid === true
         const badgePago = criarTexto('span', pagoFlag ? 'Sim' : 'Não', `badge-pago ${pagoFlag ? 'is-sim' : 'is-nao'}`)
         tdPago.appendChild(badgePago)
 
@@ -3241,8 +3605,8 @@ function abrirNovaComandaPdv({ orderType = 'delivery', tableNumber = '', origem 
     if (orderType === 'dine_in' && tableNumber && PDV_MESA) {
         PDV_MESA.value = String(tableNumber)
         if (PDV_NUMERO_MESA_HEADER) PDV_NUMERO_MESA_HEADER.textContent = String(tableNumber).padStart(2, '0')
-        if (PDV_PIX_CONFIRMADO) PDV_PIX_CONFIRMADO.checked = false
     }
+    atualizarBadgePagoComandaPdv(false)
     atualizarVisibilidadeModalidadePdv()
     atualizarPreviewTotalPdv()
     alternarVistaPdv('comanda')
@@ -3269,6 +3633,7 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
         pedidoEmEdicaoTotalOriginalPdv = Number(order.total_amount || 0)
         pedidoEmEdicaoMetodoOriginalPdv = String(order.payment_method || 'Pix')
         pedidoEmEdicaoPagamentosPreCarregadosPdv = false
+        atualizarBadgePagoComandaPdv(order.paid === true)
         if (BTN_PDV_CANCELAR_RASCUNHO_COMANDA) {
             BTN_PDV_CANCELAR_RASCUNHO_COMANDA.hidden = true
         }
@@ -3279,11 +3644,14 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
             PDV_COMANDA_TITULO_TOPO.textContent = `Editando Pedido #${order.id} — PDV Shima Sushi`
         }
         if (order.Customer) {
-            selecionarClientePdv(order.Customer, { preservarEntrega: true })
+            selecionarClientePdv(order.Customer, {
+                preservarEntrega: true,
+                addressIdSelecionar: order.address_id,
+            })
         } else if (order.customer_id) {
             selecionarClientePdv(
                 { id: order.customer_id, name: `Cliente #${order.customer_id}`, phone: null },
-                { preservarEntrega: true }
+                { preservarEntrega: true, addressIdSelecionar: order.address_id }
             )
         }
         if (PDV_MODALIDADE && order.order_type) {
@@ -3292,9 +3660,13 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
         if (order.order_type === 'delivery') {
             taxaEntregaPdvCalculada = Number(order.delivery_fee || 0)
             taxaEntregaACombinarPdv = Boolean(order.delivery_fee_to_be_arranged)
+            if (order.deliveryAddressRecord) {
+                enderecoAtualPdv = order.deliveryAddressRecord
+            }
             if (PDV_SELECT_ENDERECO && order.address_id) {
                 const alvoAddrStr = String(order.address_id)
-                const jaTemOpcao = Array.from(PDV_SELECT_ENDERECO.options || []).some((opt) => opt.value === alvoAddrStr)
+                const opcoesAtual = Array.from(PDV_SELECT_ENDERECO.querySelectorAll('option'))
+                const jaTemOpcao = opcoesAtual.some((opt) => opt.value === alvoAddrStr)
                 if (!jaTemOpcao) {
                     const optSalvo = document.createElement('option')
                     optSalvo.value = alvoAddrStr
@@ -3302,6 +3674,7 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
                     PDV_SELECT_ENDERECO.appendChild(optSalvo)
                 }
                 PDV_SELECT_ENDERECO.value = alvoAddrStr
+                ultimoEnderecoSelecionadoIdPdv = alvoAddrStr
             }
             if (PDV_TAXA_INFO) {
                 if (taxaEntregaACombinarPdv) {
@@ -3320,14 +3693,8 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
                     ? String(order.table_number).padStart(2, '0')
                     : '01'
         }
-        if (PDV_PAGAMENTO && order.payment_method) {
-            PDV_PAGAMENTO.value = order.payment_method
-        }
         if (PDV_OBSERVACOES) {
             PDV_OBSERVACOES.value = order.notes || ''
-        }
-        if (PDV_PIX_CONFIRMADO) {
-            PDV_PIX_CONFIRMADO.checked = order.paid !== false
         }
         const descontoSalvo = Number(order.discount_amount || 0)
         descontoEditadoOriginalPdv = descontoSalvo > 0 ? descontoSalvo : 0
@@ -3404,9 +3771,10 @@ function abrirRascunhoPorId(draftId) {
         if (rasc.customer && rasc.customer.id !== undefined && rasc.customer.id !== null) {
             selecionarClientePdv(
                 { id: Number(rasc.customer.id), name: String(rasc.customer.name || 'Cliente'), phone: null },
-                { preservarEntrega: true }
+                { preservarEntrega: true, addressIdSelecionar: rasc.address_id }
             )
         }
+        atualizarBadgePagoComandaPdv(false)
         const mod = rasc.order_type || 'delivery'
         if (PDV_MODALIDADE) PDV_MODALIDADE.value = mod
         if (mod === 'delivery') {
@@ -3419,6 +3787,7 @@ function abrirRascunhoPorId(draftId) {
                 opt.textContent = `Endereço #${alvoStr}`
                 PDV_SELECT_ENDERECO.appendChild(opt)
                 PDV_SELECT_ENDERECO.value = alvoStr
+                ultimoEnderecoSelecionadoIdPdv = alvoStr
             }
         }
         if (PDV_MESA && rasc.table_number) {
@@ -4430,20 +4799,20 @@ document.addEventListener('keydown', (evento) => {
             fecharModalPdv(MODAL_PDV_NOVO_CLIENTE)
             return
         }
+        if (MODAL_PDV_NOVO_ENDERECO && MODAL_PDV_NOVO_ENDERECO.open) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharModalNovoEnderecoComRestauracaoPdv()
+            return
+        }
         if (MODAL_PDV_ITEM && MODAL_PDV_ITEM.open) {
             if (typeof evento.preventDefault === 'function') evento.preventDefault()
             fecharModalPdv(MODAL_PDV_ITEM)
             itemPdvEmEdicao = null
             return
         }
-        if (MODAL_PDV_CLIENTE && MODAL_PDV_CLIENTE.open) {
-            if (typeof evento.preventDefault === 'function') evento.preventDefault()
-            fecharModalPdv(MODAL_PDV_CLIENTE)
-            return
-        }
         if (MODAL_PDV_OPCOES && MODAL_PDV_OPCOES.open) {
             if (typeof evento.preventDefault === 'function') evento.preventDefault()
-            fecharModalPdv(MODAL_PDV_OPCOES)
+            fecharModalOpcoesComLimpezaPdv()
             return
         }
         if (submodalAberto) {
@@ -4586,8 +4955,8 @@ document.addEventListener('keydown', (evento) => {
 
     if (
         (MODAL_PDV_ITEM && MODAL_PDV_ITEM.open) ||
-        (MODAL_PDV_CLIENTE && MODAL_PDV_CLIENTE.open) ||
         (MODAL_PDV_NOVO_CLIENTE && MODAL_PDV_NOVO_CLIENTE.open) ||
+        (MODAL_PDV_NOVO_ENDERECO && MODAL_PDV_NOVO_ENDERECO.open) ||
         (MODAL_PDV_OPCOES && MODAL_PDV_OPCOES.open)
     ) {
         return
@@ -4608,9 +4977,12 @@ document.addEventListener('keydown', (evento) => {
     } else if (key === 'F9') {
         if (typeof evento.preventDefault === 'function') evento.preventDefault()
         finalizarPedidoPdv({ viaModalPagamento: false, imprimir: true })
-    } else if (key === 'F11' && BTN_PDV_VINCULAR_CLIENTE_F11) {
+    } else if (key === 'F11' && PDV_BUSCA_CLIENTE) {
         if (typeof evento.preventDefault === 'function') evento.preventDefault()
-        BTN_PDV_VINCULAR_CLIENTE_F11.click()
+        if (PDV_BUSCA_CLIENTE_BOX) PDV_BUSCA_CLIENTE_BOX.hidden = false
+        if (typeof PDV_BUSCA_CLIENTE.focus === 'function') {
+            PDV_BUSCA_CLIENTE.focus()
+        }
     } else if (key === 'F12' && BTN_PDV_MAIS_OPCOES_F12) {
         if (typeof evento.preventDefault === 'function') evento.preventDefault()
         BTN_PDV_MAIS_OPCOES_F12.click()

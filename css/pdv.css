@@ -1826,7 +1826,8 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
 }
 
 .sidebar-field select,
-.sidebar-field textarea {
+.sidebar-field textarea,
+.sidebar-field input[type="text"] {
     width: 100%;
     padding: 7px 9px;
     border: 1px solid var(--border-input);
@@ -1834,6 +1835,96 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
     background-color: var(--bg-surface);
     color: var(--text-primary);
     font-size: 13px;
+}
+
+.sidebar-field select:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+
+.sidebar-field__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.btn-sidebar-inline-link {
+    border: 1px solid var(--border-input);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    border-radius: var(--radius-sm);
+    padding: 2px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-sidebar-inline-link:hover {
+    border-color: var(--shima-gold);
+    color: var(--color-primary);
+}
+
+.sidebar-client-box,
+.sidebar-client-search {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.client-results--inline {
+    max-height: 150px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-surface);
+}
+
+.btn-sidebar-create-client {
+    width: 100%;
+    text-align: left;
+    font-size: 12px;
+    padding: 6px 10px;
+}
+
+.sidebar-client-card {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.options-danger-zone {
+    border-top: 1px solid var(--border-light);
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: flex-start;
+}
+
+.options-delete-confirm {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--color-danger);
+    border-radius: var(--radius-sm);
+    background-color: var(--color-danger-bg);
+    color: var(--text-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.options-delete-confirm__actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
 }
 
 .pure-switch {

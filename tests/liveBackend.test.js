@@ -16,6 +16,21 @@ const BACKEND_DIR = process.env.SHIMA_BACKEND_DIR
 
 const { EncryptPassword } = require(path.join(BACKEND_DIR, 'src/cfg/bcryptHash.js'))
 
+async function waitForCondition(
+    predicate,
+    { timeoutMs = 4000, intervalMs = 30, message = 'Condição assíncrona não atingida no tempo limite' } = {}
+) {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+        const result = await predicate()
+        if (result) return result
+        await new Promise((resolve) => setTimeout(resolve, intervalMs))
+    }
+    const finalResult = await predicate()
+    assert.ok(finalResult, message)
+    return finalResult
+}
+
 function gerarCpfValido(semente = 1) {
     const base = String(300000000 + ((Date.now() + semente * 521) % 600000000)).slice(0, 9).split('').map(Number)
     if (base.every((d) => d === base[0])) base[8] = (base[8] + 1) % 10
@@ -315,17 +330,28 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
             cookieJar: cookieJarAdmin,
             initialStorage: { shima_usuario: JSON.stringify({ id: adminRow.id, name: 'Admin Live Test' }) },
         })
-        await adminPage.flushAsync(350)
+        const cardPix = await waitForCondition(
+            () => {
+                if (adminPage.document.querySelector('#adminConteudo').hidden !== false) return null
+                return (
+                    adminPage.document
+                        .querySelectorAll('#listaPedidos .admin__card')
+                        .find((c) => c.textContent.includes(`Pedido #${pedidoPix.id}`)) || null
+                )
+            },
+            { message: `Card do Pedido #${pedidoPix.id} não apareceu em #listaPedidos no painel admin.` }
+        )
         assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
-
-        const cardPix = adminPage.document
-            .querySelectorAll('#listaPedidos .admin__card')
-            .find((c) => c.textContent.includes(`Pedido #${pedidoPix.id}`))
         assert.ok(cardPix)
         const btnConfirmar = cardPix.querySelectorAll('.admin__btn').find((b) => b.textContent === 'Confirmar Pix')
         assert.ok(btnConfirmar)
         await btnConfirmar.click()
-        await adminPage.flushAsync(350)
+        await waitForCondition(
+            () =>
+                adminPage.document.querySelector('#mensagemAdmin').textContent ===
+                'Status atualizado, mas não foi possível notificar o cliente no WhatsApp no momento.',
+            { message: 'Mensagem de atualização do pedido Pix não apareceu em #mensagemAdmin.' }
+        )
 
         const pedidoPixAtualizado = await dataSource.Order.findByPk(pedidoPix.id)
         assert.equal(pedidoPixAtualizado.status, 'Confirmado')
@@ -549,35 +575,55 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
             cookieJar: jarAdmin,
             initialStorage: { shima_usuario: JSON.stringify({ id: adminUser.id, name: adminUser.name }) },
         })
-        await adminPage.flushAsync(350)
 
         // 1) Aba Pedidos: padrão Hoje oculta pedido de 3 dias atrás; #ID e checkbox histórico o encontram; hours=3 traz pedidoHoje
         const listaPedidos = adminPage.document.querySelector('#listaPedidos')
+        await waitForCondition(
+            () => listaPedidos.textContent.includes(`Pedido #${pedidoHoje.id}`),
+            { message: `Pedido de hoje #${pedidoHoje.id} não carregou em #listaPedidos.` }
+        )
         assert.ok(listaPedidos.textContent.includes(`Pedido #${pedidoHoje.id}`))
         assert.equal(listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`), false)
 
         await adminPage.setInput('#buscaPedidos', `#${pedidoAntigo.id}`)
         await adminPage.submitForm('#formBuscaPedidos')
-        await adminPage.flushAsync(200)
+        await waitForCondition(
+            () => listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`),
+            { message: `Busca por #${pedidoAntigo.id} não exibiu o pedido histórico.` }
+        )
         assert.ok(listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`))
 
         await adminPage.document.querySelector('#btnLimparFiltrosPedidos').click()
-        await adminPage.flushAsync(200)
+        await waitForCondition(
+            () => !listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`),
+            { message: 'Limpar filtros não restaurou a visão padrão Hoje.' }
+        )
         const checkHist = adminPage.document.querySelector('#checkHistoricoPedidos')
         checkHist.checked = true
         await checkHist.dispatchEvent({ type: 'change' })
-        await adminPage.flushAsync(200)
+        await waitForCondition(
+            () => listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`),
+            { message: 'Checkbox histórico não carregou o pedido antigo.' }
+        )
         assert.ok(listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`))
 
         await adminPage.setInput('#filtroHorasPedidos', '3')
-        await adminPage.flushAsync(200)
+        await waitForCondition(
+            () =>
+                listaPedidos.textContent.includes(`Pedido #${pedidoHoje.id}`) &&
+                !listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`),
+            { message: 'Filtro de 3 horas não isolou o pedido de hoje.' }
+        )
         assert.ok(listaPedidos.textContent.includes(`Pedido #${pedidoHoje.id}`))
         assert.equal(listaPedidos.textContent.includes(`Pedido #${pedidoAntigo.id}`), false)
 
         // 2) Aba Clientes: busca por #ID do pedido da comanda encontra clienteUser
         await adminPage.setInput('#buscaClientes', `#${pedidoAntigo.id}`)
         await adminPage.submitForm('#formBuscaClientes')
-        await adminPage.flushAsync(200)
+        await waitForCondition(
+            () => adminPage.document.querySelector('#listaClientes').textContent.includes(`Mariana BuscaLive ${sufixo}`),
+            { message: 'Busca de clientes por #ID do pedido não encontrou Mariana BuscaLive.' }
+        )
         assert.ok(adminPage.document.querySelector('#listaClientes').textContent.includes(`Mariana BuscaLive ${sufixo}`))
 
         // 3) Modal Novo pedido com busca Full-Text real do cardápio (GET /menu?search=...) e criação real
@@ -585,10 +631,13 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         assert.equal(adminPage.document.querySelector('#modalPedido').open, true)
         const termoBuscaPrato = prato.name.split(/\s+/).find((w) => w.length >= 4) || String(prato.id)
         await adminPage.setInput('#buscaItemPedido', termoBuscaPrato)
-        await adminPage.flushAsync(750)
-        const sug = adminPage.document
-            .querySelectorAll('#listaSugestoesCardapio .admin__sugestao__item')
-            .find((el) => el.textContent.includes(`#${prato.id}`))
+        const sug = await waitForCondition(
+            () =>
+                adminPage.document
+                    .querySelectorAll('#listaSugestoesCardapio .admin__sugestao__item')
+                    .find((el) => el.textContent.includes(`#${prato.id}`)) || null,
+            { timeoutMs: 3000, message: 'Busca Full-Text real no modal deve listar o prato encontrado' }
+        )
         assert.ok(sug, 'Busca Full-Text real no modal deve listar o prato encontrado')
         await sug.click()
         assert.equal(adminPage.document.querySelector('#pedidoMenuItemId').value, String(prato.id))
@@ -651,11 +700,22 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
             initialCookies: { shima_access_token: tokenAdmin },
             initialStorage: { shima_usuario: JSON.stringify({ id: adminUser.id, name: adminUser.name }) },
         })
-        await adminPage.flushAsync(250)
+        await waitForCondition(
+            () => adminPage.document.querySelector('#aba_pdv').hidden === false
+                && adminPage.document.querySelectorAll('#listaMenuItems .admin__card').length > 0,
+            { timeoutMs: 4000, message: 'Aba PDV e cardápio do admin.html não carregaram a tempo' }
+        )
         await adminPage.document.querySelector('#btnPdvCriarPedido').click()
 
         await adminPage.setInput('#pdvBuscaItem', prato.name.slice(0, 6))
-        await adminPage.flushAsync(80)
+        await waitForCondition(
+            () => Boolean(
+                adminPage.document
+                    .querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')
+                    .find((b) => !b.disabled)
+            ),
+            { timeoutMs: 3000, message: 'Item do cardápio não apareceu em #pdvDropdownItens' }
+        )
         const itemDropdown = adminPage.document
             .querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')
             .find((b) => !b.disabled)

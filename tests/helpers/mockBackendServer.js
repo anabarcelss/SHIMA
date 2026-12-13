@@ -999,7 +999,13 @@ async function createMockBackendServer(initialOptions = {}) {
                 return {
                     ...order,
                     Customer: owner
-                        ? { id: owner.id, name: owner.name, phone: owner.phone, address: owner.address || 'Endereço Teste' }
+                        ? {
+                              id: owner.id,
+                              name: owner.name,
+                              phone: owner.phone,
+                              address: owner.address || 'Endereço Teste',
+                              addresses: state.addresses.filter((a) => a.customer_id === owner.id),
+                          }
                         : null,
                     deliveryAddressRecord: addrRecord,
                     order_items: Array.isArray(order.order_items)
@@ -2484,6 +2490,21 @@ async function createMockBackendServer(initialOptions = {}) {
                         sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
                         return
                     }
+                    const deletedOrder = state.orders[idx]
+                    for (const mov of state.cashMovements) {
+                        if (Number(mov.order_id) === Number(orderId) && !mov.is_reversed) {
+                            mov.is_reversed = true
+                        }
+                    }
+                    if (deletedOrder.status !== 'Cancelado') {
+                        const itensPedido = Array.isArray(deletedOrder.order_items) ? deletedOrder.order_items : []
+                        for (const oi of itensPedido) {
+                            const menu = state.menuItems.find((m) => m.id === Number(oi.menu_item_id))
+                            if (menu && typeof menu.stock === 'number') {
+                                menu.stock += Number(oi.quantity || 1)
+                            }
+                        }
+                    }
                     state.orders.splice(idx, 1)
                     sendJson(res, 200, { msg: 'Pedido excluído' })
                     return
@@ -2619,7 +2640,10 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
                 if (req.method === 'GET') {
                     const { password: _pw, ...publicUser } = state.users[idx]
-                    sendJson(res, 200, publicUser)
+                    sendJson(res, 200, {
+                        ...publicUser,
+                        addresses: state.addresses.filter((a) => a.customer_id === targetId),
+                    })
                     return
                 }
                 if (req.method === 'PUT') {

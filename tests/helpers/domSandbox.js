@@ -798,6 +798,15 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
         await new Promise((resolve) => setTimeout(resolve, effectiveDelay))
     }
 
+    async function waitFor(predicate, { timeoutMs = 2500, intervalMs = 25 } = {}) {
+        const deadline = Date.now() + timeoutMs
+        while (Date.now() < deadline) {
+            if (predicate()) return true
+            await new Promise((resolve) => setTimeout(resolve, intervalMs))
+        }
+        return Boolean(predicate())
+    }
+
     return {
         htmlSource,
         root,
@@ -814,6 +823,7 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
         alerts,
         context,
         flushAsync,
+        waitFor,
         async setInput(selector, valor) {
             const el = document.querySelector(selector)
             if (!el) throw new Error(`Elemento não encontrado: ${selector}`)

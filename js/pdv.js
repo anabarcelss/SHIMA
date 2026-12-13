@@ -60,6 +60,7 @@ const PDV_PEDIDOS_TABELA_BODY = document.querySelector('#pdvPedidosTabelaBody')
 const BTN_PDV_ACAO_EDITAR = document.querySelector('#btnPdvAcaoEditar')
 const BTN_PDV_ACAO_DESPACHAR = document.querySelector('#btnPdvAcaoDespachar')
 const BTN_PDV_ACAO_IMPRIMIR = document.querySelector('#btnPdvAcaoImprimir')
+const BTN_PDV_ACAO_PRE_CONTA = document.querySelector('#btnPdvAcaoPreConta')
 const BTN_PDV_ACAO_FINALIZAR_LOTE = document.querySelector('#btnPdvAcaoFinalizarLote')
 const BTN_PDV_ACAO_CANCELAR_RASCUNHO = document.querySelector('#btnPdvAcaoCancelarRascunho')
 const PDV_PEDIDOS_RESUMO_QTD = document.querySelector('#pdvPedidosResumoQtd')
@@ -296,19 +297,40 @@ const MENSAGEM_SUBMODAL_PAGAMENTO = document.querySelector('#mensagemSubmodalPag
 const BTN_PDV_SUBMODAL_VOLTAR = document.querySelector('#btnPdvSubmodalVoltar')
 const BTN_PDV_SUBMODAL_SALVAR = document.querySelector('#btnPdvSubmodalSalvar')
 
-const ADICIONAIS_PDV = [
-    { name: 'Molho tarê', price: 3.0 },
-    { name: 'Molho shoyo', price: 3.0 },
-    { name: 'Gengibre', price: 4.0 },
-    { name: 'Wasabi', price: 4.0 },
-    { name: 'Cream cheese', price: 1.0 },
-    { name: 'Açúcar mascavo', price: 1.0 },
-    { name: 'Alho-poró', price: 1.0 },
-    { name: 'Cenoura frita', price: 1.0 },
-    { name: 'Gambei', price: 1.0 },
-    { name: 'Geleia de morango', price: 1.0 },
-    { name: 'Geleia de pimenta', price: 1.0 },
+const PDV_ITEM_GRUPOS_SECTION = document.querySelector('#pdvItemGruposSection')
+const PDV_ITEM_GRUPOS = document.querySelector('#pdvItemGrupos')
+const PDV_ITEM_YAKISOBA_SECTION = document.querySelector('#pdvItemYakisobaSection')
+const PDV_ITEM_YAKISOBA = document.querySelector('#pdvItemYakisoba')
+const PDV_ITEM_FICHA_SECTION = document.querySelector('#pdvItemFichaSection')
+const PDV_ITEM_COMPLEMENTOS_SECTION = document.querySelector('#pdvItemComplementosSection')
+const PDV_ITEM_ERRO = document.querySelector('#pdvItemErro')
+
+const OPCOES_CATALOGO_PDV_FALLBACK = [
+    { id: 1, type: 'piece_complement', name: 'Cream cheese', price: 1.0, is_active: true },
+    { id: 2, type: 'piece_complement', name: 'Açúcar mascavo', price: 1.0, is_active: true },
+    { id: 3, type: 'piece_complement', name: 'Alho-poró', price: 1.0, is_active: true },
+    { id: 4, type: 'piece_complement', name: 'Cenoura frita', price: 1.0, is_active: true },
+    { id: 5, type: 'piece_complement', name: 'Gambei', price: 1.0, is_active: true },
+    { id: 6, type: 'piece_complement', name: 'Geleia de morango', price: 1.0, is_active: true },
+    { id: 7, type: 'piece_complement', name: 'Geleia de pimenta', price: 1.0, is_active: true },
+    { id: 8, type: 'piece_complement', name: 'Doritos', price: 1.0, is_active: true },
+    { id: 9, type: 'standalone_addon', name: 'Molho tarê', price: 3.0, is_active: true },
+    { id: 10, type: 'standalone_addon', name: 'Molho shoyo', price: 3.0, is_active: true },
+    { id: 11, type: 'standalone_addon', name: 'Gengibre', price: 4.0, is_active: true },
+    { id: 12, type: 'standalone_addon', name: 'Wasabi', price: 4.0, is_active: true },
+    { id: 13, type: 'yakisoba_vegetable', name: 'Brócolis', price: 0.0, is_active: true },
+    { id: 14, type: 'yakisoba_vegetable', name: 'Couve-flor', price: 0.0, is_active: true },
+    { id: 15, type: 'yakisoba_vegetable', name: 'Repolho', price: 0.0, is_active: true },
+    { id: 16, type: 'yakisoba_vegetable', name: 'Cenoura', price: 0.0, is_active: true },
+    { id: 17, type: 'yakisoba_protein', name: 'Frango', price: 0.0, is_active: true },
+    { id: 18, type: 'yakisoba_protein', name: 'Carne', price: 0.0, is_active: true },
 ]
+
+let catalogOptionsPdv = OPCOES_CATALOGO_PDV_FALLBACK.slice()
+let ADICIONAIS_PDV = OPCOES_CATALOGO_PDV_FALLBACK
+    .filter((o) => o.type === 'piece_complement')
+    .map((o) => ({ id: o.id, name: o.name, price: o.price, type: o.type }))
+const imprimindoPreContaMesasPdv = new Set()
 
 const OBS_RAPIDAS_PDV = [
     'Molhos separados',
@@ -804,14 +826,63 @@ function calcularTaxaEntregaComandaPdv() {
     return taxaEntregaACombinarPdv ? 0 : taxaEntregaPdvCalculada
 }
 
+function normalizarTextoPdv(texto) {
+    return String(texto || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+}
+
+function obterOpcoesPdvPorTipo(tipo, apenasAtivas) {
+    return catalogOptionsPdv.filter((o) => {
+        if (!o || o.type !== tipo) return false
+        if (apenasAtivas && o.is_active === false) return false
+        return true
+    })
+}
+
+function ehYakisobaPuroPdv(item) {
+    if (!item) return false
+    const cat = normalizarTextoPdv(item.category)
+    return cat === 'yakisoba' || cat === 'yakisobas'
+}
+
+function ehPromoYakisobaPdv(item) {
+    if (!item) return false
+    const cat = normalizarTextoPdv(item.category)
+    const nome = normalizarTextoPdv(item.name)
+    return (cat === 'promocoes' || cat === 'promocao') && nome.startsWith('yakisoba')
+}
+
+function obterProteinaPausadaYakisobaPdv(item) {
+    const proteinas = obterOpcoesPdvPorTipo('yakisoba_protein', false)
+    const pausadas = new Map(
+        proteinas.filter((p) => p.is_active === false).map((p) => [normalizarTextoPdv(p.name), p.name])
+    )
+    if (pausadas.size === 0) return null
+    if (ehYakisobaPuroPdv(item)) {
+        const nome = normalizarTextoPdv(item.name)
+        if (nome.includes('misto')) return pausadas.get('frango') || pausadas.get('carne') || null
+        if (nome.includes('frango')) return pausadas.get('frango') || null
+        if (nome.includes('carne')) return pausadas.get('carne') || null
+    }
+    if (ehPromoYakisobaPdv(item)) {
+        const ativas = proteinas.filter((p) => p.is_active !== false)
+        if (proteinas.length > 0 && ativas.length === 0) return 'Frango/Carne'
+    }
+    return null
+}
+
 function calcularTotalLinhaPdv(item) {
-    let total = Number(item.price || 0) * Number(item.quantity || 0)
+    const unitTotal = Number(item.price || 0) + Number(item.unitExtraPrice || 0)
+    let total = unitTotal * Number(item.quantity || 0)
     if (Array.isArray(item.addons)) {
         for (const addon of item.addons) {
             total += Number(addon.price || 0) * Number(addon.quantity || 0)
         }
     }
-    return total
+    return Number(total.toFixed(2))
 }
 
 function calcularSubtotalComandaPdv() {
@@ -909,6 +980,11 @@ function renderizarComandaPdv() {
         const info = document.createElement('div')
         info.className = 'pdv__comanda__info'
         info.appendChild(criarTexto('strong', String(item.name || 'Item')))
+        if (exibicaoCompletaPdv && Array.isArray(item.customizationsResumo) && item.customizationsResumo.length > 0) {
+            for (const resumo of item.customizationsResumo) {
+                info.appendChild(criarTexto('small', `• ${resumo}`, 'pdv__comanda__detalhe'))
+            }
+        }
         if (exibicaoCompletaPdv && item.notes) {
             info.appendChild(criarTexto('small', `Obs: ${item.notes}`, 'pdv__comanda__detalhe'))
         }
@@ -995,26 +1071,72 @@ function renderizarComandaPdv() {
     sincronizarRascunhoComandaAtualPdv()
 }
 
+function calcularExtraGruposModalPdv() {
+    let extraUnit = 0
+    if (PDV_ITEM_GRUPOS) {
+        const selsPagos = PDV_ITEM_GRUPOS.querySelectorAll('select.pdv-grupo-cobertura-paga')
+        for (const sel of selsPagos) {
+            if (sel.value) {
+                const count = Number(sel.dataset.pieceCount || 1)
+                const unitPrice = Number(sel.dataset.unitPrice || 1)
+                extraUnit += unitPrice * count
+            }
+        }
+    }
+    return Number(extraUnit.toFixed(2))
+}
+
 function atualizarSubtotalItemPdv() {
     if (!itemPdvEmEdicao) return
     if (PDV_ITEM_QTD) {
         PDV_ITEM_QTD.textContent = String(itemPdvEmEdicao.quantity)
     }
-    let total = Number(itemPdvEmEdicao.item.price || 0) * Number(itemPdvEmEdicao.quantity || 0)
+    const extraGrupos = calcularExtraGruposModalPdv()
+    let total = (Number(itemPdvEmEdicao.item.price || 0) + extraGrupos) * Number(itemPdvEmEdicao.quantity || 0)
     for (const [nomeAddon, qtdAddon] of itemPdvEmEdicao.addons.entries()) {
         if (qtdAddon <= 0) continue
-        const ref = ADICIONAIS_PDV.find((a) => a.name === nomeAddon)
-        if (ref) total += Number(ref.price) * qtdAddon
+        const ref = catalogOptionsPdv.find((a) => a.name === nomeAddon) || ADICIONAIS_PDV.find((a) => a.name === nomeAddon)
+        if (ref) total += Number(ref.price) * qtdAddon * (itemPdvEmEdicao.tipo === 'menu' ? Number(itemPdvEmEdicao.quantity || 1) : 1)
     }
     if (PDV_ITEM_SUBTOTAL) {
         PDV_ITEM_SUBTOTAL.textContent = formatarMoeda(total)
     }
 }
 
-function fecharPopoverProdutosPdv() {
-    if (PDV_POPOVER_PRODUTOS) {
-        PDV_POPOVER_PRODUTOS.hidden = true
+function adicionarAdicionalAvulsoComandaPdv(opt) {
+    if (pedidoPdvBloqueado) {
+        mostrarMensagemElemento(MENSAGEM_PDV, 'Pedido bloqueado (F8). Desbloqueie para alterar itens.', 'erro')
+        return
     }
+    fecharPopoverProdutosPdv()
+    const optId = Number(opt.id || 0)
+    const nome = String(opt.name || 'Adicional')
+    const preco = Number(opt.price || 0)
+    const existente = comandaPdvItens.find(
+        (c) => c.tipo === 'addon' && normalizarTextoPdv(c.name) === normalizarTextoPdv(nome)
+    )
+    if (existente) {
+        existente.quantity += 1
+    } else {
+        comandaPdvItens.push({
+            tipo: 'addon',
+            id: optId,
+            catalog_option_id: optId || null,
+            name: nome,
+            price: preco,
+            unitExtraPrice: 0,
+            step: 1,
+            stock: null,
+            quantity: 1,
+            notes: '',
+            addons: [],
+            customizations: [],
+            customizationsResumo: [],
+        })
+    }
+    mostrarMensagemElemento(MENSAGEM_PDV, '', null)
+    if (PDV_BUSCA_ITEM) PDV_BUSCA_ITEM.value = ''
+    renderizarComandaPdv()
 }
 
 function abrirModalItemPdv(origemTipo, item) {
@@ -1022,7 +1144,11 @@ function abrirModalItemPdv(origemTipo, item) {
         mostrarMensagemElemento(MENSAGEM_PDV, 'Pedido bloqueado (F8). Desbloqueie para alterar itens.', 'erro')
         return
     }
-    if (origemTipo === 'menu' && item.stock != null && Number(item.stock) <= 0) {
+    if (origemTipo === 'addon') {
+        adicionarAdicionalAvulsoComandaPdv(item)
+        return
+    }
+    if (origemTipo === 'menu' && ((item.stock != null && Number(item.stock) <= 0) || obterProteinaPausadaYakisobaPdv(item))) {
         return
     }
     fecharPopoverProdutosPdv()
@@ -1036,6 +1162,10 @@ function abrirModalItemPdv(origemTipo, item) {
         addons: new Map(),
     }
 
+    if (PDV_ITEM_ERRO) {
+        PDV_ITEM_ERRO.textContent = ''
+        PDV_ITEM_ERRO.hidden = true
+    }
     if (PDV_ITEM_NOME) {
         PDV_ITEM_NOME.textContent = String(item.name || 'Item')
     }
@@ -1058,74 +1188,234 @@ function abrirModalItemPdv(origemTipo, item) {
         PDV_ITEM_OBS_LIVRE.value = ''
     }
 
-    if (PDV_ITEM_FICHA_TECNICA) {
-        PDV_ITEM_FICHA_TECNICA.replaceChildren()
-        const ingredientes = extrairIngredientesPdv(item.ingredients)
-        if (ingredientes.length === 0) {
-            PDV_ITEM_FICHA_TECNICA.appendChild(criarTexto('p', 'Sem ficha técnica cadastrada.', 'pdv-empty-text'))
+    const ehYakPuro = origemTipo === 'menu' && ehYakisobaPuroPdv(item)
+    const ehYakPromo = origemTipo === 'menu' && ehPromoYakisobaPdv(item)
+    const complementosAtivos = obterOpcoesPdvPorTipo('piece_complement', true)
+
+    // Grupos de complementos do combo (Combo Shima Hot / Joy Cream Cheese / custom admin groups)
+    if (PDV_ITEM_GRUPOS && PDV_ITEM_GRUPOS_SECTION) {
+        PDV_ITEM_GRUPOS.replaceChildren()
+        const grupos = origemTipo === 'menu' && Array.isArray(item.complement_groups) ? item.complement_groups : []
+        if (grupos.length > 0) {
+            PDV_ITEM_GRUPOS_SECTION.hidden = false
+            for (const grupo of grupos) {
+                const box = document.createElement('div')
+                box.className = 'pdv__complemento__grupo'
+                const defOptLocal = grupo.default_option_id
+                    ? catalogOptionsPdv.find((o) => Number(o.id) === Number(grupo.default_option_id))
+                    : null
+                const defOpt = defOptLocal || grupo.defaultOption || null
+                const padraoPausado = Boolean(defOpt && defOpt.is_active === false)
+
+                if (grupo.group_mode === 'base_paid_topping') {
+                    box.appendChild(criarTexto('strong', String(grupo.label || 'Peças')))
+                    if (grupo.allow_remove !== false && defOpt) {
+                        const lblChk = document.createElement('label')
+                        lblChk.className = 'pdv__check__label'
+                        const chk = document.createElement('input')
+                        chk.type = 'checkbox'
+                        chk.className = 'pdv-grupo-manter-base'
+                        chk.checked = true
+                        chk.dataset.groupId = String(grupo.id)
+                        chk.dataset.groupLabel = String(grupo.label || '')
+                        chk.dataset.originalName = String(defOpt.name || 'Cream cheese')
+                        lblChk.appendChild(chk)
+                        lblChk.appendChild(document.createTextNode(` Manter ${defOpt.name}`))
+                        box.appendChild(lblChk)
+                    }
+                    const pieceCount = Number(grupo.piece_count || 1)
+                    const unitExtra = grupo.extra_unit_price != null ? Number(grupo.extra_unit_price) : 1.0
+                    const custo = Number((pieceCount * unitExtra).toFixed(2))
+                    const selCob = document.createElement('select')
+                    selCob.className = 'pdv-grupo-cobertura-paga'
+                    selCob.dataset.groupId = String(grupo.id)
+                    selCob.dataset.groupLabel = String(grupo.label || '')
+                    selCob.dataset.pieceCount = String(pieceCount)
+                    selCob.dataset.unitPrice = String(unitExtra)
+                    const opt0 = document.createElement('option')
+                    opt0.value = ''
+                    opt0.textContent = `Sem cobertura extra nas ${pieceCount} peças`
+                    selCob.appendChild(opt0)
+                    for (const comp of complementosAtivos) {
+                        if (defOpt && normalizarTextoPdv(comp.name) === normalizarTextoPdv(defOpt.name)) continue
+                        const oEl = document.createElement('option')
+                        oEl.value = String(comp.id)
+                        oEl.textContent = `+ ${comp.name} (+${formatarMoeda(custo)})`
+                        selCob.appendChild(oEl)
+                    }
+                    selCob.value = ''
+                    selCob.addEventListener('change', atualizarSubtotalItemPdv)
+                    box.appendChild(selCob)
+                } else {
+                    box.appendChild(criarTexto('strong', `${grupo.label}${padraoPausado ? ` (Padrão ${defOpt.name} PAUSADO!)` : ''}`))
+                    const sel = document.createElement('select')
+                    sel.className = 'pdv-grupo-select'
+                    sel.dataset.groupId = String(grupo.id)
+                    sel.dataset.groupLabel = String(grupo.label || '')
+                    sel.dataset.defaultId = defOpt ? String(defOpt.id) : ''
+                    sel.dataset.defaultPaused = padraoPausado ? 'true' : 'false'
+                    if (padraoPausado) {
+                        const oPh = document.createElement('option')
+                        oPh.value = ''
+                        oPh.textContent = '-- Escolha substituto --'
+                        sel.appendChild(oPh)
+                    }
+                    for (const comp of complementosAtivos) {
+                        const oEl = document.createElement('option')
+                        oEl.value = String(comp.id)
+                        oEl.textContent = defOpt && Number(comp.id) === Number(defOpt.id)
+                            ? `${comp.name} (Padrão)`
+                            : comp.name
+                        sel.appendChild(oEl)
+                    }
+                    if (grupo.allow_remove !== false) {
+                        const oRem = document.createElement('option')
+                        oRem.value = '__remove__'
+                        oRem.textContent = 'Sem complemento'
+                        sel.appendChild(oRem)
+                    }
+                    sel.value = padraoPausado ? '' : (defOpt ? String(defOpt.id) : '')
+                    box.appendChild(sel)
+                }
+                PDV_ITEM_GRUPOS.appendChild(box)
+            }
         } else {
-            for (const ing of ingredientes) {
-                const label = document.createElement('label')
-                label.className = 'pdv__check__label'
+            PDV_ITEM_GRUPOS_SECTION.hidden = true
+        }
+    }
+
+    // Opções do Yakisoba (legumes + sabor para Promoções)
+    if (PDV_ITEM_YAKISOBA && PDV_ITEM_YAKISOBA_SECTION) {
+        PDV_ITEM_YAKISOBA.replaceChildren()
+        if (ehYakPuro || ehYakPromo) {
+            PDV_ITEM_YAKISOBA_SECTION.hidden = false
+            const legumes = obterOpcoesPdvPorTipo('yakisoba_vegetable', false)
+            const proteinas = obterOpcoesPdvPorTipo('yakisoba_protein', false)
+            if (ehYakPromo) {
+                const pausadasProt = new Set(
+                    proteinas.filter((p) => p.is_active === false).map((p) => normalizarTextoPdv(p.name))
+                )
+                const selSabor = document.createElement('select')
+                selSabor.id = 'pdvYakisobaSaborSelect'
+                let primeiroDisp = ''
+                for (const s of [
+                    { nome: 'Frango', req: ['frango'] },
+                    { nome: 'Carne', req: ['carne'] },
+                    { nome: 'Misto', req: ['frango', 'carne'] },
+                ]) {
+                    const bloq = s.req.some((r) => pausadasProt.has(r))
+                    const oEl = document.createElement('option')
+                    oEl.value = bloq ? '' : s.nome
+                    oEl.disabled = bloq
+                    oEl.textContent = bloq ? `${s.nome} (Indisponível)` : `Sabor: ${s.nome}`
+                    selSabor.appendChild(oEl)
+                    if (!bloq && !primeiroDisp) primeiroDisp = s.nome
+                }
+                selSabor.value = primeiroDisp
+                PDV_ITEM_YAKISOBA.appendChild(selSabor)
+            }
+            const pausadosLeg = legumes.filter((l) => l.is_active === false)
+            if (pausadosLeg.length > 0) {
+                PDV_ITEM_YAKISOBA.appendChild(
+                    criarTexto('p', `Indisponível hoje (vai sem): ${pausadosLeg.map((l) => l.name).join(', ')}`, 'mensagem__form erro')
+                )
+            }
+            for (const leg of legumes.filter((l) => l.is_active !== false)) {
+                const lbl = document.createElement('label')
+                lbl.className = 'pdv__check__label'
                 const chk = document.createElement('input')
                 chk.type = 'checkbox'
-                chk.value = ing
+                chk.className = 'pdv-yakisoba-leg-check'
                 chk.checked = true
-                label.appendChild(chk)
-                label.appendChild(document.createTextNode(ing))
-                PDV_ITEM_FICHA_TECNICA.appendChild(label)
+                chk.dataset.optionId = String(leg.id)
+                chk.dataset.optionName = String(leg.name)
+                lbl.appendChild(chk)
+                lbl.appendChild(document.createTextNode(leg.name))
+                PDV_ITEM_YAKISOBA.appendChild(lbl)
+            }
+        } else {
+            PDV_ITEM_YAKISOBA_SECTION.hidden = true
+        }
+    }
+
+    if (PDV_ITEM_FICHA_SECTION) {
+        PDV_ITEM_FICHA_SECTION.hidden = ehYakPuro || ehYakPromo
+    }
+    if (PDV_ITEM_FICHA_TECNICA) {
+        PDV_ITEM_FICHA_TECNICA.replaceChildren()
+        if (!ehYakPuro && !ehYakPromo) {
+            const ingredientes = extrairIngredientesPdv(item.ingredients)
+            if (ingredientes.length === 0) {
+                PDV_ITEM_FICHA_TECNICA.appendChild(criarTexto('p', 'Sem ficha técnica cadastrada.', 'pdv-empty-text'))
+            } else {
+                for (const ing of ingredientes) {
+                    const label = document.createElement('label')
+                    label.className = 'pdv__check__label'
+                    const chk = document.createElement('input')
+                    chk.type = 'checkbox'
+                    chk.value = ing
+                    chk.checked = true
+                    label.appendChild(chk)
+                    label.appendChild(document.createTextNode(ing))
+                    PDV_ITEM_FICHA_TECNICA.appendChild(label)
+                }
             }
         }
     }
 
+    if (PDV_ITEM_COMPLEMENTOS_SECTION) {
+        PDV_ITEM_COMPLEMENTOS_SECTION.hidden = ehYakPuro
+    }
     if (PDV_ITEM_COMPLEMENTOS) {
         PDV_ITEM_COMPLEMENTOS.replaceChildren()
-        for (const addon of ADICIONAIS_PDV) {
-            const row = document.createElement('div')
-            row.className = 'pdv__complemento__linha'
-            row.appendChild(criarTexto('span', `${addon.name} (${formatarMoeda(addon.price)})`))
+        if (!ehYakPuro) {
+            for (const addon of complementosAtivos) {
+                const row = document.createElement('div')
+                row.className = 'pdv__complemento__linha'
+                row.appendChild(criarTexto('span', `${addon.name} (${formatarMoeda(addon.price)})`))
 
-            const ctrl = document.createElement('div')
-            ctrl.className = 'pdv__complemento__controles'
+                const ctrl = document.createElement('div')
+                ctrl.className = 'pdv__complemento__controles'
 
-            const btnMenos = document.createElement('button')
-            btnMenos.type = 'button'
-            btnMenos.className = 'btn-mini'
-            btnMenos.textContent = '-'
-            btnMenos.dataset.addon = addon.name
-            btnMenos.setAttribute('data-addon', addon.name)
+                const btnMenos = document.createElement('button')
+                btnMenos.type = 'button'
+                btnMenos.className = 'btn-mini'
+                btnMenos.textContent = '-'
+                btnMenos.dataset.addon = addon.name
+                btnMenos.setAttribute('data-addon', addon.name)
 
-            const qtdSpan = criarTexto('span', '0', 'order-money')
+                const qtdSpan = criarTexto('span', '0', 'order-money')
 
-            const btnMais = document.createElement('button')
-            btnMais.type = 'button'
-            btnMais.className = 'btn-mini'
-            btnMais.textContent = '+'
-            btnMais.dataset.addon = addon.name
-            btnMais.setAttribute('data-addon', addon.name)
+                const btnMais = document.createElement('button')
+                btnMais.type = 'button'
+                btnMais.className = 'btn-mini'
+                btnMais.textContent = '+'
+                btnMais.dataset.addon = addon.name
+                btnMais.setAttribute('data-addon', addon.name)
 
-            const atualizarQtdAddon = (delta) => {
-                const atual = itemPdvEmEdicao ? (itemPdvEmEdicao.addons.get(addon.name) || 0) : 0
-                const proximo = Math.max(0, atual + delta)
-                if (itemPdvEmEdicao) {
-                    if (proximo === 0) {
-                        itemPdvEmEdicao.addons.delete(addon.name)
-                    } else {
-                        itemPdvEmEdicao.addons.set(addon.name, proximo)
+                const atualizarQtdAddon = (delta) => {
+                    const atual = itemPdvEmEdicao ? (itemPdvEmEdicao.addons.get(addon.name) || 0) : 0
+                    const proximo = Math.max(0, atual + delta)
+                    if (itemPdvEmEdicao) {
+                        if (proximo === 0) {
+                            itemPdvEmEdicao.addons.delete(addon.name)
+                        } else {
+                            itemPdvEmEdicao.addons.set(addon.name, proximo)
+                        }
                     }
+                    qtdSpan.textContent = String(proximo)
+                    atualizarSubtotalItemPdv()
                 }
-                qtdSpan.textContent = String(proximo)
-                atualizarSubtotalItemPdv()
+
+                btnMenos.addEventListener('click', () => atualizarQtdAddon(-1))
+                btnMais.addEventListener('click', () => atualizarQtdAddon(1))
+
+                ctrl.appendChild(btnMenos)
+                ctrl.appendChild(qtdSpan)
+                ctrl.appendChild(btnMais)
+                row.appendChild(ctrl)
+                PDV_ITEM_COMPLEMENTOS.appendChild(row)
             }
-
-            btnMenos.addEventListener('click', () => atualizarQtdAddon(-1))
-            btnMais.addEventListener('click', () => atualizarQtdAddon(1))
-
-            ctrl.appendChild(btnMenos)
-            ctrl.appendChild(qtdSpan)
-            ctrl.appendChild(btnMais)
-            row.appendChild(ctrl)
-            PDV_ITEM_COMPLEMENTOS.appendChild(row)
         }
     }
 
@@ -1141,6 +1431,10 @@ function confirmarItemPdv() {
         mostrarMensagemElemento(MENSAGEM_PDV, 'Pedido bloqueado (F8). Desbloqueie para alterar itens.', 'erro')
         return
     }
+    if (PDV_ITEM_ERRO) {
+        PDV_ITEM_ERRO.textContent = ''
+        PDV_ITEM_ERRO.hidden = true
+    }
 
     const { tipo, item, step, quantity, addons } = itemPdvEmEdicao
     const idNum = Number(item.id)
@@ -1154,6 +1448,81 @@ function confirmarItemPdv() {
         }
     }
 
+    const customizations = []
+    const customizationsResumo = []
+    let unitExtraPrice = 0
+
+    if (PDV_ITEM_GRUPOS && PDV_ITEM_GRUPOS_SECTION && !PDV_ITEM_GRUPOS_SECTION.hidden) {
+        for (const sel of PDV_ITEM_GRUPOS.querySelectorAll('select.pdv-grupo-select')) {
+            const val = String(sel.value || '')
+            const gid = Number(sel.dataset.groupId)
+            const gLabel = sel.dataset.groupLabel || ''
+            const defId = sel.dataset.defaultId || ''
+            const defPaused = sel.dataset.defaultPaused === 'true'
+            if (!val) {
+                if (PDV_ITEM_ERRO) {
+                    PDV_ITEM_ERRO.textContent = `Escolha um substituto ou "Sem complemento" para ${gLabel}.`
+                    PDV_ITEM_ERRO.hidden = false
+                }
+                return
+            }
+            if (val === '__remove__') {
+                customizations.push({ group_id: gid, customization_type: 'remove' })
+                customizationsResumo.push(`${gLabel} -> SEM complemento`)
+            } else if (defPaused || val !== defId) {
+                const opt = catalogOptionsPdv.find((o) => String(o.id) === val)
+                const optName = opt ? opt.name : val
+                customizations.push({ group_id: gid, customization_type: 'swap', option_id: Number(val), option_name: optName })
+                customizationsResumo.push(`${gLabel} -> TROCAR p/ ${optName}`)
+            }
+        }
+        for (const chk of PDV_ITEM_GRUPOS.querySelectorAll('input.pdv-grupo-manter-base')) {
+            if (!chk.checked) {
+                customizations.push({ group_id: Number(chk.dataset.groupId), customization_type: 'remove' })
+                customizationsResumo.push(`${chk.dataset.groupLabel} -> SEM ${chk.dataset.originalName || 'Cream cheese'}`)
+            }
+        }
+        for (const selCob of PDV_ITEM_GRUPOS.querySelectorAll('select.pdv-grupo-cobertura-paga')) {
+            const val = String(selCob.value || '')
+            if (!val) continue
+            const gid = Number(selCob.dataset.groupId)
+            const gLabel = selCob.dataset.groupLabel || ''
+            const count = Number(selCob.dataset.pieceCount || 1)
+            const unitPrice = Number(selCob.dataset.unitPrice || 1)
+            const opt = catalogOptionsPdv.find((o) => String(o.id) === val)
+            const optName = opt ? opt.name : val
+            const sub = Number((count * unitPrice).toFixed(2))
+            unitExtraPrice = Number((unitExtraPrice + sub).toFixed(2))
+            customizations.push({ group_id: gid, customization_type: 'paid_group_topping', option_id: Number(val), option_name: optName })
+            customizationsResumo.push(`${gLabel} -> + ${optName} (+${formatarMoeda(sub)})`)
+        }
+    }
+
+    if (PDV_ITEM_YAKISOBA && PDV_ITEM_YAKISOBA_SECTION && !PDV_ITEM_YAKISOBA_SECTION.hidden) {
+        const selSabor = PDV_ITEM_YAKISOBA.querySelector('#pdvYakisobaSaborSelect')
+        if (selSabor) {
+            if (!selSabor.value) {
+                if (PDV_ITEM_ERRO) {
+                    PDV_ITEM_ERRO.textContent = 'Selecione um sabor disponível para o Yakisoba.'
+                    PDV_ITEM_ERRO.hidden = false
+                }
+                return
+            }
+            customizations.push({ customization_type: 'yakisoba_flavor', value: selSabor.value })
+            customizationsResumo.push(`Sabor: ${selSabor.value}`)
+        }
+        for (const chk of PDV_ITEM_YAKISOBA.querySelectorAll('input.pdv-yakisoba-leg-check')) {
+            if (!chk.checked) {
+                customizations.push({
+                    customization_type: 'yakisoba_remove_veg',
+                    option_id: Number(chk.dataset.optionId),
+                    option_name: chk.dataset.optionName,
+                })
+                customizationsResumo.push(`Sem ${chk.dataset.optionName}`)
+            }
+        }
+    }
+
     const partesObs = []
     if (PDV_ITEM_OBS_RAPIDAS) {
         for (const chk of PDV_ITEM_OBS_RAPIDAS.querySelectorAll('input[type="checkbox"]')) {
@@ -1162,7 +1531,7 @@ function confirmarItemPdv() {
             }
         }
     }
-    if (PDV_ITEM_FICHA_TECNICA) {
+    if (PDV_ITEM_FICHA_TECNICA && (!PDV_ITEM_FICHA_SECTION || !PDV_ITEM_FICHA_SECTION.hidden)) {
         for (const chk of PDV_ITEM_FICHA_TECNICA.querySelectorAll('input[type="checkbox"]')) {
             if (!chk.checked && chk.value) {
                 partesObs.push(`Sem ${String(chk.value).trim()}`)
@@ -1178,16 +1547,29 @@ function confirmarItemPdv() {
     const addonsLista = []
     for (const [nomeAddon, qtdAddon] of addons.entries()) {
         if (qtdAddon <= 0) continue
-        const ref = ADICIONAIS_PDV.find((a) => a.name === nomeAddon)
-        if (ref) {
-            addonsLista.push({ name: ref.name, price: ref.price, quantity: qtdAddon })
+        const ref = catalogOptionsPdv.find((a) => a.name === nomeAddon) || ADICIONAIS_PDV.find((a) => a.name === nomeAddon)
+        if (!ref) continue
+        if (tipo === 'menu') {
+            const subExtra = Number((Number(ref.price || 1) * qtdAddon).toFixed(2))
+            unitExtraPrice = Number((unitExtraPrice + subExtra).toFixed(2))
+            customizations.push({
+                customization_type: 'extra_piece',
+                ...(ref.id ? { option_id: Number(ref.id) } : {}),
+                option_name: ref.name,
+                quantity: qtdAddon,
+            })
+            customizationsResumo.push(`+ ${qtdAddon}x ${ref.name} (extra)`)
+        } else {
+            addonsLista.push({ id: ref.id || null, name: ref.name, price: ref.price, quantity: qtdAddon })
         }
     }
     addonsLista.sort((a, b) => a.name.localeCompare(b.name))
     const assinaturaAddons = addonsLista.map((a) => `${a.name}:${a.quantity}`).join('|')
+    const assinaturaCustom = JSON.stringify(customizations)
 
     const existente = comandaPdvItens.find((c) => {
         if (c.tipo !== tipo || c.id !== idNum || (c.notes || '') !== notes) return false
+        if (JSON.stringify(c.customizations || []) !== assinaturaCustom) return false
         const sigC = (c.addons || [])
             .slice()
             .sort((a, b) => a.name.localeCompare(b.name))
@@ -1204,11 +1586,14 @@ function confirmarItemPdv() {
             id: idNum,
             name: String(item.name || 'Item'),
             price: Number(item.price || 0),
+            unitExtraPrice,
             step,
             stock: estoqueNum,
             quantity,
             notes,
             addons: addonsLista,
+            customizations,
+            customizationsResumo,
         })
     }
 
@@ -1230,6 +1615,7 @@ function renderizarCategoriasPdv() {
         }
     }
     categorias.push('Monte seu Combo (Peças)')
+    categorias.push('Molhos e Adicionais')
 
     for (const cat of categorias) {
         const btn = document.createElement('button')
@@ -1250,12 +1636,19 @@ function renderizarCatalogoPdv() {
     PDV_DROPDOWN_ITENS.replaceChildren()
     const termo = lerTexto(PDV_BUSCA_ITEM).toLowerCase()
     const listaExibicao = []
+    const avulsosAtivos = obterOpcoesPdvPorTipo('standalone_addon', true)
 
     if (categoriaPdvAtual === 'Monte seu Combo (Peças)') {
         for (const u of unidadesEmCache) {
             const texto = `${u.name || ''} ${u.category || ''}`.toLowerCase()
             if (!termo || texto.includes(termo)) {
                 listaExibicao.push({ origemTipo: 'unit', item: u })
+            }
+        }
+    } else if (categoriaPdvAtual === 'Molhos e Adicionais') {
+        for (const a of avulsosAtivos) {
+            if (!termo || String(a.name || '').toLowerCase().includes(termo)) {
+                listaExibicao.push({ origemTipo: 'addon', item: a })
             }
         }
     } else {
@@ -1282,6 +1675,11 @@ function renderizarCatalogoPdv() {
                     listaExibicao.push({ origemTipo: 'unit', item: u })
                 }
             }
+            for (const a of avulsosAtivos) {
+                if (!termo || String(a.name || '').toLowerCase().includes(termo)) {
+                    listaExibicao.push({ origemTipo: 'addon', item: a })
+                }
+            }
         }
     }
 
@@ -1292,7 +1690,8 @@ function renderizarCatalogoPdv() {
 
     for (const entry of listaExibicao) {
         const { origemTipo, item } = entry
-        const esgotado = origemTipo === 'menu' && item.stock != null && Number(item.stock) <= 0
+        const protPausada = origemTipo === 'menu' ? obterProteinaPausadaYakisobaPdv(item) : null
+        const esgotado = origemTipo === 'menu' && ((item.stock != null && Number(item.stock) <= 0) || Boolean(protPausada))
         const btn = document.createElement('button')
         btn.type = 'button'
         btn.className = 'pdv__dropdown__item'
@@ -1300,8 +1699,10 @@ function renderizarCatalogoPdv() {
         let titulo = String(item.name || 'Item')
         if (origemTipo === 'unit') {
             titulo += ` — Peça ${item.category || 'Avulsa'} (passo ${obterPassoUnit(item)})`
+        } else if (origemTipo === 'addon') {
+            titulo += ' — Adicional avulso'
         } else if (esgotado) {
-            titulo += ' — Indisponível'
+            titulo += protPausada ? ` — Indisponível (${protPausada})` : ' — Indisponível'
             btn.disabled = true
         }
         btn.appendChild(criarTexto('span', titulo))
@@ -1320,6 +1721,12 @@ function abrirPopoverProdutosPdv() {
     renderizarCatalogoPdv()
     if (PDV_POPOVER_PRODUTOS) {
         PDV_POPOVER_PRODUTOS.hidden = false
+    }
+}
+
+function fecharPopoverProdutosPdv() {
+    if (PDV_POPOVER_PRODUTOS) {
+        PDV_POPOVER_PRODUTOS.hidden = true
     }
 }
 
@@ -2322,6 +2729,9 @@ async function finalizarPedidoPdv(opcoes = {}) {
             payloadMesa.discount_type = descontoPagamentoPdv.tipo
             payloadMesa.discount_value = descontoPagamentoPdv.valor
         }
+        if (opcoes && opcoes.imprimir === true) {
+            payloadMesa.print = true
+        }
 
         enviandoPdv = true
         if (BTN_PDV_PAGAMENTO_FINALIZAR) BTN_PDV_PAGAMENTO_FINALIZAR.disabled = true
@@ -2381,6 +2791,9 @@ async function finalizarPedidoPdv(opcoes = {}) {
         .map((i) => {
             const payloadItem = { menu_item_id: i.id, quantity: i.quantity }
             if (i.notes) payloadItem.notes = i.notes
+            if (Array.isArray(i.customizations) && i.customizations.length > 0) {
+                payloadItem.customizations = i.customizations
+            }
             return payloadItem
         })
     const unitItems = comandaPdvItens
@@ -2393,13 +2806,29 @@ async function finalizarPedidoPdv(opcoes = {}) {
 
     const addonsMapa = new Map()
     for (const item of comandaPdvItens) {
+        if (item.tipo === 'addon') {
+            const prev = addonsMapa.get(item.name) || { catalog_option_id: item.catalog_option_id || item.id || null, name: item.name, quantity: 0 }
+            prev.quantity += Number(item.quantity || 1)
+            addonsMapa.set(item.name, prev)
+            continue
+        }
         if (!Array.isArray(item.addons)) continue
         for (const addon of item.addons) {
-            addonsMapa.set(addon.name, (addonsMapa.get(addon.name) || 0) + Number(addon.quantity || 0))
+            const prev = addonsMapa.get(addon.name) || { catalog_option_id: addon.id || null, name: addon.name, quantity: 0 }
+            prev.quantity += Number(addon.quantity || 0)
+            addonsMapa.set(addon.name, prev)
         }
     }
 
     const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+    if (modalidade === 'delivery' && orderItems.length === 0 && unitItems.length === 0 && addonsMapa.size > 0) {
+        mostrarMensagemElemento(
+            alvoMensagem,
+            'Pedidos de Delivery exigem ao menos um combo, prato ou peça além dos molhos/adicionais.',
+            'erro'
+        )
+        return
+    }
     const encomendaAtiva = Boolean(PDV_ENCOMENDA && PDV_ENCOMENDA.checked)
 
     // Pagamento só é considerado realizado quando o caixa conclui pela tela PAGAMENTO (F5)
@@ -2423,7 +2852,9 @@ async function finalizarPedidoPdv(opcoes = {}) {
     if (pagamentoRealizado) {
         corpo.require_open_cash_register = true
     }
-    if (opcoes && opcoes.imprimir === true) {
+    const somentePreConta = Boolean(opcoes && opcoes.somentePreConta)
+    const imprimirCozinhaNovaMesa = Boolean(manterEmAberto && modalidade === 'dine_in' && !estaEditando)
+    if ((opcoes && opcoes.imprimir === true) || somentePreConta || imprimirCozinhaNovaMesa) {
         corpo.skip_auto_print = true
     }
     if (viaModalPag && Array.isArray(pagamentosPdv) && pagamentosPdv.length > 0) {
@@ -2441,7 +2872,11 @@ async function finalizarPedidoPdv(opcoes = {}) {
     if (orderItems.length > 0) corpo.order_items = orderItems
     if (unitItems.length > 0) corpo.unit_items = unitItems
     if (addonsMapa.size > 0) {
-        corpo.addons = Array.from(addonsMapa.entries()).map(([name, quantity]) => ({ name, quantity }))
+        corpo.addons = Array.from(addonsMapa.values()).map((a) => ({
+            ...(a.catalog_option_id ? { catalog_option_id: Number(a.catalog_option_id) } : {}),
+            name: a.name,
+            quantity: a.quantity,
+        }))
     }
 
     const partesObsGeral = []
@@ -2518,13 +2953,45 @@ async function finalizarPedidoPdv(opcoes = {}) {
         }
         const idNovo = estaEditando ? pedidoEmEdicaoId : res.dados.id
         let avisoImpressao = ''
-        if (opcoes && opcoes.imprimir === true && idNovo) {
-            let corpoImpressaoPdv = { ticketType: 'both', reprint: false }
-            if (modalidade === 'dine_in') {
-                corpoImpressaoPdv = { ticketType: 'kitchen', reprint: false }
+        if (somentePreConta && idNovo) {
+            // Impressão F6 dentro do Modal de Pagamento: imprime SOMENTE via com valores (PAGAMENTO: Não pago), mantendo modal aberto
+            pedidoEmEdicaoId = Number(idNovo)
+            if (PDV_NUMERO_PEDIDO_HEADER) PDV_NUMERO_PEDIDO_HEADER.textContent = `#${idNovo}`
+            const resPre = await requisicaoApi(`/pedidos/${Number(idNovo)}/imprimir`, {
+                method: 'POST',
+                comAuth: true,
+                body: { ticketType: 'delivery', reprint: true },
+            })
+            await Promise.allSettled([carregarPedidosDoDia(), carregarMapaMesasPdv()])
+            if (!resPre.ok) {
+                mostrarMensagemElemento(
+                    MENSAGEM_MODAL_PDV_PAGAMENTO,
+                    resPre.erro || 'Pedido salvo em aberto, mas não foi possível imprimir a pré-conta.',
+                    'erro'
+                )
+            } else {
+                mostrarMensagemElemento(
+                    MENSAGEM_MODAL_PDV_PAGAMENTO,
+                    `Pré-conta com valores do pedido #${idNovo} (Não pago) enviada para impressão!`,
+                    'sucesso'
+                )
             }
-            if (estaEditando) {
-                corpoImpressaoPdv.reprint = true
+            return
+        }
+        if (imprimirCozinhaNovaMesa && idNovo) {
+            const resKitchen = await requisicaoApi(`/pedidos/${Number(idNovo)}/imprimir`, {
+                method: 'POST',
+                comAuth: true,
+                body: { ticketType: 'kitchen', reprint: false },
+            })
+            if (!resKitchen.ok) {
+                avisoImpressao = ` (Salvo na mesa; cozinha pendente: ${resKitchen.erro || 'verifique a impressora.'})`
+            }
+        } else if (opcoes && opcoes.imprimir === true && idNovo) {
+            // F9 (antes ou depois de pagar): imprime Cozinha + Comanda com valores para TODAS as modalidades (inclusive Mesa!)
+            const corpoImpressaoPdv = {
+                ticketType: 'both',
+                reprint: Boolean(estaEditando),
             }
             const resPrint = await requisicaoApi(`/pedidos/${Number(idNovo)}/imprimir`, {
                 method: 'POST',
@@ -2562,10 +3029,11 @@ async function finalizarPedidoPdv(opcoes = {}) {
 }
 
 async function carregarCatalogoInicialPdv() {
-    const [resStatus, resMenu, resUnits] = await Promise.all([
+    const [resStatus, resMenu, resUnits, resOptions] = await Promise.all([
         requisicaoApi('/store/status', { method: 'GET' }),
         requisicaoApi('/menu', { method: 'GET' }),
         requisicaoApi('/units', { method: 'GET' }),
+        requisicaoApi('/catalog-options', { method: 'GET' }),
     ])
 
     if (PDV_STATUS_LOJA_BADGE && resStatus.ok && resStatus.dados) {
@@ -2579,6 +3047,15 @@ async function carregarCatalogoInicialPdv() {
     }
     if (resUnits.ok) {
         unidadesEmCache = extrairLista(resUnits.dados)
+    }
+    if (resOptions && resOptions.ok && resOptions.dados) {
+        const opts = extrairLista(resOptions.dados)
+        if (opts.length > 0) {
+            catalogOptionsPdv = opts
+            ADICIONAIS_PDV = opts
+                .filter((o) => o.is_active !== false && o.type === 'piece_complement')
+                .map((o) => ({ id: o.id, name: o.name, price: Number(o.price || 0), type: o.type }))
+        }
     }
 }
 
@@ -3110,14 +3587,35 @@ if (BTN_PDV_PAGAMENTO_TAXAS_F10) {
         abrirModalPdv(MODAL_PDV_OPCOES)
     })
 }
-if (BTN_PDV_PAGAMENTO_IMPRIMIR_F6) {
-    BTN_PDV_PAGAMENTO_IMPRIMIR_F6.addEventListener('click', () => {
+async function imprimirPreContaModalPagamentoPdv() {
+    mostrarMensagemElemento(MENSAGEM_MODAL_PDV_PAGAMENTO, '', null)
+    if (mesaAgrupadaPagamentoPdv) {
+        const numMesa = Number(mesaAgrupadaPagamentoPdv.tableNumber)
+        if (!Number.isInteger(numMesa) || numMesa < 1) return
+        const res = await requisicaoApi(`/pedidos/mesa/${numMesa}/imprimir-pre-conta`, {
+            method: 'POST',
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_PDV_PAGAMENTO,
+                res.erro || `Não foi possível imprimir a pré-conta da Mesa ${String(numMesa).padStart(2, '0')}.`,
+                'erro'
+            )
+            return
+        }
         mostrarMensagemElemento(
             MENSAGEM_MODAL_PDV_PAGAMENTO,
-            'Use Finalizar e Imprimir (F9) para gravar o pedido e emitir na impressora térmica.',
-            null
+            `Pré-conta consolidada da Mesa ${String(numMesa).padStart(2, '0')} (Não pago) enviada para impressão!`,
+            'sucesso'
         )
-    })
+        return
+    }
+    await finalizarPedidoPdv({ viaModalPagamento: false, imprimir: false, somentePreConta: true })
+}
+
+if (BTN_PDV_PAGAMENTO_IMPRIMIR_F6) {
+    BTN_PDV_PAGAMENTO_IMPRIMIR_F6.addEventListener('click', imprimirPreContaModalPagamentoPdv)
 }
 if (PDV_METODOS_GRID) {
     for (const btn of PDV_METODOS_GRID.querySelectorAll('.payment-method-btn')) {
@@ -3293,6 +3791,7 @@ function atualizarBotoesAcaoPedidoLista() {
     if (BTN_PDV_ACAO_EDITAR) BTN_PDV_ACAO_EDITAR.disabled = !temSelecionado
     if (BTN_PDV_ACAO_DESPACHAR) BTN_PDV_ACAO_DESPACHAR.disabled = !temSelecionado || ehRascunhoSelecionado || acaoListaEmAndamento
     if (BTN_PDV_ACAO_IMPRIMIR) BTN_PDV_ACAO_IMPRIMIR.disabled = !temSelecionado || ehRascunhoSelecionado || acaoListaEmAndamento
+    if (BTN_PDV_ACAO_PRE_CONTA) BTN_PDV_ACAO_PRE_CONTA.disabled = !temSelecionado || ehRascunhoSelecionado || acaoListaEmAndamento
     if (BTN_PDV_ACAO_CANCELAR_RASCUNHO) BTN_PDV_ACAO_CANCELAR_RASCUNHO.disabled = !ehRascunhoSelecionado || acaoListaEmAndamento
     if (BTN_PDV_ACAO_FINALIZAR_LOTE) {
         BTN_PDV_ACAO_FINALIZAR_LOTE.disabled = qtdLote === 0 || acaoListaEmAndamento
@@ -3494,6 +3993,58 @@ async function imprimirPedidoSelecionadoLista() {
         return
     }
     mostrarMensagemElemento(MENSAGEM_PDV_PEDIDOS, `Impressão solicitada para o pedido #${pedidoSelecionadoListaId}.`, 'sucesso')
+}
+
+async function imprimirPreContaSelecionadoLista() {
+    if (!pedidoSelecionadoListaId || acaoListaEmAndamento) return
+    acaoListaEmAndamento = true
+    atualizarBotoesAcaoPedidoLista()
+    mostrarMensagemElemento(MENSAGEM_PDV_PEDIDOS, '', null)
+
+    const res = await requisicaoApi(`/pedidos/${Number(pedidoSelecionadoListaId)}/imprimir`, {
+        method: 'POST',
+        comAuth: true,
+        body: { ticketType: 'delivery', reprint: true },
+    })
+    acaoListaEmAndamento = false
+    atualizarBotoesAcaoPedidoLista()
+    if (!res.ok) {
+        mostrarMensagemElemento(MENSAGEM_PDV_PEDIDOS, res.erro || 'Não foi possível imprimir a pré-conta.', 'erro')
+        return
+    }
+    mostrarMensagemElemento(
+        MENSAGEM_PDV_PEDIDOS,
+        `Pré-conta com valores do pedido #${pedidoSelecionadoListaId} enviada para impressão.`,
+        'sucesso'
+    )
+}
+
+async function imprimirPreContaMesaPdv(tableNumber) {
+    const numMesa = Number(tableNumber)
+    if (!Number.isInteger(numMesa) || numMesa < 1 || imprimindoPreContaMesasPdv.has(numMesa)) return
+    imprimindoPreContaMesasPdv.add(numMesa)
+    mostrarMensagemElemento(MENSAGEM_PDV_MESAS, '', null)
+    try {
+        const res = await requisicaoApi(`/pedidos/mesa/${numMesa}/imprimir-pre-conta`, {
+            method: 'POST',
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_PDV_MESAS,
+                res.erro || `Não foi possível imprimir a pré-conta da Mesa ${String(numMesa).padStart(2, '0')}.`,
+                'erro'
+            )
+            return
+        }
+        mostrarMensagemElemento(
+            MENSAGEM_PDV_MESAS,
+            `Pré-conta consolidada da Mesa ${String(numMesa).padStart(2, '0')} (Não pago) enviada para impressão.`,
+            'sucesso'
+        )
+    } finally {
+        imprimindoPreContaMesasPdv.delete(numMesa)
+    }
 }
 
 async function imprimirComandaMesaPdv(orderId, tableNumber) {
@@ -3704,16 +4255,38 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
         const itens = Array.isArray(order.order_items) ? order.order_items : []
         for (const row of itens) {
             const menu = row.menuItem || menuItemsEmCache.find((m) => Number(m.id) === Number(row.menu_item_id))
+            const baseMenuPrice = Number((menu && menu.price) || row.unit_price || 0)
+            const custList = Array.isArray(row.customizations) ? row.customizations : []
+            const unitExtraFromCust = custList.reduce((acc, c) => acc + Number(c.subtotal || 0), 0)
+            const custResumo = custList.map((c) => {
+                if (c.customization_type === 'swap') return `${c.group_label || ''} -> TROCAR p/ ${c.selected_option_name || ''}`.trim()
+                if (c.customization_type === 'remove') return `${c.group_label || ''} -> SEM ${c.original_option_name || 'complemento'}`.trim()
+                if (c.customization_type === 'paid_group_topping') return `${c.group_label || ''} -> + ${c.selected_option_name || ''}`.trim()
+                if (c.customization_type === 'extra_piece') return `+ ${c.quantity || 1}x ${c.selected_option_name || ''} (extra)`
+                if (c.customization_type === 'yakisoba_flavor') return `Sabor: ${c.selected_option_name || ''}`
+                if (c.customization_type === 'yakisoba_remove_veg') return `Sem ${c.selected_option_name || ''}`
+                return ''
+            }).filter(Boolean)
             comandaPdvItens.push({
                 tipo: 'menu',
                 id: Number(row.menu_item_id),
                 name: (menu && menu.name) || `Item #${row.menu_item_id}`,
-                price: Number(row.unit_price || (menu && menu.price) || 0),
+                price: baseMenuPrice,
+                unitExtraPrice: Number(unitExtraFromCust.toFixed(2)),
                 step: 1,
                 stock: menu && menu.stock !== undefined ? menu.stock : null,
                 quantity: Number(row.quantity || 1),
                 notes: row.notes || '',
                 addons: [],
+                customizations: custList.map((c) => ({
+                    ...(c.group_id ? { group_id: Number(c.group_id) } : {}),
+                    customization_type: c.customization_type,
+                    ...(c.selected_option_id ? { option_id: Number(c.selected_option_id) } : {}),
+                    ...(c.selected_option_name ? { option_name: c.selected_option_name } : {}),
+                    ...(c.customization_type === 'yakisoba_flavor' && c.selected_option_name ? { value: c.selected_option_name } : {}),
+                    ...(c.quantity ? { quantity: Number(c.quantity) } : {}),
+                })),
+                customizationsResumo: custResumo,
             })
         }
 
@@ -3725,11 +4298,38 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
                 id: Number(u.unit_id),
                 name: u.name || (unitRef && unitRef.name) || `Peça #${u.unit_id}`,
                 price: Number(u.unit_price || (unitRef && unitRef.price) || 0),
+                unitExtraPrice: 0,
                 step: unitRef ? obterPassoUnit(unitRef) : 1,
                 stock: null,
                 quantity: Number(u.quantity || 1),
                 notes: '',
                 addons: [],
+                customizations: [],
+                customizationsResumo: [],
+            })
+        }
+
+        const addonsPedido =
+            Array.isArray(order.order_addons) && order.order_addons.length > 0
+                ? order.order_addons
+                : Array.isArray(order.addons)
+                  ? order.addons
+                  : []
+        for (const a of addonsPedido) {
+            comandaPdvItens.push({
+                tipo: 'addon',
+                id: Number(a.catalog_option_id || 0),
+                catalog_option_id: a.catalog_option_id ? Number(a.catalog_option_id) : null,
+                name: a.name || 'Adicional',
+                price: Number(a.unit_price || a.price || 0),
+                unitExtraPrice: 0,
+                step: 1,
+                stock: null,
+                quantity: Number(a.quantity || 1),
+                notes: '',
+                addons: [],
+                customizations: [],
+                customizationsResumo: [],
             })
         }
 
@@ -4375,13 +4975,19 @@ function renderizarMapaMesasPdv() {
                 return null
             })
 
+            const btnPreConta = criarTexto('button', 'Pré-conta (c/ valores)', 'btn-secondary-solid btn-pre-conta-mesa')
+            btnPreConta.type = 'button'
+            btnPreConta.addEventListener('click', () => {
+                return imprimirPreContaMesaPdv(item.num)
+            })
+
             const btnClose = criarTexto('button', 'Fechar Conta', 'btn-primary-solid btn-fechar-mesa')
             btnClose.type = 'button'
             btnClose.addEventListener('click', () => {
                 abrirModalPagamentoMesaAgrupada(item.num, item.pedidosMesa)
             })
 
-            actions.append(btnAdd, btnPrint, btnClose)
+            actions.append(btnAdd, btnPrint, btnPreConta, btnClose)
             card.append(top, clienteLinha, tempoLinha, listaPedidosEl, val, actions)
             gridAtivas.appendChild(card)
         }
@@ -4665,6 +5271,9 @@ if (BTN_PDV_ACAO_DESPACHAR) {
 if (BTN_PDV_ACAO_IMPRIMIR) {
     BTN_PDV_ACAO_IMPRIMIR.addEventListener('click', imprimirPedidoSelecionadoLista)
 }
+if (BTN_PDV_ACAO_PRE_CONTA) {
+    BTN_PDV_ACAO_PRE_CONTA.addEventListener('click', imprimirPreContaSelecionadoLista)
+}
 if (BTN_PDV_ACAO_FINALIZAR_LOTE) {
     BTN_PDV_ACAO_FINALIZAR_LOTE.addEventListener('click', finalizarPedidosEmLoteLista)
 }
@@ -4875,6 +5484,11 @@ document.addEventListener('keydown', (evento) => {
             return
         }
 
+        if (key === 'F6') {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            imprimirPreContaModalPagamentoPdv()
+            return
+        }
         if (key === 'F7') {
             if (typeof evento.preventDefault === 'function') evento.preventDefault()
             finalizarPedidoPdv({ viaModalPagamento: true, imprimir: false })

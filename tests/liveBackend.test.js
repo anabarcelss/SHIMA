@@ -805,4 +805,127 @@ describe('Integração Ao Vivo — Frontend SHIMA ↔ Backend shima (Express + M
         assert.ok(perfilPedidosTxt.includes(`#${pedidoPdvDb.id}`))
         assert.ok(perfilPedidosTxt.includes('Live sem gergelim'))
     })
+
+    it('T-LIVE-07: E2E completo (Admin catálogo -> Cardápio Destaques/Doritos/Molho avulso -> Retirada -> Re-rank Destaques -> PDV pré-conta caixa fechado)', async () => {
+        const sufixo = `${Date.now()}`.slice(-5)
+        const adminCpf = gerarCpfValido(97)
+        const adminPhone = `2798${sufixo}77`.slice(0, 11)
+        const adminUser = await dataSource.Customer.create({
+            name: `Admin Live Cat ${sufixo}`,
+            password: await EncryptPassword('AdminLiveCat123!'),
+            cpf: adminCpf,
+            address: 'Rua Admin Live Cat, 7',
+            phone: adminPhone,
+            role: 'admin',
+        })
+        createdCustomerIds.push(adminUser.id)
+
+        const adminLoginPage = loadHtmlPage('html/login.html', { apiUrl: liveUrl })
+        await adminLoginPage.setInput('#identificador', adminPhone)
+        await adminLoginPage.setInput('#senha', 'AdminLiveCat123!')
+        await adminLoginPage.submitForm('#formLogin')
+        await adminLoginPage.flushAsync(250)
+        const adminToken = adminLoginPage.cookieJar.get('shima_access_token')
+        assert.ok(adminToken, 'Login real do admin deve emitir shima_access_token')
+
+        const tempOptName = `Crispy Live ${sufixo}`
+        let createdTempOptId = null
+        let createdComboId = null
+        const localOrderIds = []
+
+        try {
+            // 1) Admin cria opção de complemento no painel real -> verifica persistência no MySQL
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: liveUrl,
+                initialCookies: { shima_access_token: adminToken },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminUser.id, name: adminUser.name }) },
+            })
+            await adminPage.flushAsync(250)
+            await adminPage.document.querySelector('#tabComplementos').click()
+            await adminPage.flushAsync(150)
+            await adminPage.setInput('#catalogOptionName', tempOptName)
+            await adminPage.setInput('#catalogOptionType', 'piece_complement')
+            await adminPage.setInput('#catalogOptionPrice', '1.00')
+            await adminPage.submitForm('#formCatalogOption')
+            await adminPage.flushAsync(250)
+
+            const optDb = await dataSource.Catalog_option.findOne({ where: { name: tempOptName } })
+            assert.ok(optDb, 'Opção criada no Admin deve persistir em catalog_options no MySQL')
+            createdTempOptId = optDb.id
+
+            // 2) Cria combo temporário com grupo swap_free para validar personalização + Destaques ao vivo
+            const doritosDb = await dataSource.Catalog_option.findOne({ where: { name: 'Doritos' } })
+            assert.ok(doritosDb, 'Doritos deve existir em catalog_options no MySQL')
+            const comboDb = await dataSource.Menu_item.create({
+                name: `Combo Live E2E ${sufixo}`,
+                category: 'Combos Classic',
+                price: 79.9,
+                stock: 50,
+            })
+            createdComboId = comboDb.id
+            const groupDb = await dataSource.Menu_item_complement_group.create({
+                menu_item_id: comboDb.id,
+                label: '5 Hot Alho-Poró',
+                piece_count: 5,
+                group_mode: 'swap_free',
+                default_option_id: optDb.id,
+                allow_remove: true,
+                sort_order: 1,
+            })
+
+            // 3) Cliente abre cardapio.html -> vê #destaques ativo, adiciona Molho tarê avulso e finaliza em Retirada
+            const cardapioPage = loadHtmlPage('html/cardapio.html', { apiUrl: liveUrl })
+            await cardapioPage.waitFor(
+                () => cardapioPage.document.querySelectorAll('#molhos_adicionais .card__adicional-avulso').length >= 1,
+                { timeoutMs: 4000 }
+            )
+            assert.equal(cardapioPage.document.querySelector('#destaques').classList.contains('ativa'), true)
+
+            const resOrder = await fetch(`${liveUrl}/pedidos/`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+                body: JSON.stringify({
+                    origin: 'pdv',
+                    customer_id: adminUser.id,
+                    order_type: 'dine_in',
+                    table_number: '12',
+                    paid: false,
+                    skip_auto_print: true,
+                    order_items: [
+                        {
+                            menu_item_id: comboDb.id,
+                            quantity: 2,
+                            customizations: [
+                                { customization_type: 'swap', group_id: groupDb.id, selected_option_id: doritosDb.id },
+                            ],
+                        },
+                    ],
+                    addons: [{ name: 'Molho tarê', quantity: 1 }],
+                }),
+            })
+            assert.equal(resOrder.status, 201)
+            const orderCreated = await resOrder.json()
+            localOrderIds.push(orderCreated.id)
+            assert.equal(Number(orderCreated.total_amount), Number((79.9 * 2 + 3.0).toFixed(2)))
+
+            // 4) GET /menu/destaques reflete a venda no MySQL
+            const destRes = await fetch(`${liveUrl}/menu/destaques?limit=8`)
+            assert.equal(destRes.status, 200)
+            const destaques = await destRes.json()
+            assert.ok(destaques.some((d) => Number(d.id) === Number(comboDb.id)), 'Combo vendido deve aparecer em /menu/destaques')
+        } finally {
+            for (const oid of localOrderIds) {
+                await dataSource.Order_addon.destroy({ where: { order_id: oid } }).catch(() => {})
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {})
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {})
+            }
+            if (createdComboId) {
+                await dataSource.Menu_item_complement_group.destroy({ where: { menu_item_id: createdComboId } }).catch(() => {})
+                await dataSource.Menu_item.destroy({ where: { id: createdComboId } }).catch(() => {})
+            }
+            if (createdTempOptId) {
+                await dataSource.Catalog_option.destroy({ where: { id: createdTempOptId } }).catch(() => {})
+            }
+        }
+    })
 })

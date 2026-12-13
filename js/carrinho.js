@@ -111,15 +111,19 @@ function renderizarCarrinho() {
         card.appendChild(cabecalho)
 
         const temPecas = Array.isArray(item.pecasCombo) && item.pecasCombo.length > 0
+        const temCustom = Array.isArray(item.customizationsResumo) && item.customizationsResumo.length > 0
         const temAdicionais = Array.isArray(item.adicionais) && item.adicionais.length > 0
         const temObs = typeof item.observacao === 'string' && item.observacao.trim().length > 0
 
-        if (temPecas || temAdicionais || temObs) {
+        if (temPecas || temCustom || temAdicionais || temObs) {
             const detalhes = document.createElement('div')
             detalhes.className = 'carrinho__detalhes'
 
             if (temPecas) {
                 detalhes.appendChild(criarLinhaDetalhe('Peças:', item.pecasCombo.join(', ')))
+            }
+            if (temCustom) {
+                detalhes.appendChild(criarLinhaDetalhe('Personalização:', item.customizationsResumo.join(' | ')))
             }
             if (temAdicionais) {
                 detalhes.appendChild(criarLinhaDetalhe('Adicionais:', item.adicionais.join(', ')))

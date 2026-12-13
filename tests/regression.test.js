@@ -832,7 +832,7 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await cardapioPage.document.querySelector('.monte__resumo button').click()
 
         const adicionais = cardapioPage.document.querySelectorAll('#modal_adicionais .adicional__item')
-        await adicionais[0].querySelector('.btn-mais').click() // 1x Molho tarê (3.00)
+        await adicionais[0].querySelector('.btn-mais').click() // 1x Cream cheese (1.00 — molhos ficam na aba avulsa)
         await cardapioPage.document.querySelector('#confirmar_adicionais').click()
 
         const carrinho = JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho'))
@@ -842,11 +842,11 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             { unit_id: 1, name: 'Niguiri Salmão', quantity: 2 },
             { unit_id: 2, name: 'Hot Filadélfia', quantity: 5 },
         ])
-        assert.deepEqual(carrinho[0].adicionaisDetalhados, [
-            { name: 'Molho tarê', quantity: 1 },
-        ])
+        assert.equal(carrinho[0].adicionaisDetalhados.length, 1)
+        assert.equal(carrinho[0].adicionaisDetalhados[0].name, 'Cream cheese')
+        assert.equal(carrinho[0].adicionaisDetalhados[0].quantity, 1)
 
-        // Simula adulteração de preço local para provar que o total Pix vem exclusivamente do servidor (43,00)
+        // Simula adulteração de preço local para provar que o total Pix vem exclusivamente do servidor (41,00)
         carrinho[0].precoUnitario = 0.01
         carrinho[0].precoTotal = 0.01
 
@@ -869,18 +869,20 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             { unit_id: 1, quantity: 2 },
             { unit_id: 2, quantity: 5 },
         ])
-        assert.deepEqual(reqPost.body.addons, [{ name: 'Molho tarê', quantity: 1 }])
+        assert.equal(reqPost.body.addons.length, 1)
+        assert.equal(reqPost.body.addons[0].name, 'Cream cheese')
+        assert.equal(reqPost.body.addons[0].quantity, 1)
 
         const pedidoCriado = mockServer.state.orders[mockServer.state.orders.length - 1]
-        assert.equal(pedidoCriado.total_amount, 43)
+        assert.equal(pedidoCriado.total_amount, 41)
 
         const hrefPix = decodeURIComponent(
             pagPage.document.querySelector('#btn_ir_whatsapp').getAttribute('href')
         )
         assert.ok(hrefPix.includes('2x Niguiri Salmão'))
         assert.ok(hrefPix.includes('5x Hot Filadélfia'))
-        assert.ok(hrefPix.includes('1x Molho tarê (adicional)'))
-        assert.ok(hrefPix.includes('43,00'))
+        assert.ok(hrefPix.includes('1x Cream cheese (adicional)'))
+        assert.ok(hrefPix.includes('41,00'))
         assert.equal(hrefPix.includes('0,01'), false)
 
         // 2) Carrinho corrompido sem menu_item_id nem unit_id válido aborta envio no frontend sem forjar pedido
@@ -1344,7 +1346,7 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await adminPage.flushAsync(60)
         assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
         assert.equal(adminPage.document.querySelector('#nomeUsuario').textContent, nomeLongo)
-        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 9)
+        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 10)
         const cardsMenuAdmin = adminPage.document.querySelectorAll('#listaMenuItems .admin__card')
         assert.ok(cardsMenuAdmin.length > 0)
         assert.equal(cardsMenuAdmin[0]._innerHTMLWrites, 0)

@@ -19,7 +19,29 @@ const MAPA_IMAGENS_COMBOS = {
     'combo shima fresh': '../img/imagens_combos/combo_shima_fresh.jpg',
 }
 
+const OPCOES_CATALOGO_FALLBACK = [
+    { id: 1, type: 'piece_complement', name: 'Cream cheese', price: 1.0, is_active: true },
+    { id: 2, type: 'piece_complement', name: 'Açúcar mascavo', price: 1.0, is_active: true },
+    { id: 3, type: 'piece_complement', name: 'Alho-poró', price: 1.0, is_active: true },
+    { id: 4, type: 'piece_complement', name: 'Cenoura frita', price: 1.0, is_active: true },
+    { id: 5, type: 'piece_complement', name: 'Gambei', price: 1.0, is_active: true },
+    { id: 6, type: 'piece_complement', name: 'Geleia de morango', price: 1.0, is_active: true },
+    { id: 7, type: 'piece_complement', name: 'Geleia de pimenta', price: 1.0, is_active: true },
+    { id: 8, type: 'piece_complement', name: 'Doritos', price: 1.0, is_active: true },
+    { id: 9, type: 'standalone_addon', name: 'Molho tarê', price: 3.0, is_active: true },
+    { id: 10, type: 'standalone_addon', name: 'Molho shoyo', price: 3.0, is_active: true },
+    { id: 11, type: 'standalone_addon', name: 'Gengibre', price: 4.0, is_active: true },
+    { id: 12, type: 'standalone_addon', name: 'Wasabi', price: 4.0, is_active: true },
+    { id: 13, type: 'yakisoba_vegetable', name: 'Brócolis', price: 0.0, is_active: true },
+    { id: 14, type: 'yakisoba_vegetable', name: 'Couve-flor', price: 0.0, is_active: true },
+    { id: 15, type: 'yakisoba_vegetable', name: 'Repolho', price: 0.0, is_active: true },
+    { id: 16, type: 'yakisoba_vegetable', name: 'Cenoura', price: 0.0, is_active: true },
+    { id: 17, type: 'yakisoba_protein', name: 'Frango', price: 0.0, is_active: true },
+    { id: 18, type: 'yakisoba_protein', name: 'Carne', price: 0.0, is_active: true },
+]
+
 const SECOES_VALIDAS = [
+    'destaques',
     'promocoes',
     'combos_individuais',
     'combos_classic',
@@ -29,6 +51,7 @@ const SECOES_VALIDAS = [
     'entradas',
     'yakisoba',
     'bebidas',
+    'molhos_adicionais',
 ]
 
 const MAPA_CATEGORIAS = {
@@ -64,10 +87,15 @@ const LOADING_CARDAPIO = document.querySelector('#loading_cardapio')
 const MENSAGEM_CARDAPIO = document.querySelector('#mensagemCardapio')
 
 const MODAL_ADICIONAIS = document.querySelector('#modal_adicionais')
+const MODAL_TITULO = document.querySelector('#modal_adicionais_titulo')
+const MODAL_GRUPOS = document.querySelector('#modal_grupos_complementos')
+const MODAL_YAKISOBA = document.querySelector('#modal_yakisoba_opcoes')
+const MODAL_ADICIONAIS_PECA = document.querySelector('#modal_adicionais_peca')
+const MODAL_ERRO = document.querySelector('#modal_adicionais_erro')
+const MODAL_PRECO_DINAMICO = document.querySelector('#modal_preco_dinamico')
 const BTN_FECHAR_MODAL = document.querySelector('#fechar_modal')
 const BTN_CONFIRMAR_ADICIONAIS = document.querySelector('#confirmar_adicionais')
 const CAMPO_OBSERVACAO = document.querySelector('#observacao_pedido')
-const ITENS_ADICIONAIS_MODAL = MODAL_ADICIONAIS ? MODAL_ADICIONAIS.querySelectorAll('.adicional__item') : []
 
 const CONTAINER_UNIDADES = document.querySelector('#lista_pecas_unitarias')
 const SPAN_TOTAL_COMBO = document.querySelector('.monte__resumo span')
@@ -92,6 +120,7 @@ function carregarCarrinhoSalvo() {
 
 const carrinho = carregarCarrinhoSalvo()
 const itensMonteCombo = []
+let catalogOptions = OPCOES_CATALOGO_FALLBACK.slice()
 let itemEmSelecao = null
 
 function mostrarAvisoCardapio(elemento, texto) {
@@ -120,6 +149,58 @@ function normalizarTexto(texto) {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .trim()
+}
+
+function obterOpcoesPorTipo(tipo, apenasAtivas) {
+    return catalogOptions.filter((o) => {
+        if (!o || o.type !== tipo) return false
+        if (apenasAtivas && o.is_active === false) return false
+        return true
+    })
+}
+
+function ehYakisobaPuro(item) {
+    if (!item) return false
+    const cat = normalizarTexto(item.category)
+    return cat === 'yakisoba' || cat === 'yakisobas'
+}
+
+function ehPromoYakisoba(item) {
+    if (!item) return false
+    const cat = normalizarTexto(item.category)
+    const nome = normalizarTexto(item.name)
+    return (cat === 'promocoes' || cat === 'promocao') && nome.startsWith('yakisoba')
+}
+
+function obterProteinaPausadaYakisoba(item) {
+    const proteinas = obterOpcoesPorTipo('yakisoba_protein', false)
+    const pausadas = new Map(
+        proteinas.filter((p) => p.is_active === false).map((p) => [normalizarTexto(p.name), p.name])
+    )
+    if (pausadas.size === 0) return null
+
+    if (ehYakisobaPuro(item)) {
+        const nome = normalizarTexto(item.name)
+        if (nome.includes('misto')) {
+            return pausadas.get('frango') || pausadas.get('carne') || null
+        }
+        if (nome.includes('frango')) {
+            return pausadas.get('frango') || null
+        }
+        if (nome.includes('carne')) {
+            return pausadas.get('carne') || null
+        }
+        return null
+    }
+
+    if (ehPromoYakisoba(item)) {
+        const ativas = proteinas.filter((p) => p.is_active !== false)
+        if (proteinas.length > 0 && ativas.length === 0) {
+            return 'Frango/Carne'
+        }
+    }
+
+    return null
 }
 
 function atualizarBarraCarrinho() {
@@ -222,7 +303,6 @@ function resolverUrlImagem(item, idSecao) {
         return imagemFallback
     }
 
-    // Rejeita traversal, contrabarra e caracteres de controle antes de montar qualquer src
     if (/[\x00-\x1F\x7F\\]/.test(urlBruta) || urlBruta.includes('..')) {
         return IMAGEM_PADRAO
     }
@@ -283,41 +363,347 @@ function extrairListaDados(dados) {
     return []
 }
 
+function calcularExtrasAtuaisModal() {
+    let totalExtras = 0
+
+    if (MODAL_GRUPOS) {
+        const seletoresPagos = MODAL_GRUPOS.querySelectorAll('select.grupo__cobertura-paga')
+        for (const sel of seletoresPagos) {
+            if (sel.value && sel.value !== '') {
+                const pieceCount = Number(sel.dataset.pieceCount || 1)
+                const opt = catalogOptions.find((o) => String(o.id) === String(sel.value))
+                const unitPrice = sel.dataset.unitPrice
+                    ? Number(sel.dataset.unitPrice)
+                    : (opt ? Number(opt.price || 1) : 1)
+                totalExtras += unitPrice * pieceCount
+            }
+        }
+    }
+
+    if (MODAL_ADICIONAIS_PECA) {
+        const linhas = MODAL_ADICIONAIS_PECA.querySelectorAll('.adicional__item')
+        for (const linha of linhas) {
+            const spanQtd = linha.querySelector('.contador span')
+            const qtd = Number(spanQtd ? spanQtd.textContent : 0)
+            if (qtd > 0) {
+                totalExtras += Number(linha.dataset.preco || 0) * qtd
+            }
+        }
+    }
+
+    return Number(totalExtras.toFixed(2))
+}
+
+function atualizarPrecoDinamicoModal() {
+    if (!MODAL_PRECO_DINAMICO || !itemEmSelecao) return
+    const total = Number((Number(itemEmSelecao.precoBase || 0) + calcularExtrasAtuaisModal()).toFixed(2))
+    MODAL_PRECO_DINAMICO.textContent = `Total do item: ${formatarMoeda(total)}`
+}
+
+function renderizarModalPersonalizacao(item) {
+    const rawItem = item.rawItem || null
+    const ehYakPuro = rawItem ? ehYakisobaPuro(rawItem) : false
+    const ehYakPromo = rawItem ? ehPromoYakisoba(rawItem) : false
+    const complementosAtivos = obterOpcoesPorTipo('piece_complement', true)
+
+    if (MODAL_TITULO) {
+        MODAL_TITULO.textContent = item.nome ? `Personalizar: ${item.nome}` : 'Personalize seu pedido'
+    }
+    mostrarAvisoCardapio(MODAL_ERRO, '')
+
+    // 1) Grupos de complementos do combo (ex.: Combo Shima Hot, Joy Cream Cheese)
+    if (MODAL_GRUPOS) {
+        MODAL_GRUPOS.replaceChildren()
+        const grupos = rawItem && Array.isArray(rawItem.complement_groups) ? rawItem.complement_groups : []
+        if (grupos.length > 0) {
+            MODAL_GRUPOS.hidden = false
+            const h4 = document.createElement('h4')
+            h4.textContent = 'Complementos das peças do combo'
+            MODAL_GRUPOS.appendChild(h4)
+
+            for (const grupo of grupos) {
+                const bloco = document.createElement('div')
+                bloco.className = 'grupo__complemento'
+                bloco.dataset.groupId = String(grupo.id)
+                bloco.dataset.groupMode = String(grupo.group_mode || 'swap_free')
+
+                const defOptFromApi = grupo.defaultOption || null
+                const defOptLocal = grupo.default_option_id
+                    ? catalogOptions.find((o) => Number(o.id) === Number(grupo.default_option_id))
+                    : null
+                const defOpt = defOptLocal || defOptFromApi
+                const padraoPausado = Boolean(defOpt && defOpt.is_active === false)
+
+                if (grupo.group_mode === 'base_paid_topping') {
+                    const tituloGrupo = document.createElement('strong')
+                    tituloGrupo.className = 'grupo__titulo'
+                    tituloGrupo.textContent = String(grupo.label || 'Peças')
+                    bloco.appendChild(tituloGrupo)
+
+                    if (grupo.allow_remove !== false && defOpt) {
+                        const lblManter = document.createElement('label')
+                        lblManter.className = 'grupo__check'
+                        const chkManter = document.createElement('input')
+                        chkManter.type = 'checkbox'
+                        chkManter.className = 'grupo__manter-base'
+                        chkManter.checked = true
+                        chkManter.dataset.groupId = String(grupo.id)
+                        chkManter.dataset.groupLabel = String(grupo.label || '')
+                        chkManter.dataset.originalName = String(defOpt.name || 'Cream cheese')
+                        lblManter.appendChild(chkManter)
+                        lblManter.appendChild(
+                            document.createTextNode(` Manter ${defOpt.name} (desmarcar = Sem ${defOpt.name}, grátis)`)
+                        )
+                        bloco.appendChild(lblManter)
+                    }
+
+                    const pieceCount = Number(grupo.piece_count || 1)
+                    const unitExtra = grupo.extra_unit_price !== null && grupo.extra_unit_price !== undefined
+                        ? Number(grupo.extra_unit_price)
+                        : 1.0
+                    const custoGrupo = Number((unitExtra * pieceCount).toFixed(2))
+
+                    const lblCob = document.createElement('label')
+                    lblCob.className = 'grupo__label'
+                    lblCob.textContent = `Adicionar cobertura nas ${pieceCount} peças (+ ${formatarMoeda(custoGrupo)}):`
+                    bloco.appendChild(lblCob)
+
+                    const selCob = document.createElement('select')
+                    selCob.className = 'grupo__cobertura-paga'
+                    selCob.dataset.groupId = String(grupo.id)
+                    selCob.dataset.groupLabel = String(grupo.label || '')
+                    selCob.dataset.pieceCount = String(pieceCount)
+                    selCob.dataset.unitPrice = String(unitExtra)
+
+                    const optNenhuma = document.createElement('option')
+                    optNenhuma.value = ''
+                    optNenhuma.textContent = 'Nenhuma cobertura extra (R$ 0,00)'
+                    selCob.appendChild(optNenhuma)
+
+                    for (const comp of complementosAtivos) {
+                        if (defOpt && normalizarTexto(comp.name) === normalizarTexto(defOpt.name)) {
+                            continue
+                        }
+                        const optEl = document.createElement('option')
+                        optEl.value = String(comp.id)
+                        optEl.textContent = `${comp.name} (+ ${formatarMoeda(custoGrupo)})`
+                        selCob.appendChild(optEl)
+                    }
+                    selCob.value = ''
+                    selCob.addEventListener('change', atualizarPrecoDinamicoModal)
+                    bloco.appendChild(selCob)
+                } else {
+                    const lbl = document.createElement('label')
+                    lbl.className = 'grupo__label'
+                    lbl.textContent = `${grupo.label} (troca ou retirada grátis):`
+                    bloco.appendChild(lbl)
+
+                    if (padraoPausado) {
+                        const avisoPausa = document.createElement('p')
+                        avisoPausa.className = 'grupo__aviso-pausa'
+                        avisoPausa.textContent = `Indisponível no momento (${defOpt.name}) — escolha outro complemento ou "Sem complemento".`
+                        bloco.appendChild(avisoPausa)
+                    }
+
+                    const sel = document.createElement('select')
+                    sel.className = 'grupo__select'
+                    sel.dataset.groupId = String(grupo.id)
+                    sel.dataset.groupLabel = String(grupo.label || '')
+                    sel.dataset.defaultId = defOpt ? String(defOpt.id) : ''
+                    sel.dataset.defaultName = defOpt ? String(defOpt.name) : ''
+                    sel.dataset.defaultPaused = padraoPausado ? 'true' : 'false'
+
+                    if (padraoPausado) {
+                        const optPlaceholder = document.createElement('option')
+                        optPlaceholder.value = ''
+                        optPlaceholder.textContent = '-- Escolha um complemento disponível --'
+                        sel.appendChild(optPlaceholder)
+                    }
+
+                    for (const comp of complementosAtivos) {
+                        const optEl = document.createElement('option')
+                        optEl.value = String(comp.id)
+                        const ehPadrao = defOpt && Number(comp.id) === Number(defOpt.id)
+                        optEl.textContent = ehPadrao ? `${comp.name} (Padrão)` : `${comp.name} (Troca grátis)`
+                        sel.appendChild(optEl)
+                    }
+
+                    if (grupo.allow_remove !== false) {
+                        const optRemover = document.createElement('option')
+                        optRemover.value = '__remove__'
+                        optRemover.textContent = 'Sem complemento (Retirar)'
+                        sel.appendChild(optRemover)
+                    }
+
+                    if (padraoPausado) {
+                        sel.value = ''
+                    } else if (defOpt) {
+                        sel.value = String(defOpt.id)
+                    } else if (complementosAtivos.length > 0) {
+                        sel.value = String(complementosAtivos[0].id)
+                    }
+
+                    bloco.appendChild(sel)
+                }
+
+                MODAL_GRUPOS.appendChild(bloco)
+            }
+        } else {
+            MODAL_GRUPOS.hidden = true
+        }
+    }
+
+    // 2) Opções do Yakisoba (legumes ativos/pausados e sabor para Promoções Yakisoba + 10 Hot)
+    if (MODAL_YAKISOBA) {
+        MODAL_YAKISOBA.replaceChildren()
+        if (ehYakPuro || ehYakPromo) {
+            MODAL_YAKISOBA.hidden = false
+            const legumes = obterOpcoesPorTipo('yakisoba_vegetable', false)
+            const proteinas = obterOpcoesPorTipo('yakisoba_protein', false)
+
+            if (ehYakPromo) {
+                const h4Sabor = document.createElement('h4')
+                h4Sabor.textContent = 'Sabor do Yakisoba (obrigatório)'
+                MODAL_YAKISOBA.appendChild(h4Sabor)
+
+                const pausadasProt = new Set(
+                    proteinas.filter((p) => p.is_active === false).map((p) => normalizarTexto(p.name))
+                )
+                const selSabor = document.createElement('select')
+                selSabor.id = 'yakisoba_sabor_select'
+                selSabor.className = 'grupo__select'
+
+                const sabores = [
+                    { nome: 'Frango', req: ['frango'] },
+                    { nome: 'Carne', req: ['carne'] },
+                    { nome: 'Misto', req: ['frango', 'carne'] },
+                ]
+                let primeiroDisponivel = ''
+                for (const s of sabores) {
+                    const bloqueado = s.req.some((r) => pausadasProt.has(r))
+                    const optEl = document.createElement('option')
+                    optEl.value = bloqueado ? '' : s.nome
+                    optEl.disabled = bloqueado
+                    optEl.textContent = bloqueado ? `${s.nome} (Indisponível hoje)` : s.nome
+                    selSabor.appendChild(optEl)
+                    if (!bloqueado && !primeiroDisponivel) {
+                        primeiroDisponivel = s.nome
+                    }
+                }
+                selSabor.value = primeiroDisponivel
+                MODAL_YAKISOBA.appendChild(selSabor)
+            }
+
+            const legumesPausados = legumes.filter((l) => l.is_active === false)
+            if (legumesPausados.length > 0) {
+                const avisoLeg = document.createElement('p')
+                avisoLeg.className = 'grupo__aviso-pausa'
+                avisoLeg.textContent = `Indisponível hoje (vai sem): ${legumesPausados.map((l) => l.name).join(', ')}`
+                MODAL_YAKISOBA.appendChild(avisoLeg)
+            }
+
+            const legumesAtivos = legumes.filter((l) => l.is_active !== false)
+            if (legumesAtivos.length > 0) {
+                const h4Leg = document.createElement('h4')
+                h4Leg.textContent = 'Legumes do Yakisoba (desmarque se quiser retirar — grátis)'
+                MODAL_YAKISOBA.appendChild(h4Leg)
+
+                for (const leg of legumesAtivos) {
+                    const lbl = document.createElement('label')
+                    lbl.className = 'grupo__check'
+                    const chk = document.createElement('input')
+                    chk.type = 'checkbox'
+                    chk.className = 'yakisoba__legume-check'
+                    chk.checked = true
+                    chk.dataset.optionId = String(leg.id)
+                    chk.dataset.optionName = String(leg.name)
+                    lbl.appendChild(chk)
+                    lbl.appendChild(document.createTextNode(` ${leg.name}`))
+                    MODAL_YAKISOBA.appendChild(lbl)
+                }
+            }
+        } else {
+            MODAL_YAKISOBA.hidden = true
+        }
+    }
+
+    // 3) Adicionais extras por peça (escondido nos 9 Yakisobas puros; sem molhos/gengibre/wasabi)
+    if (MODAL_ADICIONAIS_PECA) {
+        MODAL_ADICIONAIS_PECA.replaceChildren()
+        if (!ehYakPuro && complementosAtivos.length > 0) {
+            MODAL_ADICIONAIS_PECA.hidden = false
+            const h4 = document.createElement('h4')
+            h4.textContent = ehYakPromo
+                ? 'Adicionais extras por peça nos 10 Hots (+ R$ 1,00)'
+                : 'Adicionais extras por peça (+ R$ 1,00)'
+            MODAL_ADICIONAIS_PECA.appendChild(h4)
+
+            for (const comp of complementosAtivos) {
+                const linha = document.createElement('div')
+                linha.className = 'adicional__item'
+                linha.dataset.optionId = String(comp.id)
+                linha.dataset.nome = String(comp.name)
+                linha.dataset.preco = String(Number(comp.price || 1).toFixed(2))
+
+                const spanNome = document.createElement('span')
+                spanNome.className = 'adicional__nome'
+                spanNome.textContent = `${comp.name} `
+                const strongPreco = document.createElement('strong')
+                strongPreco.textContent = `+ ${formatarMoeda(comp.price)}`
+                spanNome.appendChild(strongPreco)
+
+                const contador = document.createElement('div')
+                contador.className = 'contador'
+                const btnMenos = document.createElement('button')
+                btnMenos.type = 'button'
+                btnMenos.className = 'btn-menos'
+                btnMenos.textContent = '-'
+                const spanQtd = document.createElement('span')
+                spanQtd.textContent = '0'
+                const btnMais = document.createElement('button')
+                btnMais.type = 'button'
+                btnMais.className = 'btn-mais'
+                btnMais.textContent = '+'
+
+                btnMais.addEventListener('click', () => {
+                    spanQtd.textContent = String(Number(spanQtd.textContent) + 1)
+                    atualizarPrecoDinamicoModal()
+                })
+                btnMenos.addEventListener('click', () => {
+                    const atual = Number(spanQtd.textContent)
+                    if (atual > 0) {
+                        spanQtd.textContent = String(atual - 1)
+                        atualizarPrecoDinamicoModal()
+                    }
+                })
+
+                contador.appendChild(btnMenos)
+                contador.appendChild(spanQtd)
+                contador.appendChild(btnMais)
+                linha.appendChild(spanNome)
+                linha.appendChild(contador)
+                MODAL_ADICIONAIS_PECA.appendChild(linha)
+            }
+        } else {
+            MODAL_ADICIONAIS_PECA.hidden = true
+        }
+    }
+
+    atualizarPrecoDinamicoModal()
+}
+
 function abrirModalAdicionais(item) {
     if (!MODAL_ADICIONAIS) return
     itemEmSelecao = item
 
-    for (const linha of ITENS_ADICIONAIS_MODAL) {
-        const spanQtd = linha.querySelector('.contador span')
-        if (spanQtd) spanQtd.textContent = '0'
-    }
+    renderizarModalPersonalizacao(item)
+
     if (CAMPO_OBSERVACAO) {
         CAMPO_OBSERVACAO.value = ''
     }
 
     if (typeof MODAL_ADICIONAIS.showModal === 'function') {
         MODAL_ADICIONAIS.showModal()
-    }
-}
-
-for (const linha of ITENS_ADICIONAIS_MODAL) {
-    const btnMenos = linha.querySelector('.btn-menos')
-    const btnMais = linha.querySelector('.btn-mais')
-    const spanQtd = linha.querySelector('.contador span')
-
-    if (btnMais && spanQtd) {
-        btnMais.addEventListener('click', () => {
-            spanQtd.textContent = String(Number(spanQtd.textContent) + 1)
-        })
-    }
-
-    if (btnMenos && spanQtd) {
-        btnMenos.addEventListener('click', () => {
-            const atual = Number(spanQtd.textContent)
-            if (atual > 0) {
-                spanQtd.textContent = String(atual - 1)
-            }
-        })
     }
 }
 
@@ -332,27 +718,158 @@ if (BTN_FECHAR_MODAL && MODAL_ADICIONAIS) {
 if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
     BTN_CONFIRMAR_ADICIONAIS.addEventListener('click', () => {
         if (!itemEmSelecao) return
+        mostrarAvisoCardapio(MODAL_ERRO, '')
 
-        let totalAdicionais = 0
+        const rawItem = itemEmSelecao.rawItem || null
+        const customizations = []
+        const customizationsResumo = []
         const adicionaisEscolhidos = []
         const adicionaisDetalhados = []
+        let totalExtras = 0
 
-        for (const linha of ITENS_ADICIONAIS_MODAL) {
-            const spanQtd = linha.querySelector('.contador span')
-            const qtd = Number(spanQtd ? spanQtd.textContent : 0)
-            if (qtd > 0) {
-                const precoUnitario = Number(linha.dataset.preco)
-                const nomeAdicional = String(linha.dataset.nome || '')
-                totalAdicionais += precoUnitario * qtd
-                adicionaisEscolhidos.push(`${qtd}x ${nomeAdicional}`)
-                adicionaisDetalhados.push({
-                    name: nomeAdicional,
-                    quantity: qtd,
+        // 1) Coleta personalizações dos grupos do combo
+        if (MODAL_GRUPOS && !MODAL_GRUPOS.hidden) {
+            const seletoresTroca = MODAL_GRUPOS.querySelectorAll('select.grupo__select')
+            for (const sel of seletoresTroca) {
+                const val = String(sel.value || '')
+                const groupId = Number(sel.dataset.groupId)
+                const groupLabel = sel.dataset.groupLabel || ''
+                const defaultId = sel.dataset.defaultId || ''
+                const defaultPaused = sel.dataset.defaultPaused === 'true'
+
+                if (!val) {
+                    mostrarAvisoCardapio(
+                        MODAL_ERRO,
+                        `Escolha um complemento disponível ou "Sem complemento" para "${groupLabel}".`
+                    )
+                    return
+                }
+
+                if (val === '__remove__') {
+                    customizations.push({
+                        group_id: groupId,
+                        customization_type: 'remove',
+                    })
+                    customizationsResumo.push(`${groupLabel} -> SEM complemento`)
+                } else if (defaultPaused || val !== defaultId) {
+                    const opt = catalogOptions.find((o) => String(o.id) === val)
+                    const optName = opt ? opt.name : val
+                    customizations.push({
+                        group_id: groupId,
+                        customization_type: 'swap',
+                        option_id: Number(val),
+                        option_name: optName,
+                    })
+                    customizationsResumo.push(`${groupLabel} -> TROCAR p/ ${optName}`)
+                }
+            }
+
+            const checksManterBase = MODAL_GRUPOS.querySelectorAll('input.grupo__manter-base')
+            for (const chk of checksManterBase) {
+                if (!chk.checked) {
+                    const groupId = Number(chk.dataset.groupId)
+                    const groupLabel = chk.dataset.groupLabel || ''
+                    const origName = chk.dataset.originalName || 'Cream cheese'
+                    customizations.push({
+                        group_id: groupId,
+                        customization_type: 'remove',
+                    })
+                    customizationsResumo.push(`${groupLabel} -> SEM ${origName}`)
+                }
+            }
+
+            const seletoresCobPaga = MODAL_GRUPOS.querySelectorAll('select.grupo__cobertura-paga')
+            for (const sel of seletoresCobPaga) {
+                const val = String(sel.value || '')
+                if (!val) continue
+                const groupId = Number(sel.dataset.groupId)
+                const groupLabel = sel.dataset.groupLabel || ''
+                const pieceCount = Number(sel.dataset.pieceCount || 1)
+                const unitPrice = Number(sel.dataset.unitPrice || 1)
+                const opt = catalogOptions.find((o) => String(o.id) === val)
+                const optName = opt ? opt.name : val
+                const subtotalGrupo = Number((unitPrice * pieceCount).toFixed(2))
+                totalExtras += subtotalGrupo
+                customizations.push({
+                    group_id: groupId,
+                    customization_type: 'paid_group_topping',
+                    option_id: Number(val),
+                    option_name: optName,
                 })
+                customizationsResumo.push(`${groupLabel} -> + ${optName} (+${formatarMoeda(subtotalGrupo)})`)
             }
         }
 
-        const precoUnitarioFinal = itemEmSelecao.precoBase + totalAdicionais
+        // 2) Coleta opções do Yakisoba
+        if (MODAL_YAKISOBA && !MODAL_YAKISOBA.hidden) {
+            const selSabor = MODAL_YAKISOBA.querySelector('#yakisoba_sabor_select')
+            if (selSabor) {
+                if (!selSabor.value) {
+                    mostrarAvisoCardapio(MODAL_ERRO, 'Selecione um sabor disponível para o Yakisoba.')
+                    return
+                }
+                customizations.push({
+                    customization_type: 'yakisoba_flavor',
+                    value: selSabor.value,
+                })
+                customizationsResumo.push(`Sabor: ${selSabor.value}`)
+            }
+
+            const checksLegumes = MODAL_YAKISOBA.querySelectorAll('input.yakisoba__legume-check')
+            for (const chk of checksLegumes) {
+                if (!chk.checked) {
+                    const optId = Number(chk.dataset.optionId)
+                    const optName = chk.dataset.optionName || ''
+                    customizations.push({
+                        customization_type: 'yakisoba_remove_veg',
+                        option_id: optId,
+                        option_name: optName,
+                    })
+                    customizationsResumo.push(`Sem ${optName}`)
+                }
+            }
+
+            const legumesPausados = obterOpcoesPorTipo('yakisoba_vegetable', false).filter(
+                (l) => l.is_active === false
+            )
+            for (const lp of legumesPausados) {
+                customizationsResumo.push(`Sem ${lp.name} (indisponível hoje)`)
+            }
+        }
+
+        // 3) Coleta adicionais extras por peça (+ R$ 1,00)
+        const linhasExtras = MODAL_ADICIONAIS_PECA
+            ? MODAL_ADICIONAIS_PECA.querySelectorAll('.adicional__item')
+            : []
+        for (const linha of linhasExtras) {
+            const spanQtd = linha.querySelector('.contador span')
+            const qtd = Number(spanQtd ? spanQtd.textContent : 0)
+            if (qtd > 0) {
+                const precoUnitario = Number(linha.dataset.preco || 0)
+                const nomeAdicional = String(linha.dataset.nome || '')
+                const optId = Number(linha.dataset.optionId || 0)
+                totalExtras += precoUnitario * qtd
+
+                if (itemEmSelecao.id && rawItem) {
+                    customizations.push({
+                        customization_type: 'extra_piece',
+                        ...(optId > 0 ? { option_id: optId } : {}),
+                        option_name: nomeAdicional,
+                        quantity: qtd,
+                    })
+                    customizationsResumo.push(`+ ${qtd}x ${nomeAdicional} (extra)`)
+                } else {
+                    adicionaisEscolhidos.push(`${qtd}x ${nomeAdicional}`)
+                    adicionaisDetalhados.push({
+                        ...(optId > 0 ? { catalog_option_id: optId } : {}),
+                        name: nomeAdicional,
+                        quantity: qtd,
+                    })
+                }
+            }
+        }
+
+        const precoUnitarioFinal = Number((Number(itemEmSelecao.precoBase || 0) + totalExtras).toFixed(2))
         const pedidoFinal = {
             id: Date.now(),
             menu_item_id: itemEmSelecao.id || null,
@@ -362,6 +879,8 @@ if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
             precoTotal: precoUnitarioFinal,
             adicionais: adicionaisEscolhidos,
             adicionaisDetalhados,
+            customizations,
+            customizationsResumo,
             pecasCombo: itemEmSelecao.pecasCombo || [],
             pecasComboDetalhadas: itemEmSelecao.pecasComboDetalhadas || [],
             observacao: CAMPO_OBSERVACAO ? CAMPO_OBSERVACAO.value.trim() : '',
@@ -390,8 +909,9 @@ function adicionarBebidaDireto(item) {
     for (const entrada of carrinho) {
         const mesmoMenuId = Number(entrada.menu_item_id) === idItem
         const semAdicionais = !Array.isArray(entrada.adicionais) || entrada.adicionais.length === 0
+        const semCustom = !Array.isArray(entrada.customizations) || entrada.customizations.length === 0
         const semObservacao = !entrada.observacao || !String(entrada.observacao).trim()
-        if (mesmoMenuId && semAdicionais && semObservacao) {
+        if (mesmoMenuId && semAdicionais && semCustom && semObservacao) {
             itemExistente = entrada
             break
         }
@@ -401,7 +921,7 @@ function adicionarBebidaDireto(item) {
         const novaQtd = Number(itemExistente.quantidade || 1) + 1
         itemExistente.quantidade = novaQtd
         itemExistente.precoUnitario = precoSeguro
-        itemExistente.precoTotal = precoSeguro * novaQtd
+        itemExistente.precoTotal = Number((precoSeguro * novaQtd).toFixed(2))
     } else {
         carrinho.push({
             id: Date.now(),
@@ -412,6 +932,8 @@ function adicionarBebidaDireto(item) {
             precoTotal: precoSeguro,
             adicionais: [],
             adicionaisDetalhados: [],
+            customizations: [],
+            customizationsResumo: [],
             pecasCombo: [],
             pecasComboDetalhadas: [],
             observacao: '',
@@ -421,7 +943,58 @@ function adicionarBebidaDireto(item) {
     salvarCarrinho()
 }
 
-function criarCardItem(item, idSecao) {
+function adicionarAdicionalAvulsoDireto(opt) {
+    const optId = Number(opt.id || 0)
+    const nomeOpt = String(opt.name || '')
+    const precoOpt = Number(opt.price || 0)
+    const precoSeguro = Number.isFinite(precoOpt) ? precoOpt : 0
+
+    let existente = null
+    for (const entrada of carrinho) {
+        if (
+            entrada.isStandaloneAddon &&
+            normalizarTexto(entrada.nome) === normalizarTexto(nomeOpt)
+        ) {
+            existente = entrada
+            break
+        }
+    }
+
+    if (existente) {
+        const novaQtd = Number(existente.quantidade || 1) + 1
+        existente.quantidade = novaQtd
+        existente.precoUnitario = precoSeguro
+        existente.precoTotal = Number((precoSeguro * novaQtd).toFixed(2))
+    } else {
+        carrinho.push({
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            menu_item_id: null,
+            isStandaloneAddon: true,
+            catalog_option_id: optId || null,
+            nome: nomeOpt,
+            quantidade: 1,
+            precoUnitario: precoSeguro,
+            precoTotal: precoSeguro,
+            adicionais: [],
+            adicionaisDetalhados: [
+                {
+                    ...(optId > 0 ? { catalog_option_id: optId } : {}),
+                    name: nomeOpt,
+                    quantity: 1,
+                },
+            ],
+            customizations: [],
+            customizationsResumo: [],
+            pecasCombo: [],
+            pecasComboDetalhadas: [],
+            observacao: '',
+        })
+    }
+
+    salvarCarrinho()
+}
+
+function criarCardItem(item, idSecao, opcoesCard = {}) {
     const textoNomeNormalizado = normalizarTexto(item.name)
     const jaInformaQuantidade =
         textoNomeNormalizado.includes('peca') || textoNomeNormalizado.includes('unidade')
@@ -433,13 +1006,16 @@ function criarCardItem(item, idSecao) {
 
     const ehBebida = idSecao === 'bebidas'
     const temEstoqueDefinido = item.stock !== null && item.stock !== undefined
-    const indisponivel = temEstoqueDefinido && Number(item.stock) <= 0
+    const semEstoque = temEstoqueDefinido && Number(item.stock) <= 0
+    const proteinaPausada = obterProteinaPausadaYakisoba(item)
+    const indisponivel = semEstoque || Boolean(proteinaPausada)
+
     const imagemFallback = obterImagemPadraoItem(item, idSecao)
     const urlImagem = resolverUrlImagem(item, idSecao)
-    // Bebidas sem foto própria não exibem foto de sushi como fallback
     const mostrarImagem = !ehBebida || urlImagem !== imagemFallback
 
     const card = document.createElement('article')
+    card.dataset.menuItemId = String(item.id || '')
     if (indisponivel) {
         card.classList.add('card--indisponivel')
     }
@@ -462,10 +1038,22 @@ function criarCardItem(item, idSecao) {
         card.appendChild(img)
     }
 
+    if (opcoesCard.rank && !indisponivel) {
+        const seloRank = document.createElement('span')
+        seloRank.className = 'badge__destaque'
+        seloRank.textContent =
+            Number(opcoesCard.rank) === 1
+                ? '#1 Mais pedido'
+                : `#${opcoesCard.rank} Destaque`
+        card.appendChild(seloRank)
+    }
+
     if (indisponivel) {
         const seloIndisponivel = document.createElement('span')
         seloIndisponivel.className = 'badge__indisponivel'
-        seloIndisponivel.textContent = 'Indisponível'
+        seloIndisponivel.textContent = proteinaPausada
+            ? `Indisponível hoje (${proteinaPausada})`
+            : 'Indisponível'
         card.appendChild(seloIndisponivel)
     }
 
@@ -473,7 +1061,17 @@ function criarCardItem(item, idSecao) {
     titulo.textContent = `${String(item.name || '')}${sufixoQuantidade}`
 
     const descricao = document.createElement('p')
-    descricao.textContent = String(item.ingredients || item.description || '')
+    let textoDesc = String(item.ingredients || item.description || '')
+    if (ehYakisobaPuro(item) || ehPromoYakisoba(item)) {
+        const legumesPausados = obterOpcoesPorTipo('yakisoba_vegetable', false).filter(
+            (l) => l.is_active === false
+        )
+        if (legumesPausados.length > 0) {
+            const aviso = `Indisponível hoje: ${legumesPausados.map((l) => l.name).join(', ')}.`
+            textoDesc = textoDesc ? `${textoDesc} (${aviso})` : aviso
+        }
+    }
+    descricao.textContent = textoDesc
 
     const rodape = document.createElement('div')
     rodape.className = 'card__rodape'
@@ -509,6 +1107,7 @@ function criarCardItem(item, idSecao) {
             id: item.id,
             nome: String(item.name || ''),
             precoBase: Number(item.price),
+            rawItem: item,
         })
     })
 
@@ -522,11 +1121,109 @@ function criarCardItem(item, idSecao) {
     return card
 }
 
+function renderizarMolhosEAdicionais() {
+    const secao = document.getElementById('molhos_adicionais')
+    if (!secao) return
+    const h2 = secao.querySelector('h2')
+    secao.replaceChildren()
+    if (h2) secao.appendChild(h2)
+
+    const avulsos = obterOpcoesPorTipo('standalone_addon', true)
+    if (avulsos.length === 0) {
+        const vazio = document.createElement('p')
+        vazio.className = 'usuario__aviso'
+        vazio.textContent = 'Nenhum molho ou adicional avulso disponível no momento.'
+        secao.appendChild(vazio)
+        return
+    }
+
+    for (const opt of avulsos) {
+        const card = document.createElement('article')
+        card.className = 'card__adicional-avulso'
+        card.dataset.optionId = String(opt.id || '')
+        card.dataset.optionName = String(opt.name || '')
+
+        const titulo = document.createElement('h3')
+        titulo.textContent = String(opt.name || '')
+
+        const desc = document.createElement('p')
+        desc.textContent = 'Adicional avulso — adicione diretamente ao seu pedido.'
+
+        const rodape = document.createElement('div')
+        rodape.className = 'card__rodape'
+
+        const preco = document.createElement('span')
+        preco.textContent = formatarMoeda(opt.price)
+
+        let timerFb = null
+        const btnAdd = document.createElement('button')
+        btnAdd.type = 'button'
+        btnAdd.textContent = 'Adicionar'
+        btnAdd.addEventListener('click', () => {
+            adicionarAdicionalAvulsoDireto(opt)
+            btnAdd.textContent = 'Adicionado!'
+            if (timerFb) clearTimeout(timerFb)
+            timerFb = setTimeout(() => {
+                btnAdd.textContent = 'Adicionar'
+                timerFb = null
+            }, 1000)
+        })
+
+        rodape.appendChild(preco)
+        rodape.appendChild(btnAdd)
+        card.appendChild(titulo)
+        card.appendChild(desc)
+        card.appendChild(rodape)
+        secao.appendChild(card)
+    }
+}
+
+async function carregarOpcoesCatalogo() {
+    const res = await requisicaoApi('/catalog-options', { method: 'GET' })
+    if (res && res.ok && res.dados) {
+        const lista = extrairListaDados(res.dados)
+        if (lista.length > 0) {
+            catalogOptions = lista
+        }
+    }
+    renderizarMolhosEAdicionais()
+}
+
+async function carregarDestaques(itensFallback = []) {
+    const secaoDestaques = document.getElementById('destaques')
+    if (!secaoDestaques) return
+    const h2 = secaoDestaques.querySelector('h2')
+    secaoDestaques.replaceChildren()
+    if (h2) secaoDestaques.appendChild(h2)
+
+    let destaques = []
+    const res = await requisicaoApi('/menu/destaques?limit=8', { method: 'GET' })
+    if (res && res.ok && res.dados) {
+        destaques = extrairListaDados(res.dados)
+    }
+
+    if (destaques.length === 0 && Array.isArray(itensFallback) && itensFallback.length > 0) {
+        destaques = itensFallback
+            .filter((it) => {
+                const cat = normalizarTexto(it.category)
+                return cat.includes('combo') || (cat.includes('promoc') && normalizarTexto(it.name).includes('combo'))
+            })
+            .slice(0, 8)
+            .map((it, idx) => ({ ...it, highlight_rank: idx + 1 }))
+    }
+
+    destaques.forEach((item, idx) => {
+        const rank = Number(item.highlight_rank || idx + 1)
+        const idSecaoOriginal = MAPA_CATEGORIAS[normalizarTexto(item.category)] || 'destaques'
+        secaoDestaques.appendChild(criarCardItem(item, idSecaoOriginal, { rank }))
+    })
+}
+
 async function carregarCardapio() {
     const res = await requisicaoApi('/menu', { method: 'GET' })
     if (!res.ok || !res.dados) {
         mostrarAvisoCardapio(MENSAGEM_CARDAPIO, 'Não foi possível carregar o cardápio no momento. Tente novamente.')
-        return
+        return []
     }
 
     const itens = extrairListaDados(res.dados)
@@ -537,6 +1234,7 @@ async function carregarCardapio() {
         if (!secao) continue
         secao.appendChild(criarCardItem(item, idSecao))
     }
+    return itens
 }
 
 function atualizarTotalCombo() {
@@ -707,12 +1405,12 @@ function normalizarIdSecao(idBruto) {
     if (SECOES_VALIDAS.includes(alvo)) {
         return alvo
     }
-    return 'promocoes'
+    return 'destaques'
 }
 
 function obterSecaoDaUrl() {
     if (!window.location || typeof window.location.hash !== 'string') {
-        return 'promocoes'
+        return 'destaques'
     }
     return normalizarIdSecao(window.location.hash)
 }
@@ -822,7 +1520,11 @@ async function inicializarContextoMesaQr() {
 async function inicializarPagina() {
     atualizarBarraCarrinho()
     abrirSecao(obterSecaoDaUrl())
-    await Promise.allSettled([inicializarContextoMesaQr(), carregarCardapio(), carregarMonteSeuCombo()])
+    // Carrega opções primeiro para que cards de Yakisoba e Molhos já reflitam pausas imediatamente
+    await Promise.allSettled([inicializarContextoMesaQr(), carregarOpcoesCatalogo()])
+    const [resMenu] = await Promise.allSettled([carregarCardapio(), carregarMonteSeuCombo()])
+    const itensMenu = resMenu && resMenu.status === 'fulfilled' ? resMenu.value : []
+    await carregarDestaques(itensMenu).catch(() => {})
     if (LOADING_CARDAPIO) {
         LOADING_CARDAPIO.hidden = true
     }

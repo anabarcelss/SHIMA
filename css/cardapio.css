@@ -350,6 +350,75 @@ dialog h4 {
     font-size: 0.85rem;
 }
 
+.badge__destaque {
+    display: inline-block;
+    align-self: flex-start;
+    margin-bottom: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--dourado-buttom);
+    color: var(--cor-de-fundo);
+    font-family: Poppins, sans-serif;
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
+.grupo__complemento {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(168, 130, 66, 0.25);
+}
+
+.grupo__titulo,
+.grupo__label {
+    font-size: 0.82rem;
+    color: var(--branco-destaque);
+}
+
+.grupo__select,
+.grupo__cobertura-paga {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(168, 130, 66, 0.45);
+    background: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    font-family: Poppins, sans-serif;
+    font-size: 0.84rem;
+}
+
+.grupo__check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.82rem;
+    color: var(--branco-destaque);
+    cursor: pointer;
+}
+
+.grupo__aviso-pausa {
+    margin: 4px 0;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: rgba(220, 38, 38, 0.16);
+    border: 1px solid rgba(220, 38, 38, 0.45);
+    color: #fca5a5;
+    font-size: 0.78rem;
+}
+
+.modal__preco__resumo {
+    margin: 10px 0 4px;
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--dourado-texto);
+    text-align: right;
+}
+
 .adicional__nome {
     display: flex;
     flex-direction: column;

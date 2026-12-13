@@ -737,10 +737,17 @@ function extrairItensApiDoCarrinho(itens) {
         const qtd = Number(item.quantidade || 1)
         const menuItemId = Number(item.menu_item_id)
         if (Number.isInteger(menuItemId) && menuItemId > 0) {
-            orderItemsApi.push({
+            const entry = {
                 menu_item_id: menuItemId,
                 quantity: qtd,
-            })
+            }
+            if (typeof item.observacao === 'string' && item.observacao.trim()) {
+                entry.notes = item.observacao.trim().slice(0, 255)
+            }
+            if (Array.isArray(item.customizations) && item.customizations.length > 0) {
+                entry.customizations = item.customizations
+            }
+            orderItemsApi.push(entry)
         }
 
         if (Array.isArray(item.pecasComboDetalhadas)) {
@@ -762,9 +769,11 @@ function extrairItensApiDoCarrinho(itens) {
                     ? adicional.name.trim()
                     : ''
                 const addonQtd = Number(adicional && adicional.quantity ? adicional.quantity : 0)
-                if (nomeAdicional && Number.isInteger(addonQtd) && addonQtd > 0) {
+                const optId = Number(adicional && adicional.catalog_option_id)
+                if ((nomeAdicional || (Number.isInteger(optId) && optId > 0)) && Number.isInteger(addonQtd) && addonQtd > 0) {
                     addonsApi.push({
-                        name: nomeAdicional,
+                        ...(Number.isInteger(optId) && optId > 0 ? { catalog_option_id: optId } : {}),
+                        ...(nomeAdicional ? { name: nomeAdicional } : {}),
                         quantity: addonQtd * qtd,
                     })
                 }
@@ -776,8 +785,8 @@ function extrairItensApiDoCarrinho(itens) {
 }
 
 function carrinhoTemItensValidos(itens) {
-    const { orderItemsApi, unitItemsApi } = extrairItensApiDoCarrinho(itens)
-    return orderItemsApi.length > 0 || unitItemsApi.length > 0
+    const { orderItemsApi, unitItemsApi, addonsApi } = extrairItensApiDoCarrinho(itens)
+    return orderItemsApi.length > 0 || unitItemsApi.length > 0 || addonsApi.length > 0
 }
 
 const promessaEnderecos =
@@ -818,7 +827,7 @@ async function enviarPedidoMesaQr() {
         return
     }
     const { orderItemsApi, unitItemsApi, addonsApi } = extrairItensApiDoCarrinho(carrinho)
-    if (orderItemsApi.length === 0 && unitItemsApi.length === 0) {
+    if (orderItemsApi.length === 0 && unitItemsApi.length === 0 && addonsApi.length === 0) {
         if (MENSAGEM_MESA_PAGAMENTO) {
             MENSAGEM_MESA_PAGAMENTO.textContent = 'Adicione ao menos um item válido antes de enviar.'
             MENSAGEM_MESA_PAGAMENTO.className = 'mensagem__form erro'
@@ -827,6 +836,10 @@ async function enviarPedidoMesaQr() {
     }
 
     const obsCliente = INPUT_OBS_MESA_CLIENTE ? INPUT_OBS_MESA_CLIENTE.value.trim() : ''
+    const obsItensMesa = carrinho
+        .filter((it) => !it.menu_item_id && typeof it.observacao === 'string' && it.observacao.trim())
+        .map((it) => `${it.nome}: ${it.observacao.trim()}`)
+    const obsMesaFinal = [...obsItensMesa, ...(obsCliente ? [obsCliente] : [])].join(' | ').slice(0, 1000)
     const payload = {
         table_number: mesaQrCheckoutAtiva.table_number,
         table_token: mesaQrCheckoutAtiva.table_token,
@@ -836,7 +849,7 @@ async function enviarPedidoMesaQr() {
         ...(orderItemsApi.length > 0 ? { order_items: orderItemsApi } : {}),
         ...(unitItemsApi.length > 0 ? { unit_items: unitItemsApi } : {}),
         ...(addonsApi.length > 0 ? { addons: addonsApi } : {}),
-        ...(obsCliente ? { notes: obsCliente } : {}),
+        ...(obsMesaFinal ? { notes: obsMesaFinal } : {}),
     }
 
     enviando = true
@@ -881,7 +894,7 @@ async function enviarPedido(comoEncomenda) {
     if (enviando || carrinho.length === 0) return
 
     const { orderItemsApi, unitItemsApi, addonsApi } = extrairItensApiDoCarrinho(carrinho)
-    if (orderItemsApi.length === 0 && unitItemsApi.length === 0) {
+    if (orderItemsApi.length === 0 && unitItemsApi.length === 0 && addonsApi.length === 0) {
         mostrarMensagemPagamento(
             'Seu carrinho não possui itens válidos. Adicione novamente pelo cardápio.',
             'erro'
@@ -892,6 +905,13 @@ async function enviarPedido(comoEncomenda) {
     await promessaEnderecos
 
     const tipoPedido = obterTipoPedidoSelecionado()
+    if (tipoPedido === 'delivery' && orderItemsApi.length === 0 && unitItemsApi.length === 0 && addonsApi.length > 0) {
+        mostrarMensagemPagamento(
+            'Para entregas (Delivery), adicione pelo menos um combo, prato ou peça do cardápio além dos molhos/adicionais.',
+            'erro'
+        )
+        return
+    }
     if (!usuarioNaoAutenticado && tipoPedido === 'delivery' && !obterEnderecoSelecionado()) {
         mostrarMensagemPagamento('Selecione ou cadastre um endereço de entrega para continuar.', 'erro')
         if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = false

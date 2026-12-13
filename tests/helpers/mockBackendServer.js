@@ -257,6 +257,41 @@ const ADDON_CATALOG = {
     Gambei: 1.0,
     'Geleia de morango': 1.0,
     'Geleia de pimenta': 1.0,
+    Doritos: 1.0,
+}
+
+const DEFAULT_MOCK_CATALOG_OPTIONS = [
+    { id: 1, type: 'piece_complement', name: 'Cream cheese', price: 1.0, is_active: true, sort_order: 1 },
+    { id: 2, type: 'piece_complement', name: 'Açúcar mascavo', price: 1.0, is_active: true, sort_order: 2 },
+    { id: 3, type: 'piece_complement', name: 'Alho-poró', price: 1.0, is_active: true, sort_order: 3 },
+    { id: 4, type: 'piece_complement', name: 'Cenoura frita', price: 1.0, is_active: true, sort_order: 4 },
+    { id: 5, type: 'piece_complement', name: 'Gambei', price: 1.0, is_active: true, sort_order: 5 },
+    { id: 6, type: 'piece_complement', name: 'Geleia de morango', price: 1.0, is_active: true, sort_order: 6 },
+    { id: 7, type: 'piece_complement', name: 'Geleia de pimenta', price: 1.0, is_active: true, sort_order: 7 },
+    { id: 8, type: 'piece_complement', name: 'Doritos', price: 1.0, is_active: true, sort_order: 8 },
+    { id: 9, type: 'standalone_addon', name: 'Molho tarê', price: 3.0, is_active: true, sort_order: 1 },
+    { id: 10, type: 'standalone_addon', name: 'Molho shoyo', price: 3.0, is_active: true, sort_order: 2 },
+    { id: 11, type: 'standalone_addon', name: 'Gengibre', price: 4.0, is_active: true, sort_order: 3 },
+    { id: 12, type: 'standalone_addon', name: 'Wasabi', price: 4.0, is_active: true, sort_order: 4 },
+    { id: 13, type: 'yakisoba_vegetable', name: 'Brócolis', price: 0.0, is_active: true, sort_order: 1 },
+    { id: 14, type: 'yakisoba_vegetable', name: 'Couve-flor', price: 0.0, is_active: true, sort_order: 2 },
+    { id: 15, type: 'yakisoba_vegetable', name: 'Repolho', price: 0.0, is_active: true, sort_order: 3 },
+    { id: 16, type: 'yakisoba_vegetable', name: 'Cenoura', price: 0.0, is_active: true, sort_order: 4 },
+    { id: 17, type: 'yakisoba_protein', name: 'Frango', price: 0.0, is_active: true, sort_order: 1 },
+    { id: 18, type: 'yakisoba_protein', name: 'Carne', price: 0.0, is_active: true, sort_order: 2 },
+]
+
+function inferMockUnitOptionName(unitName, options) {
+    const normUnit = normalizarSemAcentoMock(unitName).replace(/-/g, ' ').replace(/\s+/g, ' ').trim()
+    if (!normUnit) return null
+    const comps = (options || [])
+        .filter((o) => o.type === 'piece_complement')
+        .sort((a, b) => String(b.name).length - String(a.name).length)
+    for (const opt of comps) {
+        const normOpt = normalizarSemAcentoMock(opt.name).replace(/-/g, ' ').replace(/\s+/g, ' ').trim()
+        if (normOpt && normUnit.includes(normOpt)) return opt
+    }
+    return null
 }
 
 function cleanDigits(val) {
@@ -358,6 +393,11 @@ async function createMockBackendServer(initialOptions = {}) {
         units: Array.isArray(initialOptions.units)
             ? initialOptions.units
             : UNITS_PADRAO.map((unit) => ({ ...unit })),
+        catalogOptions: Array.isArray(initialOptions.catalogOptions)
+            ? initialOptions.catalogOptions.map((o) => ({ ...o }))
+            : DEFAULT_MOCK_CATALOG_OPTIONS.map((o) => ({ ...o })),
+        nextCatalogOptionId: 50,
+        nextComplementGroupId: 50,
         menuImages: Array.isArray(initialOptions.menuImages) ? [...initialOptions.menuImages] : [],
         addresses: Array.isArray(initialOptions.addresses) ? [...initialOptions.addresses] : [],
         orders: [],
@@ -1016,7 +1056,216 @@ async function createMockBackendServer(initialOptions = {}) {
                         : [],
                     unit_items: Array.isArray(order.unit_items) ? order.unit_items : [],
                     addons: Array.isArray(order.addons) ? order.addons : [],
+                    order_addons: Array.isArray(order.order_addons)
+                        ? order.order_addons
+                        : Array.isArray(order.addons)
+                          ? order.addons
+                          : [],
                 }
+            }
+
+            const enrichMenuItemWithGroups = (item) => {
+                const extras = state.menuImages
+                    .filter((img) => img.menu_item_id === item.id)
+                    .sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)) || a.id - b.id)
+                const groups = Array.isArray(item.complement_groups)
+                    ? item.complement_groups.map((g) => {
+                          const defOpt = g.default_option_id
+                              ? state.catalogOptions.find((o) => Number(o.id) === Number(g.default_option_id)) || null
+                              : null
+                          return {
+                              ...g,
+                              defaultOption: defOpt ? { ...defOpt } : null,
+                          }
+                      })
+                    : []
+                return {
+                    is_featured: false,
+                    featured_order: null,
+                    ...item,
+                    complement_groups: groups,
+                    images: extras.length > 0 ? extras : [...(item.images || [])],
+                }
+            }
+
+            // /catalog-options e /catalog-options/:id(/toggle)
+            if (cleanPath === '/catalog-options') {
+                if (req.method === 'GET') {
+                    const parsedUrl = new URL(req.url || '/catalog-options', 'http://localhost')
+                    const typeFilter = parsedUrl.searchParams.get('type')
+                    const activeOnly = parsedUrl.searchParams.get('active_only') === 'true'
+                    let list = state.catalogOptions.map((o) => ({ ...o }))
+                    if (typeFilter) list = list.filter((o) => o.type === typeFilter)
+                    if (activeOnly) list = list.filter((o) => o.is_active !== false)
+                    list.sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0) || a.id - b.id)
+                    sendJson(res, 200, list)
+                    return
+                }
+                if (req.method === 'POST') {
+                    if (!requireAdmin()) return
+                    const validTypes = ['piece_complement', 'standalone_addon', 'yakisoba_vegetable', 'yakisoba_protein']
+                    if (!body || !validTypes.includes(body.type) || !String(body.name || '').trim()) {
+                        sendJson(res, 400, { msg: 'Dados da opção de catálogo inválidos', status: 400 })
+                        return
+                    }
+                    const nova = {
+                        id: state.nextCatalogOptionId++,
+                        type: body.type,
+                        name: String(body.name).trim(),
+                        price: Number(Number(body.price || 0).toFixed(2)),
+                        is_active: body.is_active !== false,
+                        sort_order: Number(body.sort_order || state.catalogOptions.length + 1),
+                    }
+                    state.catalogOptions.push(nova)
+                    sendJson(res, 201, { ...nova })
+                    return
+                }
+            }
+
+            const catOptToggleMatch = cleanPath.match(/^\/catalog-options\/(\d+)\/toggle$/)
+            if (catOptToggleMatch && req.method === 'PATCH') {
+                if (!requireAdmin()) return
+                const optId = Number(catOptToggleMatch[1])
+                const opt = state.catalogOptions.find((o) => Number(o.id) === optId)
+                if (!opt) {
+                    sendJson(res, 404, { msg: 'Opção não encontrada', status: 404 })
+                    return
+                }
+                opt.is_active = body && body.is_active !== undefined ? Boolean(body.is_active) : !opt.is_active
+                sendJson(res, 200, { ...opt })
+                return
+            }
+
+            const catOptMatch = cleanPath.match(/^\/catalog-options\/(\d+)$/)
+            if (catOptMatch) {
+                const optId = Number(catOptMatch[1])
+                const idx = state.catalogOptions.findIndex((o) => Number(o.id) === optId)
+                if (req.method === 'PUT') {
+                    if (!requireAdmin()) return
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Opção não encontrada', status: 404 })
+                        return
+                    }
+                    state.catalogOptions[idx] = {
+                        ...state.catalogOptions[idx],
+                        ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
+                        ...(body.price !== undefined ? { price: Number(Number(body.price).toFixed(2)) } : {}),
+                        ...(body.is_active !== undefined ? { is_active: Boolean(body.is_active) } : {}),
+                        ...(body.sort_order !== undefined ? { sort_order: Number(body.sort_order) } : {}),
+                    }
+                    sendJson(res, 200, { ...state.catalogOptions[idx] })
+                    return
+                }
+                if (req.method === 'DELETE') {
+                    if (!requireAdmin()) return
+                    if (idx === -1) {
+                        sendJson(res, 404, { msg: 'Opção não encontrada', status: 404 })
+                        return
+                    }
+                    const parsedUrl = new URL(req.url || cleanPath, 'http://localhost')
+                    const forceDel = parsedUrl.searchParams.get('force') === 'true'
+                    const affectedCombos = state.menuItems
+                        .filter((m) =>
+                            Array.isArray(m.complement_groups) &&
+                            m.complement_groups.some((g) => Number(g.default_option_id) === optId)
+                        )
+                        .map((m) => ({ id: m.id, name: m.name }))
+                    if (affectedCombos.length > 0 && !forceDel) {
+                        sendJson(res, 409, {
+                            msg: `Esta opção é padrão em ${affectedCombos.length} combo(s). Confirme com force=true para desvincular e excluir.`,
+                            affected_combos: affectedCombos,
+                            status: 409,
+                        })
+                        return
+                    }
+                    if (affectedCombos.length > 0) {
+                        for (const m of state.menuItems) {
+                            if (Array.isArray(m.complement_groups)) {
+                                for (const g of m.complement_groups) {
+                                    if (Number(g.default_option_id) === optId) g.default_option_id = null
+                                }
+                            }
+                        }
+                    }
+                    state.catalogOptions.splice(idx, 1)
+                    sendJson(res, 200, { msg: 'Opção excluída com sucesso', deleted: true, affected_combos: affectedCombos })
+                    return
+                }
+            }
+
+            // GET /menu/destaques (antes de /menu/:id)
+            if (req.method === 'GET' && cleanPath === '/menu/destaques') {
+                const parsedUrl = new URL(req.url || '/menu/destaques', 'http://localhost')
+                const limit = Math.max(1, Math.min(20, Number(parsedUrl.searchParams.get('limit') || 8)))
+                const salesMap = new Map()
+                for (const ord of state.orders) {
+                    if (ord.status === 'Cancelado') continue
+                    for (const oi of Array.isArray(ord.order_items) ? ord.order_items : []) {
+                        const mid = Number(oi.menu_item_id)
+                        salesMap.set(mid, (salesMap.get(mid) || 0) + Number(oi.quantity || 1))
+                    }
+                }
+                const eligibleCats = new Set([
+                    'combos simples', 'combo simples', 'combos individuais', 'combo individual',
+                    'combos classic', 'combo classic', 'combos premium', 'combo premium',
+                ])
+                const eligible = state.menuItems
+                    .filter((m) => {
+                        if (m.stock !== undefined && m.stock !== null && Number(m.stock) <= 0) return false
+                        const cNorm = normalizarSemAcentoMock(m.category).trim()
+                        if (eligibleCats.has(cNorm)) return true
+                        if ((cNorm === 'promocoes' || cNorm === 'promocao') && normalizarSemAcentoMock(m.name).includes('combo')) return true
+                        return false
+                    })
+                    .map((m) => {
+                        const sales = Number(salesMap.get(Number(m.id)) || 0)
+                        return {
+                            ...enrichMenuItemWithGroups(m),
+                            sales_30d: sales,
+                            sales_all_time: sales,
+                            highlight_source: sales > 0 ? 'sales_30d' : m.is_featured ? 'featured_fallback' : 'default_fallback',
+                        }
+                    })
+                    .sort((a, b) => {
+                        if (b.sales_30d !== a.sales_30d) return b.sales_30d - a.sales_30d
+                        const fa = a.is_featured ? 1 : 0
+                        const fb = b.is_featured ? 1 : 0
+                        if (fb !== fa) return fb - fa
+                        const oa = a.featured_order != null ? Number(a.featured_order) : 9999
+                        const ob = b.featured_order != null ? Number(b.featured_order) : 9999
+                        if (oa !== ob) return oa - ob
+                        return a.id - b.id
+                    })
+                    .slice(0, limit)
+                    .map((item, idx) => ({ ...item, highlight_rank: idx + 1 }))
+                sendJson(res, 200, eligible)
+                return
+            }
+
+            // PUT /menu/:id/complement-groups
+            const compGroupsMatch = cleanPath.match(/^\/menu\/(\d+)\/complement-groups$/)
+            if (compGroupsMatch && req.method === 'PUT') {
+                if (!requireAdmin()) return
+                const menuId = Number(compGroupsMatch[1])
+                const item = state.menuItems.find((m) => Number(m.id) === menuId)
+                if (!item) {
+                    sendJson(res, 404, { msg: 'Item do cardápio não encontrado', status: 404 })
+                    return
+                }
+                const rawGroups = Array.isArray(body && body.groups) ? body.groups : []
+                item.complement_groups = rawGroups.map((g, idx) => ({
+                    id: g.id ? Number(g.id) : state.nextComplementGroupId++,
+                    menu_item_id: menuId,
+                    label: String(g.label || '').trim(),
+                    piece_count: Number(g.piece_count || 1),
+                    group_mode: g.group_mode || 'swap_free',
+                    default_option_id: g.default_option_id ? Number(g.default_option_id) : null,
+                    allow_remove: g.allow_remove !== false,
+                    extra_unit_price: g.extra_unit_price !== undefined && g.extra_unit_price !== null ? Number(g.extra_unit_price) : null,
+                    sort_order: g.sort_order !== undefined ? Number(g.sort_order) : idx + 1,
+                }))
+                sendJson(res, 200, enrichMenuItemWithGroups(item))
+                return
             }
 
             // /menu e /menu/:id
@@ -1030,17 +1279,7 @@ async function createMockBackendServer(initialOptions = {}) {
                         await new Promise((resolve) => setTimeout(resolve, extraMs))
                     }
                 }
-                let comImagens = state.menuItems.map((item) => {
-                    const extras = state.menuImages
-                        .filter((img) => img.menu_item_id === item.id)
-                        .sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)) || a.id - b.id)
-                    return {
-                        is_featured: false,
-                        featured_order: null,
-                        ...item,
-                        images: extras.length > 0 ? extras : [...(item.images || [])],
-                    }
-                })
+                let comImagens = state.menuItems.map((item) => enrichMenuItemWithGroups(item))
                 if (featuredParam === 'true' || featuredParam === '1') {
                     comImagens = comImagens
                         .filter((item) => item.is_featured === true)
@@ -1120,11 +1359,7 @@ async function createMockBackendServer(initialOptions = {}) {
                         sendJson(res, 404, { msg: 'Registro não encontrado', status: 404 })
                         return
                     }
-                    const extras = state.menuImages.filter((img) => img.menu_item_id === menuId)
-                    sendJson(res, 200, {
-                        ...state.menuItems[idx],
-                        images: extras.length > 0 ? extras : [...(state.menuItems[idx].images || [])],
-                    })
+                    sendJson(res, 200, enrichMenuItemWithGroups(state.menuItems[idx]))
                     return
                 }
                 if (req.method === 'PUT') {
@@ -1303,7 +1538,20 @@ async function createMockBackendServer(initialOptions = {}) {
             // /units e /units/:id
             if (cleanPath === '/units') {
                 if (req.method === 'GET') {
-                    sendJson(res, 200, state.units.map(enriquecerUnidade))
+                    const parsedUrl = new URL(req.url || '/units', 'http://localhost')
+                    const includePaused = parsedUrl.searchParams.get('include_paused') === 'true'
+                    const listUnits = []
+                    for (const unit of state.units) {
+                        const linkedOpt = inferMockUnitOptionName(unit.name, state.catalogOptions)
+                        const isPausedByOption = Boolean(linkedOpt && linkedOpt.is_active === false)
+                        if (isPausedByOption && !includePaused) continue
+                        listUnits.push({
+                            ...enriquecerUnidade(unit),
+                            is_paused_by_option: isPausedByOption,
+                            paused_option_name: isPausedByOption ? linkedOpt.name : null,
+                        })
+                    }
+                    sendJson(res, 200, listUnits)
                     return
                 }
                 if (req.method === 'POST') {
@@ -1571,8 +1819,17 @@ async function createMockBackendServer(initialOptions = {}) {
                 const hasMultiItems = Array.isArray(body.order_items) && body.order_items.length > 0
                 const hasLegacyItem = Boolean(body.order_items_id)
                 const hasUnitItems = Array.isArray(body.unit_items) && body.unit_items.length > 0
-                if (!hasMultiItems && !hasLegacyItem && !hasUnitItems) {
+                const hasAddonsReq = Array.isArray(body.addons) && body.addons.length > 0
+                const resolvedTypePre = String(body.order_type ?? body.orderType ?? 'delivery').trim().toLowerCase()
+                if (!hasMultiItems && !hasLegacyItem && !hasUnitItems && !hasAddonsReq) {
                     sendJson(res, 400, { msg: 'Dados para criação não fornecidos', status: 400 })
+                    return
+                }
+                if (!hasMultiItems && !hasLegacyItem && !hasUnitItems && hasAddonsReq && resolvedTypePre === 'delivery') {
+                    sendJson(res, 400, {
+                        msg: 'Pedidos para entrega (delivery) exigem ao menos um combo, prato ou peça do cardápio além dos adicionais.',
+                        status: 400,
+                    })
                     return
                 }
 
@@ -1601,15 +1858,58 @@ async function createMockBackendServer(initialOptions = {}) {
                         return
                     }
                     deducoesEstoque.push({ menu, qtd })
-                    const subtotal = Number((precoUnit * qtd).toFixed(2))
+                    let extraUnitCust = 0
+                    const custsSalvas = []
+                    if (Array.isArray(item.customizations)) {
+                        const groups = Array.isArray(menu.complement_groups) ? menu.complement_groups : []
+                        for (const c of item.customizations) {
+                            const ctype = String(c.customization_type || '')
+                            const grp = c.group_id ? groups.find((g) => Number(g.id) === Number(c.group_id)) : null
+                            const optId = c.selected_option_id ?? c.option_id ?? null
+                            const optObj = optId
+                                ? state.catalogOptions.find((o) => Number(o.id) === Number(optId))
+                                : (c.selected_option_name || c.option_name)
+                                  ? state.catalogOptions.find(
+                                        (o) => normalizarSemAcentoMock(o.name) === normalizarSemAcentoMock(c.selected_option_name || c.option_name)
+                                    )
+                                  : null
+                            let cSub = 0
+                            let cUnit = 0
+                            let cQty = Number(c.quantity || (grp ? grp.piece_count : 1) || 1)
+                            if (ctype === 'paid_group_topping' && grp) {
+                                cUnit = grp.extra_unit_price != null ? Number(grp.extra_unit_price) : Number((optObj && optObj.price) || 1)
+                                cQty = Number(grp.piece_count || 1)
+                                cSub = Number((cUnit * cQty).toFixed(2))
+                                extraUnitCust = Number((extraUnitCust + cSub).toFixed(2))
+                            } else if (ctype === 'extra_piece' && optObj) {
+                                cUnit = Number(optObj.price || 1)
+                                cSub = Number((cUnit * cQty).toFixed(2))
+                                extraUnitCust = Number((extraUnitCust + cSub).toFixed(2))
+                            }
+                            custsSalvas.push({
+                                group_id: grp ? grp.id : null,
+                                group_label: grp ? grp.label : null,
+                                customization_type: ctype,
+                                original_option_name: grp && grp.default_option_id ? (state.catalogOptions.find((o) => o.id === grp.default_option_id)?.name || null) : null,
+                                selected_option_id: optObj ? optObj.id : null,
+                                selected_option_name: ctype === 'yakisoba_flavor' ? (c.value || c.selected_option_name || null) : (optObj ? optObj.name : (c.selected_option_name || c.option_name || null)),
+                                quantity: cQty,
+                                unit_price: cUnit,
+                                subtotal: cSub,
+                            })
+                        }
+                    }
+                    const precoFinalUnit = Number((precoUnit + extraUnitCust).toFixed(2))
+                    const subtotal = Number((precoFinalUnit * qtd).toFixed(2))
                     totalCalculado = Number((totalCalculado + subtotal).toFixed(2))
                     itensSalvos.push({
                         id: itensSalvos.length + 1,
                         menu_item_id: Number(menu.id),
                         quantity: qtd,
-                        unit_price: precoUnit,
+                        unit_price: precoFinalUnit,
                         subtotal,
                         notes: typeof item.notes === 'string' && item.notes.trim() ? item.notes.trim().slice(0, 255) : null,
+                        customizations: custsSalvas,
                         menuItem: {
                             id: menu.id,
                             name: menu.name,
@@ -1661,8 +1961,15 @@ async function createMockBackendServer(initialOptions = {}) {
                 if (Array.isArray(body.addons) && body.addons.length > 0) {
                     for (const addonReq of body.addons) {
                         const nomeRaw = String(addonReq && addonReq.name ? addonReq.name : '').trim()
-                        const precoAddon = ADDON_CATALOG[nomeRaw]
-                        if (precoAddon === undefined) {
+                        const optById = addonReq && addonReq.catalog_option_id
+                            ? state.catalogOptions.find((o) => Number(o.id) === Number(addonReq.catalog_option_id))
+                            : null
+                        const optByName = state.catalogOptions.find(
+                            (o) => normalizarSemAcentoMock(o.name) === normalizarSemAcentoMock(nomeRaw)
+                        )
+                        const resolvedOpt = optById || optByName
+                        const precoAddon = resolvedOpt ? Number(resolvedOpt.price) : ADDON_CATALOG[nomeRaw]
+                        if (precoAddon === undefined || (resolvedOpt && resolvedOpt.is_active === false)) {
                             sendJson(res, 400, { msg: 'Adicional inválido ou não disponível no cardápio', status: 400 })
                             return
                         }
@@ -1670,7 +1977,8 @@ async function createMockBackendServer(initialOptions = {}) {
                         const subtotal = Number((precoAddon * qtd).toFixed(2))
                         totalCalculado = Number((totalCalculado + subtotal).toFixed(2))
                         addonsSalvos.push({
-                            name: nomeRaw,
+                            catalog_option_id: resolvedOpt ? resolvedOpt.id : null,
+                            name: resolvedOpt ? resolvedOpt.name : nomeRaw,
                             quantity: qtd,
                             unit_price: precoAddon,
                             subtotal,
@@ -1908,6 +2216,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     order_items: itensSalvos,
                     unit_items: unitItensSalvos,
                     addons: addonsSalvos,
+                    order_addons: addonsSalvos,
                 }
                 state.orders.push(novoPedido)
                 if (resolvedPaid && statusInicial !== 'Cancelado') {
@@ -2238,15 +2547,53 @@ async function createMockBackendServer(initialOptions = {}) {
                             }
                             const qty = Number(reqIt.quantity || 1)
                             const unitPrice = Number(menu.price || 0)
-                            const sub = Number((unitPrice * qty).toFixed(2))
+                            let extraCustPut = 0
+                            const custsPut = []
+                            if (Array.isArray(reqIt.customizations)) {
+                                const groups = Array.isArray(menu.complement_groups) ? menu.complement_groups : []
+                                for (const c of reqIt.customizations) {
+                                    const ctype = String(c.customization_type || '')
+                                    const grp = c.group_id ? groups.find((g) => Number(g.id) === Number(c.group_id)) : null
+                                    const optId = c.selected_option_id ?? c.option_id ?? null
+                                    const optObj = optId
+                                        ? state.catalogOptions.find((o) => Number(o.id) === Number(optId))
+                                        : null
+                                    let cSub = 0
+                                    let cUnit = 0
+                                    let cQty = Number(c.quantity || (grp ? grp.piece_count : 1) || 1)
+                                    if (ctype === 'paid_group_topping' && grp) {
+                                        cUnit = grp.extra_unit_price != null ? Number(grp.extra_unit_price) : Number((optObj && optObj.price) || 1)
+                                        cQty = Number(grp.piece_count || 1)
+                                        cSub = Number((cUnit * cQty).toFixed(2))
+                                        extraCustPut = Number((extraCustPut + cSub).toFixed(2))
+                                    } else if (ctype === 'extra_piece' && optObj) {
+                                        cUnit = Number(optObj.price || 1)
+                                        cSub = Number((cUnit * cQty).toFixed(2))
+                                        extraCustPut = Number((extraCustPut + cSub).toFixed(2))
+                                    }
+                                    custsPut.push({
+                                        group_id: grp ? grp.id : null,
+                                        group_label: grp ? grp.label : null,
+                                        customization_type: ctype,
+                                        selected_option_id: optObj ? optObj.id : null,
+                                        selected_option_name: optObj ? optObj.name : (c.selected_option_name || c.option_name || c.value || null),
+                                        quantity: cQty,
+                                        unit_price: cUnit,
+                                        subtotal: cSub,
+                                    })
+                                }
+                            }
+                            const finalUnitPrice = Number((unitPrice + extraCustPut).toFixed(2))
+                            const sub = Number((finalUnitPrice * qty).toFixed(2))
                             newSubtotal = Number((newSubtotal + sub).toFixed(2))
                             nextItemsBuilt.push({
                                 id: nextItemsBuilt.length + 1,
                                 menu_item_id: Number(menu.id),
                                 quantity: qty,
-                                unit_price: unitPrice,
+                                unit_price: finalUnitPrice,
                                 subtotal: sub,
                                 notes: typeof reqIt.notes === 'string' && reqIt.notes.trim() ? reqIt.notes.trim().slice(0, 255) : null,
+                                customizations: custsPut,
                                 menuItem: {
                                     id: menu.id,
                                     name: menu.name,
@@ -2266,6 +2613,39 @@ async function createMockBackendServer(initialOptions = {}) {
                             nextPayload.total_amount = oldItems.length > 0
                                 ? Number(Math.max(0.01, baseTotal - oldSubtotal + newSubtotal).toFixed(2))
                                 : Number(Math.max(0.01, newSubtotal + Number(nextPayload.delivery_fee !== undefined ? nextPayload.delivery_fee : (prevOrder.delivery_fee || 0))).toFixed(2))
+                        }
+                    }
+                    if (Array.isArray(body.addons)) {
+                        const oldAddonsSub = (Array.isArray(prevOrder.addons) ? prevOrder.addons : []).reduce(
+                            (s, a) => s + Number(a.subtotal || 0),
+                            0
+                        )
+                        const nextAddonsBuilt = []
+                        let newAddonsSub = 0
+                        for (const a of body.addons) {
+                            const optObj = a.catalog_option_id
+                                ? state.catalogOptions.find((o) => Number(o.id) === Number(a.catalog_option_id))
+                                : state.catalogOptions.find((o) => normalizarSemAcentoMock(o.name) === normalizarSemAcentoMock(a.name))
+                            const uPrice = optObj ? Number(optObj.price) : Number(ADDON_CATALOG[a.name] || 0)
+                            const qty = Number(a.quantity || 1)
+                            const sub = Number((uPrice * qty).toFixed(2))
+                            newAddonsSub = Number((newAddonsSub + sub).toFixed(2))
+                            nextAddonsBuilt.push({
+                                catalog_option_id: optObj ? optObj.id : null,
+                                name: optObj ? optObj.name : a.name,
+                                quantity: qty,
+                                unit_price: uPrice,
+                                subtotal: sub,
+                            })
+                        }
+                        nextPayload.addons = nextAddonsBuilt
+                        nextPayload.order_addons = nextAddonsBuilt
+                        if (body.total_amount === undefined) {
+                            const curBase =
+                                nextPayload.total_amount !== undefined
+                                    ? Number(nextPayload.total_amount)
+                                    : Number(prevOrder.total_amount || 0) + Number(prevOrder.discount_amount || 0)
+                            nextPayload.total_amount = Number(Math.max(0.01, curBase - oldAddonsSub + newAddonsSub).toFixed(2))
                         }
                     }
                     if (nextPayload.discount_value !== undefined || nextPayload.discount_type !== undefined) {
@@ -3026,6 +3406,30 @@ async function createMockBackendServer(initialOptions = {}) {
                         menuItem: { id: menu.id, name: menu.name, category: menu.category, price: unitPrice },
                     })
                 }
+                const addonsMesaSalvos = []
+                if (Array.isArray(body.addons) && body.addons.length > 0) {
+                    for (const addonReq of body.addons) {
+                        const nomeRaw = String(addonReq && addonReq.name ? addonReq.name : '').trim()
+                        const optObj = addonReq && addonReq.catalog_option_id
+                            ? state.catalogOptions.find((o) => Number(o.id) === Number(addonReq.catalog_option_id))
+                            : state.catalogOptions.find((o) => normalizarSemAcentoMock(o.name) === normalizarSemAcentoMock(nomeRaw))
+                        const precoAddon = optObj ? Number(optObj.price) : ADDON_CATALOG[nomeRaw]
+                        if (precoAddon === undefined) {
+                            sendJson(res, 400, { msg: 'Adicional inválido', status: 400 })
+                            return
+                        }
+                        const qtd = Number(addonReq.quantity || 1)
+                        const sub = Number((precoAddon * qtd).toFixed(2))
+                        totalCalc = Number((totalCalc + sub).toFixed(2))
+                        addonsMesaSalvos.push({
+                            catalog_option_id: optObj ? optObj.id : null,
+                            name: optObj ? optObj.name : nomeRaw,
+                            quantity: qtd,
+                            unit_price: precoAddon,
+                            subtotal: sub,
+                        })
+                    }
+                }
                 if (totalCalc <= 0) {
                     sendJson(res, 400, { msg: 'Informe ao menos um item para o pedido na mesa', status: 400 })
                     return
@@ -3112,7 +3516,8 @@ async function createMockBackendServer(initialOptions = {}) {
                     order_date: new Date().toISOString(),
                     order_items: itensSalvos,
                     unit_items: [],
-                    addons: [],
+                    addons: addonsMesaSalvos,
+                    order_addons: addonsMesaSalvos,
                 }
                 state.orders.push(novoPedidoMesa)
                 if (state.printerOnline) {
@@ -3211,6 +3616,20 @@ async function createMockBackendServer(initialOptions = {}) {
                         registrarPagamentosCaixaMock(openReg, ord.id, ord.total_amount, payMethod, null, authUser.name)
                     }
                 }
+                if (body && body.print === true && state.printerOnline) {
+                    state.sentPrints.push({
+                        orderId: openOrders[0].id,
+                        orderIds,
+                        tableNumber: tableNumStr,
+                        ticketType: 'delivery',
+                        isPreBill: false,
+                        reprint: true,
+                        paid: true,
+                        payment_method: payMethod,
+                        payment_display_label: payMethod,
+                        total_amount: sumClosed,
+                    })
+                }
                 sendJson(res, 200, {
                     msg: `Conta da Mesa ${tableNumStr} fechada com sucesso (${openOrders.length} pedido(s)).`,
                     table_number: Number(tableNumStr),
@@ -3219,6 +3638,57 @@ async function createMockBackendServer(initialOptions = {}) {
                     total_amount: sumClosed,
                     order_ids: orderIds,
                     payment_method: payMethod,
+                })
+                return
+            }
+
+            // POST /pedidos/mesa/:number/imprimir-pre-conta (não exige caixa aberto)
+            const preBillMesaMatch = cleanPath.match(/^\/pedidos\/mesa\/(\d+)\/imprimir-pre-conta$/)
+            if (preBillMesaMatch && req.method === 'POST') {
+                if (!requireAdmin()) return
+                const tableNumStr = String(Number(preBillMesaMatch[1]))
+                const openOrders = state.orders.filter(
+                    (o) =>
+                        o.order_type === 'dine_in' &&
+                        String(o.table_number || '') === tableNumStr &&
+                        o.paid === false &&
+                        o.status !== 'Cancelado'
+                )
+                if (openOrders.length === 0) {
+                    sendJson(res, 404, { msg: `Nenhum pedido em aberto encontrado para a Mesa ${tableNumStr}.`, status: 404 })
+                    return
+                }
+                const orderIds = openOrders.map((o) => o.id)
+                const sumTotal = Number(openOrders.reduce((acc, o) => acc + Number(o.total_amount || 0), 0).toFixed(2))
+                const job = {
+                    orderId: openOrders[0].id,
+                    orderIds,
+                    tableNumber: tableNumStr,
+                    ticketType: 'delivery',
+                    isPreBill: true,
+                    reprint: true,
+                    paid: false,
+                    payment_method: 'Não confirmada',
+                    payment_display_label: 'Não pago',
+                    total_amount: sumTotal,
+                }
+                state.sentPrints.push(job)
+                sendJson(res, 200, {
+                    msg: `Pré-conta da Mesa ${tableNumStr} enviada para impressão.`,
+                    table_number: Number(tableNumStr),
+                    order_ids: orderIds,
+                    job: {
+                        isPreBill: true,
+                        ticketType: 'delivery',
+                        order: {
+                            id: openOrders[0].id,
+                            table_number: tableNumStr,
+                            paid: false,
+                            payment_method: 'Não confirmada',
+                            payment_display_label: 'Não pago',
+                            total_amount: sumTotal,
+                        },
+                    },
                 })
                 return
             }

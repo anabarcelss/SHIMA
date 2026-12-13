@@ -82,6 +82,7 @@
                 <button type="button" class="admin__tab" data-aba="pedidos">Pedidos</button>
                 <button type="button" class="admin__tab" data-aba="cardapio">Cardápio e Imagens</button>
                 <button type="button" class="admin__tab" data-aba="unidades">Peças Unitárias</button>
+                <button type="button" class="admin__tab" data-aba="complementos" id="tabComplementos">Complementos e Ingredientes</button>
                 <button type="button" class="admin__tab" data-aba="clientes">Clientes</button>
                 <button type="button" class="admin__tab" data-aba="enderecos">Endereços</button>
                 <button type="button" class="admin__tab" data-aba="horarios" id="tabHorarios">Horários</button>
@@ -382,6 +383,14 @@
                             URL da Imagem (criação)
                             <input type="text" id="menuImageUrl" placeholder="Ex: https://... ou /img/prato.png">
                         </label>
+                        <label class="admin__check">
+                            <input type="checkbox" id="menuIsFeatured">
+                            Destaque padrão (fallback)
+                        </label>
+                        <label>
+                            Ordem de destaque (fallback)
+                            <input type="text" id="menuFeaturedOrder" inputmode="numeric" placeholder="Ex: 1">
+                        </label>
                     </div>
                     <label class="admin__campo__largo">
                         Ingredientes
@@ -425,6 +434,14 @@
                                 Estoque
                                 <input type="text" id="editMenuStock" inputmode="numeric" placeholder="Ex: 30">
                             </label>
+                            <label class="admin__check">
+                                <input type="checkbox" id="editMenuIsFeatured">
+                                Destaque padrão (fallback)
+                            </label>
+                            <label>
+                                Ordem de destaque (fallback)
+                                <input type="text" id="editMenuFeaturedOrder" inputmode="numeric" placeholder="Ex: 1">
+                            </label>
                         </div>
                         <label class="admin__campo__largo">
                             Ingredientes
@@ -434,6 +451,13 @@
                             Descrição
                             <textarea id="editMenuDescription" rows="2" placeholder="Descrição do prato"></textarea>
                         </label>
+                        <div class="admin__campo__largo" id="blocoGruposComplementoModal">
+                            <div class="admin__barra">
+                                <h5>Grupos de Complementos Personalizáveis do Combo</h5>
+                                <button type="button" id="btnAdicionarGrupoComplementoModal" class="admin__btn">+ Adicionar grupo</button>
+                            </div>
+                            <div id="listaGruposComplementoModal" class="admin__lista"></div>
+                        </div>
                         <div class="admin__form__acoes">
                             <button type="submit" class="container__botao_cardapio" id="btnSalvarEditarMenuItem">Salvar alterações</button>
                             <button type="button" class="container__botao container__botao--secundario" id="btnFecharModalEditarMenuItem">Cancelar</button>
@@ -511,6 +535,63 @@
                 </form>
 
                 <div id="listaUnidades" class="admin__lista"></div>
+            </section>
+
+            <!-- ABA COMPLEMENTOS E INGREDIENTES -->
+            <section id="aba_complementos" class="admin__painel" hidden>
+                <div class="admin__barra">
+                    <h3>Complementos de Peças, Adicionais Avulsos e Ingredientes do Yakisoba</h3>
+                    <button type="button" id="btnRecarregarComplementos" class="container__botao container__botao--secundario">Atualizar</button>
+                </div>
+
+                <form id="formCatalogOption" class="admin__form">
+                    <h4>Cadastrar ou editar opção</h4>
+                    <input type="hidden" id="catalogOptionId">
+                    <div class="admin__grid">
+                        <label>
+                            Nome
+                            <input type="text" id="catalogOptionName" maxlength="120" placeholder="Ex: Doritos, Molho tarê, Brócolis">
+                        </label>
+                        <label>
+                            Grupo / Categoria
+                            <select id="catalogOptionType">
+                                <option value="piece_complement">Complemento de peça (Combos / Monte seu Combo)</option>
+                                <option value="standalone_addon">Adicional avulso / Molho</option>
+                                <option value="yakisoba_vegetable">Ingrediente Yakisoba — Legume</option>
+                                <option value="yakisoba_protein">Ingrediente Yakisoba — Proteína</option>
+                            </select>
+                        </label>
+                        <label>
+                            Preço (R$)
+                            <input type="text" id="catalogOptionPrice" inputmode="decimal" placeholder="Ex: 1.00">
+                        </label>
+                        <label>
+                            Ordem de exibição
+                            <input type="text" id="catalogOptionSortOrder" inputmode="numeric" placeholder="Ex: 1">
+                        </label>
+                    </div>
+                    <div class="admin__form__acoes">
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarCatalogOption">Salvar opção</button>
+                        <button type="button" class="container__botao container__botao--secundario" id="btnLimparCatalogOption">Limpar</button>
+                    </div>
+                </form>
+
+                <div id="avisoConflitoExclusaoOption" class="admin__card" hidden>
+                    <p id="textoConflitoExclusaoOption" class="mensagem__form erro"></p>
+                    <div class="admin__form__acoes">
+                        <button type="button" id="btnConfirmarExclusaoForcadaOption" class="admin__btn admin__btn--perigo">Desvincular combos e excluir</button>
+                        <button type="button" id="btnCancelarExclusaoForcadaOption" class="admin__btn">Cancelar</button>
+                    </div>
+                </div>
+
+                <h4 class="admin__subsecao">Complementos de Peças (troca/retirada nos combos e extras por peça)</h4>
+                <div id="listaOpcoesComplementosPeca" class="admin__lista"></div>
+
+                <h4 class="admin__subsecao">Adicionais Avulsos / Molhos (compra separada no cardápio e PDV)</h4>
+                <div id="listaOpcoesAdicionaisAvulsos" class="admin__lista"></div>
+
+                <h4 class="admin__subsecao">Ingredientes do Yakisoba (Legumes e Proteínas)</h4>
+                <div id="listaOpcoesYakisoba" class="admin__lista"></div>
             </section>
 
             <!-- ABA CLIENTES -->

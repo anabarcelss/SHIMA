@@ -260,7 +260,29 @@ const INPUT_EDIT_MENU_QUANTITY = document.querySelector('#editMenuQuantity')
 const INPUT_EDIT_MENU_STOCK = document.querySelector('#editMenuStock')
 const INPUT_EDIT_MENU_INGREDIENTS = document.querySelector('#editMenuIngredients')
 const INPUT_EDIT_MENU_DESCRIPTION = document.querySelector('#editMenuDescription')
+const CHECK_MENU_IS_FEATURED = document.querySelector('#menuIsFeatured')
+const INPUT_MENU_FEATURED_ORDER = document.querySelector('#menuFeaturedOrder')
+const CHECK_EDIT_MENU_IS_FEATURED = document.querySelector('#editMenuIsFeatured')
+const INPUT_EDIT_MENU_FEATURED_ORDER = document.querySelector('#editMenuFeaturedOrder')
+const LISTA_GRUPOS_COMPLEMENTO_MODAL = document.querySelector('#listaGruposComplementoModal')
+const BTN_ADICIONAR_GRUPO_COMPLEMENTO_MODAL = document.querySelector('#btnAdicionarGrupoComplementoModal')
 const BTN_FECHAR_MODAL_EDITAR_MENU_ITEM = document.querySelector('#btnFecharModalEditarMenuItem')
+
+const BTN_RECARREGAR_COMPLEMENTOS = document.querySelector('#btnRecarregarComplementos')
+const FORM_CATALOG_OPTION = document.querySelector('#formCatalogOption')
+const INPUT_CATALOG_OPTION_ID = document.querySelector('#catalogOptionId')
+const INPUT_CATALOG_OPTION_NAME = document.querySelector('#catalogOptionName')
+const SELECT_CATALOG_OPTION_TYPE = document.querySelector('#catalogOptionType')
+const INPUT_CATALOG_OPTION_PRICE = document.querySelector('#catalogOptionPrice')
+const INPUT_CATALOG_OPTION_SORT = document.querySelector('#catalogOptionSortOrder')
+const BTN_LIMPAR_CATALOG_OPTION = document.querySelector('#btnLimparCatalogOption')
+const AVISO_CONFLITO_EXCLUSAO_OPTION = document.querySelector('#avisoConflitoExclusaoOption')
+const TEXTO_CONFLITO_EXCLUSAO_OPTION = document.querySelector('#textoConflitoExclusaoOption')
+const BTN_CONFIRMAR_EXCLUSAO_FORCADA_OPTION = document.querySelector('#btnConfirmarExclusaoForcadaOption')
+const BTN_CANCELAR_EXCLUSAO_FORCADA_OPTION = document.querySelector('#btnCancelarExclusaoForcadaOption')
+const LISTA_OPCOES_COMPLEMENTOS_PECA = document.querySelector('#listaOpcoesComplementosPeca')
+const LISTA_OPCOES_ADICIONAIS_AVULSOS = document.querySelector('#listaOpcoesAdicionaisAvulsos')
+const LISTA_OPCOES_YAKISOBA = document.querySelector('#listaOpcoesYakisoba')
 
 const BTN_RECARREGAR_IMAGENS = document.querySelector('#btnRecarregarImagens')
 const FORM_MENU_IMAGE = document.querySelector('#formMenuImage')
@@ -355,7 +377,7 @@ const LISTA_RELATOS = document.querySelector('#listaRelatos')
 const DEBOUNCE_BUSCA_MS = 400
 const DEBOUNCE_CARDAPIO_MS = 550
 
-const ADICIONAIS_PDV = [
+let ADICIONAIS_PDV = [
     { name: 'Molho tarê', price: 3.0 },
     { name: 'Molho shoyo', price: 3.0 },
     { name: 'Gengibre', price: 4.0 },
@@ -367,6 +389,7 @@ const ADICIONAIS_PDV = [
     { name: 'Gambei', price: 1.0 },
     { name: 'Geleia de morango', price: 1.0 },
     { name: 'Geleia de pimenta', price: 1.0 },
+    { name: 'Doritos', price: 1.0 },
 ]
 
 const OBS_RAPIDAS_PDV = [
@@ -402,6 +425,9 @@ function criarGradeHorariosPadrao() {
 let pedidosEmCache = []
 let menuItemsEmCache = []
 let unidadesEmCache = []
+let catalogOptionsEmCache = []
+let conflitoExclusaoOptionId = null
+let gruposEdicaoMenu = []
 let relatosEmCache = []
 let filtroImagemPorPrato = null
 let lojaAberta = true
@@ -1603,6 +1629,95 @@ async function carregarPedidos() {
     renderizarResumoCaixaPdv()
 }
 
+function renderizarGruposComplementoModal() {
+    if (!LISTA_GRUPOS_COMPLEMENTO_MODAL) return
+    LISTA_GRUPOS_COMPLEMENTO_MODAL.replaceChildren()
+
+    const opcoesPeca = catalogOptionsEmCache.filter((o) => o.type === 'piece_complement')
+    if (gruposEdicaoMenu.length === 0) {
+        LISTA_GRUPOS_COMPLEMENTO_MODAL.appendChild(
+            criarTexto('p', 'Nenhum grupo personalizável configurado para este prato.', 'admin__vazio')
+        )
+        return
+    }
+
+    gruposEdicaoMenu.forEach((grupo, idx) => {
+        const linha = document.createElement('div')
+        linha.className = 'admin__card admin__grupo-row'
+        linha.dataset.groupIndex = String(idx)
+
+        const grid = document.createElement('div')
+        grid.className = 'admin__grid'
+
+        const lblNome = document.createElement('label')
+        lblNome.textContent = 'Rótulo do grupo'
+        const inpLabel = document.createElement('input')
+        inpLabel.type = 'text'
+        inpLabel.className = 'grupo-edit-label'
+        inpLabel.value = grupo.label || ''
+        inpLabel.addEventListener('input', () => { grupo.label = inpLabel.value })
+        lblNome.appendChild(inpLabel)
+
+        const lblQtd = document.createElement('label')
+        lblQtd.textContent = 'Nº peças'
+        const inpQtd = document.createElement('input')
+        inpQtd.type = 'text'
+        inpQtd.className = 'grupo-edit-count'
+        inpQtd.value = String(grupo.piece_count || 5)
+        inpQtd.addEventListener('input', () => { grupo.piece_count = Number(inpQtd.value) || 1 })
+        lblQtd.appendChild(inpQtd)
+
+        const lblModo = document.createElement('label')
+        lblModo.textContent = 'Regra de cobrança'
+        const selModo = document.createElement('select')
+        selModo.className = 'grupo-edit-mode'
+        const optSwap = document.createElement('option')
+        optSwap.value = 'swap_free'
+        optSwap.textContent = 'Troca/retirada grátis (R$ 0)'
+        const optBase = document.createElement('option')
+        optBase.value = 'base_paid_topping'
+        optBase.textContent = 'Base removível + cobertura paga (R$ 1/peça)'
+        selModo.appendChild(optSwap)
+        selModo.appendChild(optBase)
+        selModo.value = grupo.group_mode || 'swap_free'
+        selModo.addEventListener('change', () => { grupo.group_mode = selModo.value })
+        lblModo.appendChild(selModo)
+
+        const lblPadrao = document.createElement('label')
+        lblPadrao.textContent = 'Complemento padrão'
+        const selPadrao = document.createElement('select')
+        selPadrao.className = 'grupo-edit-default'
+        const optSem = document.createElement('option')
+        optSem.value = ''
+        optSem.textContent = 'Nenhum padrão'
+        selPadrao.appendChild(optSem)
+        for (const opt of opcoesPeca) {
+            const oEl = document.createElement('option')
+            oEl.value = String(opt.id)
+            oEl.textContent = opt.is_active === false ? `${opt.name} (Pausado)` : opt.name
+            selPadrao.appendChild(oEl)
+        }
+        selPadrao.value = grupo.default_option_id ? String(grupo.default_option_id) : ''
+        selPadrao.addEventListener('change', () => {
+            grupo.default_option_id = selPadrao.value ? Number(selPadrao.value) : null
+        })
+        lblPadrao.appendChild(selPadrao)
+
+        grid.appendChild(lblNome)
+        grid.appendChild(lblQtd)
+        grid.appendChild(lblModo)
+        grid.appendChild(lblPadrao)
+        linha.appendChild(grid)
+
+        const btnRem = criarBotaoAcao('Remover grupo', 'admin__btn--perigo', () => {
+            gruposEdicaoMenu.splice(idx, 1)
+            renderizarGruposComplementoModal()
+        })
+        linha.appendChild(btnRem)
+        LISTA_GRUPOS_COMPLEMENTO_MODAL.appendChild(linha)
+    })
+}
+
 function abrirModalEditarMenuItem(item) {
     if (INPUT_EDIT_MENU_ID) INPUT_EDIT_MENU_ID.value = String(item.id || '')
     if (INPUT_EDIT_MENU_NAME) INPUT_EDIT_MENU_NAME.value = item.name || ''
@@ -1612,6 +1727,23 @@ function abrirModalEditarMenuItem(item) {
     if (INPUT_EDIT_MENU_STOCK) INPUT_EDIT_MENU_STOCK.value = item.stock != null ? String(item.stock) : ''
     if (INPUT_EDIT_MENU_INGREDIENTS) INPUT_EDIT_MENU_INGREDIENTS.value = item.ingredients || ''
     if (INPUT_EDIT_MENU_DESCRIPTION) INPUT_EDIT_MENU_DESCRIPTION.value = item.description || ''
+    if (CHECK_EDIT_MENU_IS_FEATURED) CHECK_EDIT_MENU_IS_FEATURED.checked = Boolean(item.is_featured)
+    if (INPUT_EDIT_MENU_FEATURED_ORDER) {
+        INPUT_EDIT_MENU_FEATURED_ORDER.value =
+            item.featured_order !== null && item.featured_order !== undefined ? String(item.featured_order) : ''
+    }
+    gruposEdicaoMenu = Array.isArray(item.complement_groups)
+        ? item.complement_groups.map((g) => ({
+            label: g.label || '',
+            piece_count: Number(g.piece_count || 1),
+            group_mode: g.group_mode || 'swap_free',
+            default_option_id: g.default_option_id ? Number(g.default_option_id) : null,
+            allow_remove: g.allow_remove !== false,
+            extra_unit_price: g.extra_unit_price != null ? Number(g.extra_unit_price) : null,
+            sort_order: Number(g.sort_order || 0),
+        }))
+        : []
+    renderizarGruposComplementoModal()
     if (TITULO_MODAL_EDITAR_MENU_ITEM) {
         TITULO_MODAL_EDITAR_MENU_ITEM.textContent = `Editar prato #${item.id}`
     }
@@ -1815,7 +1947,19 @@ function renderizarUnidades(unidades) {
     for (const unit of unidades) {
         const card = document.createElement('article')
         card.className = 'admin__card'
-        card.appendChild(criarTexto('h4', `#${unit.id} — ${unit.name}`, 'admin__card__titulo'))
+        const topo = document.createElement('div')
+        topo.className = 'admin__card__topo'
+        topo.appendChild(criarTexto('h4', `#${unit.id} — ${unit.name}`, 'admin__card__titulo'))
+        if (unit.is_paused_by_option) {
+            topo.appendChild(
+                criarTexto(
+                    'span',
+                    `Pausada (complemento ${unit.linked_option_name || ''} pausado)`.trim(),
+                    'admin__badge admin__badge--cancelado'
+                )
+            )
+        }
+        card.appendChild(topo)
         card.appendChild(
             criarTexto(
                 'p',
@@ -1850,7 +1994,7 @@ function renderizarUnidades(unidades) {
 }
 
 async function carregarUnidades() {
-    const res = await requisicaoApi('/units', { method: 'GET' })
+    const res = await requisicaoApi('/units?include_paused=true', { method: 'GET' })
     if (!res.ok) {
         mostrarMensagemAdmin(res.erro || 'Não foi possível carregar as peças unitárias.', 'erro')
         return
@@ -1858,6 +2002,143 @@ async function carregarUnidades() {
     unidadesEmCache = extrairLista(res.dados)
     renderizarUnidades(unidadesEmCache)
     renderizarCatalogoPdv()
+}
+
+function limparFormularioCatalogOption() {
+    if (FORM_CATALOG_OPTION && typeof FORM_CATALOG_OPTION.reset === 'function') {
+        FORM_CATALOG_OPTION.reset()
+    }
+    if (INPUT_CATALOG_OPTION_ID) INPUT_CATALOG_OPTION_ID.value = ''
+    if (AVISO_CONFLITO_EXCLUSAO_OPTION) AVISO_CONFLITO_EXCLUSAO_OPTION.hidden = true
+    conflitoExclusaoOptionId = null
+}
+
+function renderizarGrupoCatalogOptions(container, opcoes, mostrarSubtipoYakisoba) {
+    if (!container) return
+    container.replaceChildren()
+    if (opcoes.length === 0) {
+        container.appendChild(criarTexto('p', 'Nenhuma opção cadastrada neste grupo.', 'admin__vazio'))
+        return
+    }
+
+    for (const opt of opcoes) {
+        const card = document.createElement('article')
+        card.className = 'admin__card'
+        card.dataset.optionId = String(opt.id)
+
+        const topo = document.createElement('div')
+        topo.className = 'admin__card__topo'
+        const subtipoLabel = mostrarSubtipoYakisoba
+            ? (opt.type === 'yakisoba_protein' ? ' [Proteína]' : ' [Legume]')
+            : ''
+        topo.appendChild(
+            criarTexto('h4', `#${opt.id} — ${opt.name}${subtipoLabel}`, 'admin__card__titulo')
+        )
+        const ativo = opt.is_active !== false
+        topo.appendChild(
+            criarTexto(
+                'span',
+                ativo ? 'Ativo' : 'Pausado',
+                ativo ? 'admin__badge admin__badge--confirmado' : 'admin__badge admin__badge--cancelado'
+            )
+        )
+        card.appendChild(topo)
+
+        if (!mostrarSubtipoYakisoba) {
+            card.appendChild(
+                criarTexto(
+                    'p',
+                    `Preço: ${formatarMoeda(opt.price)} | Ordem: ${opt.sort_order ?? 0}`,
+                    'admin__card__texto'
+                )
+            )
+        }
+
+        const acoes = document.createElement('div')
+        acoes.className = 'admin__card__acoes'
+        acoes.appendChild(
+            criarBotaoAcao(ativo ? 'Pausar' : 'Reativar', ativo ? '' : 'admin__btn--destaque', async () => {
+                await executarAcaoAdmin(
+                    `/catalog-options/${opt.id}/toggle`,
+                    { method: 'PATCH', body: { is_active: !ativo } },
+                    `"${opt.name}" ${ativo ? 'pausado' : 'reativado'} com sucesso.`,
+                    async () => {
+                        await Promise.all([carregarCatalogOptions(), carregarUnidades(), carregarMenuItems()])
+                    }
+                )
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Editar', 'admin__btn--destaque', () => {
+                if (INPUT_CATALOG_OPTION_ID) INPUT_CATALOG_OPTION_ID.value = String(opt.id)
+                if (INPUT_CATALOG_OPTION_NAME) INPUT_CATALOG_OPTION_NAME.value = opt.name || ''
+                if (SELECT_CATALOG_OPTION_TYPE) SELECT_CATALOG_OPTION_TYPE.value = opt.type || 'piece_complement'
+                if (INPUT_CATALOG_OPTION_PRICE) INPUT_CATALOG_OPTION_PRICE.value = opt.price != null ? String(opt.price) : '0'
+                if (INPUT_CATALOG_OPTION_SORT) INPUT_CATALOG_OPTION_SORT.value = opt.sort_order != null ? String(opt.sort_order) : '0'
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Excluir', 'admin__btn--perigo', async () => {
+                const resDel = await requisicaoApi(`/catalog-options/${opt.id}`, {
+                    method: 'DELETE',
+                    comAuth: true,
+                })
+                if (resDel.status === 409 && resDel.dados) {
+                    conflitoExclusaoOptionId = opt.id
+                    const afetados = Array.isArray(resDel.dados.affected_combos)
+                        ? resDel.dados.affected_combos.map((c) => `${c.menu_item_name || `#${c.menu_item_id}`} (${c.group_label})`).join(', ')
+                        : ''
+                    if (TEXTO_CONFLITO_EXCLUSAO_OPTION) {
+                        TEXTO_CONFLITO_EXCLUSAO_OPTION.textContent =
+                            `Atenção: "${opt.name}" é padrão nos combos: ${afetados}. Confirme abaixo para desvincular e excluir.`
+                    }
+                    if (AVISO_CONFLITO_EXCLUSAO_OPTION) AVISO_CONFLITO_EXCLUSAO_OPTION.hidden = false
+                    return
+                }
+                if (!resDel.ok) {
+                    mostrarMensagemAdmin(resDel.erro || 'Não foi possível excluir a opção.', 'erro')
+                    return
+                }
+                mostrarMensagemAdmin(`Opção "${opt.name}" excluída.`, 'sucesso')
+                await Promise.all([carregarCatalogOptions(), carregarUnidades(), carregarMenuItems()])
+            })
+        )
+        card.appendChild(acoes)
+        container.appendChild(card)
+    }
+}
+
+function renderizarCatalogOptionsAdmin() {
+    renderizarGrupoCatalogOptions(
+        LISTA_OPCOES_COMPLEMENTOS_PECA,
+        catalogOptionsEmCache.filter((o) => o.type === 'piece_complement'),
+        false
+    )
+    renderizarGrupoCatalogOptions(
+        LISTA_OPCOES_ADICIONAIS_AVULSOS,
+        catalogOptionsEmCache.filter((o) => o.type === 'standalone_addon'),
+        false
+    )
+    renderizarGrupoCatalogOptions(
+        LISTA_OPCOES_YAKISOBA,
+        catalogOptionsEmCache.filter(
+            (o) => o.type === 'yakisoba_vegetable' || o.type === 'yakisoba_protein'
+        ),
+        true
+    )
+}
+
+async function carregarCatalogOptions() {
+    const res = await requisicaoApi('/catalog-options', { method: 'GET' })
+    if (!res.ok) return
+    catalogOptionsEmCache = extrairLista(res.dados)
+    const dinamicosPdv = catalogOptionsEmCache
+        .filter((o) => o.is_active !== false && (o.type === 'standalone_addon' || o.type === 'piece_complement'))
+        .map((o) => ({ id: o.id, name: o.name, price: Number(o.price || 0), type: o.type }))
+    if (dinamicosPdv.length > 0) {
+        ADICIONAIS_PDV = dinamicosPdv
+    }
+    renderizarCatalogOptionsAdmin()
 }
 
 function abrirModalEditarCliente(cliente) {
@@ -2588,6 +2869,10 @@ if (FORM_MENU_ITEM) {
         adicionarSeDefinido(corpo, 'ingredients', lerTexto(INPUT_MENU_INGREDIENTS))
         adicionarSeDefinido(corpo, 'description', lerTexto(INPUT_MENU_DESCRIPTION))
         adicionarSeDefinido(corpo, 'image_url', lerTexto(INPUT_MENU_IMAGE_URL))
+        if (CHECK_MENU_IS_FEATURED) {
+            corpo.is_featured = Boolean(CHECK_MENU_IS_FEATURED.checked)
+        }
+        adicionarSeDefinido(corpo, 'featured_order', lerValorInteiro(INPUT_MENU_FEATURED_ORDER))
 
         await executarAcaoAdmin(
             '/menu',
@@ -2604,6 +2889,21 @@ if (FORM_MENU_ITEM) {
 if (BTN_FECHAR_MODAL_EDITAR_MENU_ITEM) {
     BTN_FECHAR_MODAL_EDITAR_MENU_ITEM.addEventListener('click', () => {
         fecharModalAdmin(MODAL_EDITAR_MENU_ITEM)
+    })
+}
+
+if (BTN_ADICIONAR_GRUPO_COMPLEMENTO_MODAL) {
+    BTN_ADICIONAR_GRUPO_COMPLEMENTO_MODAL.addEventListener('click', () => {
+        gruposEdicaoMenu.push({
+            label: '',
+            piece_count: 5,
+            group_mode: 'swap_free',
+            default_option_id: null,
+            allow_remove: true,
+            extra_unit_price: null,
+            sort_order: gruposEdicaoMenu.length + 1,
+        })
+        renderizarGruposComplementoModal()
     })
 }
 
@@ -2627,6 +2927,13 @@ if (FORM_EDITAR_MENU_ITEM) {
         adicionarSeDefinido(corpo, 'stock', lerValorInteiro(INPUT_EDIT_MENU_STOCK))
         adicionarSeDefinido(corpo, 'ingredients', lerTexto(INPUT_EDIT_MENU_INGREDIENTS))
         adicionarSeDefinido(corpo, 'description', lerTexto(INPUT_EDIT_MENU_DESCRIPTION))
+        if (CHECK_EDIT_MENU_IS_FEATURED) {
+            corpo.is_featured = Boolean(CHECK_EDIT_MENU_IS_FEATURED.checked)
+        }
+        const featOrderVal = lerValorInteiro(INPUT_EDIT_MENU_FEATURED_ORDER)
+        if (featOrderVal !== undefined) {
+            corpo.featured_order = featOrderVal
+        }
 
         const res = await requisicaoApi(`/menu/${Number(idEdicao)}`, {
             method: 'PUT',
@@ -2642,9 +2949,104 @@ if (FORM_EDITAR_MENU_ITEM) {
             return
         }
 
+        if (LISTA_GRUPOS_COMPLEMENTO_MODAL) {
+            const gruposLimpos = gruposEdicaoMenu
+                .filter((g) => String(g.label || '').trim().length > 0)
+                .map((g, idx) => ({
+                    label: String(g.label).trim(),
+                    piece_count: Math.max(1, Number(g.piece_count || 1)),
+                    group_mode: g.group_mode === 'base_paid_topping' ? 'base_paid_topping' : 'swap_free',
+                    default_option_id: g.default_option_id ? Number(g.default_option_id) : null,
+                    allow_remove: g.allow_remove !== false,
+                    extra_unit_price: g.group_mode === 'base_paid_topping' ? 1.0 : null,
+                    sort_order: idx + 1,
+                }))
+            const resGrupos = await requisicaoApi(`/menu/${Number(idEdicao)}/complement-groups`, {
+                method: 'PUT',
+                body: { groups: gruposLimpos },
+                comAuth: true,
+            })
+            if (!resGrupos.ok && resGrupos.status !== 404) {
+                mostrarMensagemElemento(
+                    MENSAGEM_MODAL_EDITAR_MENU_ITEM,
+                    resGrupos.erro || 'Prato salvo, mas houve erro ao salvar grupos de complementos.',
+                    'erro'
+                )
+                return
+            }
+        }
+
         fecharModalAdmin(MODAL_EDITAR_MENU_ITEM)
         mostrarMensagemAdmin(`Prato #${Number(idEdicao)} atualizado.`, 'sucesso')
         await carregarMenuItems()
+    })
+}
+
+if (BTN_RECARREGAR_COMPLEMENTOS) {
+    BTN_RECARREGAR_COMPLEMENTOS.addEventListener('click', carregarCatalogOptions)
+}
+if (BTN_LIMPAR_CATALOG_OPTION) {
+    BTN_LIMPAR_CATALOG_OPTION.addEventListener('click', limparFormularioCatalogOption)
+}
+if (BTN_CANCELAR_EXCLUSAO_FORCADA_OPTION) {
+    BTN_CANCELAR_EXCLUSAO_FORCADA_OPTION.addEventListener('click', () => {
+        conflitoExclusaoOptionId = null
+        if (AVISO_CONFLITO_EXCLUSAO_OPTION) AVISO_CONFLITO_EXCLUSAO_OPTION.hidden = true
+    })
+}
+if (BTN_CONFIRMAR_EXCLUSAO_FORCADA_OPTION) {
+    BTN_CONFIRMAR_EXCLUSAO_FORCADA_OPTION.addEventListener('click', async () => {
+        if (!conflitoExclusaoOptionId) return
+        const idAlvo = conflitoExclusaoOptionId
+        await executarAcaoAdmin(
+            `/catalog-options/${idAlvo}?force=true`,
+            { method: 'DELETE' },
+            `Opção #${idAlvo} desvinculada e excluída com sucesso.`,
+            async () => {
+                conflitoExclusaoOptionId = null
+                if (AVISO_CONFLITO_EXCLUSAO_OPTION) AVISO_CONFLITO_EXCLUSAO_OPTION.hidden = true
+                await Promise.all([carregarCatalogOptions(), carregarUnidades(), carregarMenuItems()])
+            }
+        )
+    })
+}
+if (FORM_CATALOG_OPTION) {
+    FORM_CATALOG_OPTION.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        const idOpt = lerTexto(INPUT_CATALOG_OPTION_ID)
+        const tipo = SELECT_CATALOG_OPTION_TYPE ? SELECT_CATALOG_OPTION_TYPE.value : 'piece_complement'
+        const nome = lerTexto(INPUT_CATALOG_OPTION_NAME)
+        if (!nome) {
+            mostrarMensagemAdmin('Informe o nome da opção de catálogo.', 'erro')
+            return
+        }
+        const corpo = {
+            type: tipo,
+            name: nome,
+            price: lerValorDecimal(INPUT_CATALOG_OPTION_PRICE) ?? 0,
+            sort_order: lerValorInteiro(INPUT_CATALOG_OPTION_SORT) ?? 0,
+        }
+        if (ehIdPositivo(idOpt)) {
+            await executarAcaoAdmin(
+                `/catalog-options/${Number(idOpt)}`,
+                { method: 'PUT', body: corpo },
+                `Opção #${Number(idOpt)} atualizada.`,
+                async () => {
+                    limparFormularioCatalogOption()
+                    await Promise.all([carregarCatalogOptions(), carregarUnidades(), carregarMenuItems()])
+                }
+            )
+        } else {
+            await executarAcaoAdmin(
+                '/catalog-options',
+                { method: 'POST', body: corpo },
+                `Opção "${nome}" cadastrada com sucesso!`,
+                async () => {
+                    limparFormularioCatalogOption()
+                    await Promise.all([carregarCatalogOptions(), carregarUnidades(), carregarMenuItems()])
+                }
+            )
+        }
     })
 }
 
@@ -5328,6 +5730,7 @@ async function verificarAcessoAdmin() {
         carregarMenuItems(),
         carregarMenuImages(),
         carregarUnidades(),
+        carregarCatalogOptions(),
         carregarClientes(),
         carregarEnderecos(),
     ]

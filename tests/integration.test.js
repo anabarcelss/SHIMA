@@ -3389,17 +3389,20 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(printCard.ticketType, 'kitchen')
         assert.equal(printCard.reprint, true)
 
-        // 5) Admin abre edição da Mesa 03 (+ Novo Pedido), adiciona item e aperta F9 (Imprimir) -> envia reprint: true, ticketType: kitchen
+        // 5) Admin abre edição da Mesa 03 (+ Novo Pedido) e aperta F9 (Imprimir) -> imprime both (cozinha + conferência com valores Não pago)
         await pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="3"] .btn-novo-pedido-mesa').click()
         await pdvPage.flushAsync(100)
         const printsAntesF9 = mockServer.state.sentPrints.length
         await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
         await pdvPage.flushAsync(120)
-        assert.equal(mockServer.state.sentPrints.length, printsAntesF9 + 1, 'F9 em edição de comanda já impressa deve reimprimir')
-        const printF9 = mockServer.state.sentPrints.at(-1)
-        assert.equal(printF9.orderId, comandaId)
-        assert.equal(printF9.ticketType, 'kitchen')
-        assert.equal(printF9.reprint, true)
+        assert.equal(
+            mockServer.state.sentPrints.length,
+            printsAntesF9 + 2,
+            'F9 em edição de comanda já impressa deve imprimir 2 vias (cozinha + conferência com valores)'
+        )
+        const printsF9 = mockServer.state.sentPrints.slice(printsAntesF9)
+        assert.deepEqual(printsF9.map((p) => p.ticketType).sort(), ['delivery', 'kitchen'])
+        assert.ok(printsF9.every((p) => p.orderId === comandaId && p.reprint === true))
 
         // 6) Na aba Pedidos, clicar #btnPdvAcaoImprimir envia ticketType: kitchen e reprint: true
         await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
@@ -4284,9 +4287,12 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         const pedMesa = mockServer.state.orders.find((o) => String(o.table_number) === '5')
         assert.ok(pedMesa)
-        assert.equal(mockServer.state.sentPrints.filter((p) => p.orderId === pedMesa.id).length, 0)
+        const printsCriacaoMesa = mockServer.state.sentPrints.filter((p) => p.orderId === pedMesa.id)
+        assert.equal(printsCriacaoMesa.length, 1, 'Salvar na Mesa na criação deve imprimir exatamente 1 via Cozinha')
+        assert.equal(printsCriacaoMesa[0].ticketType, 'kitchen')
+        assert.equal(Boolean(printsCriacaoMesa[0].isAddition), false)
 
-        // 3) Reabre Mesa 05, adiciona 1x Temaki e clica em Salvar na Mesa (sem imprimir) -> gera exatamente 1 print kitchen isAddition: true
+        // 3) Reabre Mesa 05, adiciona 1x Temaki e clica em Salvar na Mesa -> gera +1 via kitchen isAddition: true (total 2, sem duplicata)
         await pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="5"] .btn-novo-pedido-mesa').click()
         await pdvPage.flushAsync(100)
         await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
@@ -4298,9 +4304,9 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.flushAsync(140)
 
         const printsMesaAposSalvar = mockServer.state.sentPrints.filter((p) => p.orderId === pedMesa.id)
-        assert.equal(printsMesaAposSalvar.length, 1, 'Salvar na Mesa com item adicionado deve imprimir 1 via de adição')
-        assert.equal(printsMesaAposSalvar[0].isAddition, true)
-        assert.equal(printsMesaAposSalvar[0].ticketType, 'kitchen')
+        assert.equal(printsMesaAposSalvar.length, 2, 'Salvar na Mesa com item adicionado deve imprimir +1 via de adição (total 2)')
+        assert.equal(printsMesaAposSalvar[1].isAddition, true)
+        assert.equal(printsMesaAposSalvar[1].ticketType, 'kitchen')
 
         // 4) Duplo clique rápido em Imprimir Comanda (.btn-imprimir-mesa) no card da Mesa 05 -> apenas 1 POST /imprimir
         const btnPrintMesa5 = pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="5"] .btn-imprimir-mesa')
@@ -4338,11 +4344,11 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             .slice(printsAntesFecharMesa)
         assert.equal(
             printsDeltaFecharMesa.length,
-            1,
-            `Finalizar e Imprimir comanda editada (Em preparo -> Confirmado com item novo) deve emitir exatamente 1 via kitchen, emitiu ${printsDeltaFecharMesa.length}`
+            2,
+            `Finalizar e Imprimir comanda editada deve emitir exatamente 2 vias (1 kitchen + 1 delivery, sem duplicata), emitiu ${printsDeltaFecharMesa.length}`
         )
-        assert.equal(printsDeltaFecharMesa[0].ticketType, 'kitchen')
-        assert.equal(printsDeltaFecharMesa[0].isAddition || false, false)
+        assert.deepEqual(printsDeltaFecharMesa.map((p) => p.ticketType).sort(), ['delivery', 'kitchen'])
+        assert.ok(printsDeltaFecharMesa.every((p) => !p.isAddition))
 
         // 6) Reabre pedido Delivery #1, adiciona 1x Temaki e clica em Imprimir (F9) na comanda -> exatamente 2 vias completas (sem ticket isAddition extra!)
         await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
@@ -4603,5 +4609,474 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
         await pdvPage.flushAsync(100)
         assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('100,00'))
+    })
+
+    it('T-FE-22: Aba padrão Destaques (#1 Mais pedido), Molhos e Adicionais avulso, bloqueio Q15 no Delivery e liberação em Retirada e Mesa QR', async () => {
+        const cpf = gerarCpfValido(82)
+        const userId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: userId,
+            name: 'Cliente Destaques TFE22',
+            password: 'SenhaDestaques123!',
+            cpf,
+            phone: '27999220022',
+            address: 'Rua Teste, 22',
+            role: 'user',
+        })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: userId,
+            name: 'Casa',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua Teste',
+            numero_casa: '22',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: null,
+        })
+        const token = mockServer.signJwt({ id: userId, cpf, role: 'user' })
+
+        // 1) Abre cardapio.html sem hash -> aba padrão ativa é #destaques com badge "#1 Mais pedido"
+        const cardapioPage = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+        await cardapioPage.waitFor(
+            () => cardapioPage.document.querySelectorAll('#destaques article').length >= 1,
+            { timeoutMs: 2500 }
+        )
+        const secaoDestaques = cardapioPage.document.querySelector('#destaques')
+        assert.equal(secaoDestaques.classList.contains('ativa'), true, '#destaques deve ser a aba padrão ativa')
+        assert.ok(secaoDestaques.textContent.includes('#1 Mais pedido'), 'Primeiro destaque deve exibir badge #1 Mais pedido')
+
+        // 2) Seção #molhos_adicionais lista os 4 adicionais avulsos e permite adicionar Molho tarê direto ao carrinho
+        const cardsAvulsos = cardapioPage.document.querySelectorAll('#molhos_adicionais .card__adicional-avulso')
+        assert.equal(cardsAvulsos.length, 4)
+        const cardTare = Array.from(cardsAvulsos).find((c) => c.dataset.optionName === 'Molho tarê')
+        assert.ok(cardTare)
+        await cardTare.querySelector('button').click()
+        await cardTare.querySelector('button').click() // 2x Molho tarê
+
+        const carrinhoAvulso = JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho'))
+        assert.equal(carrinhoAvulso.length, 1)
+        assert.equal(carrinhoAvulso[0].isStandaloneAddon, true)
+        assert.equal(carrinhoAvulso[0].quantidade, 2)
+
+        // 3) Checkout Delivery somente com adicionais avulsos -> bloqueado no frontend (não dispara POST /pedidos)
+        const pagDelivery = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: token },
+            initialStorage: { shima_carrinho: JSON.stringify(carrinhoAvulso) },
+        })
+        await pagDelivery.flushAsync(120)
+        const postsAntesDelivery = mockServer.state.requests.filter((r) => r.method === 'POST' && r.path === '/pedidos').length
+        await pagDelivery.submitForm('#form_pagamento')
+        await pagDelivery.flushAsync(80)
+        const postsAposDelivery = mockServer.state.requests.filter((r) => r.method === 'POST' && r.path === '/pedidos').length
+        assert.equal(postsAposDelivery, postsAntesDelivery, 'Delivery somente adicionais deve ser bloqueado antes do POST')
+        assert.ok(
+            pagDelivery.document.querySelector('#mensagemPagamento').textContent.toLowerCase().includes('entrega') ||
+                pagDelivery.document.querySelector('#mensagemPagamento').textContent.toLowerCase().includes('delivery')
+        )
+
+        // 4) Mudar modalidade para Retirada (pickup) -> permite finalizar pedido somente com adicionais (R$ 6,00)
+        const radiosTipo = pagDelivery.document.querySelectorAll('input[name="tipo_pedido"]')
+        for (const r of radiosTipo) {
+            r.checked = r.value === 'pickup'
+        }
+        const radioPickup = radiosTipo.find((r) => r.value === 'pickup')
+        assert.ok(radioPickup)
+        await radioPickup.dispatchEvent({ type: 'change' })
+        await pagDelivery.flushAsync(60)
+        await pagDelivery.submitForm('#form_pagamento')
+        await pagDelivery.flushAsync(120)
+
+        const reqPickup = [...mockServer.state.requests]
+            .reverse()
+            .find((r) => r.method === 'POST' && r.path === '/pedidos')
+        assert.ok(reqPickup, 'Retirada somente adicionais deve enviar POST /pedidos')
+        assert.equal(reqPickup.body.order_type, 'pickup')
+        assert.equal(reqPickup.body.addons.length, 1)
+        assert.equal(reqPickup.body.addons[0].name, 'Molho tarê')
+        assert.equal(reqPickup.body.addons[0].quantity, 2)
+        const pedidoPickup = mockServer.state.orders.at(-1)
+        assert.equal(Number(pedidoPickup.total_amount), 6.0)
+
+        // 5) Mesa QR somente com adicionais avulsos -> permitido em POST /pedidos/mesa
+        const mesaTok = mockServer.state.tableTokens['4'] || 'tok-mesa-4-tfe22'
+        mockServer.state.tableTokens['4'] = mesaTok
+        const cardapioMesa = loadHtmlPage('html/cardapio.html', {
+            apiUrl: mockServer.url,
+            pageUrl: `http://localhost:5500/html/cardapio.html?mesa=4&token=${encodeURIComponent(mesaTok)}`,
+        })
+        await cardapioMesa.flushAsync(120)
+        const sessionMesaQrRaw = cardapioMesa.sessionStorage.getItem('shima_mesa_qr')
+        assert.ok(sessionMesaQrRaw, 'Sessão QR da mesa 4 deve ser gravada no sessionStorage')
+
+        const pagMesa = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: JSON.stringify(carrinhoAvulso) },
+            initialSessionStorage: { shima_mesa_qr: sessionMesaQrRaw },
+        })
+        await pagMesa.flushAsync(120)
+        await pagMesa.setInput('#nomeClienteMesa', 'Cliente Mesa Avulso')
+        await pagMesa.document.querySelector('#btnConfirmarPedidoMesa').click()
+        await pagMesa.flushAsync(120)
+        const reqMesa = [...mockServer.state.requests]
+            .reverse()
+            .find((r) => r.method === 'POST' && r.path === '/pedidos/mesa')
+        assert.ok(reqMesa, 'Mesa QR somente adicionais deve enviar POST /pedidos/mesa')
+        assert.equal(reqMesa.body.addons.length, 1)
+        assert.equal(reqMesa.body.addons[0].name, 'Molho tarê')
+    })
+
+    it('T-FE-23: Personalização de combos (swap_free + padrão pausado, Joy Cream Cheese +R$5 Doritos) e modal de Yakisoba (legumes e proteína pausada)', async () => {
+        const optCream = mockServer.state.catalogOptions.find((o) => o.name === 'Cream cheese')
+        const optAlho = mockServer.state.catalogOptions.find((o) => o.name === 'Alho-poró')
+        const optGeleia = mockServer.state.catalogOptions.find((o) => o.name === 'Geleia de morango')
+        const optDoritos = mockServer.state.catalogOptions.find((o) => o.name === 'Doritos')
+        const optBrocolis = mockServer.state.catalogOptions.find((o) => o.name === 'Brócolis')
+        const optCarne = mockServer.state.catalogOptions.find((o) => o.name === 'Carne')
+
+        // Adiciona combo swap_free + combo Joy Cream Cheese + Yakisoba Misto + Yakisoba Frango
+        const comboHot = {
+            id: 201,
+            name: 'Combo Shima Hot (30 peças)',
+            category: 'Combos Classic',
+            price: 89.9,
+            stock: 20,
+            ingredients: '10 Hot Alho-Poró, 5 Hot Geleia',
+            images: [],
+            complement_groups: [
+                { id: 301, label: '10 Hot Alho-Poró', piece_count: 10, group_mode: 'swap_free', default_option_id: optAlho.id, allow_remove: true, sort_order: 1 },
+                { id: 302, label: '5 Hot Geleia', piece_count: 5, group_mode: 'swap_free', default_option_id: optGeleia.id, allow_remove: true, sort_order: 2 },
+            ],
+        }
+        const comboJoy = {
+            id: 202,
+            name: 'Combo Shima Mix (20 peças)',
+            category: 'Combos Simples',
+            price: 69.9,
+            stock: 20,
+            ingredients: '5 Joy Cream Cheese, 15 peças variadas',
+            images: [],
+            complement_groups: [
+                { id: 303, label: '5 Joy Cream Cheese', piece_count: 5, group_mode: 'base_paid_topping', default_option_id: optCream.id, allow_remove: true, extra_unit_price: 1.0, sort_order: 1 },
+            ],
+        }
+        const yakiMisto = {
+            id: 203,
+            name: 'Yakisoba Misto P',
+            category: 'Yakisobas',
+            price: 34.0,
+            stock: 15,
+            ingredients: 'Carne, frango e legumes',
+            images: [],
+        }
+        const yakiFrango = {
+            id: 204,
+            name: 'Yakisoba de Frango P',
+            category: 'Yakisobas',
+            price: 30.0,
+            stock: 15,
+            ingredients: 'Frango e legumes',
+            images: [],
+        }
+        mockServer.state.menuItems.push(comboHot, comboJoy, yakiMisto, yakiFrango)
+
+        // Pausa Geleia de morango, Brócolis e Carne antes de carregar o cardápio
+        optGeleia.is_active = false
+        optBrocolis.is_active = false
+        optCarne.is_active = false
+
+        try {
+            const cardapioPage = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+            await cardapioPage.waitFor(
+                () => cardapioPage.document.querySelectorAll('#combos_classic article').length >= 1,
+                { timeoutMs: 2500 }
+            )
+
+            // 1) Combo Shima Hot: padrão Geleia pausado exige escolha antes de confirmar; trocar p/ Doritos -> R$ 0
+            const cardHot = Array.from(cardapioPage.document.querySelectorAll('#combos_classic article')).find((el) =>
+                el.textContent.includes('Combo Shima Hot')
+            )
+            assert.ok(cardHot)
+            await cardHot.querySelector('button').click()
+
+            const selectsSwap = cardapioPage.document.querySelectorAll('#modal_grupos_complementos select.grupo__select')
+            assert.equal(selectsSwap.length, 2)
+            // Tentar confirmar com Geleia pausada vazia deve mostrar erro e não adicionar ao carrinho
+            await cardapioPage.document.querySelector('#confirmar_adicionais').click()
+            assert.equal(cardapioPage.localStorage.getItem('shima_carrinho'), null, 'Não deve confirmar grupo com padrão pausado sem escolha')
+
+            // Seleciona Doritos no grupo 1 (Alho-Poró -> Doritos) e __remove__ no grupo 2 (Geleia pausada -> Sem complemento)
+            selectsSwap[0].value = String(optDoritos.id)
+            selectsSwap[0].dispatchEvent({ type: 'change', bubbles: true })
+            selectsSwap[1].value = '__remove__'
+            selectsSwap[1].dispatchEvent({ type: 'change', bubbles: true })
+            await cardapioPage.document.querySelector('#confirmar_adicionais').click()
+
+            let carrinho = JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho'))
+            assert.equal(carrinho.length, 1)
+            assert.equal(Number(carrinho[0].precoTotal), 89.9, 'Troca e remoção em swap_free devem custar R$ 0')
+            assert.equal(carrinho[0].customizations.length, 2)
+
+            // 2) Combo Shima Mix (Joy Cream Cheese): desmarca Cream Cheese (R$ 0) + adiciona cobertura Doritos (+R$ 5,00 -> 74.90)
+            const cardJoy = Array.from(cardapioPage.document.querySelectorAll('#combos_individuais article')).find((el) =>
+                el.textContent.includes('Combo Shima Mix')
+            )
+            assert.ok(cardJoy)
+            await cardJoy.querySelector('button').click()
+
+            const chkCream = cardapioPage.document.querySelector('#modal_grupos_complementos input.grupo__manter-base')
+            const selTop = cardapioPage.document.querySelector('#modal_grupos_complementos select.grupo__cobertura-paga')
+            assert.ok(chkCream && selTop)
+            chkCream.checked = false
+            chkCream.dispatchEvent({ type: 'change', bubbles: true })
+            selTop.value = String(optDoritos.id)
+            selTop.dispatchEvent({ type: 'change', bubbles: true })
+            await cardapioPage.document.querySelector('#confirmar_adicionais').click()
+
+            carrinho = JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho'))
+            assert.equal(carrinho.length, 2)
+            assert.equal(Number(carrinho[1].precoTotal), 74.9, '5x Doritos em Joy Cream Cheese deve somar +R$ 5,00 (69.90 -> 74.90)')
+            assert.ok(carrinho[1].customizations.some((c) => c.customization_type === 'remove'))
+            assert.ok(carrinho[1].customizations.some((c) => c.customization_type === 'paid_group_topping'))
+
+            // 3) Yakisobas: Yakisoba Misto fica indisponível (Carne pausada); Yakisoba Frango abre modal sem complementos de sushi e com aviso de Brócolis pausado
+            const cardsYaki = Array.from(cardapioPage.document.querySelectorAll('#yakisoba article'))
+            const cardMisto = cardsYaki.find((el) => el.textContent.includes('Yakisoba Misto P'))
+            const cardFrango = cardsYaki.find((el) => el.textContent.includes('Yakisoba de Frango P'))
+            assert.ok(cardMisto && cardFrango)
+            assert.equal(cardMisto.querySelector('button').disabled, true, 'Yakisoba Misto deve ficar indisponível quando Carne está pausada')
+            assert.equal(cardFrango.querySelector('button').disabled, false)
+
+            await cardFrango.querySelector('button').click()
+            assert.equal(cardapioPage.document.querySelector('#modal_adicionais_peca').hidden, true, 'Yakisoba puro não deve exibir complementos de sushi')
+            assert.ok(
+                cardapioPage.document.querySelector('#modal_yakisoba_opcoes').textContent.includes('Brócolis'),
+                'Modal de Yakisoba deve avisar sobre legume pausado (Brócolis)'
+            )
+            await cardapioPage.document.querySelector('#confirmar_adicionais').click()
+            carrinho = JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho'))
+            assert.equal(carrinho.length, 3)
+        } finally {
+            optGeleia.is_active = true
+            optBrocolis.is_active = true
+            optCarne.is_active = true
+            mockServer.state.menuItems = mockServer.state.menuItems.filter((m) => m.id < 201 || m.id > 204)
+        }
+    })
+
+    it('T-FE-24: Admin aba Complementos e Ingredientes (CRUD, Pausar/Reativar, Delete 409 -> force=true) e sync com Peças pausadas', async () => {
+        const cpfAdmin = gerarCpfValido(84)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Catalog TFE24',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999240024',
+            address: 'Rua Admin, 24',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        // Adiciona peça Joy Doritos para validar badge de peça pausada
+        const joyDoritosUnit = { id: 901, category: 'Joy', name: 'Joy Doritos', price: 4.2 }
+        mockServer.state.units.push(joyDoritosUnit)
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Catalog TFE24' }) },
+        })
+        await adminPage.flushAsync(160)
+
+        try {
+            // 1) Abre aba Complementos e Ingredientes e cria nova opção
+            const tabComp = adminPage.document.querySelector('#tabComplementos')
+            assert.ok(tabComp, 'Aba #tabComplementos deve existir no painel admin')
+            await tabComp.click()
+            await adminPage.flushAsync(100)
+
+            await adminPage.setInput('#catalogOptionName', 'Cebola Crispy Teste')
+            await adminPage.setInput('#catalogOptionType', 'piece_complement')
+            await adminPage.setInput('#catalogOptionPrice', '1.50')
+            await adminPage.submitForm('#formCatalogOption')
+            await adminPage.flushAsync(120)
+
+            const criada = mockServer.state.catalogOptions.find((o) => o.name === 'Cebola Crispy Teste')
+            assert.ok(criada, 'POST /catalog-options deve criar a nova opção')
+            assert.equal(criada.price, 1.5)
+
+            // 2) Vincula a opção criada como padrão no combo 1 para testar DELETE 409 -> confirmação forçada ?force=true
+            mockServer.state.menuItems[0].complement_groups = [
+                { id: 701, label: '4 Hot Crispy', piece_count: 4, group_mode: 'swap_free', default_option_id: criada.id, allow_remove: true },
+            ]
+
+            // Pausa Doritos clicando no botão Pausar do card Doritos
+            const cardsPeca = Array.from(adminPage.document.querySelectorAll('#listaOpcoesComplementosPeca .admin__card'))
+            const cardDoritos = cardsPeca.find((c) => c.textContent.includes('Doritos'))
+            assert.ok(cardDoritos)
+            const btnPausarDoritos = Array.from(cardDoritos.querySelectorAll('button')).find((b) =>
+                b.textContent.includes('Pausar')
+            )
+            assert.ok(btnPausarDoritos)
+            await btnPausarDoritos.click()
+            await adminPage.flushAsync(120)
+
+            const doritosState = mockServer.state.catalogOptions.find((o) => o.name === 'Doritos')
+            assert.equal(doritosState.is_active, false, 'PATCH /catalog-options/:id/toggle deve pausar Doritos')
+
+            // Verifica que na lista de Peças do Admin (include_paused=true) Joy Doritos aparece sinalizada como pausada
+            const listaUnitsTxt = adminPage.document.querySelector('#listaUnidades').textContent
+            assert.ok(listaUnitsTxt.includes('Joy Doritos'), 'Admin deve enxergar Joy Doritos com include_paused=true')
+            assert.ok(listaUnitsTxt.toLowerCase().includes('pausad'), 'Joy Doritos deve exibir indicação de pausada pelo complemento')
+
+            // 3) Excluir opção vinculada a combo -> 409 abre confirmação forçada -> confirmar executa DELETE ?force=true
+            const cardCriada = Array.from(adminPage.document.querySelectorAll('#listaOpcoesComplementosPeca .admin__card')).find((c) =>
+                c.textContent.includes('Cebola Crispy Teste')
+            )
+            assert.ok(cardCriada)
+            const btnExcluirCriada = Array.from(cardCriada.querySelectorAll('button')).find((b) =>
+                b.textContent.includes('Excluir')
+            )
+            await btnExcluirCriada.click()
+            await adminPage.flushAsync(100)
+
+            const btnForce = adminPage.document.querySelector('#btnConfirmarExclusaoForcadaOption')
+            assert.ok(btnForce, 'Conflito 409 deve exibir botão de confirmação forçada')
+            await btnForce.click()
+            await adminPage.flushAsync(120)
+
+            assert.equal(
+                mockServer.state.catalogOptions.some((o) => o.id === criada.id),
+                false,
+                'DELETE ?force=true deve remover a opção vinculada'
+            )
+        } finally {
+            const doritosObj = mockServer.state.catalogOptions.find((o) => o.name === 'Doritos')
+            if (doritosObj) doritosObj.is_active = true
+            mockServer.state.menuItems[0].complement_groups = []
+            mockServer.state.units = mockServer.state.units.filter((u) => u.id !== 901)
+        }
+    })
+
+    it('T-FE-25: PDV pré-conta sem caixa aberto (F9 both, F6 modal, .btn-pre-conta-mesa, #btnPdvAcaoPreConta), adicionais avulsos e restauração na edição', async () => {
+        mockServer.state.cashRegisters.length = 0 // Caixa FECHADO de propósito!
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+        mockServer.state.sentPrints.length = 0
+
+        const cpfAdmin = gerarCpfValido(85)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin PDV PreConta TFE25',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999250025',
+            address: 'Rua PDV, 25',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin PDV PreConta TFE25' }) },
+        })
+        await pdvPage.flushAsync(160)
+
+        // 1) Abre Mesa 06, adiciona 1x Yakisoba + 2x Molho tarê (avulso via pill Molhos e Adicionais) e clica em Imprimir (F9) com caixa FECHADO -> 2 vias (kitchen + delivery Não pago)
+        await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+        await pdvPage.flushAsync(100)
+        await pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="6"] button').click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente PreConta')
+        await pdvPage.flushAsync(60)
+        await pdvPage.document.querySelector('#btnPdvAbrirNovoCliente').click()
+        await pdvPage.flushAsync(60)
+        await pdvPage.setInput('#pdvCadNome', 'Cliente PreConta Mesa 06')
+        await pdvPage.submitForm('#formPdvNovoCliente')
+        await pdvPage.flushAsync(120)
+
+        // Adiciona Yakisoba
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(40)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        // Adiciona Molho tarê via pill Molhos e Adicionais
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', '')
+        const pillMolhos = Array.from(pdvPage.document.querySelectorAll('button.cat-pill')).find((b) =>
+            b.textContent.includes('Molhos')
+        )
+        assert.ok(pillMolhos, 'PDV deve exibir categoria Molhos e Adicionais')
+        await pillMolhos.click()
+        await pdvPage.flushAsync(40)
+        const itemTare = Array.from(pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')).find((b) =>
+            b.textContent.includes('Molho tarê')
+        )
+        assert.ok(itemTare)
+        await itemTare.click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        // Imprimir (F9) sem caixa aberto -> salva unpaid (paid: false) e imprime both (kitchen + delivery)
+        const printsAntesF9 = mockServer.state.sentPrints.length
+        await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(140)
+
+        const pedMesa6 = mockServer.state.orders.find((o) => String(o.table_number) === '6')
+        assert.ok(pedMesa6, 'F9 deve criar pedido da Mesa 06 mesmo com caixa fechado')
+        assert.equal(pedMesa6.paid, false)
+        assert.equal(pedMesa6.order_addons.length, 1)
+        assert.equal(pedMesa6.order_addons[0].name, 'Molho tarê')
+        const printsF9 = mockServer.state.sentPrints.slice(printsAntesF9)
+        assert.deepEqual(printsF9.map((p) => p.ticketType).sort(), ['delivery', 'kitchen'])
+
+        // 2) Volta para Mesas e clica em .btn-pre-conta-mesa -> chama POST /pedidos/mesa/6/imprimir-pre-conta sem exigir caixa aberto
+        await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+        await pdvPage.flushAsync(80)
+        await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+        await pdvPage.flushAsync(100)
+
+        const btnPreContaMesa6 = pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="6"] .btn-pre-conta-mesa')
+        assert.ok(btnPreContaMesa6, 'Card ocupado da Mesa 06 deve exibir .btn-pre-conta-mesa')
+        const printsAntesPreConta = mockServer.state.sentPrints.length
+        await btnPreContaMesa6.click()
+        await pdvPage.flushAsync(120)
+        assert.equal(mockServer.state.sentPrints.length, printsAntesPreConta + 1)
+        const printPre = mockServer.state.sentPrints.at(-1)
+        assert.equal(printPre.isPreBill, true)
+        assert.equal(printPre.payment_display_label, 'Não pago')
+
+        // 3) Abre edição do pedido via Pedidos e confirma que Molho tarê foi restaurado na comanda + botão #btnPdvAcaoPreConta funciona
+        await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+        await pdvPage.flushAsync(100)
+        const rowMesa6 = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedMesa6.id}"]`)
+        assert.ok(rowMesa6)
+        await rowMesa6.click()
+        const printsAntesBtnPre = mockServer.state.sentPrints.length
+        await pdvPage.document.querySelector('#btnPdvAcaoPreConta').click()
+        await pdvPage.flushAsync(100)
+        assert.equal(mockServer.state.sentPrints.length, printsAntesBtnPre + 1)
+        assert.equal(mockServer.state.sentPrints.at(-1).ticketType, 'delivery')
+
+        await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+        await pdvPage.flushAsync(120)
+        const listaComandaTxt = pdvPage.document.querySelector('#pdvListaComanda').textContent
+        assert.ok(listaComandaTxt.includes('Yakisoba'), 'Edição deve restaurar o Yakisoba')
+        assert.ok(listaComandaTxt.includes('Molho tarê'), 'Edição deve restaurar order_addons (Molho tarê)')
+
+        // 4) Dentro do modal de Pagamento (F5), botão #btnPdvPagamentoImprimirF6 imprime pré-conta mesmo com caixa fechado
+        await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+        await pdvPage.flushAsync(60)
+        const printsAntesF6 = mockServer.state.sentPrints.length
+        await pdvPage.document.querySelector('#btnPdvPagamentoImprimirF6').click()
+        await pdvPage.flushAsync(120)
+        assert.equal(mockServer.state.sentPrints.length, printsAntesF6 + 1)
+        assert.equal(mockServer.state.sentPrints.at(-1).ticketType, 'delivery')
     })
 })

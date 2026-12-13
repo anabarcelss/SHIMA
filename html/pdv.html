@@ -235,6 +235,7 @@
                         <button type="button" id="btnPdvAcaoEditar" class="btn-secondary-solid" disabled>Visualizar / Editar [F6]</button>
                         <button type="button" id="btnPdvAcaoDespachar" class="btn-secondary-solid" disabled>Despachar</button>
                         <button type="button" id="btnPdvAcaoImprimir" class="btn-secondary-solid" disabled>Imprimir</button>
+                        <button type="button" id="btnPdvAcaoPreConta" class="btn-secondary-solid" disabled>Pré-conta (c/ valores)</button>
                         <button type="button" id="btnPdvAcaoFinalizarLote" class="btn-primary-solid" disabled>Finalizar em Lote</button>
                         <button type="button" id="btnPdvAcaoCancelarRascunho" class="btn-danger-solid" disabled>Cancelar Rascunho</button>
                     </div>
@@ -727,17 +728,29 @@
                             <input type="text" id="pdvItemObsLivre" maxlength="200" placeholder="Ex: Caprichar no cream cheese">
                         </div>
 
-                        <div class="item-section">
+                        <div class="item-section" id="pdvItemGruposSection" hidden>
+                            <p class="item-section__title">Complementos das peças do combo</p>
+                            <div id="pdvItemGrupos" class="item-addons-list"></div>
+                        </div>
+
+                        <div class="item-section" id="pdvItemYakisobaSection" hidden>
+                            <p class="item-section__title">Opções do Yakisoba</p>
+                            <div id="pdvItemYakisoba" class="checks-grid"></div>
+                        </div>
+
+                        <div class="item-section" id="pdvItemFichaSection">
                             <p class="item-section__title">Ficha Técnica (desmarque para gerar "Sem ...")</p>
                             <div id="pdvItemFichaTecnica" class="checks-grid"></div>
                         </div>
                     </div>
 
-                    <div class="item-section">
-                        <p class="item-section__title">Complementos / Adicionais</p>
+                    <div class="item-section" id="pdvItemComplementosSection">
+                        <p class="item-section__title">Complementos extras por peça (+ R$ 1,00)</p>
                         <div id="pdvItemComplementos" class="item-addons-list"></div>
                     </div>
                 </div>
+
+                <p id="pdvItemErro" class="mensagem__form erro" role="alert" aria-live="polite" hidden></p>
 
                 <div class="dialog-footer-between">
                     <button type="button" id="btnPdvItemCancelar" class="btn-secondary-solid">Cancelar (ESC)</button>

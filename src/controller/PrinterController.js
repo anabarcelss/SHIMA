@@ -127,6 +127,43 @@ class PrinterController {
             return next(erro);
         }
     }
+
+    // Imprime a pré-conta consolidada com valores (PAGAMENTO: Não pago) de todos os pedidos em aberto da mesa sem exigir caixa aberto
+    async printTablePreBill(req, res, next) {
+        try {
+            const tableNumber = String(req.tableNumber);
+            const agentStatus = this.printSocket.getPrintAgentStatus();
+            if (!agentStatus.online) {
+                return next(new BaseError('Agente de impressão está offline no momento.', 503));
+            }
+
+            const result = await this.printServices.dispatchTablePreBillPrintJob(tableNumber, {
+                paid: false,
+                waitAckMs: 5000,
+            });
+
+            if (!result.found) {
+                return next(
+                    new NotFound(`Nenhum pedido em aberto encontrado para a Mesa ${tableNumber}.`)
+                );
+            }
+            if (!result.ok) {
+                const detail =
+                    (result.error && (result.error.errorMessage || result.error.message)) ||
+                    'Falha ao imprimir pré-conta da mesa na impressora térmica.';
+                return next(new BaseError(detail, result.offline ? 503 : 502));
+            }
+
+            return res.status(200).json({
+                msg: `Pré-conta da Mesa ${tableNumber} enviada para impressão.`,
+                table_number: Number(tableNumber),
+                order_ids: result.orderIds,
+                job: result.job,
+            });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
 }
 
 PrinterController.requirePrintAgentToken = requirePrintAgentToken;

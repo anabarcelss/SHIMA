@@ -1,5 +1,6 @@
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
-const { resolveCanonicalAddon } = require('../cfg/addonCatalog.js');
+const { resolveCanonicalAddon, CATALOG_OPTION_TYPES } = require('../cfg/addonCatalog.js');
+const { ALLOWED_CUSTOMIZATION_TYPES } = require('../cfg/customizationRules.js');
 const { validateBusinessHours } = require('../cfg/storeSchedule.js');
 const { normalizeDiscountType } = require('../cfg/discountRules.js');
 
@@ -769,14 +770,96 @@ function extractValidatedOrderItemsList(rawItems) {
             cleanNotes = trimmedNotes || null;
         }
 
+        let cleanCustomizations = [];
+        if (cleanEntry.customizations !== undefined) {
+            const { customizations, error: custError } = extractValidatedItemCustomizations(
+                cleanEntry.customizations
+            );
+            if (custError) {
+                return { error: custError };
+            }
+            cleanCustomizations = customizations;
+        }
+
         items.push({
             menu_item_id: parsedIds[0],
             quantity: parsedQty,
             notes: cleanNotes,
+            ...(cleanCustomizations.length > 0 ? { customizations: cleanCustomizations } : {}),
         });
     }
 
     return { items };
+}
+
+// Valida e sanitiza as personalizações de um item de pedido (trocas, retiradas, cobertura paga, extras, yakisoba)
+function extractValidatedItemCustomizations(rawCustomizations) {
+    if (!Array.isArray(rawCustomizations)) {
+        return { error: 'customizations do item deve ser uma lista' };
+    }
+    if (rawCustomizations.length > 30) {
+        return { error: 'Máximo de 30 personalizações por item do pedido' };
+    }
+
+    const customizations = [];
+    for (const entry of rawCustomizations) {
+        if (!isPlainObject(entry)) {
+            return { error: 'Personalização de item inválida' };
+        }
+        const clean = stripDangerousKeys(entry);
+        const type = typeof clean.customization_type === 'string'
+            ? sanitizeText(clean.customization_type)
+            : '';
+        if (!ALLOWED_CUSTOMIZATION_TYPES.includes(type)) {
+            return { error: 'Tipo de personalização inválido' };
+        }
+
+        const out = { customization_type: type };
+
+        if (clean.group_id !== undefined && clean.group_id !== null && clean.group_id !== '') {
+            if (!isValidPositiveInt(clean.group_id)) {
+                return { error: 'group_id da personalização deve ser um inteiro positivo' };
+            }
+            out.group_id = Number(String(clean.group_id).trim());
+        }
+
+        const rawOptId = clean.selected_option_id !== undefined ? clean.selected_option_id : clean.option_id;
+        if (rawOptId !== undefined && rawOptId !== null && rawOptId !== '') {
+            if (!isValidPositiveInt(rawOptId)) {
+                return { error: 'option_id da personalização deve ser um inteiro positivo' };
+            }
+            out.option_id = Number(String(rawOptId).trim());
+        }
+
+        const rawOptName =
+            clean.selected_option_name !== undefined
+                ? clean.selected_option_name
+                : (clean.option_name !== undefined ? clean.option_name : clean.value);
+        if (rawOptName !== undefined && rawOptName !== null && rawOptName !== '') {
+            if (typeof rawOptName !== 'string') {
+                return { error: 'Nome da opção da personalização inválido' };
+            }
+            const sanitizedOptName = sanitizeText(rawOptName);
+            if (!sanitizedOptName || sanitizedOptName.length > 120) {
+                return { error: 'Nome da opção da personalização inválido' };
+            }
+            out.option_name = sanitizedOptName;
+            if (type === 'yakisoba_flavor') {
+                out.value = sanitizedOptName;
+            }
+        }
+
+        if (clean.quantity !== undefined && clean.quantity !== null) {
+            if (!isValidPositiveInt(clean.quantity) || Number(String(clean.quantity).trim()) > 100) {
+                return { error: 'Quantidade da personalização inválida (1 a 100)' };
+            }
+            out.quantity = Number(String(clean.quantity).trim());
+        }
+
+        customizations.push(out);
+    }
+
+    return { customizations };
 }
 
 // Valida e normaliza a lista de peças unitárias do combo personalizado (unit_id + quantity)
@@ -833,8 +916,20 @@ function extractValidatedAddonsList(rawAddons) {
         }
         const cleanEntry = stripDangerousKeys(entry);
         const sanitizedName = typeof cleanEntry.name === 'string' ? sanitizeText(cleanEntry.name) : '';
-        const canonical = resolveCanonicalAddon(sanitizedName);
-        if (!canonical) {
+        const hasCatalogOptionId =
+            cleanEntry.catalog_option_id !== undefined &&
+            cleanEntry.catalog_option_id !== null &&
+            cleanEntry.catalog_option_id !== '';
+        let catalogOptionId = null;
+        if (hasCatalogOptionId) {
+            if (!isValidPositiveInt(cleanEntry.catalog_option_id)) {
+                return { error: 'catalog_option_id do adicional deve ser um inteiro positivo' };
+            }
+            catalogOptionId = Number(String(cleanEntry.catalog_option_id).trim());
+        }
+
+        const canonical = sanitizedName ? resolveCanonicalAddon(sanitizedName) : null;
+        if (!canonical && !catalogOptionId) {
             return { error: 'Adicional inválido ou não disponível no cardápio' };
         }
 
@@ -855,7 +950,8 @@ function extractValidatedAddonsList(rawAddons) {
         }
 
         items.push({
-            name: canonical.name,
+            ...(catalogOptionId ? { catalog_option_id: catalogOptionId } : {}),
+            ...(canonical ? { name: canonical.name } : (sanitizedName ? { name: sanitizedName } : {})),
             quantity: parsedQty,
         });
     }
@@ -1039,6 +1135,15 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
             }
             cleaned.order_items_id = Number(String(raw.order_items_id).trim());
         } else if (cleaned.unit_items && cleaned.unit_items.length > 0) {
+            cleaned.order_items = [];
+            cleaned.order_items_id = null;
+        } else if (cleaned.addons && cleaned.addons.length > 0) {
+            const effectiveOrderType = cleaned.order_type || 'delivery';
+            if (effectiveOrderType === 'delivery') {
+                return {
+                    error: 'Pedidos para entrega (delivery) exigem ao menos um combo, prato ou peça do cardápio além dos adicionais.',
+                };
+            }
             cleaned.order_items = [];
             cleaned.order_items_id = null;
         } else {
@@ -3661,7 +3766,7 @@ function validatePublicTableOrderInput(req, res, next) {
             return next(new RequisicaoIncorreta('order_items_id deve ser um inteiro positivo'));
         }
         cleaned.order_items_id = Number(String(raw.order_items_id).trim());
-    } else if (!cleaned.unit_items || cleaned.unit_items.length === 0) {
+    } else if ((!cleaned.unit_items || cleaned.unit_items.length === 0) && (!cleaned.addons || cleaned.addons.length === 0)) {
         return next(new RequisicaoIncorreta('Informe ao menos um item para o pedido na mesa'));
     } else {
         cleaned.order_items = [];
@@ -3763,6 +3868,13 @@ function validateCloseTableInput(req, res, next) {
     const closeDiscountErr = extractValidatedDiscountFields(raw, cleaned);
     if (closeDiscountErr) {
         return next(new RequisicaoIncorreta(closeDiscountErr));
+    }
+
+    if (raw.print !== undefined) {
+        if (typeof raw.print !== 'boolean') {
+            return next(new RequisicaoIncorreta('Campo print deve ser booleano'));
+        }
+        cleaned.print = raw.print;
     }
 
     req.body = cleaned;
@@ -3907,6 +4019,287 @@ function validateCashMovementInput(req, res, next) {
     return next();
 }
 
+// Valida filtros de GET /catalog-options/ (?type=, ?active_only=)
+function validateCatalogOptionQuery(req, res, next) {
+    const query = req.query || {};
+    const filters = {
+        type: null,
+        activeOnly: false,
+    };
+
+    if (query.type !== undefined && query.type !== '') {
+        if (typeof query.type !== 'string') {
+            return next(new RequisicaoIncorreta('Parâmetro type inválido'));
+        }
+        const cleanedType = sanitizeText(query.type);
+        if (!CATALOG_OPTION_TYPES.includes(cleanedType)) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Tipo de opção inválido. Opções permitidas: ${CATALOG_OPTION_TYPES.join(', ')}`
+                )
+            );
+        }
+        filters.type = cleanedType;
+    }
+
+    if (query.active_only !== undefined && query.active_only !== '') {
+        const rawActive = String(query.active_only).trim().toLowerCase();
+        if (rawActive === 'true' || rawActive === '1') {
+            filters.activeOnly = true;
+        } else if (rawActive === 'false' || rawActive === '0') {
+            filters.activeOnly = false;
+        } else {
+            return next(new RequisicaoIncorreta('Parâmetro active_only deve ser booleano'));
+        }
+    }
+
+    req.catalogOptionFilters = filters;
+    return next();
+}
+
+// Valida criação de opção de catálogo (POST /catalog-options/)
+function validateCreateCatalogOptionInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Dados da opção de catálogo inválidos'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    const type = typeof raw.type === 'string' ? sanitizeText(raw.type) : '';
+    if (!CATALOG_OPTION_TYPES.includes(type)) {
+        return next(
+            new RequisicaoIncorreta(
+                `Tipo inválido. Opções permitidas: ${CATALOG_OPTION_TYPES.join(', ')}`
+            )
+        );
+    }
+
+    if (typeof raw.name !== 'string') {
+        return next(new RequisicaoIncorreta('Nome da opção é obrigatório'));
+    }
+    const name = sanitizeText(raw.name);
+    if (!name || name.length > 120) {
+        return next(new RequisicaoIncorreta('Nome da opção inválido: informe entre 1 e 120 caracteres'));
+    }
+
+    let price = type === 'piece_complement' ? 1.0 : 0.0;
+    if (raw.price !== undefined && raw.price !== null && raw.price !== '') {
+        let priceCand = raw.price;
+        if (typeof priceCand === 'string') {
+            priceCand = priceCand.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.');
+        }
+        const parsed = parseValidNumber(priceCand);
+        if (Number.isNaN(parsed) || parsed < 0 || parsed > 10000) {
+            return next(new RequisicaoIncorreta('Preço da opção inválido'));
+        }
+        price = Number(parsed.toFixed(2));
+    }
+
+    let sortOrder = 0;
+    if (raw.sort_order !== undefined && raw.sort_order !== null && raw.sort_order !== '') {
+        const parsedSort = Number(String(raw.sort_order).trim());
+        if (!Number.isInteger(parsedSort) || parsedSort < 0 || parsedSort > 9999) {
+            return next(new RequisicaoIncorreta('sort_order deve ser um inteiro entre 0 e 9999'));
+        }
+        sortOrder = parsedSort;
+    }
+
+    let isActive = true;
+    if (raw.is_active !== undefined) {
+        if (typeof raw.is_active !== 'boolean') {
+            return next(new RequisicaoIncorreta('is_active deve ser booleano'));
+        }
+        isActive = raw.is_active;
+    }
+
+    req.body = {
+        type,
+        name,
+        price,
+        is_active: isActive,
+        sort_order: sortOrder,
+    };
+    return next();
+}
+
+// Valida edição de opção de catálogo (PUT /catalog-options/:id)
+function validateUpdateCatalogOptionInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Dados para atualização da opção inválidos'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    const cleaned = {};
+
+    if (raw.type !== undefined) {
+        const type = typeof raw.type === 'string' ? sanitizeText(raw.type) : '';
+        if (!CATALOG_OPTION_TYPES.includes(type)) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Tipo inválido. Opções permitidas: ${CATALOG_OPTION_TYPES.join(', ')}`
+                )
+            );
+        }
+        cleaned.type = type;
+    }
+
+    if (raw.name !== undefined) {
+        if (typeof raw.name !== 'string') {
+            return next(new RequisicaoIncorreta('Nome da opção inválido'));
+        }
+        const name = sanitizeText(raw.name);
+        if (!name || name.length > 120) {
+            return next(new RequisicaoIncorreta('Nome da opção inválido: informe entre 1 e 120 caracteres'));
+        }
+        cleaned.name = name;
+    }
+
+    if (raw.price !== undefined) {
+        let priceCand = raw.price;
+        if (typeof priceCand === 'string') {
+            priceCand = priceCand.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.');
+        }
+        const parsed = parseValidNumber(priceCand);
+        if (Number.isNaN(parsed) || parsed < 0 || parsed > 10000) {
+            return next(new RequisicaoIncorreta('Preço da opção inválido'));
+        }
+        cleaned.price = Number(parsed.toFixed(2));
+    }
+
+    if (raw.is_active !== undefined) {
+        if (typeof raw.is_active !== 'boolean') {
+            return next(new RequisicaoIncorreta('is_active deve ser booleano'));
+        }
+        cleaned.is_active = raw.is_active;
+    }
+
+    if (raw.sort_order !== undefined) {
+        const parsedSort = Number(String(raw.sort_order).trim());
+        if (!Number.isInteger(parsedSort) || parsedSort < 0 || parsedSort > 9999) {
+            return next(new RequisicaoIncorreta('sort_order deve ser um inteiro entre 0 e 9999'));
+        }
+        cleaned.sort_order = parsedSort;
+    }
+
+    if (Object.keys(cleaned).length === 0) {
+        return next(new RequisicaoIncorreta('Informe ao menos um campo para atualizar a opção'));
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Valida PATCH /catalog-options/:id/toggle
+function validateToggleCatalogOptionInput(req, res, next) {
+    const rawBody = req.body === undefined ? {} : req.body;
+    if (!isPlainObject(rawBody)) {
+        return next(new RequisicaoIncorreta('Corpo inválido para alternar status da opção'));
+    }
+    const raw = stripDangerousKeys(rawBody);
+    const cleaned = {};
+    if (raw.is_active !== undefined) {
+        if (typeof raw.is_active !== 'boolean') {
+            return next(new RequisicaoIncorreta('is_active deve ser booleano'));
+        }
+        cleaned.is_active = raw.is_active;
+    }
+    req.body = cleaned;
+    return next();
+}
+
+// Valida PUT /menu/:id/complement-groups
+function validateComboComplementGroupsInput(req, res, next) {
+    if (!isPlainObject(req.body) || !Array.isArray(req.body.groups)) {
+        return next(new RequisicaoIncorreta('Informe o array "groups" com os grupos de complementos do combo'));
+    }
+    const rawGroups = req.body.groups;
+    if (rawGroups.length > 20) {
+        return next(new RequisicaoIncorreta('Máximo de 20 grupos de complementos por combo'));
+    }
+
+    const cleanedGroups = [];
+    for (let idx = 0; idx < rawGroups.length; idx += 1) {
+        const entry = rawGroups[idx];
+        if (!isPlainObject(entry)) {
+            return next(new RequisicaoIncorreta(`Grupo de complemento na posição ${idx} inválido`));
+        }
+        const g = stripDangerousKeys(entry);
+        const label = typeof g.label === 'string' ? sanitizeText(g.label) : '';
+        if (!label || label.length > 120) {
+            return next(new RequisicaoIncorreta('label do grupo de complemento deve ter entre 1 e 120 caracteres'));
+        }
+
+        const pieceCount = Number(String(g.piece_count ?? 1).trim());
+        if (!Number.isInteger(pieceCount) || pieceCount < 1 || pieceCount > 200) {
+            return next(new RequisicaoIncorreta('piece_count do grupo deve ser um inteiro entre 1 e 200'));
+        }
+
+        const groupMode = typeof g.group_mode === 'string' ? sanitizeText(g.group_mode) : 'swap_free';
+        if (groupMode !== 'swap_free' && groupMode !== 'base_paid_topping') {
+            return next(new RequisicaoIncorreta('group_mode deve ser "swap_free" ou "base_paid_topping"'));
+        }
+
+        let defaultOptionId = null;
+        if (g.default_option_id !== undefined && g.default_option_id !== null && g.default_option_id !== '') {
+            if (!isValidPositiveInt(g.default_option_id)) {
+                return next(new RequisicaoIncorreta('default_option_id deve ser um inteiro positivo'));
+            }
+            defaultOptionId = Number(String(g.default_option_id).trim());
+        }
+
+        const allowRemove = g.allow_remove === undefined ? true : Boolean(g.allow_remove);
+
+        let extraUnitPrice = null;
+        if (g.extra_unit_price !== undefined && g.extra_unit_price !== null && g.extra_unit_price !== '') {
+            let candidate = g.extra_unit_price;
+            if (typeof candidate === 'string') {
+                candidate = candidate.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.');
+            }
+            const parsed = parseValidNumber(candidate);
+            if (Number.isNaN(parsed) || parsed < 0 || parsed > 1000) {
+                return next(new RequisicaoIncorreta('extra_unit_price inválido'));
+            }
+            extraUnitPrice = Number(parsed.toFixed(2));
+        }
+
+        const sortOrder =
+            g.sort_order !== undefined && g.sort_order !== null && g.sort_order !== ''
+                ? Number(String(g.sort_order).trim())
+                : idx + 1;
+        if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 9999) {
+            return next(new RequisicaoIncorreta('sort_order do grupo inválido'));
+        }
+
+        cleanedGroups.push({
+            label,
+            piece_count: pieceCount,
+            group_mode: groupMode,
+            default_option_id: defaultOptionId,
+            allow_remove: allowRemove,
+            extra_unit_price: extraUnitPrice,
+            sort_order: sortOrder,
+        });
+    }
+
+    req.body = { groups: cleanedGroups };
+    return next();
+}
+
+// Valida GET /menu/destaques (?limit=1..20)
+function validateMenuHighlightsQuery(req, res, next) {
+    const rawLimit = req.query?.limit;
+    if (rawLimit === undefined || rawLimit === '') {
+        req.highlightLimit = 8;
+        return next();
+    }
+    if (!isValidPositiveInt(rawLimit)) {
+        return next(new RequisicaoIncorreta('Parâmetro limit deve ser um inteiro entre 1 e 20'));
+    }
+    const parsed = Number(String(rawLimit).trim());
+    if (parsed < 1 || parsed > 20) {
+        return next(new RequisicaoIncorreta('Parâmetro limit deve estar entre 1 e 20'));
+    }
+    req.highlightLimit = parsed;
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     ALLOWED_ORDER_TYPES,
@@ -3989,4 +4382,10 @@ module.exports = {
     validateOpenCashRegisterInput,
     validateCloseCashRegisterInput,
     validateCashMovementInput,
+    validateCatalogOptionQuery,
+    validateCreateCatalogOptionInput,
+    validateUpdateCatalogOptionInput,
+    validateToggleCatalogOptionInput,
+    validateComboComplementGroupsInput,
+    validateMenuHighlightsQuery,
 };

@@ -237,8 +237,9 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
 
         assert.equal(resolveCanonicalAddon('molho tare')?.price, 3.0);
         assert.equal(resolveCanonicalAddon('Wasabi')?.price, 4.0);
+        assert.equal(resolveCanonicalAddon('Doritos')?.price, 1.0);
         assert.equal(resolveCanonicalAddon('Adicional Inventado'), null);
-        assert.equal(Object.keys(ADDON_CATALOG).length, 11);
+        assert.equal(Object.keys(ADDON_CATALOG).length, 12);
 
         // Validador aceita unit_items + addons sem order_items_id e rejeita adicional fora do catálogo
         const reqValid = {

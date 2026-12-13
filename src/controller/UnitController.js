@@ -8,11 +8,14 @@ class UnitController extends Controller {
         super(unitServices);
     }
 
-    // Lista peças unitárias aplicando o filtro ?category=/?categoria= e paginação opcional
+    // Lista peças unitárias aplicando ?category=/?categoria=, ?include_paused=true e paginação opcional
     async getAll(req, res, next) {
         try {
+            const includePausedRaw = String(req.query?.include_paused ?? '').trim().toLowerCase();
+            const includePaused = includePausedRaw === 'true' || includePausedRaw === '1';
             const filters = {
                 pagination: req.pagination || null,
+                includePaused,
             };
             if (req.validatedUnitCategory) {
                 filters.category = req.validatedUnitCategory;

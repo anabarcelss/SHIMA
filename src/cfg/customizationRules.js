@@ -1,0 +1,666 @@
+const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
+const { normalizeAddonKey } = require('./addonCatalog.js');
+
+const ALLOWED_CUSTOMIZATION_TYPES = [
+    'swap',
+    'remove',
+    'paid_group_topping',
+    'extra_piece',
+    'yakisoba_flavor',
+    'yakisoba_remove_veg',
+];
+
+const ALLOWED_YAKISOBA_FLAVORS = ['Frango', 'Carne', 'Misto'];
+
+const HIGHLIGHT_COMBO_CATEGORIES = new Set([
+    'combos simples',
+    'combo simples',
+    'combos individuais',
+    'combo individual',
+    'combos classic',
+    'combo classic',
+    'combos premium',
+    'combo premium',
+]);
+
+function roundMoney(value) {
+    const num = Number(value || 0);
+    return Number.isFinite(num) ? Number(num.toFixed(2)) : 0;
+}
+
+function formatMoneyBr(value) {
+    return roundMoney(value).toFixed(2).replace('.', ',');
+}
+
+function isPureYakisobaMenuItem(menuItem) {
+    if (!menuItem) return false;
+    const cat = normalizeAddonKey(menuItem.category);
+    return cat === 'yakisoba' || cat === 'yakisobas';
+}
+
+function isPromoYakisobaMenuItem(menuItem) {
+    if (!menuItem) return false;
+    const cat = normalizeAddonKey(menuItem.category);
+    const name = normalizeAddonKey(menuItem.name);
+    return (cat === 'promocoes' || cat === 'promocao') && name.startsWith('yakisoba');
+}
+
+function isYakisobaMenuItem(menuItem) {
+    return isPureYakisobaMenuItem(menuItem) || isPromoYakisobaMenuItem(menuItem);
+}
+
+function normalizeYakisobaFlavor(rawFlavor) {
+    const norm = normalizeAddonKey(rawFlavor);
+    if (norm === 'frango') return 'Frango';
+    if (norm === 'carne') return 'Carne';
+    if (norm === 'misto') return 'Misto';
+    return null;
+}
+
+// Retorna os nomes normalizados das proteínas obrigatórias para um Yakisoba
+function getYakisobaRequiredProteins(menuItem, explicitFlavor = null) {
+    if (isPureYakisobaMenuItem(menuItem)) {
+        const normName = normalizeAddonKey(menuItem.name);
+        if (normName.includes('misto')) return ['frango', 'carne'];
+        if (normName.includes('frango')) return ['frango'];
+        if (normName.includes('carne')) return ['carne'];
+        return [];
+    }
+
+    if (isPromoYakisobaMenuItem(menuItem)) {
+        const flavor = normalizeYakisobaFlavor(explicitFlavor);
+        if (flavor === 'Misto') return ['frango', 'carne'];
+        if (flavor === 'Frango') return ['frango'];
+        if (flavor === 'Carne') return ['carne'];
+        return [];
+    }
+
+    return [];
+}
+
+function formatCustomizationDiffLine(c) {
+    if (!c || !c.customization_type) return null;
+    const type = c.customization_type;
+    const groupLabel = c.group_label ? String(c.group_label).trim() : '';
+
+    if (type === 'swap') {
+        const target = String(c.selected_option_name || '').trim();
+        if (!target) return null;
+        return groupLabel ? `${groupLabel} -> TROCAR p/ ${target}` : `TROCAR p/ ${target}`;
+    }
+
+    if (type === 'remove') {
+        const orig = String(c.original_option_name || '').trim();
+        const isCreamBase = normalizeAddonKey(orig) === 'cream cheese';
+        if (isCreamBase) {
+            return groupLabel ? `${groupLabel} -> SEM ${orig}` : `SEM ${orig}`;
+        }
+        return groupLabel ? `${groupLabel} -> SEM complemento` : 'SEM complemento';
+    }
+
+    if (type === 'paid_group_topping') {
+        const target = String(c.selected_option_name || '').trim();
+        if (!target) return null;
+        const sub = roundMoney(c.subtotal);
+        const priceSuffix = sub > 0 ? ` (+R$ ${formatMoneyBr(sub)})` : '';
+        return groupLabel
+            ? `${groupLabel} -> + ${target}${priceSuffix}`
+            : `+ ${target}${priceSuffix}`;
+    }
+
+    if (type === 'extra_piece') {
+        const target = String(c.selected_option_name || '').trim();
+        const qty = Number(c.quantity || 1);
+        if (!target || qty <= 0) return null;
+        return `+ ${qty}x ${target} (extra)`;
+    }
+
+    if (type === 'yakisoba_flavor') {
+        const flavor = String(c.selected_option_name || '').trim();
+        return flavor ? `Sabor: ${flavor}` : null;
+    }
+
+    if (type === 'yakisoba_remove_veg') {
+        const veg = String(c.selected_option_name || '').trim();
+        return veg ? `Sem ${veg}` : null;
+    }
+
+    return null;
+}
+
+function buildCustomizationDiffLines(customizations = []) {
+    if (!Array.isArray(customizations) || customizations.length === 0) return [];
+    const lines = [];
+    const seen = new Set();
+    for (const c of customizations) {
+        const line = formatCustomizationDiffLine(c);
+        if (line && !seen.has(line)) {
+            seen.add(line);
+            lines.push(line);
+        }
+    }
+    return lines;
+}
+
+function buildOptionIndexes(catalogOptions = []) {
+    const byId = new Map();
+    const byTypeAndNorm = new Map();
+    const byNorm = new Map();
+    const byType = {
+        piece_complement: [],
+        standalone_addon: [],
+        yakisoba_vegetable: [],
+        yakisoba_protein: [],
+    };
+
+    for (const raw of catalogOptions || []) {
+        if (!raw) continue;
+        const opt = {
+            id: Number(raw.id),
+            type: raw.type,
+            name: String(raw.name || '').trim(),
+            normalized_name: raw.normalized_name || normalizeAddonKey(raw.name),
+            price: roundMoney(raw.price),
+            is_active: raw.is_active !== false,
+            sort_order: Number(raw.sort_order || 0),
+        };
+        if (Number.isInteger(opt.id) && opt.id > 0) {
+            byId.set(opt.id, opt);
+        }
+        if (opt.type && opt.normalized_name) {
+            byTypeAndNorm.set(`${opt.type}::${opt.normalized_name}`, opt);
+        }
+        if (opt.normalized_name && !byNorm.has(opt.normalized_name)) {
+            byNorm.set(opt.normalized_name, opt);
+        }
+        if (byType[opt.type]) {
+            byType[opt.type].push(opt);
+        }
+    }
+
+    return { byId, byTypeAndNorm, byNorm, byType };
+}
+
+function lookupOption(indexes, expectedType, { optionId = null, optionName = null } = {}) {
+    if (optionId !== null && optionId !== undefined && optionId !== '') {
+        const opt = indexes.byId.get(Number(optionId));
+        if (opt && (!expectedType || opt.type === expectedType)) {
+            return opt;
+        }
+        return null;
+    }
+
+    if (optionName) {
+        const norm = normalizeAddonKey(optionName);
+        if (!norm) return null;
+        if (expectedType) {
+            return indexes.byTypeAndNorm.get(`${expectedType}::${norm}`) || null;
+        }
+        return indexes.byNorm.get(norm) || null;
+    }
+
+    return null;
+}
+
+/**
+ * Valida e precifica todas as personalizações de um item do pedido no servidor.
+ * Rejeita complementos pausados, proteínas pausadas de Yakisoba e padrão pausado sem escolha explícita.
+ */
+function validateAndPriceItemCustomizations({
+    menuItem,
+    groups = [],
+    rawCustomizations = [],
+    catalogOptions = [],
+} = {}) {
+    const indexes = buildOptionIndexes(catalogOptions);
+    const groupById = new Map();
+    for (const rawGroup of groups || []) {
+        if (!rawGroup) continue;
+        const defaultOpt =
+            rawGroup.defaultOption ||
+            (rawGroup.default_option_id ? indexes.byId.get(Number(rawGroup.default_option_id)) : null) ||
+            null;
+        groupById.set(Number(rawGroup.id), {
+            id: Number(rawGroup.id),
+            label: String(rawGroup.label || '').trim(),
+            piece_count: Math.max(1, Number(rawGroup.piece_count || 1)),
+            group_mode: rawGroup.group_mode || 'swap_free',
+            default_option_id: rawGroup.default_option_id ? Number(rawGroup.default_option_id) : null,
+            default_option: defaultOpt
+                ? {
+                    id: Number(defaultOpt.id),
+                    name: String(defaultOpt.name || '').trim(),
+                    price: roundMoney(defaultOpt.price),
+                    is_active: defaultOpt.is_active !== false,
+                }
+                : null,
+            allow_remove: rawGroup.allow_remove !== false,
+            extra_unit_price:
+                rawGroup.extra_unit_price !== null && rawGroup.extra_unit_price !== undefined
+                    ? roundMoney(rawGroup.extra_unit_price)
+                    : null,
+        });
+    }
+
+    const resolvedCustomizations = [];
+    let unitExtraPrice = 0;
+
+    const handledSwapFreeGroups = new Set();
+    const handledRemoveGroups = new Set();
+    const handledPaidToppingGroups = new Set();
+    const removedVegNorms = new Set();
+    let chosenYakisobaFlavor = null;
+
+    const list = Array.isArray(rawCustomizations) ? rawCustomizations : [];
+
+    for (const entry of list) {
+        if (!entry || typeof entry !== 'object') {
+            throw new RequisicaoIncorreta('Personalização de item inválida');
+        }
+
+        const type = String(entry.customization_type || '').trim();
+        if (!ALLOWED_CUSTOMIZATION_TYPES.includes(type)) {
+            throw new RequisicaoIncorreta(`Tipo de personalização inválido: ${type || '(vazio)'}`);
+        }
+
+        if (type === 'swap' || type === 'remove' || type === 'paid_group_topping') {
+            const gid = Number(entry.group_id);
+            const group = groupById.get(gid);
+            if (!group) {
+                throw new RequisicaoIncorreta(
+                    `Grupo de complemento (${entry.group_id}) não pertence ao item "${menuItem?.name || ''}"`
+                );
+            }
+
+            if (type === 'swap') {
+                if (group.group_mode !== 'swap_free') {
+                    throw new RequisicaoIncorreta(
+                        `O grupo "${group.label}" não permite troca gratuita; utilize cobertura paga ou remoção.`
+                    );
+                }
+                if (handledSwapFreeGroups.has(gid)) {
+                    throw new RequisicaoIncorreta(`Personalização duplicada para o grupo "${group.label}"`);
+                }
+
+                const opt = lookupOption(indexes, 'piece_complement', {
+                    optionId: entry.selected_option_id ?? entry.option_id,
+                    optionName: entry.selected_option_name ?? entry.option_name,
+                });
+                if (!opt) {
+                    throw new RequisicaoIncorreta(
+                        `Complemento inválido para troca em "${group.label}"`
+                    );
+                }
+                if (!opt.is_active) {
+                    throw new RequisicaoIncorreta(
+                        `O complemento "${opt.name}" está temporariamente pausado e não pode ser selecionado`
+                    );
+                }
+
+                handledSwapFreeGroups.add(gid);
+
+                // Se escolheu o mesmo complemento padrão (e ele está ativo), não gera linha de diff desnecessária
+                if (group.default_option && group.default_option.id === opt.id && group.default_option.is_active) {
+                    continue;
+                }
+
+                resolvedCustomizations.push({
+                    group_id: group.id,
+                    group_label: group.label,
+                    customization_type: 'swap',
+                    original_option_name: group.default_option ? group.default_option.name : null,
+                    selected_option_id: opt.id,
+                    selected_option_name: opt.name,
+                    quantity: group.piece_count,
+                    unit_price: 0,
+                    subtotal: 0,
+                });
+                continue;
+            }
+
+            if (type === 'remove') {
+                if (!group.allow_remove) {
+                    throw new RequisicaoIncorreta(`O grupo "${group.label}" não permite remoção de complemento`);
+                }
+                if (group.group_mode === 'swap_free' && handledSwapFreeGroups.has(gid)) {
+                    throw new RequisicaoIncorreta(`Personalização duplicada para o grupo "${group.label}"`);
+                }
+                if (handledRemoveGroups.has(gid)) {
+                    continue;
+                }
+                if (group.group_mode === 'swap_free') {
+                    handledSwapFreeGroups.add(gid);
+                }
+                handledRemoveGroups.add(gid);
+
+                resolvedCustomizations.push({
+                    group_id: group.id,
+                    group_label: group.label,
+                    customization_type: 'remove',
+                    original_option_name: group.default_option ? group.default_option.name : null,
+                    selected_option_id: null,
+                    selected_option_name: null,
+                    quantity: group.piece_count,
+                    unit_price: 0,
+                    subtotal: 0,
+                });
+                continue;
+            }
+
+            if (type === 'paid_group_topping') {
+                if (group.group_mode !== 'base_paid_topping') {
+                    throw new RequisicaoIncorreta(
+                        `O grupo "${group.label}" não usa cobertura paga por grupo`
+                    );
+                }
+                if (handledPaidToppingGroups.has(gid)) {
+                    throw new RequisicaoIncorreta(
+                        `Cobertura paga duplicada para o grupo "${group.label}"`
+                    );
+                }
+
+                const opt = lookupOption(indexes, 'piece_complement', {
+                    optionId: entry.selected_option_id ?? entry.option_id,
+                    optionName: entry.selected_option_name ?? entry.option_name,
+                });
+                if (!opt) {
+                    throw new RequisicaoIncorreta(
+                        `Complemento inválido para cobertura em "${group.label}"`
+                    );
+                }
+                if (!opt.is_active) {
+                    throw new RequisicaoIncorreta(
+                        `O complemento "${opt.name}" está temporariamente pausado e não pode ser selecionado`
+                    );
+                }
+
+                handledPaidToppingGroups.add(gid);
+
+                const unitPrice = group.extra_unit_price !== null ? group.extra_unit_price : opt.price;
+                const subtotal = roundMoney(unitPrice * group.piece_count);
+                unitExtraPrice = roundMoney(unitExtraPrice + subtotal);
+
+                resolvedCustomizations.push({
+                    group_id: group.id,
+                    group_label: group.label,
+                    customization_type: 'paid_group_topping',
+                    original_option_name: group.default_option ? group.default_option.name : null,
+                    selected_option_id: opt.id,
+                    selected_option_name: opt.name,
+                    quantity: group.piece_count,
+                    unit_price: unitPrice,
+                    subtotal,
+                });
+                continue;
+            }
+        }
+
+        if (type === 'extra_piece') {
+            const opt = lookupOption(indexes, 'piece_complement', {
+                optionId: entry.selected_option_id ?? entry.option_id,
+                optionName: entry.selected_option_name ?? entry.option_name,
+            });
+            if (!opt) {
+                throw new RequisicaoIncorreta('Complemento extra por peça inválido');
+            }
+            if (!opt.is_active) {
+                throw new RequisicaoIncorreta(
+                    `O complemento "${opt.name}" está temporariamente pausado e não pode ser adicionado`
+                );
+            }
+
+            const qty = Number(entry.quantity ?? 1);
+            if (!Number.isInteger(qty) || qty < 1 || qty > 100) {
+                throw new RequisicaoIncorreta('Quantidade do complemento extra por peça deve ser um inteiro entre 1 e 100');
+            }
+
+            const subtotal = roundMoney(opt.price * qty);
+            unitExtraPrice = roundMoney(unitExtraPrice + subtotal);
+
+            resolvedCustomizations.push({
+                group_id: null,
+                group_label: null,
+                customization_type: 'extra_piece',
+                original_option_name: null,
+                selected_option_id: opt.id,
+                selected_option_name: opt.name,
+                quantity: qty,
+                unit_price: opt.price,
+                subtotal,
+            });
+            continue;
+        }
+
+        if (type === 'yakisoba_flavor') {
+            if (!isPromoYakisobaMenuItem(menuItem)) {
+                throw new RequisicaoIncorreta(
+                    `O item "${menuItem?.name || ''}" não aceita seleção de sabor de Yakisoba`
+                );
+            }
+            const flavor = normalizeYakisobaFlavor(entry.value ?? entry.selected_option_name ?? entry.option_name);
+            if (!flavor) {
+                throw new RequisicaoIncorreta('Sabor do Yakisoba inválido (use Frango, Carne ou Misto)');
+            }
+            chosenYakisobaFlavor = flavor;
+            resolvedCustomizations.push({
+                group_id: null,
+                group_label: 'Yakisoba',
+                customization_type: 'yakisoba_flavor',
+                original_option_name: null,
+                selected_option_id: null,
+                selected_option_name: flavor,
+                quantity: 1,
+                unit_price: 0,
+                subtotal: 0,
+            });
+            continue;
+        }
+
+        if (type === 'yakisoba_remove_veg') {
+            if (!isYakisobaMenuItem(menuItem)) {
+                throw new RequisicaoIncorreta(
+                    `O item "${menuItem?.name || ''}" não aceita remoção de legumes de Yakisoba`
+                );
+            }
+            const opt = lookupOption(indexes, 'yakisoba_vegetable', {
+                optionId: entry.selected_option_id ?? entry.option_id,
+                optionName: entry.selected_option_name ?? entry.option_name,
+            });
+            if (!opt) {
+                throw new RequisicaoIncorreta('Legume de Yakisoba inválido');
+            }
+            if (!removedVegNorms.has(opt.normalized_name)) {
+                removedVegNorms.add(opt.normalized_name);
+                resolvedCustomizations.push({
+                    group_id: null,
+                    group_label: 'Yakisoba',
+                    customization_type: 'yakisoba_remove_veg',
+                    original_option_name: opt.name,
+                    selected_option_id: opt.id,
+                    selected_option_name: opt.name,
+                    quantity: 1,
+                    unit_price: 0,
+                    subtotal: 0,
+                });
+            }
+            continue;
+        }
+    }
+
+    // Regra Q9: Se o complemento padrão de um grupo swap_free estiver PAUSADO, exigir troca ou remoção explícita!
+    for (const group of groupById.values()) {
+        if (
+            group.group_mode === 'swap_free' &&
+            group.default_option &&
+            group.default_option.is_active === false &&
+            !handledSwapFreeGroups.has(group.id)
+        ) {
+            throw new RequisicaoIncorreta(
+                `O complemento padrão "${group.default_option.name}" de "${group.label}" está indisponível no momento. Escolha outro complemento ou "Sem complemento".`
+            );
+        }
+    }
+
+    // Regra Q18/Q19: Validação de proteínas pausadas e injeção automática de legumes pausados para Yakisoba
+    if (isYakisobaMenuItem(menuItem)) {
+        const pausedProteins = new Map(
+            indexes.byType.yakisoba_protein
+                .filter((p) => !p.is_active)
+                .map((p) => [p.normalized_name, p])
+        );
+
+        if (isPromoYakisobaMenuItem(menuItem) && !chosenYakisobaFlavor) {
+            // Se TODAS as proteínas estiverem pausadas, bloqueia mesmo sem sabor informado
+            const activeProteins = indexes.byType.yakisoba_protein.filter((p) => p.is_active);
+            if (indexes.byType.yakisoba_protein.length > 0 && activeProteins.length === 0) {
+                throw new RequisicaoIncorreta(
+                    `"${menuItem.name}" está temporariamente indisponível porque todas as proteínas do Yakisoba estão pausadas`
+                );
+            }
+        }
+
+        const requiredProteins = getYakisobaRequiredProteins(menuItem, chosenYakisobaFlavor);
+        for (const reqProt of requiredProteins) {
+            if (pausedProteins.has(reqProt)) {
+                const protObj = pausedProteins.get(reqProt);
+                throw new RequisicaoIncorreta(
+                    `"${menuItem.name}"${chosenYakisobaFlavor ? ` (${chosenYakisobaFlavor})` : ''} está temporariamente indisponível porque o ingrediente "${protObj.name}" está pausado`
+                );
+            }
+        }
+
+        // Injeta automaticamente "Sem <legume>" para cada legume pausado do Yakisoba
+        for (const veg of indexes.byType.yakisoba_vegetable) {
+            if (!veg.is_active && !removedVegNorms.has(veg.normalized_name)) {
+                removedVegNorms.add(veg.normalized_name);
+                resolvedCustomizations.push({
+                    group_id: null,
+                    group_label: 'Yakisoba',
+                    customization_type: 'yakisoba_remove_veg',
+                    original_option_name: veg.name,
+                    selected_option_id: veg.id,
+                    selected_option_name: veg.name,
+                    quantity: 1,
+                    unit_price: 0,
+                    subtotal: 0,
+                });
+            }
+        }
+    }
+
+    return {
+        resolvedCustomizations,
+        unitExtraPrice: roundMoney(unitExtraPrice),
+        diffLines: buildCustomizationDiffLines(resolvedCustomizations),
+    };
+}
+
+// Regra Q15: Pedido contendo APENAS adicionais é proibido no Delivery e liberado em Retirada/Mesa
+function validateAddonsOnlyOrderRule({
+    orderType = 'delivery',
+    hasMenuItems = false,
+    hasUnitItems = false,
+    hasAddons = false,
+} = {}) {
+    if (!hasMenuItems && !hasUnitItems && hasAddons) {
+        if (String(orderType || 'delivery').toLowerCase() === 'delivery') {
+            throw new RequisicaoIncorreta(
+                'Pedidos para entrega (delivery) exigem ao menos um combo, prato ou peça do cardápio além dos adicionais.'
+            );
+        }
+    }
+}
+
+// Regra Q12: Apenas combos em estoque são elegíveis para a aba Destaques
+function isEligibleHighlightCombo(menuItem) {
+    if (!menuItem) return false;
+    if (menuItem.stock !== null && menuItem.stock !== undefined && Number(menuItem.stock) <= 0) {
+        return false;
+    }
+
+    const normCat = normalizeAddonKey(menuItem.category);
+    if (HIGHLIGHT_COMBO_CATEGORIES.has(normCat)) {
+        return true;
+    }
+
+    if (normCat === 'promocoes' || normCat === 'promocao') {
+        const normName = normalizeAddonKey(menuItem.name);
+        return normName.includes('combo');
+    }
+
+    return false;
+}
+
+function rankHighlightCombos({
+    combos = [],
+    sales30dMap = new Map(),
+    salesAllTimeMap = new Map(),
+    limit = 8,
+} = {}) {
+    const safeLimit = Math.max(1, Math.min(20, Number(limit) || 8));
+    const eligible = (combos || []).filter((item) => isEligibleHighlightCombo(item));
+
+    const enriched = eligible.map((item) => {
+        const plain = typeof item.toJSON === 'function' ? item.toJSON() : { ...item };
+        const id = Number(plain.id);
+        const sales30d = Number(sales30dMap.get(id) || 0);
+        const salesAllTime = Number(salesAllTimeMap.get(id) || 0);
+        const isFeatured = Boolean(plain.is_featured);
+        const featuredOrder =
+            plain.featured_order !== null && plain.featured_order !== undefined
+                ? Number(plain.featured_order)
+                : null;
+
+        let highlightSource = 'default_fallback';
+        if (sales30d > 0) {
+            highlightSource = 'sales_30d';
+        } else if (salesAllTime > 0) {
+            highlightSource = 'sales_all_time';
+        } else if (isFeatured) {
+            highlightSource = 'featured_fallback';
+        }
+
+        return {
+            ...plain,
+            sales_30d: sales30d,
+            sales_all_time: salesAllTime,
+            highlight_source: highlightSource,
+            _sort_is_featured: isFeatured ? 1 : 0,
+            _sort_featured_order: featuredOrder === null ? Number.MAX_SAFE_INTEGER : featuredOrder,
+        };
+    });
+
+    enriched.sort((a, b) => {
+        if (b.sales_30d !== a.sales_30d) return b.sales_30d - a.sales_30d;
+        if (b.sales_all_time !== a.sales_all_time) return b.sales_all_time - a.sales_all_time;
+        if (b._sort_is_featured !== a._sort_is_featured) return b._sort_is_featured - a._sort_is_featured;
+        if (a._sort_featured_order !== b._sort_featured_order) return a._sort_featured_order - b._sort_featured_order;
+        return Number(a.id) - Number(b.id);
+    });
+
+    return enriched.slice(0, safeLimit).map((item, idx) => {
+        const { _sort_is_featured, _sort_featured_order, ...clean } = item;
+        return {
+            ...clean,
+            highlight_rank: idx + 1,
+        };
+    });
+}
+
+module.exports = {
+    ALLOWED_CUSTOMIZATION_TYPES,
+    ALLOWED_YAKISOBA_FLAVORS,
+    roundMoney,
+    formatMoneyBr,
+    isPureYakisobaMenuItem,
+    isPromoYakisobaMenuItem,
+    isYakisobaMenuItem,
+    normalizeYakisobaFlavor,
+    getYakisobaRequiredProteins,
+    formatCustomizationDiffLine,
+    buildCustomizationDiffLines,
+    validateAndPriceItemCustomizations,
+    validateAddonsOnlyOrderRule,
+    isEligibleHighlightCombo,
+    rankHighlightCombos,
+};

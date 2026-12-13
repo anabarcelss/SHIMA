@@ -74,6 +74,16 @@ const ORDER_ITEMS_INCLUDE = {
             as: 'menuItem',
             attributes: ['id', 'name', 'category', 'ingredients', 'price'],
         },
+        ...(dataSource.Order_item_customization
+            ? [
+                {
+                    model: dataSource.Order_item_customization,
+                    as: 'customizations',
+                    separate: true,
+                    order: [['id', 'ASC']],
+                },
+            ]
+            : []),
     ],
 };
 
@@ -83,6 +93,19 @@ const ORDER_UNIT_ITEMS_INCLUDE = {
     separate: true,
     order: [['id', 'ASC']],
 };
+
+const ORDER_ADDONS_INCLUDE = dataSource.Order_addon
+    ? {
+        model: dataSource.Order_addon,
+        as: 'order_addons',
+        separate: true,
+        order: [['id', 'ASC']],
+    }
+    : null;
+
+function appendOptionalOrderIncludes(baseList) {
+    return ORDER_ADDONS_INCLUDE ? [...baseList, ORDER_ADDONS_INCLUDE] : baseList;
+}
 
 // Resolve a janela temporal efetiva de listagem de pedidos (padrão: dia atual em BRT; janela móvel por horas atravessa meia-noite)
 function resolveOrderTimeFilter(filters = {}, now = new Date()) {
@@ -213,7 +236,7 @@ function buildOrderListQueryOptions({ customerId = null, filters = {}, now = new
 
     return {
         ...(andConditions.length > 0 ? { where: { [Op.and]: andConditions } } : {}),
-        include: [CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE],
+        include: appendOptionalOrderIncludes([CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE]),
         order: [['id', 'ASC']],
         subQuery: false,
     };
@@ -288,6 +311,47 @@ class OrderServices extends Services {
         return dataSource.Order_unit_item.bulkCreate(rows, options);
     }
 
+    async createOrderAddons(rows, options = {}) {
+        if (!Array.isArray(rows) || rows.length === 0 || !dataSource.Order_addon) return [];
+        return dataSource.Order_addon.bulkCreate(rows, options);
+    }
+
+    async getOpenOrdersForTable(tableNumber, { orderIds = null } = {}) {
+        const where = {
+            order_type: 'dine_in',
+            table_number: String(tableNumber),
+            status: { [Op.ne]: 'Cancelado' },
+        };
+        if (Array.isArray(orderIds) && orderIds.length > 0) {
+            where.id = { [Op.in]: orderIds.map(Number) };
+        } else {
+            where.paid = false;
+        }
+        return dataSource[this.model].findAll({
+            where,
+            include: appendOptionalOrderIncludes([
+                {
+                    model: dataSource.Customer,
+                    attributes: {
+                        exclude: [
+                            'password',
+                            'cpf',
+                            'reset_code_hash',
+                            'reset_expires_at',
+                            'reset_attempts',
+                            'reset_requested_at',
+                        ],
+                    },
+                },
+                ADDRESS_PUBLIC_INCLUDE,
+                { model: dataSource.Menu_item },
+                ORDER_ITEMS_INCLUDE,
+                ORDER_UNIT_ITEMS_INCLUDE,
+            ]),
+            order: [['id', 'ASC']],
+        });
+    }
+
     async getAllRegistries({ pagination = null, filters = {}, now = new Date() } = {}) {
         return this.findPaginatedOrBounded(
             pagination,
@@ -304,14 +368,14 @@ class OrderServices extends Services {
 
     async getRegistryById(id) {
         return dataSource[this.model].findByPk(id, {
-            include: [CUSTOMER_WITH_ADDRESSES_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE],
+            include: appendOptionalOrderIncludes([CUSTOMER_WITH_ADDRESSES_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE]),
         });
     }
 
-    // Busca o pedido pelo ID trazendo os dados do cliente (sem senha), endereço de entrega, item principal, order_items e unit_items detalhados
+    // Busca o pedido pelo ID trazendo os dados do cliente (sem senha), endereço de entrega, item principal, order_items, unit_items e order_addons detalhados
     async getOrderWithDetailsById(orderId) {
         return dataSource[this.model].findByPk(orderId, {
-            include: [
+            include: appendOptionalOrderIncludes([
                 {
                     model: dataSource.Customer,
                     attributes: {
@@ -331,7 +395,7 @@ class OrderServices extends Services {
                 },
                 ORDER_ITEMS_INCLUDE,
                 ORDER_UNIT_ITEMS_INCLUDE,
-            ],
+            ]),
         });
     }
 

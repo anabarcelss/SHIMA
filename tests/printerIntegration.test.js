@@ -1550,4 +1550,125 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
             await new Promise((resolve) => httpSrv.close(resolve));
         }
     });
+
+    it('PRINT-08: comanda não paga traz payment_display_label "Não pago", personalizações em bullets, adicionais itemizados e pré-conta consolidada de mesa', () => {
+        const { buildTablePreBillPayload } = require('../src/services/PrintServices.js');
+
+        // 1) Comanda individual não paga com personalizações + adicionais avulsos
+        const customUnpaidOrder = {
+            ...state.orders[0],
+            id: 985,
+            paid: false,
+            payment_method: 'Não confirmada',
+            total_amount: 100.9,
+            delivery_fee: 0,
+            discount_amount: 0,
+            notes: 'Sem cebolinha | Adicionais: 2x Molho tarê (R$ 6,00)',
+            order_items: [
+                {
+                    id: 1,
+                    quantity: 1,
+                    unit_price: 94.9,
+                    subtotal: 94.9,
+                    notes: null,
+                    menuItem: { id: 10, name: 'Combo Shima Hot (30 peças)', category: 'Combos Classic' },
+                    customizations: [
+                        {
+                            group_label: '10 Hot Alho-Poró',
+                            customization_type: 'swap',
+                            selected_option_name: 'Doritos',
+                            subtotal: 0,
+                        },
+                        {
+                            group_label: '5 Hot Geleia',
+                            customization_type: 'remove',
+                            subtotal: 0,
+                        },
+                    ],
+                },
+            ],
+            order_addons: [
+                { name: 'Molho tarê', quantity: 2, unit_price: 3.0, subtotal: 6.0 },
+            ],
+        };
+
+        const job = buildPrintJobPayload(customUnpaidOrder, { ticketType: 'delivery', reprint: true });
+        assert.equal(job.order.paid, false);
+        assert.equal(job.order.payment_method, 'Não confirmada');
+        assert.equal(job.order.payment_display_label, 'Não pago');
+        assert.equal(job.items.length, 2, 'Deve conter o combo + o adicional itemizado');
+        assert.ok(
+            String(job.items[0].notes || '').includes('10 Hot Alho-Poró -> TROCAR p/ Doritos'),
+            `Item notes deve incluir diff de personalização, recebeu: ${job.items[0].notes}`
+        );
+        assert.ok(
+            String(job.items[0].notes || '').includes('5 Hot Geleia -> SEM complemento'),
+            `Item notes deve incluir remoção de complemento, recebeu: ${job.items[0].notes}`
+        );
+        assert.equal(job.items[1].name, 'Molho tarê');
+        assert.equal(job.items[1].quantity, 2);
+        assert.equal(job.items[1].subtotal, 6.0);
+        assert.equal(
+            String(job.order.notes || '').includes('Adicionais: 2x Molho tarê'),
+            false,
+            'Cláusula redundante de Adicionais nas notas deve ser removida quando order_addons está itemizado'
+        );
+        assert.ok(String(job.order.notes || '').includes('Sem cebolinha'));
+
+        // 2) Pré-conta consolidada de mesa com 2 pedidos em aberto (paid: false -> isPreBill: true, payment_display_label: 'Não pago')
+        const tableOrder1 = {
+            id: 986,
+            order_type: 'dine_in',
+            table_number: '7',
+            paid: false,
+            payment_method: 'Não confirmada',
+            total_amount: 69.9,
+            discount_amount: 0,
+            Customer: { name: 'João Mesa 7' },
+            order_items: [
+                {
+                    quantity: 1,
+                    unit_price: 69.9,
+                    subtotal: 69.9,
+                    menuItem: { name: 'Combo Shima Mix' },
+                },
+            ],
+        };
+        const tableOrder2 = {
+            id: 987,
+            order_type: 'dine_in',
+            table_number: '7',
+            paid: false,
+            payment_method: 'Não confirmada',
+            total_amount: 10.0,
+            discount_amount: 0,
+            Customer: { name: 'Maria Mesa 7' },
+            order_items: [],
+            order_addons: [
+                { name: 'Molho tarê', quantity: 2, unit_price: 3.0, subtotal: 6.0 },
+                { name: 'Gengibre', quantity: 1, unit_price: 4.0, subtotal: 4.0 },
+            ],
+        };
+
+        const preBillJob = buildTablePreBillPayload('7', [tableOrder1, tableOrder2], { paid: false });
+        assert.equal(preBillJob.ticketType, 'delivery');
+        assert.equal(preBillJob.isPreBill, true);
+        assert.equal(preBillJob.order.paid, false);
+        assert.equal(preBillJob.order.payment_method, 'Não confirmada');
+        assert.equal(preBillJob.order.payment_display_label, 'Não pago');
+        assert.deepEqual(preBillJob.order.consolidated_order_ids, [986, 987]);
+        assert.equal(preBillJob.order.total_amount, 79.9);
+        assert.equal(preBillJob.items.length, 3);
+        assert.ok(String(preBillJob.order.notes || '').includes('Pré-conta consolidada — Pedidos #986, #987'));
+
+        // 3) Comprovante consolidado de mesa após pagamento (paid: true -> isPreBill: false, payment_display_label: 'Pix')
+        const paidBillJob = buildTablePreBillPayload('7', [tableOrder1, tableOrder2], {
+            paid: true,
+            paymentMethod: 'Pix',
+        });
+        assert.equal(paidBillJob.isPreBill, false);
+        assert.equal(paidBillJob.order.paid, true);
+        assert.equal(paidBillJob.order.payment_display_label, 'Pix');
+        assert.equal(paidBillJob.order.pending_amount, 0);
+    });
 });

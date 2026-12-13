@@ -8,6 +8,8 @@ const {
     validateIdParam,
     validatePaginationQuery,
     validateMenuQuery,
+    validateMenuHighlightsQuery,
+    validateComboComplementGroupsInput,
     validateCreateMenuItemInput,
     validateUpdateMenuItemInput,
     validateCreateNestedMenuImageInput,
@@ -28,12 +30,14 @@ const rawImageUploadMiddleware = express.raw({
 
 routes.post("/menu/", tokenValidate, requireRole('admin'), validateCreateMenuItemInput, (req, res, next) => menuItemController.createData(req, res, next));
 routes.get("/menu/", validatePaginationQuery, validateMenuQuery, (req, res, next) => menuItemController.getAll(req, res, next));
-// Registradas antes de /menu/:id para evitar que "pecas" seja interpretado como :id numérico
+// Registradas antes de /menu/:id para evitar que "destaques" e "pecas" sejam interpretados como :id numérico
+routes.get("/menu/destaques", validateMenuHighlightsQuery, (req, res, next) => menuItemController.getHighlights(req, res, next));
 routes.get("/menu/pecas", validatePaginationQuery, validateUnitQuery, (req, res, next) => unitController.getAll(req, res, next));
 routes.get("/menu/pecas/:id", validateIdParam, (req, res, next) => unitController.getById(req, res, next));
 routes.post("/menu/pecas", tokenValidate, requireRole('admin'), validateCreateUnitInput, (req, res, next) => unitController.createData(req, res, next));
 routes.put("/menu/pecas/:id", tokenValidate, validateIdParam, requireRole('admin'), validateUpdateUnitInput, (req, res, next) => unitController.updateData(req, res, next));
 routes.delete("/menu/pecas/:id", tokenValidate, validateIdParam, requireRole('admin'), (req, res, next) => unitController.deleteData(req, res, next));
+routes.put("/menu/:id/complement-groups", tokenValidate, validateIdParam, requireRole('admin'), validateComboComplementGroupsInput, (req, res, next) => menuItemController.updateComplementGroups(req, res, next));
 routes.get("/menu/:id/images", validateIdParam, (req, res, next) => menuImageController.getByMenuItem(req, res, next));
 routes.post("/menu/:id/images/upload", tokenValidate, validateIdParam, requireRole('admin'), rawImageUploadMiddleware, (req, res, next) => menuImageController.uploadForMenuItem(req, res, next));
 routes.post("/menu/:id/images", tokenValidate, validateIdParam, requireRole('admin'), validateCreateNestedMenuImageInput, (req, res, next) => menuImageController.createForMenuItem(req, res, next));

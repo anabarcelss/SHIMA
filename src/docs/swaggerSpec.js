@@ -7,6 +7,7 @@ const deliveryFeePaths = require('./paths/deliveryFeePaths.js');
 const menuPaths = require('./paths/menuPaths.js');
 const menuImagePaths = require('./paths/menuImagePaths.js');
 const unitPaths = require('./paths/unitPaths.js');
+const catalogOptionPaths = require('./paths/catalogOptionPaths.js');
 const orderPaths = require('./paths/orderPaths.js');
 const errorReportPaths = require('./paths/errorReportPaths.js');
 const cashRegisterPaths = require('./paths/cashRegisterPaths.js');
@@ -50,6 +51,7 @@ const swaggerSpec = {
         { name: 'Cardápio', description: 'Consulta pública e administração dos itens do cardápio' },
         { name: 'Imagens do Cardápio', description: 'Gerenciamento de imagens e definição automática de imagem principal' },
         { name: 'Unidades', description: 'Consulta pública e administração das peças unitárias (Monte seu Combo)' },
+        { name: 'Complementos e Ingredientes', description: 'Gestão de complementos de peças, adicionais avulsos/molhos e ingredientes do Yakisoba' },
         { name: 'Pedidos', description: 'Criação, consulta, manutenção e despacho de pedidos com notificação no WhatsApp' },
         { name: 'Caixa', description: 'Controle de abertura, fechamento, suprimentos, sangrias e histórico de caixa do PDV' },
         { name: 'Impressão Térmica', description: 'Integração Socket.IO e HTTP com o agente local de impressão térmica ESC/POS' },
@@ -63,6 +65,7 @@ const swaggerSpec = {
         ...menuPaths,
         ...menuImagePaths,
         ...unitPaths,
+        ...catalogOptionPaths,
         ...orderPaths,
         ...cashRegisterPaths,
         ...errorReportPaths,

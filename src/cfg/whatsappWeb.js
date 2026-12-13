@@ -487,6 +487,8 @@ const DISPATCH_PICKUP_HEADER = '🛍️ *Shimã Sushi — Pedido Pronto para Ret
 const DISPATCH_DINE_IN_HEADER = '🍽️ *Shimã Sushi — Pedido Pronto!*';
 
 // Formata valor numérico para moeda brasileira (R$ 0,00)
+const { buildCustomizationDiffLines } = require('./customizationRules.js');
+
 function formatCurrency(value) {
     const numeric = Number(value);
     const safeValue = Number.isFinite(numeric) ? numeric : 0;
@@ -877,14 +879,19 @@ function formatOrderItems(order, appOrderData = {}) {
 
     const hasOrderItems = Array.isArray(order.order_items) && order.order_items.length > 0;
     const hasUnitItems = Array.isArray(order.unit_items) && order.unit_items.length > 0;
+    const orderAddons =
+        Array.isArray(order.order_addons) && order.order_addons.length > 0
+            ? order.order_addons
+            : [];
+    const hasOrderAddons = orderAddons.length > 0;
 
-    if (hasOrderItems || hasUnitItems) {
+    if (hasOrderItems || hasUnitItems || hasOrderAddons) {
         const lines = [];
         if (hasOrderItems) {
             for (const item of order.order_items) {
                 const menu = item.menuItem || item.Menu_item || {};
                 const qty =
-                    order.order_items.length === 1 && !hasUnitItems && appOrderData.quantity !== undefined
+                    order.order_items.length === 1 && !hasUnitItems && !hasOrderAddons && appOrderData.quantity !== undefined
                         ? appOrderData.quantity
                         : (item.quantity ?? 1);
                 const name = sanitizeWhatsAppField(item.name || menu.name || 'Item') || 'Item';
@@ -893,6 +900,10 @@ function formatOrderItems(order, appOrderData = {}) {
                 const itemNotes = item.notes ? sanitizeWhatsAppField(item.notes) : '';
                 const notesSuffix = itemNotes ? ` — Obs: ${itemNotes}` : '';
                 lines.push(`• ${qty}x ${name}${priceSuffix}${notesSuffix}`);
+                const diffLines = buildCustomizationDiffLines(item.customizations);
+                for (const dl of diffLines) {
+                    lines.push(`   ◦ ${sanitizeWhatsAppField(dl)}`);
+                }
             }
         }
         if (hasUnitItems) {
@@ -900,6 +911,14 @@ function formatOrderItems(order, appOrderData = {}) {
                 const qty = ui.quantity ?? 1;
                 const name = sanitizeWhatsAppField(ui.name || `Peça #${ui.unit_id || ''}`) || 'Peça';
                 const priceSuffix = ui.unit_price != null ? ` (${formatCurrency(ui.unit_price)})` : '';
+                lines.push(`• ${qty}x ${name}${priceSuffix}`);
+            }
+        }
+        if (hasOrderAddons) {
+            for (const addon of orderAddons) {
+                const qty = addon.quantity ?? 1;
+                const name = sanitizeWhatsAppField(addon.name || 'Adicional') || 'Adicional';
+                const priceSuffix = addon.unit_price != null ? ` (${formatCurrency(addon.unit_price)})` : '';
                 lines.push(`• ${qty}x ${name}${priceSuffix}`);
             }
         }
@@ -1038,8 +1057,9 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
     const orderStatus =
         sanitizeWhatsAppField(extraData.status || order.status || 'Confirmado') || 'Confirmado';
     const hasUnitItems = Array.isArray(order.unit_items) && order.unit_items.length > 0;
+    const hasOrderAddons = Array.isArray(order.order_addons) && order.order_addons.length > 0;
     const rawNotes = extraData.notes ?? order.notes ?? '';
-    const cleanedNotes = stripRedundantUnitItemsFromNotes(rawNotes, hasUnitItems);
+    const cleanedNotes = stripRedundantUnitItemsFromNotes(rawNotes, hasUnitItems, hasOrderAddons);
     const notes = sanitizeWhatsAppField(cleanedNotes);
     const isPreorder = Boolean(extraData.is_preorder ?? order.is_preorder);
     const preorderNote = sanitizeWhatsAppField(
@@ -1071,15 +1091,24 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
     };
 }
 
-function stripRedundantUnitItemsFromNotes(notesRaw, hasUnitItems) {
-    if (!hasUnitItems || typeof notesRaw !== 'string' || !notesRaw.trim()) {
+function stripRedundantUnitItemsFromNotes(notesRaw, hasUnitItems, hasOrderAddons = false) {
+    if ((!hasUnitItems && !hasOrderAddons) || typeof notesRaw !== 'string' || !notesRaw.trim()) {
         return notesRaw || '';
     }
     const separador = notesRaw.includes('; ') ? '; ' : ' | ';
     const segmentos = notesRaw
         .split(separador)
         .map((s) => s.trim())
-        .filter((s) => s && !/^(?:\d+x\s+)?Combo Personalizado\s*\(Peças:\s*.+\)$/i.test(s));
+        .filter((s) => {
+            if (!s) return false;
+            if (hasUnitItems && /^(?:\d+x\s+)?Combo Personalizado\s*\(Peças:\s*.+\)$/i.test(s)) {
+                return false;
+            }
+            if (hasOrderAddons && /^Adicionais\s*:/i.test(s)) {
+                return false;
+            }
+            return true;
+        });
     return segmentos.join(separador);
 }
 

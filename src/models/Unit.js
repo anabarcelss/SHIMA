@@ -7,7 +7,14 @@ module.exports = (sequelize, DataTypes) => {
     /**
      * Modelo independente de peças unitárias ("Monte seu Combo").
      */
-    static associate(_models) {}
+    static associate(models) {
+      if (models.Unit_option_link) {
+        Unit.hasOne(models.Unit_option_link, {
+          foreignKey: 'unit_id',
+          as: 'optionLink',
+        });
+      }
+    }
 
     // Garante serialização de quantity_step mesmo em create() com fields restritos
     toJSON() {

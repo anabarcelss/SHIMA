@@ -9,6 +9,7 @@ const {
     markDispatchLockFailed,
     getLockedPrintTicketTypes,
 } = require('./OrderDispatchLockServices.js');
+const { buildCustomizationDiffLines } = require('../cfg/customizationRules.js');
 
 const PAPER_PRESETS = Object.freeze({
     '80': 48,
@@ -101,10 +102,43 @@ function buildDeliverySection(rawOrder) {
     };
 }
 
+function stripRedundantAddonsClauseFromNotes(notesRaw, hasStructuredAddons) {
+    if (!hasStructuredAddons || typeof notesRaw !== 'string' || !notesRaw.trim()) {
+        return notesRaw || null;
+    }
+    const separador = notesRaw.includes(' | ') ? ' | ' : '; ';
+    const segmentos = notesRaw
+        .split(separador)
+        .map((s) => s.trim())
+        .filter((s) => s && !/^Adicionais\s*:/i.test(s));
+    return segmentos.length > 0 ? segmentos.join(separador) : null;
+}
+
+function mergeItemNotesAndCustomizations(baseNotes, customizations) {
+    const diffLines = buildCustomizationDiffLines(customizations);
+    const parts = [];
+    const trimmedBase = baseNotes ? String(baseNotes).trim() : '';
+    if (trimmedBase) {
+        parts.push(trimmedBase);
+    }
+    for (const line of diffLines) {
+        if (!trimmedBase || !trimmedBase.includes(line)) {
+            parts.push(`• ${line}`);
+        }
+    }
+    return parts.length > 0 ? parts.join('\n') : null;
+}
+
 function buildItemsSection(rawOrder) {
     const items = [];
     const orderItems = Array.isArray(rawOrder.order_items) ? rawOrder.order_items : [];
     const unitItems = Array.isArray(rawOrder.unit_items) ? rawOrder.unit_items : [];
+    const orderAddons =
+        Array.isArray(rawOrder.order_addons) && rawOrder.order_addons.length > 0
+            ? rawOrder.order_addons
+            : Array.isArray(rawOrder.addons)
+              ? rawOrder.addons
+              : [];
 
     if (orderItems.length > 0) {
         for (const oi of orderItems) {
@@ -113,6 +147,7 @@ function buildItemsSection(rawOrder) {
             const unitPrice = Number(oi.unit_price !== undefined ? oi.unit_price : menu.price || 0);
             const subtotal =
                 oi.subtotal !== undefined ? Number(oi.subtotal) : Number((unitPrice * quantity).toFixed(2));
+            const mergedNotes = mergeItemNotesAndCustomizations(oi.notes, oi.customizations);
             items.push({
                 quantity,
                 name: menu.name || `Item #${oi.menu_item_id || ''}`.trim(),
@@ -120,7 +155,7 @@ function buildItemsSection(rawOrder) {
                 ingredients: menu.ingredients || null,
                 unit_price: Number(unitPrice.toFixed(2)),
                 subtotal: Number(subtotal.toFixed(2)),
-                notes: oi.notes || null,
+                notes: mergedNotes,
             });
         }
     } else if (rawOrder.Menu_item) {
@@ -154,6 +189,24 @@ function buildItemsSection(rawOrder) {
             ingredients: null,
             unit_price: Number(unitPrice.toFixed(2)),
             subtotal: Number(subtotal.toFixed(2)),
+        });
+    }
+
+    for (const addon of orderAddons) {
+        const quantity = Number(addon.quantity || 1);
+        const unitPrice = Number(addon.unit_price !== undefined ? addon.unit_price : addon.price || 0);
+        const subtotal =
+            addon.subtotal !== undefined
+                ? Number(addon.subtotal)
+                : Number((unitPrice * quantity).toFixed(2));
+        items.push({
+            quantity,
+            name: addon.name || 'Adicional',
+            category: 'Adicionais',
+            ingredients: null,
+            unit_price: Number(unitPrice.toFixed(2)),
+            subtotal: Number(subtotal.toFixed(2)),
+            notes: null,
         });
     }
 
@@ -226,6 +279,7 @@ function buildPrintJobPayload(
         rawPaymentMethodText.toLowerCase() === 'não confirmado' ||
         rawPaymentMethodText.toLowerCase() === 'nao confirmado';
     const resolvedPrintPaymentMethod = !isPaid || isUnconfirmedMethod ? 'Não confirmada' : rawPaymentMethodText;
+    const resolvedPaymentDisplayLabel = !isPaid || isUnconfirmedMethod ? 'Não pago' : rawPaymentMethodText;
     const resolvedPaidAmount =
         paidAmount !== null && paidAmount !== undefined && Number.isFinite(Number(paidAmount))
             ? Number(Number(paidAmount).toFixed(2))
@@ -250,7 +304,10 @@ function buildPrintJobPayload(
 
     const delivery = buildDeliverySection(rawOrder);
 
-    let resolvedNotes = rawOrder.notes || null;
+    const hasStructuredAddons =
+        (Array.isArray(rawOrder.order_addons) && rawOrder.order_addons.length > 0) ||
+        (Array.isArray(rawOrder.addons) && rawOrder.addons.length > 0);
+    let resolvedNotes = stripRedundantAddonsClauseFromNotes(rawOrder.notes || null, hasStructuredAddons);
     if (isAdditionJob) {
         const noteParts = [`[NOVO PEDIDO NA COMANDA #${rawOrder.id}]`];
         if (typeof additionNote === 'string' && additionNote.trim()) {
@@ -294,6 +351,7 @@ function buildPrintJobPayload(
             paid_amount: resolvedPaidAmount,
             pending_amount: pendingAmount,
             payment_method: resolvedPrintPaymentMethod,
+            payment_display_label: resolvedPaymentDisplayLabel,
             subtotal_items: subtotalItems,
             delivery_fee: Number(deliveryFee.toFixed(2)),
             delivery_fee_to_be_arranged: Boolean(rawOrder.delivery_fee_to_be_arranged),
@@ -621,6 +679,16 @@ class PrintServices {
                                 as: 'menuItem',
                                 attributes: ['id', 'name', 'category', 'ingredients', 'price'],
                             },
+                            ...(this.db.Order_item_customization
+                                ? [
+                                    {
+                                        model: this.db.Order_item_customization,
+                                        as: 'customizations',
+                                        separate: true,
+                                        order: [['id', 'ASC']],
+                                    },
+                                ]
+                                : []),
                         ],
                     },
                     ...(this.db.Order_unit_item
@@ -628,6 +696,16 @@ class PrintServices {
                             {
                                 model: this.db.Order_unit_item,
                                 as: 'unit_items',
+                                separate: true,
+                                order: [['id', 'ASC']],
+                            },
+                        ]
+                        : []),
+                    ...(this.db.Order_addon
+                        ? [
+                            {
+                                model: this.db.Order_addon,
+                                as: 'order_addons',
                                 separate: true,
                                 order: [['id', 'ASC']],
                             },
@@ -665,11 +743,208 @@ class PrintServices {
 
         return jobs;
     }
+
+    // Consolida todos os pedidos em aberto (ou fechados) de uma mesa em 1 única comanda com valores (Pré-conta / Fechamento)
+    async dispatchTablePreBillPrintJob(
+        tableNumber,
+        { paid = false, paymentMethod = null, orderIds = null, waitAckMs = 5000 } = {}
+    ) {
+        const tableNumStr = String(tableNumber).trim();
+        const [orders, settings] = await Promise.all([
+            this._getOrderServices().getOpenOrdersForTable(tableNumStr, { orderIds }),
+            this._getStoreSettingServices().getPrinterSettings(),
+        ]);
+
+        if (!Array.isArray(orders) || orders.length === 0) {
+            return { found: false, dispatched: false, tableNumber: tableNumStr, orderIds: [] };
+        }
+
+        const plainOrders = orders.map(toPlainOrder).filter(Boolean);
+        let totalPaidAmount = 0;
+        if (!paid) {
+            for (const o of plainOrders) {
+                const paidAmt = await this._resolvePaidAmountForPrint(o);
+                totalPaidAmount = Number((totalPaidAmount + Number(paidAmt || 0)).toFixed(2));
+            }
+        }
+
+        const paperConfig = resolvePaperConfig(settings);
+        const job = buildTablePreBillPayload(tableNumStr, plainOrders, {
+            paid,
+            paymentMethod,
+            paidAmount: totalPaidAmount,
+            paperConfig,
+        });
+
+        const sent = this.printSocket.emitPrintJob(job);
+        if (!sent) {
+            return {
+                found: true,
+                dispatched: false,
+                offline: true,
+                tableNumber: tableNumStr,
+                orderIds: plainOrders.map((o) => Number(o.id)),
+                job,
+            };
+        }
+
+        if (waitAckMs > 0) {
+            try {
+                const ack = await this.printSocket.waitForJobAck(job.jobId, waitAckMs);
+                return {
+                    found: true,
+                    dispatched: true,
+                    ok: true,
+                    tableNumber: tableNumStr,
+                    orderIds: plainOrders.map((o) => Number(o.id)),
+                    job,
+                    ack,
+                };
+            } catch (err) {
+                return {
+                    found: true,
+                    dispatched: true,
+                    ok: false,
+                    tableNumber: tableNumStr,
+                    orderIds: plainOrders.map((o) => Number(o.id)),
+                    job,
+                    error: err,
+                };
+            }
+        }
+
+        return {
+            found: true,
+            dispatched: true,
+            ok: true,
+            tableNumber: tableNumStr,
+            orderIds: plainOrders.map((o) => Number(o.id)),
+            job,
+        };
+    }
+}
+
+function buildTablePreBillPayload(
+    tableNumber,
+    orders = [],
+    { paid = false, paymentMethod = null, paidAmount = 0, paperConfig, jobId } = {}
+) {
+    const plainOrders = (orders || []).map(toPlainOrder).filter(Boolean);
+    if (plainOrders.length === 0) {
+        throw new Error('Nenhum pedido informado para gerar pré-conta da mesa.');
+    }
+
+    const mergedItems = [];
+    let totalAmount = 0;
+    let totalDiscount = 0;
+    const orderIds = [];
+    const customerNames = [];
+    const extraNotes = [];
+
+    for (const o of plainOrders) {
+        orderIds.push(Number(o.id));
+        const items = buildItemsSection(o);
+        mergedItems.push(...items);
+        totalAmount = Number((totalAmount + Number(o.total_amount || 0)).toFixed(2));
+        totalDiscount = Number((totalDiscount + Number(o.discount_amount || 0)).toFixed(2));
+        const cname = o.Customer && o.Customer.name ? String(o.Customer.name).trim() : '';
+        if (cname && !customerNames.includes(cname)) {
+            customerNames.push(cname);
+        }
+        const hasAddons =
+            (Array.isArray(o.order_addons) && o.order_addons.length > 0) ||
+            (Array.isArray(o.addons) && o.addons.length > 0);
+        const cleanedNote = stripRedundantAddonsClauseFromNotes(o.notes || null, hasAddons);
+        if (cleanedNote && !extraNotes.includes(cleanedNote)) {
+            extraNotes.push(cleanedNote);
+        }
+    }
+
+    const itemsSum = mergedItems.reduce((acc, item) => acc + Number(item.subtotal || 0), 0);
+    const subtotalItems =
+        itemsSum > 0
+            ? Number(itemsSum.toFixed(2))
+            : Number((totalAmount + totalDiscount).toFixed(2));
+
+    const isPaid = Boolean(paid);
+    const resolvedMethod = isPaid ? String(paymentMethod || plainOrders[0].payment_method || 'Pix').trim() : 'Não confirmada';
+    const resolvedDisplayLabel = isPaid ? resolvedMethod : 'Não pago';
+    const resolvedPaidAmt = isPaid ? totalAmount : Number(Number(paidAmount || 0).toFixed(2));
+    const pendingAmount = isPaid ? 0 : Math.max(0, Number((totalAmount - resolvedPaidAmt).toFixed(2)));
+
+    const noteParts = [];
+    if (orderIds.length > 1) {
+        noteParts.push(`Pré-conta consolidada — Pedidos #${orderIds.join(', #')}`);
+    }
+    if (totalDiscount > 0) {
+        noteParts.push(`Desconto: -R$ ${formatBrlAmount(totalDiscount)}`);
+    }
+    if (!isPaid && resolvedPaidAmt > 0 && pendingAmount > 0) {
+        noteParts.push(
+            `Pagamento pendente: falta R$ ${formatBrlAmount(pendingAmount)} (já pago R$ ${formatBrlAmount(resolvedPaidAmt)})`
+        );
+    }
+    if (extraNotes.length > 0) {
+        noteParts.push(extraNotes.join(' | '));
+    }
+
+    const firstOrder = plainOrders[0];
+    const jobRand = crypto.randomBytes(3).toString('hex');
+    return {
+        jobId: jobId || `table-${tableNumber}-prebill-${Date.now()}-${jobRand}`,
+        ticketType: 'delivery',
+        reprint: true,
+        isAddition: false,
+        isPreBill: !isPaid,
+        paperConfig: paperConfig || { paperSizeMm: '80', columns: 48 },
+        order: {
+            id: firstOrder.id,
+            consolidated_order_ids: orderIds,
+            order_date: firstOrder.order_date || firstOrder.createdAt || new Date().toISOString(),
+            estimated_delivery_at: null,
+            status: isPaid ? 'Entregue' : firstOrder.status || 'Em preparo',
+            order_type: 'dine_in',
+            table_number: String(tableNumber),
+            is_preorder: false,
+            preorder_note: null,
+            paid: isPaid,
+            paid_amount: resolvedPaidAmt,
+            pending_amount: pendingAmount,
+            payment_method: resolvedMethod,
+            payment_display_label: resolvedDisplayLabel,
+            subtotal_items: subtotalItems,
+            delivery_fee: 0,
+            delivery_fee_to_be_arranged: false,
+            discount_amount: totalDiscount,
+            total_amount: totalAmount,
+            change_for: null,
+            change_to_return: null,
+            courier_name: null,
+            notes: noteParts.length > 0 ? noteParts.join(' | ').slice(0, 1000) : null,
+        },
+        customer: {
+            name: customerNames.length > 0 ? customerNames.join(' / ') : `Mesa ${tableNumber}`,
+            phone: null,
+        },
+        delivery: {
+            order_type: 'dine_in',
+            table_number: String(tableNumber),
+            address: null,
+            address_name: null,
+            bairro: null,
+            cidade: null,
+            estado: null,
+            cep: null,
+            referencia: null,
+        },
+        items: mergedItems,
+    };
 }
 
 module.exports = {
     PAPER_PRESETS,
     resolvePaperConfig,
     buildPrintJobPayload,
+    buildTablePreBillPayload,
     PrintServices,
 };

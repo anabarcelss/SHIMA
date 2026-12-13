@@ -12,7 +12,7 @@ function printHelp() {
 Bateria de Testes — Shimã Sushi API & Bot WhatsApp
 
 Uso:
-  npm run test                             Executa toda a bateria automatizada (API + Bot + Não-Regressão + Validação + Segurança + CI/CD + Impressão Térmica + CLI)
+  npm run test                             Executa toda a bateria automatizada (API + Bot + Não-Regressão + Validação + Segurança + CI/CD + Impressão Térmica + Catálogo + CLI)
   npm run test -- --api                    Executa apenas a bateria dos endpoints da API (tests/api.test.js)
   npm run test -- --bot                    Executa apenas a bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)
   npm run test -- --regression             Executa apenas a suíte de não-regressão (tests/regression.test.js)
@@ -20,6 +20,7 @@ Uso:
   npm run test -- --security               Executa apenas a suíte de hardening de segurança sem MySQL (tests/securityHardening.test.js)
   npm run test -- --cicd                   Executa apenas a suíte da esteira CI/CD sem MySQL (tests/cicd.test.js)
   npm run test -- --printer                Executa apenas a suíte de impressão térmica sem MySQL (tests/printerIntegration.test.js)
+  npm run test -- --catalog                Executa apenas a suíte de catálogo, complementos, yakisoba e destaques sem MySQL (tests/catalogAndCustomizations.test.js)
   npm run test -- --lint                   Executa apenas a verificação de lint (scripts/lint-imports.js)
   npm run test -- --random <numero>        Executa tests/sendRandomOrder.js enviando pedido aleatório real no WhatsApp
   npm run test -- --dispatch <numero> [id] Executa tests/dispatchLastOrder.js liberando entrega pelo admin no WhatsApp
@@ -42,7 +43,7 @@ function verifyCliValidation() {
         { file: 'tests/dispatchLastOrder.js', expectedText: 'Uso: node tests/dispatchLastOrder.js' },
     ];
 
-    console.log('\n[9/9] Validando comportamento dos scripts CLI sem argumentos...');
+    console.log('\n[10/10] Validando comportamento dos scripts CLI sem argumentos...');
     for (const { file, expectedText } of scripts) {
         const res = runNodeScript([path.join(rootDir, file)], { captureOutput: true });
         assert.equal(res.status, 1, `${file} deveria encerrar com código 1 sem argumentos`);
@@ -57,47 +58,54 @@ function verifyCliValidation() {
 function runAutomatedSuite() {
     const results = [];
 
-    console.log('\n[1/9] Executando bateria dos endpoints da API (tests/api.test.js)...');
+    console.log('\n[1/10] Executando bateria dos endpoints da API (tests/api.test.js)...');
     const apiRes = runNodeScript(['--test', path.join(__dirname, 'api.test.js')]);
     results.push({ name: 'API Endpoints (tests/api.test.js)', ok: apiRes.status === 0 });
 
-    console.log('\n[2/9] Executando bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)...');
+    console.log('\n[2/10] Executando bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)...');
     const botRes = runNodeScript(['--test', path.join(__dirname, 'whatsappBot.test.js')]);
     results.push({ name: 'Bot WhatsApp (tests/whatsappBot.test.js)', ok: botRes.status === 0 });
 
-    console.log('\n[3/9] Executando bateria de não-regressão (tests/regression.test.js)...');
+    console.log('\n[3/10] Executando bateria de não-regressão (tests/regression.test.js)...');
     const regRes = runNodeScript(['--test', path.join(__dirname, 'regression.test.js')]);
     results.push({ name: 'Não-Regressão (tests/regression.test.js)', ok: regRes.status === 0 });
 
-    console.log('\n[4/9] Executando suíte de sanitização e validação (tests/inputValidation.test.js)...');
+    console.log('\n[4/10] Executando suíte de sanitização e validação (tests/inputValidation.test.js)...');
     const valRes = runNodeScript(['--test', path.join(__dirname, 'inputValidation.test.js')]);
     results.push({
         name: 'Sanitização e Validação (tests/inputValidation.test.js)',
         ok: valRes.status === 0,
     });
 
-    console.log('\n[5/9] Executando suíte de hardening de segurança (tests/securityHardening.test.js)...');
+    console.log('\n[5/10] Executando suíte de hardening de segurança (tests/securityHardening.test.js)...');
     const secRes = runNodeScript(['--test', path.join(__dirname, 'securityHardening.test.js')]);
     results.push({
         name: 'Hardening de Segurança (tests/securityHardening.test.js)',
         ok: secRes.status === 0,
     });
 
-    console.log('\n[6/9] Executando suíte da esteira CI/CD (tests/cicd.test.js)...');
+    console.log('\n[6/10] Executando suíte da esteira CI/CD (tests/cicd.test.js)...');
     const cicdRes = runNodeScript(['--test', path.join(__dirname, 'cicd.test.js')]);
     results.push({
         name: 'Esteira CI/CD (tests/cicd.test.js)',
         ok: cicdRes.status === 0,
     });
 
-    console.log('\n[7/9] Executando suíte de impressão térmica (tests/printerIntegration.test.js)...');
+    console.log('\n[7/10] Executando suíte de impressão térmica (tests/printerIntegration.test.js)...');
     const printRes = runNodeScript(['--test', path.join(__dirname, 'printerIntegration.test.js')]);
     results.push({
         name: 'Impressão Térmica (tests/printerIntegration.test.js)',
         ok: printRes.status === 0,
     });
 
-    console.log('\n[8/9] Executando verificação de lint de importações (scripts/lint-imports.js)...');
+    console.log('\n[8/10] Executando suíte de catálogo, complementos e destaques (tests/catalogAndCustomizations.test.js)...');
+    const catRes = runNodeScript(['--test', path.join(__dirname, 'catalogAndCustomizations.test.js')]);
+    results.push({
+        name: 'Catálogo e Personalizações (tests/catalogAndCustomizations.test.js)',
+        ok: catRes.status === 0,
+    });
+
+    console.log('\n[9/10] Executando verificação de lint de importações (scripts/lint-imports.js)...');
     const lintRes = runNodeScript([path.join(rootDir, 'scripts/lint-imports.js')]);
     results.push({
         name: 'Lint de Importações (scripts/lint-imports.js)',
@@ -212,6 +220,11 @@ async function main() {
 
     if (firstArg === '--printer') {
         const res = runNodeScript(['--test', path.join(__dirname, 'printerIntegration.test.js')]);
+        process.exit(res.status ?? 1);
+    }
+
+    if (firstArg === '--catalog') {
+        const res = runNodeScript(['--test', path.join(__dirname, 'catalogAndCustomizations.test.js')]);
         process.exit(res.status ?? 1);
     }
 

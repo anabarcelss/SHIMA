@@ -62,6 +62,28 @@ class MenuItemController extends Controller {
             return next(erro);
         }
     }
+
+    async getHighlights(req, res, next) {
+        try {
+            const limit = req.highlightLimit || 8;
+            const list = await this.entityService.getBestSellingComboHighlights({ limit });
+            return res.status(200).json(list);
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    async updateComplementGroups(req, res, next) {
+        try {
+            const updated = await this.entityService.replaceComplementGroups(
+                Number(req.params.id),
+                req.body.groups || []
+            );
+            return res.status(200).json(updated);
+        } catch (erro) {
+            return next(erro);
+        }
+    }
 }
 
 module.exports = MenuItemController;

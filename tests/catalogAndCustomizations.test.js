@@ -1,0 +1,608 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const EventEmitter = require('node:events');
+const Module = require('node:module');
+
+// Evita inicialização real de Chromium/Puppeteer ao importar formatOrderMessage de whatsappWeb.js
+const origModuleLoad = Module._load;
+Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === 'puppeteer') {
+        return {
+            connect: async () => {
+                throw new Error('Mock: puppeteer desabilitado em teste offline');
+            },
+        };
+    }
+    if (request === 'whatsapp-web.js') {
+        class MockClient extends EventEmitter {
+            constructor() {
+                super();
+                this.info = null;
+                this.pupPage = null;
+                this.pupBrowser = null;
+            }
+            async initialize() {}
+            async destroy() {}
+        }
+        return { Client: MockClient, LocalAuth: class {} };
+    }
+    return origModuleLoad.call(this, request, parent, isMain);
+};
+
+const {
+    validateAndPriceItemCustomizations,
+    buildCustomizationDiffLines,
+    validateAddonsOnlyOrderRule,
+    isEligibleHighlightCombo,
+    rankHighlightCombos,
+    isPureYakisobaMenuItem,
+    isPromoYakisobaMenuItem,
+    getYakisobaRequiredProteins,
+} = require('../src/cfg/customizationRules.js');
+
+const {
+    DEFAULT_CATALOG_OPTIONS,
+    DEFAULT_DORITOS_UNITS,
+    DEFAULT_COMBO_GROUPS_SPEC,
+    inferUnitComplementOptionName,
+    resolveCanonicalAddon,
+    setDynamicAddonCatalog,
+    clearDynamicAddonCatalog,
+} = require('../src/cfg/addonCatalog.js');
+
+const {
+    validateCreateOrderInput,
+    validatePublicTableOrderInput,
+    validateCreateCatalogOptionInput,
+    validateComboComplementGroupsInput,
+} = require('../src/middlewares/inputValidator.js');
+
+const { formatOrderMessage } = require('../src/cfg/whatsappWeb.js');
+Module._load = origModuleLoad;
+
+function buildMockCatalog(overrides = {}) {
+    return DEFAULT_CATALOG_OPTIONS.map((opt, idx) => {
+        const id = idx + 1;
+        const custom = overrides[opt.name] || {};
+        return {
+            id,
+            type: opt.type,
+            name: opt.name,
+            price: opt.price,
+            sort_order: opt.sort_order,
+            is_active: true,
+            ...custom,
+        };
+    });
+}
+
+function findOpt(catalog, name) {
+    const found = catalog.find((o) => o.name === name);
+    assert.ok(found, `Opção "${name}" deve existir no catálogo mock`);
+    return found;
+}
+
+function runMiddleware(mw, body, extraReq = {}) {
+    return new Promise((resolve) => {
+        const req = { body, params: {}, query: {}, ...extraReq };
+        const res = {};
+        mw(req, res, (err) => resolve({ err: err || null, req }));
+    });
+}
+
+describe('Catálogo Unificado, Complementos, Yakisoba, Adicionais Avulsos e Destaques (Offline)', () => {
+    it('CAT-01: catálogo padrão contém 18 opções (8 piece_complement incl. Doritos, 4 standalone_addon, 4 yakisoba_vegetable, 2 yakisoba_protein) + 2 peças Doritos + 5 combos configurados', () => {
+        assert.equal(DEFAULT_CATALOG_OPTIONS.length, 18);
+        assert.equal(
+            DEFAULT_CATALOG_OPTIONS.filter((o) => o.type === 'piece_complement').length,
+            8
+        );
+        assert.equal(
+            DEFAULT_CATALOG_OPTIONS.filter((o) => o.type === 'standalone_addon').length,
+            4
+        );
+        assert.equal(
+            DEFAULT_CATALOG_OPTIONS.filter((o) => o.type === 'yakisoba_vegetable').length,
+            4
+        );
+        assert.equal(
+            DEFAULT_CATALOG_OPTIONS.filter((o) => o.type === 'yakisoba_protein').length,
+            2
+        );
+
+        const doritosOpt = DEFAULT_CATALOG_OPTIONS.find((o) => o.name === 'Doritos');
+        assert.ok(doritosOpt, 'Doritos deve constar como piece_complement');
+        assert.equal(doritosOpt.type, 'piece_complement');
+        assert.equal(doritosOpt.price, 1.0);
+
+        assert.equal(DEFAULT_DORITOS_UNITS.length, 2);
+        assert.deepEqual(
+            DEFAULT_DORITOS_UNITS.map((u) => [u.category, u.name, u.price]),
+            [
+                ['Joy', 'Joy Doritos', 4.2],
+                ['Hot Especial', 'Hot Salmão Doritos', 4.1],
+            ]
+        );
+        assert.equal(DEFAULT_COMBO_GROUPS_SPEC.length, 5);
+
+        assert.equal(inferUnitComplementOptionName('Joy Doritos'), 'Doritos');
+        assert.equal(inferUnitComplementOptionName('Hot Salmão Doritos'), 'Doritos');
+        assert.equal(inferUnitComplementOptionName('Joy Geleia de Morango'), 'Geleia de morango');
+        assert.equal(inferUnitComplementOptionName('Joy Alho Poró'), 'Alho-poró');
+        assert.equal(inferUnitComplementOptionName('Uramaki Salmão'), null);
+    });
+
+    it('CAT-02: Combo Shima Hot (swap_free) troca complemento p/ Doritos por R$ 0, remove por R$ 0, omite padrão intocado e exige escolha quando padrão está pausado', () => {
+        const catalog = buildMockCatalog();
+        const optGambei = findOpt(catalog, 'Gambei');
+        const optAlhoPoro = findOpt(catalog, 'Alho-poró');
+        const optGeleia = findOpt(catalog, 'Geleia de morango');
+        const optDoritos = findOpt(catalog, 'Doritos');
+
+        const combo = { id: 20, name: 'Combo Shima Hot (30 peças)', category: 'Combos Classic', price: 89.9 };
+        const groups = [
+            {
+                id: 101,
+                label: '10 Hot Gambei',
+                piece_count: 10,
+                group_mode: 'swap_free',
+                default_option_id: optGambei.id,
+                allow_remove: true,
+            },
+            {
+                id: 102,
+                label: '10 Hot Alho-Poró',
+                piece_count: 10,
+                group_mode: 'swap_free',
+                default_option_id: optAlhoPoro.id,
+                allow_remove: true,
+            },
+            {
+                id: 103,
+                label: '5 Hot Geleia',
+                piece_count: 5,
+                group_mode: 'swap_free',
+                default_option_id: optGeleia.id,
+                allow_remove: true,
+            },
+        ];
+
+        // 1) Trocar Alho-Poró por Doritos (R$ 0) + Remover Geleia (R$ 0) + Manter Gambei (omitido no diff)
+        const result = validateAndPriceItemCustomizations({
+            menuItem: combo,
+            groups,
+            catalogOptions: catalog,
+            rawCustomizations: [
+                { customization_type: 'swap', group_id: 101, selected_option_id: optGambei.id },
+                { customization_type: 'swap', group_id: 102, selected_option_id: optDoritos.id },
+                { customization_type: 'remove', group_id: 103 },
+            ],
+        });
+
+        assert.equal(result.unitExtraPrice, 0);
+        assert.equal(result.resolvedCustomizations.length, 2, 'Grupo mantido no padrão ativo não deve gerar diff');
+        assert.deepEqual(result.diffLines, [
+            '10 Hot Alho-Poró -> TROCAR p/ Doritos',
+            '5 Hot Geleia -> SEM complemento',
+        ]);
+
+        // 2) Pausar Geleia de morango -> sem personalização no grupo 103 deve rejeitar (400)
+        const pausedCatalog = buildMockCatalog({ 'Geleia de morango': { is_active: false } });
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: combo,
+                    groups,
+                    catalogOptions: pausedCatalog,
+                    rawCustomizations: [],
+                }),
+            (err) => err && err.status === 400 && err.message.includes('Geleia de morango')
+        );
+
+        // 3) Com Geleia pausada, trocar para Doritos ou remover deve passar por R$ 0
+        const recovered = validateAndPriceItemCustomizations({
+            menuItem: combo,
+            groups,
+            catalogOptions: pausedCatalog,
+            rawCustomizations: [
+                { customization_type: 'swap', group_id: 103, selected_option_id: optDoritos.id },
+            ],
+        });
+        assert.equal(recovered.unitExtraPrice, 0);
+        assert.deepEqual(recovered.diffLines, ['5 Hot Geleia -> TROCAR p/ Doritos']);
+
+        // 4) Tentar trocar para um complemento pausado deve falhar (400)
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: combo,
+                    groups,
+                    catalogOptions: pausedCatalog,
+                    rawCustomizations: [
+                        { customization_type: 'swap', group_id: 102, selected_option_id: optGeleia.id },
+                        { customization_type: 'remove', group_id: 103 },
+                    ],
+                }),
+            (err) => err && err.status === 400 && err.message.includes('pausado')
+        );
+    });
+
+    it('CAT-03: Joy Cream Cheese (base_paid_topping) remove Cream Cheese por R$ 0, cobra R$ 1,00/peça na cobertura paga (5 peças = +R$ 5,00) mesmo sem Cream Cheese e soma extra_piece', () => {
+        const catalog = buildMockCatalog();
+        const optCream = findOpt(catalog, 'Cream cheese');
+        const optDoritos = findOpt(catalog, 'Doritos');
+        const optGeleia = findOpt(catalog, 'Geleia de morango');
+
+        const combo = { id: 30, name: 'Combo Shima Mix (20 peças)', category: 'Combos Simples', price: 69.9 };
+        const groups = [
+            {
+                id: 201,
+                label: '5 Joy Cream Cheese',
+                piece_count: 5,
+                group_mode: 'base_paid_topping',
+                default_option_id: optCream.id,
+                allow_remove: true,
+                extra_unit_price: 1.0,
+            },
+        ];
+
+        // 1) Apenas remover Cream Cheese -> R$ 0
+        const onlyRemove = validateAndPriceItemCustomizations({
+            menuItem: combo,
+            groups,
+            catalogOptions: catalog,
+            rawCustomizations: [{ customization_type: 'remove', group_id: 201 }],
+        });
+        assert.equal(onlyRemove.unitExtraPrice, 0);
+        assert.deepEqual(onlyRemove.diffLines, ['5 Joy Cream Cheese -> SEM Cream cheese']);
+
+        // 2) Remover Cream Cheese + adicionar Doritos nas 5 peças + 2x extra Geleia -> +R$ 5,00 + R$ 2,00 = +R$ 7,00
+        const removeAndTop = validateAndPriceItemCustomizations({
+            menuItem: combo,
+            groups,
+            catalogOptions: catalog,
+            rawCustomizations: [
+                { customization_type: 'remove', group_id: 201 },
+                { customization_type: 'paid_group_topping', group_id: 201, selected_option_id: optDoritos.id },
+                { customization_type: 'extra_piece', selected_option_id: optGeleia.id, quantity: 2 },
+            ],
+        });
+        assert.equal(removeAndTop.unitExtraPrice, 7.0);
+        assert.deepEqual(removeAndTop.diffLines, [
+            '5 Joy Cream Cheese -> SEM Cream cheese',
+            '5 Joy Cream Cheese -> + Doritos (+R$ 5,00)',
+            '+ 2x Geleia de morango (extra)',
+        ]);
+
+        // 3) Tentar 'swap' em grupo base_paid_topping deve rejeitar (400)
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: combo,
+                    groups,
+                    catalogOptions: catalog,
+                    rawCustomizations: [
+                        { customization_type: 'swap', group_id: 201, selected_option_id: optDoritos.id },
+                    ],
+                }),
+            (err) => err && err.status === 400
+        );
+    });
+
+    it('CAT-04: Yakisoba injeta automaticamente legumes pausados, permite remover legumes grátis, e proteína pausada bloqueia Yakisoba puro/Misto e sabor da Promoção', () => {
+        const yakiMisto = { id: 40, name: 'Yakisoba Misto P', category: 'Yakisobas', price: 32.0 };
+        const yakiFrango = { id: 41, name: 'Yakisoba de Frango P', category: 'Yakisobas', price: 29.0 };
+        const promoYaki = { id: 42, name: 'Yakisoba P + 10 Hot', category: 'Promoções', price: 54.9 };
+
+        assert.equal(isPureYakisobaMenuItem(yakiMisto), true);
+        assert.equal(isPromoYakisobaMenuItem(promoYaki), true);
+        assert.deepEqual(getYakisobaRequiredProteins(yakiMisto), ['frango', 'carne']);
+        assert.deepEqual(getYakisobaRequiredProteins(yakiFrango), ['frango']);
+        assert.deepEqual(getYakisobaRequiredProteins(promoYaki, 'Carne'), ['carne']);
+
+        // 1) Brócolis pausado + cliente remove Cenoura -> injeta Sem Brócolis automaticamente sem duplicar
+        const catalogPausedVeg = buildMockCatalog({ Brócolis: { is_active: false } });
+        const optCenoura = findOpt(catalogPausedVeg, 'Cenoura');
+        const yakiRes = validateAndPriceItemCustomizations({
+            menuItem: yakiFrango,
+            groups: [],
+            catalogOptions: catalogPausedVeg,
+            rawCustomizations: [
+                { customization_type: 'yakisoba_remove_veg', selected_option_id: optCenoura.id },
+            ],
+        });
+        assert.equal(yakiRes.unitExtraPrice, 0);
+        assert.deepEqual(yakiRes.diffLines, ['Sem Cenoura', 'Sem Brócolis']);
+
+        // 2) Carne pausada -> Yakisoba Misto bloqueado (400), Yakisoba Frango liberado, Promoção sabor Carne bloqueada (400), Promoção sabor Frango liberada
+        const catalogPausedCarne = buildMockCatalog({ Carne: { is_active: false } });
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: yakiMisto,
+                    groups: [],
+                    catalogOptions: catalogPausedCarne,
+                    rawCustomizations: [],
+                }),
+            (err) => err && err.status === 400 && err.message.includes('Carne')
+        );
+
+        const frangoOk = validateAndPriceItemCustomizations({
+            menuItem: yakiFrango,
+            groups: [],
+            catalogOptions: catalogPausedCarne,
+            rawCustomizations: [],
+        });
+        assert.equal(frangoOk.unitExtraPrice, 0);
+
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: promoYaki,
+                    groups: [],
+                    catalogOptions: catalogPausedCarne,
+                    rawCustomizations: [{ customization_type: 'yakisoba_flavor', value: 'Carne' }],
+                }),
+            (err) => err && err.status === 400 && err.message.includes('Carne')
+        );
+
+        const promoFrangoOk = validateAndPriceItemCustomizations({
+            menuItem: promoYaki,
+            groups: [],
+            catalogOptions: catalogPausedCarne,
+            rawCustomizations: [{ customization_type: 'yakisoba_flavor', value: 'Frango' }],
+        });
+        assert.deepEqual(promoFrangoOk.diffLines, ['Sabor: Frango']);
+    });
+
+    it('CAT-05: Regra Q15 — pedido somente de adicionais é proibido no delivery (400) e liberado em pickup, dine_in e mesa QR', async () => {
+        // 1) Função pura
+        assert.throws(
+            () =>
+                validateAddonsOnlyOrderRule({
+                    orderType: 'delivery',
+                    hasMenuItems: false,
+                    hasUnitItems: false,
+                    hasAddons: true,
+                }),
+            (err) => err && err.status === 400
+        );
+        assert.doesNotThrow(() =>
+            validateAddonsOnlyOrderRule({
+                orderType: 'pickup',
+                hasMenuItems: false,
+                hasUnitItems: false,
+                hasAddons: true,
+            })
+        );
+        assert.doesNotThrow(() =>
+            validateAddonsOnlyOrderRule({
+                orderType: 'dine_in',
+                hasMenuItems: false,
+                hasUnitItems: false,
+                hasAddons: true,
+            })
+        );
+
+        // 2) Middleware validateCreateOrderInput
+        const deliveryRes = await runMiddleware(validateCreateOrderInput, {
+            order_type: 'delivery',
+            payment_method: 'Pix',
+            address_id: 1,
+            addons: [{ name: 'Molho tarê', quantity: 2 }],
+        });
+        assert.ok(deliveryRes.err && deliveryRes.err.status === 400, 'Delivery somente adicionais deve retornar 400');
+
+        const pickupRes = await runMiddleware(validateCreateOrderInput, {
+            order_type: 'pickup',
+            payment_method: 'Pix',
+            addons: [{ name: 'Molho tarê', quantity: 2 }],
+        });
+        assert.equal(pickupRes.err, null, 'Retirada somente adicionais deve passar validação');
+        assert.equal(pickupRes.req.body.addons.length, 1);
+
+        // 3) Middleware validatePublicTableOrderInput (Mesa QR)
+        const mesaRes = await runMiddleware(validatePublicTableOrderInput, {
+            table_number: '5',
+            table_token: 'tok-mesa-5',
+            customer_name: 'Maria',
+            addons: [{ name: 'Gengibre', quantity: 1 }],
+        });
+        assert.equal(mesaRes.err, null, 'Mesa QR somente adicionais deve passar validação');
+
+        // 4) Validadores de catalog-options e complement-groups
+        const optValid = await runMiddleware(validateCreateCatalogOptionInput, {
+            type: 'piece_complement',
+            name: 'Cebolinha Crispy',
+            price: 1.5,
+        });
+        assert.equal(optValid.err, null);
+
+        const optInvalid = await runMiddleware(validateCreateCatalogOptionInput, {
+            type: 'tipo_invalido',
+            name: 'X',
+            price: -2,
+        });
+        assert.ok(optInvalid.err && optInvalid.err.status === 400);
+
+        const groupsValid = await runMiddleware(validateComboComplementGroupsInput, {
+            groups: [
+                {
+                    label: '5 Hot Geleia',
+                    piece_count: 5,
+                    group_mode: 'swap_free',
+                    default_option_id: 1,
+                    allow_remove: true,
+                },
+            ],
+        });
+        assert.equal(groupsValid.err, null);
+    });
+
+    it('CAT-06: rankHighlightCombos filtra apenas combos com stock > 0 e ordena por 30d -> all-time -> is_featured/featured_order -> id', () => {
+        const items = [
+            { id: 1, name: 'Yakisoba Frango P', category: 'Yakisobas', stock: 20, is_featured: true, featured_order: 1 },
+            { id: 2, name: 'Combo Sem Estoque', category: 'Combos Classic', stock: 0, is_featured: true, featured_order: 1 },
+            { id: 3, name: 'Combo Shima Mix', category: 'Combos Simples', stock: 10, is_featured: false },
+            { id: 4, name: 'Combo Shima Hot', category: 'Combos Classic', stock: 10, is_featured: true, featured_order: 2 },
+            { id: 5, name: 'Combo Shima Black', category: 'Combos Premium', stock: 10, is_featured: true, featured_order: 1 },
+            { id: 6, name: 'Combo Promocional 20p', category: 'Promoções', stock: 10, is_featured: false },
+            { id: 7, name: 'Yakisoba P + 10 Hot', category: 'Promoções', stock: 10, is_featured: false },
+        ];
+
+        assert.equal(isEligibleHighlightCombo(items[0]), false, 'Yakisoba não entra em Destaques');
+        assert.equal(isEligibleHighlightCombo(items[1]), false, 'Combo sem estoque não entra em Destaques');
+        assert.equal(isEligibleHighlightCombo(items[5]), true, 'Promoção com "Combo" no nome entra em Destaques');
+        assert.equal(isEligibleHighlightCombo(items[6]), false, 'Promoção sem "Combo" no nome não entra');
+
+        const ranked = rankHighlightCombos({
+            combos: items,
+            sales30dMap: new Map([[3, 12], [6, 5]]),
+            salesAllTimeMap: new Map([[3, 12], [6, 5], [4, 20]]),
+            limit: 8,
+        });
+
+        assert.deepEqual(
+            ranked.map((r) => [r.id, r.highlight_rank, r.highlight_source]),
+            [
+                [3, 1, 'sales_30d'],
+                [6, 2, 'sales_30d'],
+                [4, 3, 'sales_all_time'],
+                [5, 4, 'featured_fallback'],
+            ]
+        );
+    });
+
+    it('CAT-07: formatOrderMessage renderiza diff de personalizações, adicionais itemizados e remove cláusula redundante de observações', () => {
+        const msg = formatOrderMessage({
+            id: 555,
+            order_type: 'pickup',
+            payment_method: 'Pix',
+            total_amount: 101.9,
+            notes: 'Sem gergelim | Adicionais: 2x Molho tarê (R$ 6,00)',
+            Customer: { name: 'Ana Teste' },
+            order_items: [
+                {
+                    quantity: 1,
+                    subtotal: 95.9,
+                    menuItem: { name: 'Combo Shima Mix (20 peças)' },
+                    customizations: [
+                        {
+                            group_label: '5 Joy Cream Cheese',
+                            customization_type: 'paid_group_topping',
+                            selected_option_name: 'Doritos',
+                            subtotal: 5.0,
+                        },
+                        {
+                            customization_type: 'extra_piece',
+                            selected_option_name: 'Geleia de morango',
+                            quantity: 1,
+                            subtotal: 1.0,
+                        },
+                    ],
+                },
+            ],
+            order_addons: [
+                { name: 'Molho tarê', quantity: 2, unit_price: 3.0, subtotal: 6.0 },
+            ],
+        });
+
+        assert.ok(msg.includes('5 Joy Cream Cheese -> + Doritos (+R$ 5,00)'), `Mensagem deveria conter diff: ${msg}`);
+        assert.ok(msg.includes('+ 1x Geleia de morango (extra)'), `Mensagem deveria conter extra: ${msg}`);
+        assert.ok(msg.includes('2x Molho tarê'), `Mensagem deveria conter adicional itemizado: ${msg}`);
+        assert.ok(msg.includes('Sem gergelim'), 'Observação livre deve ser preservada');
+        assert.equal(msg.includes('Adicionais: 2x Molho tarê'), false, 'Cláusula redundante de Adicionais nas notas deve ser limpa');
+    });
+
+    it('CAT-08: cache dinâmico de addonCatalog permite atualização em memória e restauração segura', () => {
+        try {
+            setDynamicAddonCatalog([
+                { name: 'Molho Especial Teste', price: 4.5, type: 'standalone_addon', is_active: true },
+                { name: 'Pausado Teste', price: 2.0, type: 'piece_complement', is_active: false },
+            ]);
+            const special = resolveCanonicalAddon('Molho Especial Teste');
+            assert.ok(special);
+            assert.equal(special.price, 4.5);
+            assert.equal(special.is_active, true);
+
+            const paused = resolveCanonicalAddon('Pausado Teste');
+            assert.ok(paused);
+            assert.equal(paused.is_active, false);
+        } finally {
+            clearDynamicAddonCatalog();
+        }
+        const doritos = resolveCanonicalAddon('Doritos');
+        assert.ok(doritos);
+        assert.equal(doritos.price, 1.0);
+        assert.equal(resolveCanonicalAddon('Molho Especial Teste'), null);
+    });
+
+    it('CAT-09: seedDefaultCatalogAndGroups protege IDs 1..32 em banco zerado de CI e vincula Doritos/links/grupos quando units e menu_items existem', async () => {
+        const { seedDefaultCatalogAndGroups } = require('../src/cfg/catalogSeedHelper.js');
+
+        function createMockQueryInterface({ units = [], menuItems = [] } = {}) {
+            const tables = {
+                catalog_options: [],
+                units: units.map((u) => ({ ...u })),
+                unit_option_links: [],
+                menu_items: menuItems.map((m) => ({ ...m })),
+                menu_item_complement_groups: [],
+            };
+            const inserts = [];
+            return {
+                tables,
+                inserts,
+                sequelize: {
+                    async query(sql) {
+                        if (sql.includes('FROM catalog_options')) return [tables.catalog_options];
+                        if (sql.includes('FROM units')) return [tables.units];
+                        if (sql.includes('FROM unit_option_links')) return [tables.unit_option_links];
+                        if (sql.includes('FROM menu_items')) return [tables.menu_items];
+                        if (sql.includes('FROM menu_item_complement_groups')) {
+                            return [tables.menu_item_complement_groups];
+                        }
+                        return [[]];
+                    },
+                },
+                async bulkInsert(tableName, rows) {
+                    inserts.push({ tableName, count: rows.length });
+                    const arr = tables[tableName];
+                    let nextId = arr.reduce((m, r) => Math.max(m, Number(r.id || 0)), 0) + 1;
+                    for (const row of rows) {
+                        arr.push({ id: nextId++, ...row });
+                    }
+                },
+            };
+        }
+
+        // 1) Banco zerado (antes de db:seed:all no CI): popula 18 catalog_options e NÃO insere em units
+        const emptyQi = createMockQueryInterface({ units: [], menuItems: [] });
+        await seedDefaultCatalogAndGroups(emptyQi);
+        assert.equal(emptyQi.tables.catalog_options.length, 18);
+        assert.equal(
+            emptyQi.tables.units.length,
+            0,
+            'Não deve inserir Doritos em units vazia antes do seeder 20261129120004-seed-units.js'
+        );
+
+        // 2) Banco já com units base e combos: insere 2 Doritos units, vincula links e cria 4 grupos do Combo Shima Hot
+        const seededQi = createMockQueryInterface({
+            units: [
+                { id: 1, category: 'Sushi', name: 'Sushi Salmão' },
+                { id: 11, category: 'Joy', name: 'Joy Alho-Poró' },
+            ],
+            menuItems: [
+                { id: 10, name: 'Combo Shima Hot (30 peças)' },
+            ],
+        });
+        await seedDefaultCatalogAndGroups(seededQi);
+        assert.equal(seededQi.tables.catalog_options.length, 18);
+        assert.equal(seededQi.tables.units.length, 4, 'Deve adicionar Joy Doritos e Hot Salmão Doritos após units base');
+        assert.ok(seededQi.tables.units.some((u) => u.name === 'Joy Doritos' && u.id >= 12));
+        assert.ok(seededQi.tables.units.some((u) => u.name === 'Hot Salmão Doritos' && u.id >= 12));
+        assert.equal(seededQi.tables.unit_option_links.length, 3, 'Deve vincular Joy Alho-Poró, Joy Doritos e Hot Salmão Doritos');
+        assert.equal(seededQi.tables.menu_item_complement_groups.length, 4, 'Deve criar os 4 grupos de Combo Shima Hot (30 peças)');
+    });
+});

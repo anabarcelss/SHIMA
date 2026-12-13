@@ -510,6 +510,30 @@ module.exports = {
             },
         },
     },
+    '/pedidos/mesa/{number}/imprimir-pre-conta': {
+        post: {
+            tags: ['Pedidos', 'Impressão Térmica'],
+            summary: 'Imprimir pré-conta consolidada com valores de uma mesa antes do pagamento (Admin)',
+            description:
+                'Consolida todos os pedidos em aberto da mesa em 1 única comanda com valores exibindo `PAGAMENTO: Não pago`, sem exigir caixa aberto e sem reenviar à cozinha.',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                {
+                    name: 'number',
+                    in: 'path',
+                    required: true,
+                    schema: { type: 'integer', minimum: 1, maximum: 50 },
+                },
+            ],
+            responses: {
+                200: { description: 'Pré-conta consolidada enviada para a impressora térmica.' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                503: { $ref: '#/components/responses/ServiceUnavailable' },
+            },
+        },
+    },
     '/admin/orders/{id}/resend-whatsapp': {
         post: {
             tags: ['Pedidos'],

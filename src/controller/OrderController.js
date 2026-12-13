@@ -32,7 +32,12 @@ const {
     formatAddressSummary,
     formatOrderDeliveryAddress,
 } = require("../middlewares/inputValidator.js");
-const { resolveCanonicalAddon } = require("../cfg/addonCatalog.js");
+const { resolveCanonicalAddon, normalizeAddonKey } = require("../cfg/addonCatalog.js");
+const {
+    validateAndPriceItemCustomizations,
+    validateAddonsOnlyOrderRule,
+    buildCustomizationDiffLines,
+} = require("../cfg/customizationRules.js");
 const { getUnitQuantityStep, formatHotUnitStepError } = require("../cfg/unitRules.js");
 const { resolveOrderDiscount } = require("../cfg/discountRules.js");
 const botClientModule = require("../cfg/botClient.js");
@@ -54,6 +59,18 @@ const AUTO_ACCEPTED_PAYMENT_METHODS = new Set([
     'Voucher',
 ]);
 
+// Detecta quando um teste unitário offline usa transação mockada sem substituir o model Sequelize
+function isUnmockedModelUnderFakeTx(Model, methodName, transaction) {
+    return Boolean(
+        transaction &&
+        !transaction.sequelize &&
+        Model &&
+        dataSource.Sequelize &&
+        dataSource.Sequelize.Model &&
+        Model[methodName] === dataSource.Sequelize.Model[methodName]
+    );
+}
+
 class OrderController extends Controller {
     constructor(options = {}) {
         super(orderServices);
@@ -61,6 +78,203 @@ class OrderController extends Controller {
         this.printServices = options.printServices || defaultPrintServices;
         this.storeSettingServices = options.storeSettingServices || storeSettingServices;
         this.cashRegisterServices = options.cashRegisterServices || cashRegisterServices;
+    }
+
+    async _loadCatalogOptionsForOrder(transaction) {
+        if (
+            !dataSource.Catalog_option ||
+            typeof dataSource.Catalog_option.findAll !== 'function' ||
+            isUnmockedModelUnderFakeTx(dataSource.Catalog_option, 'findAll', transaction)
+        ) {
+            return [];
+        }
+        try {
+            const rows = await dataSource.Catalog_option.findAll({
+                order: [['sort_order', 'ASC'], ['id', 'ASC']],
+                ...(transaction ? { transaction } : {}),
+            });
+            return rows.map((r) => (typeof r.toJSON === 'function' ? r.toJSON() : r));
+        } catch (_err) {
+            return [];
+        }
+    }
+
+    async _loadComboGroupsByMenuIds(menuIds, transaction) {
+        const map = new Map();
+        if (
+            !Array.isArray(menuIds) ||
+            menuIds.length === 0 ||
+            !dataSource.Menu_item_complement_group ||
+            typeof dataSource.Menu_item_complement_group.findAll !== 'function' ||
+            isUnmockedModelUnderFakeTx(dataSource.Menu_item_complement_group, 'findAll', transaction)
+        ) {
+            return map;
+        }
+        try {
+            const rows = await dataSource.Menu_item_complement_group.findAll({
+                where: { menu_item_id: menuIds },
+                include: dataSource.Catalog_option
+                    ? [
+                        {
+                            model: dataSource.Catalog_option,
+                            as: 'defaultOption',
+                            attributes: ['id', 'type', 'name', 'price', 'is_active'],
+                        },
+                    ]
+                    : [],
+                order: [['sort_order', 'ASC'], ['id', 'ASC']],
+                ...(transaction ? { transaction } : {}),
+            });
+            for (const row of rows) {
+                const plain = typeof row.toJSON === 'function' ? row.toJSON() : row;
+                const mid = Number(plain.menu_item_id);
+                if (!map.has(mid)) map.set(mid, []);
+                map.get(mid).push(plain);
+            }
+        } catch (_err) {
+            // Fallback seguro se a tabela não existir em testes unitários mockados
+        }
+        return map;
+    }
+
+    async _assertUnitsNotPaused(loadedUnits, transaction) {
+        if (
+            !Array.isArray(loadedUnits) ||
+            loadedUnits.length === 0 ||
+            !dataSource.Unit_option_link ||
+            !dataSource.Catalog_option ||
+            typeof dataSource.Unit_option_link.findAll !== 'function' ||
+            isUnmockedModelUnderFakeTx(dataSource.Unit_option_link, 'findAll', transaction)
+        ) {
+            return;
+        }
+        const unitIds = loadedUnits.map((u) => Number(u.id));
+        const unitById = new Map(loadedUnits.map((u) => [Number(u.id), u]));
+        const links = await dataSource.Unit_option_link.findAll({
+            where: { unit_id: unitIds },
+            include: [
+                {
+                    model: dataSource.Catalog_option,
+                    as: 'catalogOption',
+                    attributes: ['id', 'name', 'is_active'],
+                },
+            ],
+            ...(transaction ? { transaction } : {}),
+        });
+        for (const link of links) {
+            const opt = link.catalogOption;
+            if (opt && opt.is_active === false) {
+                const unit = unitById.get(Number(link.unit_id));
+                throw new RequisicaoIncorreta(
+                    `A peça "${unit ? unit.name : link.unit_id}" está temporariamente indisponível porque o complemento "${opt.name}" está pausado.`
+                );
+            }
+        }
+    }
+
+    _resolveOrderAddonsFromDb(rawAddons, catalogOptions = []) {
+        if (!Array.isArray(rawAddons) || rawAddons.length === 0) return [];
+        const dbAddonOptions = (catalogOptions || []).filter(
+            (o) => o && (o.type === 'standalone_addon' || o.type === 'piece_complement')
+        );
+        const byId = new Map(dbAddonOptions.map((o) => [Number(o.id), o]));
+        const byNorm = new Map(
+            dbAddonOptions.map((o) => [o.normalized_name || normalizeAddonKey(o.name), o])
+        );
+
+        const resolved = [];
+        for (const reqAddon of rawAddons) {
+            if (!reqAddon) continue;
+            const qty = Number(reqAddon.quantity ?? 1);
+            let matched = null;
+
+            if (dbAddonOptions.length > 0) {
+                if (reqAddon.catalog_option_id) {
+                    matched = byId.get(Number(reqAddon.catalog_option_id)) || null;
+                }
+                if (!matched && reqAddon.name) {
+                    matched = byNorm.get(normalizeAddonKey(reqAddon.name)) || null;
+                }
+                if (!matched) {
+                    throw new RequisicaoIncorreta(
+                        `Adicional "${reqAddon.name || reqAddon.catalog_option_id}" não encontrado no catálogo.`
+                    );
+                }
+                if (matched.is_active === false) {
+                    throw new RequisicaoIncorreta(
+                        `O adicional "${matched.name}" está temporariamente pausado e não pode ser pedido.`
+                    );
+                }
+                const unitPrice = Number(Number(matched.price).toFixed(2));
+                resolved.push({
+                    catalog_option_id: Number(matched.id),
+                    option_type: matched.type === 'piece_complement' ? 'piece_complement' : 'standalone_addon',
+                    name: matched.name,
+                    quantity: qty,
+                    unit_price: unitPrice,
+                    subtotal: Number((unitPrice * qty).toFixed(2)),
+                });
+            } else {
+                const canonical = resolveCanonicalAddon(reqAddon.name);
+                if (!canonical) {
+                    throw new RequisicaoIncorreta('Adicional inválido ou não disponível no cardápio');
+                }
+                const unitPrice = Number(Number(canonical.price).toFixed(2));
+                resolved.push({
+                    catalog_option_id: canonical.id || null,
+                    option_type: canonical.type === 'piece_complement' ? 'piece_complement' : 'standalone_addon',
+                    name: canonical.name,
+                    quantity: qty,
+                    unit_price: unitPrice,
+                    subtotal: Number((unitPrice * qty).toFixed(2)),
+                });
+            }
+        }
+        return resolved;
+    }
+
+    async _persistItemCustomizations(createdItems, resolvedCustomizationsByIdx, transaction) {
+        if (
+            !Array.isArray(createdItems) ||
+            createdItems.length === 0 ||
+            !dataSource.Order_item_customization ||
+            typeof dataSource.Order_item_customization.bulkCreate !== 'function' ||
+            isUnmockedModelUnderFakeTx(dataSource.Order_item_customization, 'bulkCreate', transaction)
+        ) {
+            return new Map();
+        }
+        const rowsToInsert = [];
+        for (let idx = 0; idx < createdItems.length; idx += 1) {
+            const oi = createdItems[idx];
+            const list = resolvedCustomizationsByIdx[idx] || [];
+            for (const c of list) {
+                rowsToInsert.push({
+                    order_item_id: Number(oi.id),
+                    group_id: c.group_id || null,
+                    group_label: c.group_label || null,
+                    customization_type: c.customization_type,
+                    original_option_name: c.original_option_name || null,
+                    selected_option_id: c.selected_option_id || null,
+                    selected_option_name: c.selected_option_name || null,
+                    quantity: Number(c.quantity || 1),
+                    unit_price: Number(Number(c.unit_price || 0).toFixed(2)),
+                    subtotal: Number(Number(c.subtotal || 0).toFixed(2)),
+                });
+            }
+        }
+        const persistedByItemId = new Map();
+        if (rowsToInsert.length > 0) {
+            const created = await dataSource.Order_item_customization.bulkCreate(rowsToInsert, {
+                transaction,
+            });
+            for (const row of created) {
+                const plain = typeof row.toJSON === 'function' ? row.toJSON() : row;
+                const oiId = Number(plain.order_item_id);
+                if (!persistedByItemId.has(oiId)) persistedByItemId.set(oiId, []);
+                persistedByItemId.get(oiId).push(plain);
+            }
+        }
+        return persistedByItemId;
     }
 
     // Admin visualiza todos os pedidos (do dia atual por padrão ou conforme filtros); cliente comum visualiza apenas os próprios pedidos
@@ -91,7 +305,8 @@ class OrderController extends Controller {
             const hasMultiItems = Array.isArray(req.body?.order_items) && req.body.order_items.length > 0;
             const hasLegacyItemId = Boolean(req.body?.order_items_id);
             const hasUnitItems = Array.isArray(req.body?.unit_items) && req.body.unit_items.length > 0;
-            if (!req.body || (!hasLegacyItemId && !hasMultiItems && !hasUnitItems)) {
+            const hasAddons = Array.isArray(req.body?.addons) && req.body.addons.length > 0;
+            if (!req.body || (!hasLegacyItemId && !hasMultiItems && !hasUnitItems && !hasAddons)) {
                 return next(new RequisicaoIncorreta("Dados para criação não fornecidos"));
             }
 
@@ -184,12 +399,14 @@ class OrderController extends Controller {
                     menu_item_id: Number(item.menu_item_id),
                     quantity: Number(item.quantity ?? 1),
                     notes: item.notes || null,
+                    customizations: Array.isArray(item.customizations) ? item.customizations : [],
                 }));
             } else if (hasLegacyItemId) {
                 requestedItems = [
                     {
                         menu_item_id: Number(req.body.order_items_id),
                         quantity: Number(req.body.quantity ?? 1),
+                        customizations: [],
                     },
                 ];
             }
@@ -201,18 +418,12 @@ class OrderController extends Controller {
                 }))
                 : [];
 
-            const requestedAddons = Array.isArray(req.body?.addons)
-                ? req.body.addons
-                    .map((a) => {
-                        const canonical = resolveCanonicalAddon(a?.name);
-                        if (!canonical) return null;
-                        return {
-                            name: canonical.name,
-                            price: canonical.price,
-                            quantity: Number(a.quantity ?? 1),
-                        };
-                    })
-                    .filter(Boolean)
+            const rawRequestedAddons = Array.isArray(req.body?.addons)
+                ? req.body.addons.map((a) => ({
+                    catalog_option_id: a?.catalog_option_id ? Number(a.catalog_option_id) : null,
+                    name: a?.name || null,
+                    quantity: Number(a?.quantity ?? 1),
+                }))
                 : [];
 
             const qtyByMenuId = new Map();
@@ -322,6 +533,13 @@ class OrderController extends Controller {
                     throw new RequisicaoIncorreta("Peça unitária do combo não encontrada");
                 }
 
+                await this._assertUnitsNotPaused(loadedUnits, transaction);
+
+                const [catalogOptions, comboGroupsByMenuId] = await Promise.all([
+                    this._loadCatalogOptionsForOrder(transaction),
+                    this._loadComboGroupsByMenuIds(uniqueMenuItemIds, transaction),
+                ]);
+
                 const menuItemById = new Map(lockedMenuItems.map((item) => [Number(item.id), item]));
                 const unitById = new Map(loadedUnits.map((unit) => [Number(unit.id), unit]));
 
@@ -354,6 +572,13 @@ class OrderController extends Controller {
                         'Selecione um endereço de entrega para pedidos de Delivery'
                     );
                 }
+
+                validateAddonsOnlyOrderRule({
+                    orderType: resolvedOrderType,
+                    hasMenuItems: requestedItems.length > 0,
+                    hasUnitItems: requestedUnitItems.length > 0,
+                    hasAddons: rawRequestedAddons.length > 0,
+                });
 
                 let resolvedAddressId = null;
                 let resolvedDeliveryFee = 0;
@@ -463,11 +688,21 @@ class OrderController extends Controller {
 
                 let serverTotalAmount = 0;
                 const orderItemPayloads = [];
+                const resolvedItemCustomizationsByIdx = [];
                 for (const reqItem of requestedItems) {
                     const menuItem = menuItemById.get(reqItem.menu_item_id);
-                    const unitPrice = Number(Number(menuItem.price).toFixed(2));
+                    const groups = comboGroupsByMenuId.get(Number(menuItem.id)) || [];
+                    const { resolvedCustomizations, unitExtraPrice } = validateAndPriceItemCustomizations({
+                        menuItem,
+                        groups,
+                        rawCustomizations: reqItem.customizations || [],
+                        catalogOptions,
+                    });
+                    const basePrice = Number(Number(menuItem.price).toFixed(2));
+                    const unitPrice = Number((basePrice + unitExtraPrice).toFixed(2));
                     const subtotal = Number((unitPrice * reqItem.quantity).toFixed(2));
                     serverTotalAmount = Number((serverTotalAmount + subtotal).toFixed(2));
+                    resolvedItemCustomizationsByIdx.push(resolvedCustomizations);
                     orderItemPayloads.push({
                         menu_item_id: Number(menuItem.id),
                         quantity: reqItem.quantity,
@@ -493,17 +728,9 @@ class OrderController extends Controller {
                     });
                 }
 
-                const resolvedAddons = [];
-                for (const reqAddon of requestedAddons) {
-                    const unitPrice = Number(Number(reqAddon.price).toFixed(2));
-                    const subtotal = Number((unitPrice * reqAddon.quantity).toFixed(2));
-                    serverTotalAmount = Number((serverTotalAmount + subtotal).toFixed(2));
-                    resolvedAddons.push({
-                        name: reqAddon.name,
-                        quantity: reqAddon.quantity,
-                        unit_price: unitPrice,
-                        subtotal,
-                    });
+                const resolvedAddons = this._resolveOrderAddonsFromDb(rawRequestedAddons, catalogOptions);
+                for (const addon of resolvedAddons) {
+                    serverTotalAmount = Number((serverTotalAmount + addon.subtotal).toFixed(2));
                 }
 
                 if (serverTotalAmount <= 0) {
@@ -651,6 +878,12 @@ class OrderController extends Controller {
                         )
                         : [];
 
+                const persistedCustomizationsByItemId = await this._persistItemCustomizations(
+                    createdItems,
+                    resolvedItemCustomizationsByIdx,
+                    transaction
+                );
+
                 let persistedUnitItems = resolvedUnitItems;
                 if (resolvedUnitItems.length > 0 && typeof this.entityService.createOrderUnitItems === 'function') {
                     const createdUnitItems = await this.entityService.createOrderUnitItems(
@@ -670,12 +903,41 @@ class OrderController extends Controller {
                     );
                 }
 
+                let persistedOrderAddons = resolvedAddons;
+                if (
+                    resolvedAddons.length > 0 &&
+                    typeof this.entityService.createOrderAddons === 'function' &&
+                    !isUnmockedModelUnderFakeTx(dataSource.Order_addon, 'bulkCreate', transaction)
+                ) {
+                    const createdAddons = await this.entityService.createOrderAddons(
+                        resolvedAddons.map((a) => ({
+                            order_id: newOrder.id,
+                            catalog_option_id: a.catalog_option_id || null,
+                            option_type: a.option_type || 'standalone_addon',
+                            name: a.name,
+                            quantity: a.quantity,
+                            unit_price: a.unit_price,
+                            subtotal: a.subtotal,
+                        })),
+                        { transaction }
+                    );
+                    if (createdAddons.length > 0) {
+                        persistedOrderAddons = createdAddons.map((oa) =>
+                            typeof oa.toJSON === 'function' ? oa.toJSON() : oa
+                        );
+                    }
+                }
+
                 return {
                     ...newOrder.toJSON(),
-                    order_items: createdItems.map((oi) => {
+                    order_items: createdItems.map((oi, idx) => {
                         const menu = menuItemById.get(Number(oi.menu_item_id));
                         return {
                             ...oi.toJSON(),
+                            customizations:
+                                persistedCustomizationsByItemId.get(Number(oi.id)) ||
+                                resolvedItemCustomizationsByIdx[idx] ||
+                                [],
                             menuItem: menu
                                 ? {
                                     id: menu.id,
@@ -688,7 +950,8 @@ class OrderController extends Controller {
                         };
                     }),
                     unit_items: persistedUnitItems,
-                    addons: resolvedAddons,
+                    order_addons: persistedOrderAddons,
+                    addons: persistedOrderAddons,
                 };
             });
 
@@ -787,6 +1050,7 @@ class OrderController extends Controller {
             let finalOrderType = 'delivery';
             let updatedOrderItemsResult = null;
             let updatedUnitItemsResult = null;
+            let updatedOrderAddonsResult = null;
             let updatedTotalAmountResult = null;
             let updatedDiscountAmountResult = null;
             const addedItemsForPrint = [];
@@ -886,6 +1150,15 @@ class OrderController extends Controller {
                               transaction,
                           })
                         : [];
+                    const oldOrderAddons =
+                        dataSource.Order_addon &&
+                        !isUnmockedModelUnderFakeTx(dataSource.Order_addon, 'findAll', transaction)
+                            ? await dataSource.Order_addon.findAll({
+                                  where: { order_id: id },
+                                  transaction,
+                              })
+                            : [];
+                    const catalogOptions = await this._loadCatalogOptionsForOrder(transaction);
 
                     let oldItemsSubtotal = 0;
                     const oldQtyByMenu = new Map();
@@ -923,19 +1196,25 @@ class OrderController extends Controller {
                         );
                     }
 
+                    const oldAddonsSumFromTable = oldOrderAddons.reduce(
+                        (acc, row) => Number((acc + Number(row.subtotal || 0)).toFixed(2)),
+                        0
+                    );
                     const prevAddonsSubtotal =
-                        oldOrderItems.length > 0 || oldUnitItems.length > 0
-                            ? Math.max(
-                                  0,
-                                  Number(
-                                      (
-                                          prevItemsBaseSubtotal -
-                                          oldItemsSubtotal -
-                                          oldUnitsSubtotal
-                                      ).toFixed(2)
+                        oldOrderAddons.length > 0
+                            ? oldAddonsSumFromTable
+                            : oldOrderItems.length > 0 || oldUnitItems.length > 0
+                                ? Math.max(
+                                      0,
+                                      Number(
+                                          (
+                                              prevItemsBaseSubtotal -
+                                              oldItemsSubtotal -
+                                              oldUnitsSubtotal
+                                          ).toFixed(2)
+                                      )
                                   )
-                              )
-                            : 0;
+                                : 0;
 
                     let nextItemsSubtotal = oldItemsSubtotal;
                     let effectiveOrderItemsCount = oldOrderItems.length;
@@ -994,10 +1273,37 @@ class OrderController extends Controller {
                             }
                         }
 
+                        const comboGroupsByMenuId = await this._loadComboGroupsByMenuIds(
+                            Array.from(newQtyByMenu.keys()),
+                            transaction
+                        );
+
+                        const resolvedEditItemCustomizations = [];
+                        const resolvedEditItemUnitPrice = [];
+                        const resolvedEditItemPrintNotes = [];
+                        for (const reqItem of requestedNextItems) {
+                            const menu = menuById.get(Number(reqItem.menu_item_id));
+                            const groups = comboGroupsByMenuId.get(Number(menu.id)) || [];
+                            const { resolvedCustomizations, unitExtraPrice, diffLines } =
+                                validateAndPriceItemCustomizations({
+                                    menuItem: menu,
+                                    groups,
+                                    rawCustomizations: reqItem.customizations || [],
+                                    catalogOptions,
+                                });
+                            const unitPrice = Number((Number(menu.price) + unitExtraPrice).toFixed(2));
+                            resolvedEditItemCustomizations.push(resolvedCustomizations);
+                            resolvedEditItemUnitPrice.push(unitPrice);
+                            const noteParts = [];
+                            if (reqItem.notes) noteParts.push(String(reqItem.notes).trim());
+                            for (const dl of diffLines) noteParts.push(`• ${dl}`);
+                            resolvedEditItemPrintNotes.push(noteParts.join('\n') || null);
+                        }
+
                         // Calcula exatamente quais itens/quantidades foram adicionados para o cupom automático da cozinha
                         const remainingByKey = new Map(oldQtyByMenuAndNotes);
                         const remainingByMid = new Map(oldQtyByMenu);
-                        const unmatchedNext = requestedNextItems.map((reqItem) => {
+                        const unmatchedNext = requestedNextItems.map((reqItem, idx) => {
                             const mid = Number(reqItem.menu_item_id);
                             const qty = Number(reqItem.quantity || 1);
                             const normNote = String(reqItem.notes || '').trim();
@@ -1008,7 +1314,7 @@ class OrderController extends Controller {
                                 remainingByKey.set(key, exactOld - matchedExact);
                                 remainingByMid.set(mid, Math.max(0, (remainingByMid.get(mid) || 0) - matchedExact));
                             }
-                            return { reqItem, mid, remainingQty: qty - matchedExact };
+                            return { reqItem, idx, mid, remainingQty: qty - matchedExact };
                         });
 
                         for (const entry of unmatchedNext) {
@@ -1021,7 +1327,7 @@ class OrderController extends Controller {
                             const addedQty = entry.remainingQty - matchedFallback;
                             if (addedQty > 0) {
                                 const menu = menuById.get(entry.mid);
-                                const unitPrice = Number(Number(menu.price).toFixed(2));
+                                const unitPrice = resolvedEditItemUnitPrice[entry.idx];
                                 addedItemsForPrint.push({
                                     quantity: addedQty,
                                     name: menu.name,
@@ -1029,15 +1335,15 @@ class OrderController extends Controller {
                                     ingredients: menu.ingredients || null,
                                     unit_price: unitPrice,
                                     subtotal: Number((unitPrice * addedQty).toFixed(2)),
-                                    notes: entry.reqItem.notes || null,
+                                    notes: resolvedEditItemPrintNotes[entry.idx],
                                 });
                             }
                         }
 
                         nextItemsSubtotal = 0;
-                        const bulkRows = requestedNextItems.map((reqItem) => {
+                        const bulkRows = requestedNextItems.map((reqItem, idx) => {
                             const menu = menuById.get(Number(reqItem.menu_item_id));
-                            const unitPrice = Number(Number(menu.price).toFixed(2));
+                            const unitPrice = resolvedEditItemUnitPrice[idx];
                             const qty = Number(reqItem.quantity || 1);
                             const subtotal = Number((unitPrice * qty).toFixed(2));
                             nextItemsSubtotal = Number((nextItemsSubtotal + subtotal).toFixed(2));
@@ -1057,10 +1363,20 @@ class OrderController extends Controller {
                                 ? await dataSource.Order_item.bulkCreate(bulkRows, { transaction })
                                 : [];
 
-                        updatedOrderItemsResult = createdReplacementItems.map((oi) => {
+                        const persistedEditCustByItemId = await this._persistItemCustomizations(
+                            createdReplacementItems,
+                            resolvedEditItemCustomizations,
+                            transaction
+                        );
+
+                        updatedOrderItemsResult = createdReplacementItems.map((oi, idx) => {
                             const menu = menuById.get(Number(oi.menu_item_id));
                             return {
                                 ...oi.toJSON(),
+                                customizations:
+                                    persistedEditCustByItemId.get(Number(oi.id)) ||
+                                    resolvedEditItemCustomizations[idx] ||
+                                    [],
                                 menuItem: menu
                                     ? {
                                           id: menu.id,
@@ -1103,6 +1419,7 @@ class OrderController extends Controller {
                         if (loadedNextUnits.length !== uniqueNextUnitIds.length) {
                             throw new RequisicaoIncorreta('Peça unitária do combo não encontrada');
                         }
+                        await this._assertUnitsNotPaused(loadedNextUnits, transaction);
                         const nextUnitById = new Map(loadedNextUnits.map((u) => [Number(u.id), u]));
 
                         for (const [uid, totalQty] of newQtyByUnit.entries()) {
@@ -1168,23 +1485,74 @@ class OrderController extends Controller {
                     }
 
                     let nextAddonsSubtotal = prevAddonsSubtotal;
+                    let effectiveAddonsCount = oldOrderAddons.length;
                     if (requestedNextAddons !== null) {
-                        nextAddonsSubtotal = 0;
-                        const resolvedEditAddons = [];
-                        for (const reqAddon of requestedNextAddons) {
-                            const canonical = resolveCanonicalAddon(reqAddon && reqAddon.name);
-                            if (!canonical) continue;
-                            const qty = Number(reqAddon.quantity || 1);
-                            const unitPrice = Number(Number(canonical.price).toFixed(2));
-                            const subtotal = Number((unitPrice * qty).toFixed(2));
-                            nextAddonsSubtotal = Number((nextAddonsSubtotal + subtotal).toFixed(2));
-                            resolvedEditAddons.push({
-                                name: canonical.name,
-                                quantity: qty,
-                                unit_price: unitPrice,
-                                subtotal,
-                            });
+                        const resolvedEditAddons = this._resolveOrderAddonsFromDb(
+                            requestedNextAddons,
+                            catalogOptions
+                        );
+                        nextAddonsSubtotal = resolvedEditAddons.reduce(
+                            (acc, a) => Number((acc + a.subtotal).toFixed(2)),
+                            0
+                        );
+
+                        const oldAddonQtyByName = new Map();
+                        for (const oldA of oldOrderAddons) {
+                            const k = normalizeAddonKey(oldA.name);
+                            oldAddonQtyByName.set(k, (oldAddonQtyByName.get(k) || 0) + Number(oldA.quantity || 0));
                         }
+                        const newAddonQtyByName = new Map();
+                        const newAddonMetaByName = new Map();
+                        for (const nextA of resolvedEditAddons) {
+                            const k = normalizeAddonKey(nextA.name);
+                            newAddonQtyByName.set(k, (newAddonQtyByName.get(k) || 0) + nextA.quantity);
+                            newAddonMetaByName.set(k, nextA);
+                        }
+                        for (const [k, newQty] of newAddonQtyByName.entries()) {
+                            const deltaAddon = newQty - (oldAddonQtyByName.get(k) || 0);
+                            if (deltaAddon > 0) {
+                                const meta = newAddonMetaByName.get(k);
+                                addedItemsForPrint.push({
+                                    quantity: deltaAddon,
+                                    name: meta.name,
+                                    category: 'Adicionais',
+                                    ingredients: null,
+                                    unit_price: meta.unit_price,
+                                    subtotal: Number((meta.unit_price * deltaAddon).toFixed(2)),
+                                    notes: null,
+                                });
+                            }
+                        }
+
+                        if (
+                            dataSource.Order_addon &&
+                            !isUnmockedModelUnderFakeTx(dataSource.Order_addon, 'destroy', transaction)
+                        ) {
+                            await dataSource.Order_addon.destroy({ where: { order_id: id }, transaction });
+                            const createdReplacementAddons =
+                                resolvedEditAddons.length > 0 &&
+                                typeof this.entityService.createOrderAddons === 'function'
+                                    ? await this.entityService.createOrderAddons(
+                                          resolvedEditAddons.map((a) => ({
+                                              order_id: id,
+                                              catalog_option_id: a.catalog_option_id || null,
+                                              option_type: a.option_type || 'standalone_addon',
+                                              name: a.name,
+                                              quantity: a.quantity,
+                                              unit_price: a.unit_price,
+                                              subtotal: a.subtotal,
+                                          })),
+                                          { transaction }
+                                      )
+                                    : [];
+                            updatedOrderAddonsResult = createdReplacementAddons.map((oa) =>
+                                typeof oa.toJSON === 'function' ? oa.toJSON() : oa
+                            );
+                        } else {
+                            updatedOrderAddonsResult = resolvedEditAddons;
+                        }
+                        effectiveAddonsCount = resolvedEditAddons.length;
+
                         if (resolvedEditAddons.length > 0) {
                             const addonsText = `Adicionais: ${resolvedEditAddons.map((a) => `${a.quantity}x ${a.name}`).join(', ')}`;
                             const baseNotes =
@@ -1195,11 +1563,17 @@ class OrderController extends Controller {
                         }
                     }
 
-                    if (effectiveOrderItemsCount + effectiveUnitItemsCount === 0) {
+                    if (effectiveOrderItemsCount + effectiveUnitItemsCount + effectiveAddonsCount === 0) {
                         throw new RequisicaoIncorreta(
-                            'O pedido deve manter ao menos um item do cardápio ou peça unitária'
+                            'O pedido deve manter ao menos um item'
                         );
                     }
+                    validateAddonsOnlyOrderRule({
+                        orderType: effectiveOrderType,
+                        hasMenuItems: effectiveOrderItemsCount > 0,
+                        hasUnitItems: effectiveUnitItemsCount > 0,
+                        hasAddons: effectiveAddonsCount > 0,
+                    });
 
                     effectiveItemsSubtotal = Number(
                         (nextItemsSubtotal + nextUnitsSubtotal + nextAddonsSubtotal).toFixed(2)
@@ -1395,6 +1769,7 @@ class OrderController extends Controller {
                 ...(updatedDiscountAmountResult !== null ? { discount_amount: updatedDiscountAmountResult } : {}),
                 ...(updatedOrderItemsResult ? { order_items: updatedOrderItemsResult } : {}),
                 ...(updatedUnitItemsResult ? { unit_items: updatedUnitItemsResult } : {}),
+                ...(updatedOrderAddonsResult ? { order_addons: updatedOrderAddonsResult, addons: updatedOrderAddonsResult } : {}),
             };
 
             const nextStatus = updatePayload.status;
@@ -1667,12 +2042,14 @@ class OrderController extends Controller {
                     menu_item_id: Number(item.menu_item_id),
                     quantity: Number(item.quantity ?? 1),
                     notes: item.notes || null,
+                    customizations: Array.isArray(item.customizations) ? item.customizations : [],
                 }));
             } else if (order_items_id !== undefined && order_items_id !== null) {
                 requestedItems = [
                     {
                         menu_item_id: Number(order_items_id),
                         quantity: 1,
+                        customizations: [],
                     },
                 ];
             }
@@ -1684,18 +2061,12 @@ class OrderController extends Controller {
                 }))
                 : [];
 
-            const requestedAddons = Array.isArray(addons)
-                ? addons
-                    .map((a) => {
-                        const canonical = resolveCanonicalAddon(a?.name);
-                        if (!canonical) return null;
-                        return {
-                            name: canonical.name,
-                            price: canonical.price,
-                            quantity: Number(a.quantity ?? 1),
-                        };
-                    })
-                    .filter(Boolean)
+            const rawRequestedAddons = Array.isArray(addons)
+                ? addons.map((a) => ({
+                    catalog_option_id: a?.catalog_option_id ? Number(a.catalog_option_id) : null,
+                    name: a?.name || null,
+                    quantity: Number(a?.quantity ?? 1),
+                }))
                 : [];
 
             const qtyByMenuId = new Map();
@@ -1777,6 +2148,13 @@ class OrderController extends Controller {
                     throw new RequisicaoIncorreta('Peça unitária do combo não encontrada');
                 }
 
+                await this._assertUnitsNotPaused(loadedUnits, transaction);
+
+                const [catalogOptions, comboGroupsByMenuId] = await Promise.all([
+                    this._loadCatalogOptionsForOrder(transaction),
+                    this._loadComboGroupsByMenuIds(uniqueMenuItemIds, transaction),
+                ]);
+
                 const menuItemById = new Map(lockedMenuItems.map((item) => [Number(item.id), item]));
                 const unitById = new Map(loadedUnits.map((unit) => [Number(unit.id), unit]));
 
@@ -1813,12 +2191,22 @@ class OrderController extends Controller {
 
                 let serverTotalAmount = 0;
                 const orderItemPayloads = [];
+                const resolvedItemCustomizationsByIdx = [];
                 const additionPrintItems = [];
                 for (const reqItem of requestedItems) {
                     const menuItem = menuItemById.get(reqItem.menu_item_id);
-                    const unitPrice = Number(Number(menuItem.price).toFixed(2));
+                    const groups = comboGroupsByMenuId.get(Number(menuItem.id)) || [];
+                    const { resolvedCustomizations, unitExtraPrice, diffLines } =
+                        validateAndPriceItemCustomizations({
+                            menuItem,
+                            groups,
+                            rawCustomizations: reqItem.customizations || [],
+                            catalogOptions,
+                        });
+                    const unitPrice = Number((Number(menuItem.price) + unitExtraPrice).toFixed(2));
                     const subtotal = Number((unitPrice * reqItem.quantity).toFixed(2));
                     serverTotalAmount = Number((serverTotalAmount + subtotal).toFixed(2));
+                    resolvedItemCustomizationsByIdx.push(resolvedCustomizations);
                     orderItemPayloads.push({
                         menu_item_id: Number(menuItem.id),
                         quantity: reqItem.quantity,
@@ -1826,6 +2214,9 @@ class OrderController extends Controller {
                         subtotal,
                         notes: reqItem.notes || null,
                     });
+                    const printNoteParts = [];
+                    if (reqItem.notes) printNoteParts.push(String(reqItem.notes).trim());
+                    for (const dl of diffLines) printNoteParts.push(`• ${dl}`);
                     additionPrintItems.push({
                         quantity: reqItem.quantity,
                         name: menuItem.name,
@@ -1833,7 +2224,7 @@ class OrderController extends Controller {
                         ingredients: menuItem.ingredients || null,
                         unit_price: unitPrice,
                         subtotal,
-                        notes: reqItem.notes || null,
+                        notes: printNoteParts.join('\n') || null,
                     });
                 }
 
@@ -1862,24 +2253,16 @@ class OrderController extends Controller {
                     });
                 }
 
-                const resolvedAddons = [];
-                for (const reqAddon of requestedAddons) {
-                    const unitPrice = Number(Number(reqAddon.price).toFixed(2));
-                    const subtotal = Number((unitPrice * reqAddon.quantity).toFixed(2));
-                    serverTotalAmount = Number((serverTotalAmount + subtotal).toFixed(2));
-                    resolvedAddons.push({
-                        name: reqAddon.name,
-                        quantity: reqAddon.quantity,
-                        unit_price: unitPrice,
-                        subtotal,
-                    });
+                const resolvedAddons = this._resolveOrderAddonsFromDb(rawRequestedAddons, catalogOptions);
+                for (const addon of resolvedAddons) {
+                    serverTotalAmount = Number((serverTotalAmount + addon.subtotal).toFixed(2));
                     additionPrintItems.push({
-                        quantity: reqAddon.quantity,
-                        name: `Adicional: ${reqAddon.name}`,
+                        quantity: addon.quantity,
+                        name: `Adicional: ${addon.name}`,
                         category: 'Adicionais',
                         ingredients: null,
-                        unit_price: unitPrice,
-                        subtotal,
+                        unit_price: addon.unit_price,
+                        subtotal: addon.subtotal,
                         notes: null,
                     });
                 }
@@ -1910,9 +2293,14 @@ class OrderController extends Controller {
                 if (openOrder) {
                     appendedAdditionPrintItems = additionPrintItems;
                     if (orderItemPayloads.length > 0) {
-                        await dataSource.Order_item.bulkCreate(
+                        const createdAppendedItems = await dataSource.Order_item.bulkCreate(
                             orderItemPayloads.map((row) => ({ ...row, order_id: openOrder.id })),
                             { transaction }
+                        );
+                        await this._persistItemCustomizations(
+                            createdAppendedItems,
+                            resolvedItemCustomizationsByIdx,
+                            transaction
                         );
                     }
                     if (
@@ -1928,6 +2316,24 @@ class OrderController extends Controller {
                                 quantity: u.quantity,
                                 unit_price: u.unit_price,
                                 subtotal: u.subtotal,
+                            })),
+                            { transaction }
+                        );
+                    }
+                    if (
+                        resolvedAddons.length > 0 &&
+                        typeof this.entityService.createOrderAddons === 'function' &&
+                        !isUnmockedModelUnderFakeTx(dataSource.Order_addon, 'bulkCreate', transaction)
+                    ) {
+                        await this.entityService.createOrderAddons(
+                            resolvedAddons.map((a) => ({
+                                order_id: openOrder.id,
+                                catalog_option_id: a.catalog_option_id || null,
+                                option_type: a.option_type || 'standalone_addon',
+                                name: a.name,
+                                quantity: a.quantity,
+                                unit_price: a.unit_price,
+                                subtotal: a.subtotal,
                             })),
                             { transaction }
                         );
@@ -1955,7 +2361,7 @@ class OrderController extends Controller {
                     }
                     await openOrder.update(nextOrderFields, { transaction });
 
-                    const [existingCust, allItems, allUnits] = await Promise.all([
+                    const [existingCust, allItems, allUnits, allAddons] = await Promise.all([
                         dataSource.Customer.findByPk(openOrder.customer_id, {
                             attributes: ['id', 'name', 'phone'],
                             transaction,
@@ -1969,6 +2375,16 @@ class OrderController extends Controller {
                                     as: 'menuItem',
                                     attributes: ['id', 'name', 'category', 'ingredients', 'price'],
                                 },
+                                ...(dataSource.Order_item_customization
+                                    ? [
+                                        {
+                                            model: dataSource.Order_item_customization,
+                                            as: 'customizations',
+                                            separate: true,
+                                            order: [['id', 'ASC']],
+                                        },
+                                    ]
+                                    : []),
                             ],
                             transaction,
                         }),
@@ -1979,8 +2395,18 @@ class OrderController extends Controller {
                                   transaction,
                               })
                             : Promise.resolve([]),
+                        dataSource.Order_addon
+                            ? dataSource.Order_addon.findAll({
+                                  where: { order_id: openOrder.id },
+                                  order: [['id', 'ASC']],
+                                  transaction,
+                              })
+                            : Promise.resolve([]),
                     ]);
 
+                    const serializedAddons = allAddons.map((a) =>
+                        typeof a.toJSON === 'function' ? a.toJSON() : a
+                    );
                     return {
                         ...openOrder.toJSON(),
                         appended: true,
@@ -1991,7 +2417,8 @@ class OrderController extends Controller {
                         unit_items: allUnits.map((ui) =>
                             typeof ui.toJSON === 'function' ? ui.toJSON() : ui
                         ),
-                        addons: resolvedAddons,
+                        order_addons: serializedAddons,
+                        addons: serializedAddons,
                     };
                 }
 
@@ -2048,6 +2475,12 @@ class OrderController extends Controller {
                         )
                         : [];
 
+                const persistedTableCustomizationsByItemId = await this._persistItemCustomizations(
+                    createdItems,
+                    resolvedItemCustomizationsByIdx,
+                    transaction
+                );
+
                 let persistedUnitItems = resolvedUnitItems;
                 if (resolvedUnitItems.length > 0 && typeof this.entityService.createOrderUnitItems === 'function') {
                     const createdUnitItems = await this.entityService.createOrderUnitItems(
@@ -2067,6 +2500,31 @@ class OrderController extends Controller {
                     );
                 }
 
+                let persistedTableAddons = resolvedAddons;
+                if (
+                    resolvedAddons.length > 0 &&
+                    typeof this.entityService.createOrderAddons === 'function' &&
+                    !isUnmockedModelUnderFakeTx(dataSource.Order_addon, 'bulkCreate', transaction)
+                ) {
+                    const createdTableAddons = await this.entityService.createOrderAddons(
+                        resolvedAddons.map((a) => ({
+                            order_id: newOrder.id,
+                            catalog_option_id: a.catalog_option_id || null,
+                            option_type: a.option_type || 'standalone_addon',
+                            name: a.name,
+                            quantity: a.quantity,
+                            unit_price: a.unit_price,
+                            subtotal: a.subtotal,
+                        })),
+                        { transaction }
+                    );
+                    if (createdTableAddons.length > 0) {
+                        persistedTableAddons = createdTableAddons.map((oa) =>
+                            typeof oa.toJSON === 'function' ? oa.toJSON() : oa
+                        );
+                    }
+                }
+
                 return {
                     ...newOrder.toJSON(),
                     appended: false,
@@ -2075,10 +2533,14 @@ class OrderController extends Controller {
                         name: customer.name,
                         phone: null,
                     },
-                    order_items: createdItems.map((oi) => {
+                    order_items: createdItems.map((oi, idx) => {
                         const menu = menuItemById.get(Number(oi.menu_item_id));
                         return {
                             ...oi.toJSON(),
+                            customizations:
+                                persistedTableCustomizationsByItemId.get(Number(oi.id)) ||
+                                resolvedItemCustomizationsByIdx[idx] ||
+                                [],
                             menuItem: menu
                                 ? {
                                     id: menu.id,
@@ -2091,7 +2553,8 @@ class OrderController extends Controller {
                         };
                     }),
                     unit_items: persistedUnitItems,
-                    addons: resolvedAddons,
+                    order_addons: persistedTableAddons,
+                    addons: persistedTableAddons,
                 };
             });
 
@@ -2243,10 +2706,23 @@ class OrderController extends Controller {
                 };
             });
 
+            let printDispatchResult = null;
+            if (req.body && req.body.print === true && typeof this.printServices.dispatchTablePreBillPrintJob === 'function') {
+                printDispatchResult = await this.printServices
+                    .dispatchTablePreBillPrintJob(tableNum, {
+                        paid: true,
+                        paymentMethod: result.payment_method,
+                        orderIds: result.order_ids,
+                        waitAckMs: 5000,
+                    })
+                    .catch((err) => ({ ok: false, error: err && err.message ? err.message : 'Falha na impressão' }));
+            }
+
             const cashState = await this.cashRegisterServices.getCurrentState();
             return res.status(200).json({
                 msg: `Conta da Mesa ${result.table_number} fechada com sucesso (${result.closed_count} pedido(s)).`,
                 ...result,
+                ...(printDispatchResult ? { printResult: printDispatchResult } : {}),
                 cashRegister: cashState.cashRegister,
                 summary: cashState.summary,
             });

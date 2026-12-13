@@ -21,6 +21,12 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'menu_item_id',
         as: 'orderItems'
       });
+      if (models.Menu_item_complement_group) {
+        Menu_item.hasMany(models.Menu_item_complement_group, {
+          foreignKey: 'menu_item_id',
+          as: 'complement_groups'
+        });
+      }
     }
   }
   Menu_item.init({

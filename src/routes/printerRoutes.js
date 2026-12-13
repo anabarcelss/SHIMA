@@ -4,6 +4,7 @@ const { tokenValidate } = require('../middlewares/jwToken.js');
 const { requireRole } = require('../middlewares/authorize.js');
 const {
     validateIdParam,
+    validateTableNumberParam,
     validateManualPrintInput,
     validatePrinterConfigInput,
 } = require('../middlewares/inputValidator.js');
@@ -25,6 +26,13 @@ routes.get(
     '/pedidos/pendentes-impressao',
     PrinterController.requirePrintAgentToken,
     (req, res, next) => printerController.getPendingPrints(req, res, next)
+);
+routes.post(
+    '/pedidos/mesa/:number/imprimir-pre-conta',
+    tokenValidate,
+    requireRole('admin'),
+    validateTableNumberParam,
+    (req, res, next) => printerController.printTablePreBill(req, res, next)
 );
 routes.post(
     '/pedidos/:id/imprimir',

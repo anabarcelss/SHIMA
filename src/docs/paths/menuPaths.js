@@ -268,5 +268,40 @@ module.exports = {
             },
         },
     },
+    '/menu/destaques': {
+        get: {
+            tags: ['Cardápio'],
+            summary: 'Listar combos mais vendidos (aba Destaques automática)',
+            description:
+                'Retorna automaticamente os Top N combos mais vendidos (padrão 8, janela de 30 dias com fallback para histórico geral e `is_featured`/`featured_order`), excluindo pedidos cancelados e itens sem estoque.',
+            parameters: [
+                {
+                    name: 'limit',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'integer', minimum: 1, maximum: 20, default: 8 },
+                },
+            ],
+            responses: {
+                200: { description: 'Ranking automático dos combos mais vendidos.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+            },
+        },
+    },
+    '/menu/{id}/complement-groups': {
+        put: {
+            tags: ['Cardápio', 'Complementos e Ingredientes'],
+            summary: 'Configurar grupos de complementos personalizáveis de um combo (Admin)',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: { description: 'Grupos de complementos atualizados com sucesso.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+            },
+        },
+    },
     ...createUnitCrudPaths('/menu/pecas', '/menu/pecas/{id}', ['Cardápio', 'Unidades']),
 };

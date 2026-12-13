@@ -4532,9 +4532,14 @@ function abrirModalPagamentoPdv() {
         TITULO_MODAL_PDV_PAGAMENTO.textContent = `Pagamento — Comanda PDV (${qtd} un.)`
     }
     if (PDV_PAGAMENTO_CLIENTE_FAIXA) {
+        const modalidadeAtual = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
         if (clientePdvSelecionado) {
             const fone = clientePdvSelecionado.phone ? mascaraTelefone(clientePdvSelecionado.phone) : 'Sem telefone'
             PDV_PAGAMENTO_CLIENTE_FAIXA.textContent = `Cliente: ${clientePdvSelecionado.name || 'Cliente'} (${fone})`
+        } else if (modalidadeAtual === 'dine_in') {
+            const mesaNum = lerTexto(PDV_MESA) || '01'
+            const mesaFmt = /^\d+$/.test(mesaNum) ? mesaNum.padStart(2, '0') : mesaNum
+            PDV_PAGAMENTO_CLIENTE_FAIXA.textContent = `Mesa ${mesaFmt} (nome opcional no PDV)`
         } else {
             PDV_PAGAMENTO_CLIENTE_FAIXA.textContent = 'Nenhum Cliente Selecionado.'
         }
@@ -4740,7 +4745,9 @@ async function finalizarPedidoPdv(opcoes = {}) {
         return
     }
 
-    if (!clientePdvSelecionado) {
+    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+
+    if (!clientePdvSelecionado && modalidade !== 'dine_in') {
         mostrarMensagemElemento(alvoMensagem, 'Selecione ou cadastre um cliente no painel à direita.', 'erro')
         return
     }
@@ -4773,7 +4780,6 @@ async function finalizarPedidoPdv(opcoes = {}) {
         }
     }
 
-    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
     const encomendaAtiva = Boolean(PDV_ENCOMENDA && PDV_ENCOMENDA.checked)
     const pixConfirmado = Boolean(PDV_PIX_CONFIRMADO && PDV_PIX_CONFIRMADO.checked)
 
@@ -4784,11 +4790,13 @@ async function finalizarPedidoPdv(opcoes = {}) {
         origin: 'pdv',
         order_type: modalidade,
         payment_method: pagamento,
-        customer_id: Number(clientePdvSelecionado.id),
         status:
             encomendaAtiva || (!viaModalPag && pagamento === 'Pix' && !pixConfirmado)
                 ? 'Pendente'
                 : 'Confirmado',
+    }
+    if (clientePdvSelecionado && clientePdvSelecionado.id !== undefined && clientePdvSelecionado.id !== null) {
+        corpo.customer_id = Number(clientePdvSelecionado.id)
     }
 
     if (orderItems.length > 0) {

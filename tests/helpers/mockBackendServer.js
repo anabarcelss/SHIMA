@@ -1776,6 +1776,32 @@ async function createMockBackendServer(initialOptions = {}) {
                         state.users.push(existingSilent)
                     }
                     targetCustomerId = existingSilent.id
+                } else if (
+                    authUser.role === 'admin' &&
+                    body.origin === 'pdv' &&
+                    body.customer_id === undefined &&
+                    String(body.order_type || '').toLowerCase() === 'dine_in'
+                ) {
+                    const rawTable = body.table_number ? String(body.table_number).trim() : ''
+                    const formattedTable = /^\d+$/.test(rawTable) ? rawTable.padStart(2, '0') : rawTable
+                    const mesaName = formattedTable ? `Mesa ${formattedTable}` : 'Cliente Mesa'
+                    let mesaCustomer = state.users.find(
+                        (u) => u.name === mesaName && u.password === null && u.phone === null && u.role === 'user'
+                    )
+                    if (!mesaCustomer) {
+                        mesaCustomer = {
+                            id: state.nextId++,
+                            name: mesaName,
+                            password: null,
+                            cpf: null,
+                            phone: null,
+                            address: null,
+                            role: 'user',
+                            addresses: [],
+                        }
+                        state.users.push(mesaCustomer)
+                    }
+                    targetCustomerId = mesaCustomer.id
                 }
                 const preResolvedPaid =
                     body.paid !== undefined

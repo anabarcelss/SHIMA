@@ -2156,6 +2156,12 @@ function atualizarVisibilidadeModalidadePdv() {
     if (BTN_PDV_SALVAR_MESA_ABERTO) {
         BTN_PDV_SALVAR_MESA_ABERTO.hidden = modalidade !== 'dine_in'
     }
+    if (PDV_BUSCA_CLIENTE) {
+        PDV_BUSCA_CLIENTE.placeholder =
+            modalidade === 'dine_in'
+                ? 'Opcional na mesa — buscar por nome ou telefone...'
+                : 'Buscar por nome ou telefone...'
+    }
     atualizarPreviewTotalPdv()
 }
 
@@ -2527,9 +2533,14 @@ function abrirModalPagamentoPdv() {
         TITULO_MODAL_PDV_PAGAMENTO.textContent = `Pagamento — Comanda PDV (${qtd} un.)`
     }
     if (PDV_PAGAMENTO_CLIENTE_FAIXA) {
+        const modalidadeAtual = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
         if (clientePdvSelecionado) {
             const fone = clientePdvSelecionado.phone ? mascaraTelefone(clientePdvSelecionado.phone) : 'Sem telefone'
             PDV_PAGAMENTO_CLIENTE_FAIXA.textContent = `Cliente: ${clientePdvSelecionado.name || 'Cliente'} (${fone})`
+        } else if (modalidadeAtual === 'dine_in') {
+            const mesaNum = lerTexto(PDV_MESA) || '01'
+            const mesaFmt = /^\d+$/.test(mesaNum) ? mesaNum.padStart(2, '0') : mesaNum
+            PDV_PAGAMENTO_CLIENTE_FAIXA.textContent = `Mesa ${mesaFmt} (nome opcional no PDV)`
         } else {
             PDV_PAGAMENTO_CLIENTE_FAIXA.textContent = 'Nenhum Cliente Selecionado.'
         }
@@ -2776,7 +2787,9 @@ async function finalizarPedidoPdv(opcoes = {}) {
         return
     }
 
-    if (!clientePdvSelecionado) {
+    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+
+    if (!clientePdvSelecionado && modalidade !== 'dine_in') {
         mostrarMensagemElemento(alvoMensagem, 'Vincule ou cadastre um cliente (F11) antes de finalizar.', 'erro')
         return
     }
@@ -2820,7 +2833,6 @@ async function finalizarPedidoPdv(opcoes = {}) {
         }
     }
 
-    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
     if (modalidade === 'delivery' && orderItems.length === 0 && unitItems.length === 0 && addonsMapa.size > 0) {
         mostrarMensagemElemento(
             alvoMensagem,
@@ -2847,7 +2859,9 @@ async function finalizarPedidoPdv(opcoes = {}) {
     }
     if (!estaEditando) {
         corpo.origin = 'pdv'
-        corpo.customer_id = Number(clientePdvSelecionado.id)
+        if (clientePdvSelecionado && clientePdvSelecionado.id !== undefined && clientePdvSelecionado.id !== null) {
+            corpo.customer_id = Number(clientePdvSelecionado.id)
+        }
     }
     if (pagamentoRealizado) {
         corpo.require_open_cash_register = true

@@ -5079,4 +5079,94 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(mockServer.state.sentPrints.length, printsAntesF6 + 1)
         assert.equal(mockServer.state.sentPrints.at(-1).ticketType, 'delivery')
     })
+
+    it('T-FE-26: PDV permite pedido de Mesa sem cliente/nome (mantendo cliente obrigatório em Delivery) e QR Code de Mesa continua exigindo nome', async () => {
+        mockServer.state.orders.length = 0
+        const cpfAdmin = gerarCpfValido(93)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Mesa Sem Nome',
+            password: 'SenhaAdminFe26!',
+            cpf: cpfAdmin,
+            phone: '27999009393',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        // 1) PDV: Mesa 08 sem selecionar cliente -> salva em aberto com sucesso criando cliente silencioso "Mesa 08"
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Mesa Sem Nome' }) },
+        })
+        await pdvPage.flushAsync(120)
+
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.flushAsync(40)
+        await pdvPage.setInput('#pdvModalidade', 'dine_in')
+        await pdvPage.setInput('#pdvMesa', '8')
+        assert.ok(
+            String(pdvPage.document.querySelector('#pdvBuscaCliente').placeholder || '').toLowerCase().includes('opcional'),
+            'Placeholder de busca de cliente no PDV deve indicar que é opcional na mesa'
+        )
+
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(30)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        // Salvar na mesa sem vincular cliente
+        await pdvPage.document.querySelector('#btnPdvSalvarMesaAberto').click()
+        await pdvPage.flushAsync(140)
+
+        const pedMesa8 = mockServer.state.orders.find((o) => String(o.table_number) === '8')
+        assert.ok(pedMesa8, 'PDV deve criar pedido de Mesa 08 mesmo sem cliente selecionado')
+        assert.notEqual(pedMesa8.customer_id, adminId, 'Não deve vincular o pedido à conta do admin')
+        const cliMesa8 = mockServer.state.users.find((u) => u.id === pedMesa8.customer_id)
+        assert.ok(cliMesa8 && cliMesa8.name === 'Mesa 08', 'Cliente padrão criado deve se chamar "Mesa 08"')
+
+        // 2) PDV Delivery sem cliente selecionado continua bloqueando
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.flushAsync(40)
+        await pdvPage.setInput('#pdvModalidade', 'delivery')
+        await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+        await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+        await pdvPage.flushAsync(30)
+        await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+        await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+        const qtdAntesDelivery = mockServer.state.orders.length
+        await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(80)
+        assert.equal(mockServer.state.orders.length, qtdAntesDelivery)
+        assert.ok(
+            pdvPage.document.querySelector('#mensagemPdv').textContent.includes('Vincule ou cadastre um cliente'),
+            'Delivery no PDV deve continuar exigindo cliente selecionado'
+        )
+
+        // 3) Fluxo público QR Code de Mesa (pagamento.html) sem nome continua bloqueando e exigindo nome
+        const resTables = await fetch(`${mockServer.url}/store/tables`, {
+            headers: { Authorization: `Bearer ${tokenAdmin}` },
+        })
+        const tablesData = await resTables.json()
+        const mesa3Token = tablesData.tables.find((t) => t.table_number === 3).token
+        const carrinhoMesa = JSON.stringify([{ menu_item_id: 2, nome: 'Yakisoba Clássico', preco: 38, quantidade: 1 }])
+        const sessionQrRaw = JSON.stringify({ table_number: 3, table_token: mesa3Token })
+
+        const pagamentoPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: carrinhoMesa },
+            initialSessionStorage: { shima_mesa_qr: sessionQrRaw },
+        })
+        await pagamentoPage.flushAsync(120)
+        await pagamentoPage.setInput('#nomeClienteMesa', '')
+        await pagamentoPage.document.querySelector('#btnConfirmarPedidoMesa').click()
+        await pagamentoPage.flushAsync(80)
+        assert.ok(
+            pagamentoPage.document.querySelector('#mensagemMesaPagamento').textContent.includes('Informe seu nome'),
+            'Pedido público via QR Code na mesa deve continuar exigindo nome do cliente'
+        )
+    })
 })

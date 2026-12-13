@@ -477,7 +477,7 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                     expressKeys,
                     'As rotas documentadas no OpenAPI devem corresponder exatamente às rotas registradas no Express'
                 );
-                assert.equal(openApiKeys.length, 91);
+                assert.equal(openApiKeys.length, 99);
 
                 for (const [key, expressOp] of expressMap.entries()) {
                     const docOp = openApiMap.get(key);
@@ -1306,13 +1306,15 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
 
                 const joyRes = await apiRequest('/units/?category=Joy');
                 assert.equal(joyRes.status, 200);
-                assert.equal(joyRes.data.length, 9);
+                assert.equal(joyRes.data.length, 10);
                 assert.ok(joyRes.data.every((u) => u.category === 'Joy' && u.price === 4.2));
+                assert.ok(joyRes.data.some((u) => u.name === 'Joy Doritos'));
 
                 const ptFilterRes = await apiRequest('/units/?categoria=Hot%20Especial');
                 assert.equal(ptFilterRes.status, 200);
-                assert.equal(ptFilterRes.data.length, 5);
+                assert.equal(ptFilterRes.data.length, 6);
                 assert.ok(ptFilterRes.data.every((u) => u.category === 'Hot Especial' && u.price === 4.1));
+                assert.ok(ptFilterRes.data.some((u) => u.name === 'Hot Salmão Doritos'));
 
                 const byIdRes = await apiRequest('/units/5');
                 assert.equal(byIdRes.status, 200);
@@ -1462,8 +1464,9 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
 
                 const joyRes = await apiRequest('/menu/pecas?categoria=Joy');
                 assert.equal(joyRes.status, 200);
-                assert.equal(joyRes.data.length, 9);
+                assert.equal(joyRes.data.length, 10);
                 assert.ok(joyRes.data.every((u) => u.category === 'Joy' && u.price === 4.2));
+                assert.ok(joyRes.data.some((u) => u.name === 'Joy Doritos'));
 
                 const byIdRes = await apiRequest('/menu/pecas/5');
                 assert.equal(byIdRes.status, 200);

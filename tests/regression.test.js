@@ -9664,7 +9664,9 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         });
         const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin', name: adminUser.name });
         const { PrintServices } = require('../src/services/PrintServices.js');
+        const printSocketModule = require('../src/cfg/printSocket.js');
         const origDispatchPreBill = PrintServices.prototype.dispatchTablePreBillPrintJob;
+        const origGetPrintAgentStatus = printSocketModule.getPrintAgentStatus;
         const createdOrderIds = [];
         let capturedPreBill = null;
 
@@ -9725,6 +9727,16 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 assert.equal(o2.status, 201);
                 createdOrderIds.push((await o2.json()).id);
 
+                // Com agente offline deve retornar 503 sem disparar o job
+                const offlineRes = await fetch(`${url}/pedidos/mesa/11/imprimir-pre-conta`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({}),
+                });
+                assert.equal(offlineRes.status, 503);
+
+                // Com agente online e caixa fechado deve imprimir pré-conta com sucesso (200)
+                printSocketModule.getPrintAgentStatus = () => ({ online: true, socketCount: 1 });
                 const preRes = await fetch(`${url}/pedidos/mesa/11/imprimir-pre-conta`, {
                     method: 'POST',
                     headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
@@ -9737,6 +9749,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 assert.ok(capturedPreBill && String(capturedPreBill.tableNum) === '11');
             });
         } finally {
+            printSocketModule.getPrintAgentStatus = origGetPrintAgentStatus;
             PrintServices.prototype.dispatchTablePreBillPrintJob = origDispatchPreBill;
             for (const oid of createdOrderIds) {
                 await dataSource.Order_addon.destroy({ where: { order_id: oid } }).catch(() => {});

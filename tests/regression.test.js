@@ -9945,7 +9945,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 });
                 assert.equal(qrRes.status, 400);
                 const qrBody = await qrRes.json();
-                assert.ok(String(qrBody.message || '').includes('Informe seu nome para o pedido na mesa'));
+                assert.ok(String(qrBody.msg || qrBody.message || '').includes('Informe seu nome para o pedido na mesa'));
             });
         } finally {
             for (const oid of createdOrderIds) {

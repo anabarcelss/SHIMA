@@ -1570,7 +1570,7 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
                     quantity: 1,
                     unit_price: 94.9,
                     subtotal: 94.9,
-                    notes: null,
+                    notes: 'doritos no hot',
                     menuItem: { id: 10, name: 'Combo Shima Hot (30 peças)', category: 'Combos Classic' },
                     customizations: [
                         {
@@ -1597,6 +1597,10 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
         assert.equal(job.order.payment_method, 'Não confirmada');
         assert.equal(job.order.payment_display_label, 'Não pago');
         assert.equal(job.items.length, 2, 'Deve conter o combo + o adicional itemizado');
+        assert.ok(
+            String(job.items[0].notes || '').includes('doritos no hot'),
+            `Item notes deve preservar observação livre do item, recebeu: ${job.items[0].notes}`
+        );
         assert.ok(
             String(job.items[0].notes || '').includes('10 Hot Alho-Poró -> TROCAR p/ Doritos'),
             `Item notes deve incluir diff de personalização, recebeu: ${job.items[0].notes}`

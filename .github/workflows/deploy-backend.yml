@@ -189,14 +189,35 @@ jobs:
           CLEAN_USER="$(printf '%s' "${VPS_USER}" | tr -d '\r' | xargs)"
           DEPLOY_LOG="$(mktemp)"
           trap 'rm -f "${DEPLOY_LOG}"' EXIT
-          ssh -p "${EFFECTIVE_PORT}" \
-            -i ~/.ssh/id_ed25519 \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile=~/.ssh/known_hosts \
-            -o ConnectTimeout=15 \
-            "${CLEAN_USER}@${CLEAN_HOST}" \
-            "DEPLOY_BRANCH='${TARGET_BRANCH}' BACKEND_DIR='${EFFECTIVE_BACKEND_DIR}' FRONTEND_DIR='${EFFECTIVE_FRONTEND_DIR}' bash -s" < scripts/deploy-backend-vps.sh | tee "${DEPLOY_LOG}"
+          SSH_ATTEMPT=1
+          SSH_MAX_ATTEMPTS=3
+          SSH_EXIT=0
+          while [ "${SSH_ATTEMPT}" -le "${SSH_MAX_ATTEMPTS}" ]; do
+            : > "${DEPLOY_LOG}"
+            set +e
+            ssh -p "${EFFECTIVE_PORT}" \
+              -i ~/.ssh/id_ed25519 \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile=~/.ssh/known_hosts \
+              -o ConnectTimeout=30 \
+              -o ServerAliveInterval=15 \
+              -o ServerAliveCountMax=4 \
+              "${CLEAN_USER}@${CLEAN_HOST}" \
+              "DEPLOY_BRANCH='${TARGET_BRANCH}' BACKEND_DIR='${EFFECTIVE_BACKEND_DIR}' FRONTEND_DIR='${EFFECTIVE_FRONTEND_DIR}' bash -s" < scripts/deploy-backend-vps.sh | tee "${DEPLOY_LOG}"
+            SSH_EXIT="${PIPESTATUS[0]}"
+            set -e
+            if [ "${SSH_EXIT}" -eq 0 ]; then
+              break
+            fi
+            if [ "${SSH_EXIT}" -eq 255 ] && [ "${SSH_ATTEMPT}" -lt "${SSH_MAX_ATTEMPTS}" ]; then
+              echo "Aviso: falha transitória de conexão SSH (tentativa ${SSH_ATTEMPT}/${SSH_MAX_ATTEMPTS}, código 255). Tentando novamente em 10s..." >&2
+              SSH_ATTEMPT=$((SSH_ATTEMPT + 1))
+              sleep 10
+              continue
+            fi
+            exit "${SSH_EXIT}"
+          done
           if ! grep -qF "[Deploy Backend] Concluído com sucesso!" "${DEPLOY_LOG}"; then
             echo "Erro: deploy remoto encerrou sem confirmar '[Deploy Backend] Concluído com sucesso!' (possível truncamento de stdin)." >&2
             exit 1

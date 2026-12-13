@@ -9862,4 +9862,100 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             await dataSource.Customer.destroy({ where: { id: adminUser.id } }).catch(() => {});
         }
     });
+
+    it('REG-082: pedido de Mesa no PDV funciona sem cliente/nome (criando e reutilizando cliente silencioso "Mesa XX"), enquanto QR Code público continua exigindo customer_name', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const hashedPw = await EncryptPassword('AdminReg082!');
+        const adminUser = await dataSource.Customer.create({
+            name: `Admin REG082 ${uniqueSuffix}`,
+            password: hashedPw,
+            cpf: buildValidCpf(820),
+            address: 'Rua Admin 82',
+            phone: `27982${String(Date.now()).slice(-6)}`,
+            role: 'admin',
+        });
+        const adminJwt = await generateToken({
+            id: adminUser.id,
+            cpf: adminUser.cpf,
+            role: 'admin',
+            name: adminUser.name,
+        });
+        const createdOrderIds = [];
+        let createdTableCustomerId = null;
+
+        try {
+            await withEphemeralServer(async (url) => {
+                // 1) PDV Mesa 9 sem customer_id nem customer -> 201 com cliente silencioso "Mesa 09"
+                const res1 = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        order_type: 'dine_in',
+                        table_number: '9',
+                        paid: false,
+                        skip_auto_print: true,
+                        order_items: [{ menu_item_id: tempMenuItemId, quantity: 1 }],
+                    }),
+                });
+                assert.equal(res1.status, 201);
+                const ord1 = await res1.json();
+                createdOrderIds.push(ord1.id);
+                assert.notEqual(
+                    Number(ord1.customer_id),
+                    Number(adminUser.id),
+                    'Pedido de mesa PDV sem cliente não deve ser vinculado à conta do administrador'
+                );
+                assert.equal(ord1.whatsapp_status, 'skipped');
+                createdTableCustomerId = Number(ord1.customer_id);
+
+                const mesaCustomer = await dataSource.Customer.findByPk(createdTableCustomerId);
+                assert.ok(mesaCustomer);
+                assert.equal(mesaCustomer.name, 'Mesa 09');
+                assert.equal(mesaCustomer.phone, null);
+                assert.equal(mesaCustomer.password, null);
+
+                // 2) Segundo pedido na mesma Mesa 09 sem cliente -> reutiliza o mesmo customer_id sem duplicar
+                const res2 = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        order_type: 'dine_in',
+                        table_number: '09',
+                        paid: false,
+                        skip_auto_print: true,
+                        order_items: [{ menu_item_id: tempMenuItemId, quantity: 1 }],
+                    }),
+                });
+                assert.equal(res2.status, 201);
+                const ord2 = await res2.json();
+                createdOrderIds.push(ord2.id);
+                assert.equal(Number(ord2.customer_id), createdTableCustomerId);
+
+                // 3) Pedido público via QR Code (POST /pedidos/mesa) sem customer_name continua retornando 400
+                const qrRes = await fetch(`${url}/pedidos/mesa`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({
+                        table_number: 9,
+                        table_token: 'tok_qualquer_teste_123456',
+                        order_items: [{ menu_item_id: tempMenuItemId, quantity: 1 }],
+                    }),
+                });
+                assert.equal(qrRes.status, 400);
+                const qrBody = await qrRes.json();
+                assert.ok(String(qrBody.message || '').includes('Informe seu nome para o pedido na mesa'));
+            });
+        } finally {
+            for (const oid of createdOrderIds) {
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdTableCustomerId) {
+                await dataSource.Customer.destroy({ where: { id: createdTableCustomerId } }).catch(() => {});
+            }
+            await dataSource.Customer.destroy({ where: { id: adminUser.id } }).catch(() => {});
+        }
+    });
 });

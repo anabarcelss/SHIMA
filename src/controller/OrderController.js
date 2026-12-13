@@ -487,6 +487,43 @@ class OrderController extends Controller {
                         );
                     }
                     targetCustomerId = Number(customer.id);
+                } else if (
+                    authUser.role === 'admin' &&
+                    resolvedOrigin === 'pdv' &&
+                    req.body.customer_id === undefined &&
+                    normalizeOrderType(req.body.order_type) === 'dine_in'
+                ) {
+                    const rawTable = req.body.table_number ? String(req.body.table_number).trim() : '';
+                    const formattedTable = /^\d+$/.test(rawTable)
+                        ? rawTable.padStart(2, '0')
+                        : rawTable;
+                    const defaultTableCustomerName = formattedTable
+                        ? `Mesa ${formattedTable}`
+                        : 'Cliente Mesa';
+                    customer = await dataSource.Customer.findOne({
+                        where: {
+                            name: defaultTableCustomerName,
+                            password: null,
+                            phone: null,
+                            cpf: null,
+                            role: 'user',
+                        },
+                        transaction,
+                    });
+                    if (!customer) {
+                        customer = await dataSource.Customer.create(
+                            {
+                                name: defaultTableCustomerName,
+                                phone: null,
+                                password: null,
+                                cpf: null,
+                                address: null,
+                                role: 'user',
+                            },
+                            { transaction }
+                        );
+                    }
+                    targetCustomerId = Number(customer.id);
                 } else {
                     customer = await dataSource.Customer.findByPk(targetCustomerId, {
                         attributes: ['id', 'phone'],

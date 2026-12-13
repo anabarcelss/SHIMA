@@ -1675,4 +1675,139 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
         assert.equal(paidBillJob.order.payment_display_label, 'Pix');
         assert.equal(paidBillJob.order.pending_amount, 0);
     });
+
+    it('PRINT-09: comanda da cozinha (novo, adição e reimpressão) reescreve itens do combo/Yakisoba inline via kitchen_pieces sem repetir bullets e mantém via delivery intacta', () => {
+        const comboOrder = {
+            ...state.orders[0],
+            id: 990,
+            paid: true,
+            payment_method: 'Pix',
+            total_amount: 141.0,
+            delivery_fee: 0,
+            discount_amount: 0,
+            notes: null,
+            order_items: [
+                {
+                    id: 1,
+                    quantity: 1,
+                    unit_price: 84.0,
+                    subtotal: 84.0,
+                    notes: 'doritos no hot',
+                    menuItem: {
+                        id: 10,
+                        name: 'Combo Shima Hot (30 peças)',
+                        category: 'Combos Premium',
+                        ingredients:
+                            '10 Hot Gambei Couve Frita, 10 Hot Alho-Poró, 5 Hot Cenoura Frita, 5 Hot Geleia (opcional)',
+                    },
+                    customizations: [
+                        {
+                            group_label: '10 Hot Gambei',
+                            customization_type: 'swap',
+                            original_option_name: 'Gambei',
+                            selected_option_name: 'Doritos',
+                            subtotal: 0,
+                        },
+                        {
+                            group_label: '5 Hot Geleia',
+                            customization_type: 'remove',
+                            original_option_name: 'Geleia de morango',
+                            subtotal: 0,
+                        },
+                        {
+                            customization_type: 'extra_piece',
+                            selected_option_name: 'Doritos',
+                            quantity: 2,
+                            subtotal: 2.0,
+                        },
+                    ],
+                },
+                {
+                    id: 2,
+                    quantity: 1,
+                    unit_price: 57.0,
+                    subtotal: 57.0,
+                    notes: null,
+                    menuItem: {
+                        id: 11,
+                        name: 'Combo Shima Mix (20 peças)',
+                        category: 'Combos Simples',
+                        ingredients: '5 Sushi, 5 Joy Cream, 5 Uramaki Skin, 5 Hot',
+                    },
+                    customizations: [
+                        {
+                            group_label: '5 Joy Cream Cheese',
+                            customization_type: 'paid_group_topping',
+                            original_option_name: 'Cream cheese',
+                            selected_option_name: 'Doritos',
+                            subtotal: 5.0,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        // 1) Via Cozinha: peças reescritas inline com highlighted:true, sem bullets duplicados, preservando obs livre
+        const kitchenJob = buildPrintJobPayload(comboOrder, { ticketType: 'kitchen', reprint: false });
+        assert.equal(kitchenJob.items.length, 2);
+        assert.deepEqual(kitchenJob.items[0].kitchen_pieces, [
+            { text: '10 Hot Doritos [ALTERADO]', highlighted: true },
+            { text: '10 Hot Alho-Poró', highlighted: false },
+            { text: '5 Hot Cenoura Frita', highlighted: false },
+            { text: '5 Hot (SEM complemento) [ALTERADO]', highlighted: true },
+            { text: '+ 2x Doritos [EXTRA]', highlighted: true },
+        ]);
+        assert.equal(kitchenJob.items[0].notes, 'doritos no hot');
+        assert.equal(String(kitchenJob.items[0].ingredients).includes('Gambei'), false);
+        assert.deepEqual(kitchenJob.items[1].kitchen_pieces[1], {
+            text: '5 Joy Cream Cheese + Doritos [ALTERADO]',
+            highlighted: true,
+        });
+        assert.equal(kitchenJob.items[1].notes, null);
+
+        // 2) Via Delivery: mantém ingredientes originais + bullets com valores (+R$ 5,00) intactos
+        const deliveryJob = buildPrintJobPayload(comboOrder, { ticketType: 'delivery', reprint: false });
+        assert.ok(String(deliveryJob.items[0].ingredients).includes('10 Hot Gambei Couve Frita'));
+        assert.ok(String(deliveryJob.items[0].notes).includes('doritos no hot'));
+        assert.ok(String(deliveryJob.items[0].notes).includes('• 10 Hot Gambei -> TROCAR p/ Doritos'));
+        assert.ok(String(deliveryJob.items[1].notes).includes('5 Joy Cream Cheese -> + Doritos (+R$ 5,00)'));
+
+        // 3) Cupom de adição na cozinha (isAddition: true) também reescreve peças inline via customizations
+        const additionJob = buildPrintJobPayload(comboOrder, {
+            ticketType: 'kitchen',
+            isAddition: true,
+            addedItems: [
+                {
+                    quantity: 1,
+                    name: 'Combo Shima Mix (20 peças)',
+                    category: 'Combos Simples',
+                    ingredients: '5 Sushi, 5 Joy Cream, 5 Uramaki Skin, 5 Hot',
+                    unit_price: 57.0,
+                    subtotal: 57.0,
+                    notes: 'obs mesa\n• 5 Joy Cream Cheese -> SEM Cream cheese',
+                    raw_notes: 'obs mesa',
+                    customizations: [
+                        {
+                            group_label: '5 Joy Cream Cheese',
+                            customization_type: 'remove',
+                            original_option_name: 'Cream cheese',
+                        },
+                        {
+                            group_label: '5 Joy Cream Cheese',
+                            customization_type: 'paid_group_topping',
+                            original_option_name: 'Cream cheese',
+                            selected_option_name: 'Doritos',
+                            subtotal: 5.0,
+                        },
+                    ],
+                },
+            ],
+        });
+        assert.equal(additionJob.isAddition, true);
+        assert.deepEqual(additionJob.items[0].kitchen_pieces[1], {
+            text: '5 Joy (SEM Cream Cheese) + Doritos [ALTERADO]',
+            highlighted: true,
+        });
+        assert.equal(additionJob.items[0].notes, 'obs mesa');
+    });
 });

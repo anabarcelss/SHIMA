@@ -605,4 +605,128 @@ describe('Catálogo Unificado, Complementos, Yakisoba, Adicionais Avulsos e Dest
         assert.equal(seededQi.tables.unit_option_links.length, 3, 'Deve vincular Joy Alho-Poró, Joy Doritos e Hot Salmão Doritos');
         assert.equal(seededQi.tables.menu_item_complement_groups.length, 4, 'Deve criar os 4 grupos de Combo Shima Hot (30 peças)');
     });
+
+    it('CAT-10: buildKitchenItemPresentation reescreve peças alteradas inline (combo, Joy Cream Cheese, Yakisoba e extras), remove bullets redundantes e preserva obs livre + fallback', () => {
+        const { buildKitchenItemPresentation } = require('../src/cfg/customizationRules.js');
+
+        // 1) Combo Shima Hot: troca Gambei -> Doritos, remove Geleia, adiciona peça extra e preserva obs livre
+        const hotRes = buildKitchenItemPresentation(
+            '10 Hot Gambei Couve Frita, 10 Hot Alho-Poró, 5 Hot Cenoura Frita, 5 Hot Geleia (opcional)',
+            [
+                {
+                    group_label: '10 Hot Gambei',
+                    customization_type: 'swap',
+                    original_option_name: 'Gambei',
+                    selected_option_name: 'Doritos',
+                },
+                {
+                    group_label: '5 Hot Geleia',
+                    customization_type: 'remove',
+                    original_option_name: 'Geleia de morango',
+                },
+                {
+                    customization_type: 'extra_piece',
+                    selected_option_name: 'Doritos',
+                    quantity: 2,
+                },
+            ],
+            'caprichar no gergelim'
+        );
+        assert.deepEqual(hotRes.kitchenPieces, [
+            { text: '10 Hot Doritos [ALTERADO]', highlighted: true },
+            { text: '10 Hot Alho-Poró', highlighted: false },
+            { text: '5 Hot Cenoura Frita', highlighted: false },
+            { text: '5 Hot (SEM complemento) [ALTERADO]', highlighted: true },
+            { text: '+ 2x Doritos [EXTRA]', highlighted: true },
+        ]);
+        assert.equal(hotRes.remainingNotes, 'caprichar no gergelim');
+
+        // 2) Combo Shima Mix (Joy Cream Cheese — 3 combinações sem exibir preço na cozinha)
+        const mixIngredients = '5 Sushi, 5 Joy Cream, 5 Uramaki Skin, 5 Hot';
+        const mixPaidOnly = buildKitchenItemPresentation(mixIngredients, [
+            {
+                group_label: '5 Joy Cream Cheese',
+                customization_type: 'paid_group_topping',
+                original_option_name: 'Cream cheese',
+                selected_option_name: 'Doritos',
+                subtotal: 5.0,
+            },
+        ]);
+        assert.deepEqual(mixPaidOnly.kitchenPieces[1], {
+            text: '5 Joy Cream Cheese + Doritos [ALTERADO]',
+            highlighted: true,
+        });
+        assert.equal(mixPaidOnly.remainingNotes, null);
+
+        const mixRemoveOnly = buildKitchenItemPresentation(mixIngredients, [
+            {
+                group_label: '5 Joy Cream Cheese',
+                customization_type: 'remove',
+                original_option_name: 'Cream cheese',
+            },
+        ]);
+        assert.deepEqual(mixRemoveOnly.kitchenPieces[1], {
+            text: '5 Joy (SEM Cream Cheese) [ALTERADO]',
+            highlighted: true,
+        });
+
+        const mixRemoveAndPaid = buildKitchenItemPresentation(mixIngredients, [
+            {
+                group_label: '5 Joy Cream Cheese',
+                customization_type: 'remove',
+                original_option_name: 'Cream cheese',
+            },
+            {
+                group_label: '5 Joy Cream Cheese',
+                customization_type: 'paid_group_topping',
+                original_option_name: 'Cream cheese',
+                selected_option_name: 'Doritos',
+                subtotal: 5.0,
+            },
+        ]);
+        assert.deepEqual(mixRemoveAndPaid.kitchenPieces[1], {
+            text: '5 Joy (SEM Cream Cheese) + Doritos [ALTERADO]',
+            highlighted: true,
+        });
+
+        // 3) Yakisoba Promoção: sabor destacado no topo, brócolis substituído e cenoura dividida preservando molho especial
+        const yakRes = buildKitchenItemPresentation(
+            'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial da casa (contém molho de ostra), 10 Hot Philadelphia',
+            [
+                { customization_type: 'yakisoba_flavor', selected_option_name: 'Misto' },
+                { customization_type: 'yakisoba_remove_veg', selected_option_name: 'Brócolis' },
+                { customization_type: 'yakisoba_remove_veg', selected_option_name: 'Cenoura' },
+            ],
+            null
+        );
+        assert.deepEqual(yakRes.kitchenPieces, [
+            { text: 'Sabor: Misto [ALTERADO]', highlighted: true },
+            { text: 'Macarrão', highlighted: false },
+            { text: 'SEM Brócolis [ALTERADO]', highlighted: true },
+            { text: 'couve-flor', highlighted: false },
+            { text: 'repolho', highlighted: false },
+            { text: 'SEM Cenoura [ALTERADO]', highlighted: true },
+            { text: 'molho especial da casa (contém molho de ostra)', highlighted: false },
+            { text: '10 Hot Philadelphia', highlighted: false },
+        ]);
+        assert.equal(yakRes.remainingNotes, null);
+
+        // 4) Fallback seguro quando ingredients é nulo (nenhuma personalização se perde e sem R$ na cozinha)
+        const fallbackRes = buildKitchenItemPresentation(
+            null,
+            [
+                {
+                    group_label: '5 Joy Cream Cheese',
+                    customization_type: 'paid_group_topping',
+                    selected_option_name: 'Doritos',
+                    subtotal: 5.0,
+                },
+            ],
+            'bem embalado'
+        );
+        assert.deepEqual(fallbackRes.kitchenPieces, []);
+        assert.ok(fallbackRes.remainingNotes.includes('bem embalado'));
+        assert.ok(fallbackRes.remainingNotes.includes('• 5 Joy Cream Cheese -> + Doritos'));
+        assert.equal(fallbackRes.remainingNotes.includes('R$'), false);
+    });
 });

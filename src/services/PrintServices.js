@@ -9,7 +9,10 @@ const {
     markDispatchLockFailed,
     getLockedPrintTicketTypes,
 } = require('./OrderDispatchLockServices.js');
-const { buildCustomizationDiffLines } = require('../cfg/customizationRules.js');
+const {
+    buildCustomizationDiffLines,
+    buildKitchenItemPresentation,
+} = require('../cfg/customizationRules.js');
 
 const PAPER_PRESETS = Object.freeze({
     '80': 48,
@@ -129,8 +132,9 @@ function mergeItemNotesAndCustomizations(baseNotes, customizations) {
     return parts.length > 0 ? parts.join('\n') : null;
 }
 
-function buildItemsSection(rawOrder) {
+function buildItemsSection(rawOrder, { ticketType = 'kitchen' } = {}) {
     const items = [];
+    const isKitchen = ticketType === 'kitchen';
     const orderItems = Array.isArray(rawOrder.order_items) ? rawOrder.order_items : [];
     const unitItems = Array.isArray(rawOrder.unit_items) ? rawOrder.unit_items : [];
     const orderAddons =
@@ -147,16 +151,39 @@ function buildItemsSection(rawOrder) {
             const unitPrice = Number(oi.unit_price !== undefined ? oi.unit_price : menu.price || 0);
             const subtotal =
                 oi.subtotal !== undefined ? Number(oi.subtotal) : Number((unitPrice * quantity).toFixed(2));
-            const mergedNotes = mergeItemNotesAndCustomizations(oi.notes, oi.customizations);
-            items.push({
-                quantity,
-                name: menu.name || `Item #${oi.menu_item_id || ''}`.trim(),
-                category: menu.category || null,
-                ingredients: menu.ingredients || null,
-                unit_price: Number(unitPrice.toFixed(2)),
-                subtotal: Number(subtotal.toFixed(2)),
-                notes: mergedNotes,
-            });
+            const rawIngredients = menu.ingredients || null;
+
+            if (isKitchen) {
+                const { kitchenPieces, remainingNotes } = buildKitchenItemPresentation(
+                    rawIngredients,
+                    oi.customizations,
+                    oi.notes
+                );
+                items.push({
+                    quantity,
+                    name: menu.name || `Item #${oi.menu_item_id || ''}`.trim(),
+                    category: menu.category || null,
+                    ingredients:
+                        kitchenPieces.length > 0
+                            ? kitchenPieces.map((p) => p.text).join(', ')
+                            : rawIngredients,
+                    kitchen_pieces: kitchenPieces.length > 0 ? kitchenPieces : null,
+                    unit_price: Number(unitPrice.toFixed(2)),
+                    subtotal: Number(subtotal.toFixed(2)),
+                    notes: remainingNotes,
+                });
+            } else {
+                const mergedNotes = mergeItemNotesAndCustomizations(oi.notes, oi.customizations);
+                items.push({
+                    quantity,
+                    name: menu.name || `Item #${oi.menu_item_id || ''}`.trim(),
+                    category: menu.category || null,
+                    ingredients: rawIngredients,
+                    unit_price: Number(unitPrice.toFixed(2)),
+                    subtotal: Number(subtotal.toFixed(2)),
+                    notes: mergedNotes,
+                });
+            }
         }
     } else if (rawOrder.Menu_item) {
         const menu = rawOrder.Menu_item;
@@ -213,7 +240,8 @@ function buildItemsSection(rawOrder) {
     return items;
 }
 
-function normalizeAddedPrintItems(addedItems = []) {
+function normalizeAddedPrintItems(addedItems = [], { ticketType = 'kitchen' } = {}) {
+    const isKitchen = ticketType === 'kitchen';
     return addedItems.map((item) => {
         const quantity = Number(item.quantity || 1);
         const unitPrice = Number(item.unit_price || 0);
@@ -221,11 +249,49 @@ function normalizeAddedPrintItems(addedItems = []) {
             item.subtotal !== undefined
                 ? Number(item.subtotal)
                 : Number((unitPrice * quantity).toFixed(2));
+
+        // Se já veio normalizado com kitchen_pieces, preserva intacto
+        if (isKitchen && Array.isArray(item.kitchen_pieces)) {
+            return {
+                quantity,
+                name: String(item.name || 'Item').trim(),
+                category: item.category || null,
+                ingredients: item.ingredients || null,
+                kitchen_pieces: item.kitchen_pieces,
+                unit_price: Number(unitPrice.toFixed(2)),
+                subtotal: Number(subtotal.toFixed(2)),
+                notes: item.notes || null,
+            };
+        }
+
+        if (isKitchen && Array.isArray(item.customizations) && item.customizations.length > 0) {
+            const rawBaseNotes = item.raw_notes !== undefined ? item.raw_notes : item.notes;
+            const { kitchenPieces, remainingNotes } = buildKitchenItemPresentation(
+                item.ingredients || null,
+                item.customizations,
+                rawBaseNotes
+            );
+            return {
+                quantity,
+                name: String(item.name || 'Item').trim(),
+                category: item.category || null,
+                ingredients:
+                    kitchenPieces.length > 0
+                        ? kitchenPieces.map((p) => p.text).join(', ')
+                        : item.ingredients || null,
+                kitchen_pieces: kitchenPieces.length > 0 ? kitchenPieces : null,
+                unit_price: Number(unitPrice.toFixed(2)),
+                subtotal: Number(subtotal.toFixed(2)),
+                notes: remainingNotes,
+            };
+        }
+
         return {
             quantity,
             name: String(item.name || 'Item').trim(),
             category: item.category || null,
             ingredients: item.ingredients || null,
+            ...(isKitchen && item.kitchen_pieces ? { kitchen_pieces: item.kitchen_pieces } : {}),
             unit_price: Number(unitPrice.toFixed(2)),
             subtotal: Number(subtotal.toFixed(2)),
             notes: item.notes || null,
@@ -257,7 +323,9 @@ function buildPrintJobPayload(
 
     const customer = rawOrder.Customer || {};
     const isAdditionJob = Boolean(isAddition && Array.isArray(addedItems) && addedItems.length > 0);
-    const items = isAdditionJob ? normalizeAddedPrintItems(addedItems) : buildItemsSection(rawOrder);
+    const items = isAdditionJob
+        ? normalizeAddedPrintItems(addedItems, { ticketType })
+        : buildItemsSection(rawOrder, { ticketType });
     const deliveryFee = isAdditionJob ? 0 : Number(rawOrder.delivery_fee || 0);
     const discountAmount = isAdditionJob
         ? 0
@@ -513,7 +581,7 @@ class PrintServices {
         }
 
         const rawOrder = toPlainOrder(order);
-        const normalizedAdded = normalizeAddedPrintItems(addedItems);
+        const normalizedAdded = normalizeAddedPrintItems(addedItems, { ticketType: 'kitchen' });
         const orderItemsCount = Array.isArray(rawOrder.order_items) ? rawOrder.order_items.length : 0;
         const unitItemsCount = Array.isArray(rawOrder.unit_items) ? rawOrder.unit_items.length : 0;
         const fingerprint = [
@@ -522,7 +590,7 @@ class PrintServices {
             String(unitItemsCount),
             Number(rawOrder.total_amount || 0).toFixed(2),
             String(additionToken || ''),
-            normalizedAdded.map((i) => `${i.name}:${i.quantity}:${i.notes || ''}`).join('|'),
+            normalizedAdded.map((i) => `${i.name}:${i.quantity}:${i.ingredients || ''}:${i.notes || ''}`).join('|'),
         ].join('::');
         const eventType = `add_${crypto.createHash('sha1').update(fingerprint).digest('hex').slice(0, 24)}`;
 

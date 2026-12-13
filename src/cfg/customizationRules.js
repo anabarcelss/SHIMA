@@ -647,6 +647,328 @@ function rankHighlightCombos({
     });
 }
 
+const KNOWN_COMPLEMENT_SUFFIXES = [
+    'geleia de morango',
+    'geleia de pimenta',
+    'acucar mascavo',
+    'cenoura frita',
+    'cream cheese',
+    'couve frita',
+    'alho-poro',
+    'alho poro',
+    'doritos',
+    'gambei',
+    'geleia',
+    'cream',
+];
+
+function normalizeForPieceMatch(value) {
+    return normalizeAddonKey(value).replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function extractLeadingCount(value) {
+    const match = String(value || '').trim().match(/^(\d+)\b/);
+    return match ? Number(match[1]) : null;
+}
+
+function extractPieceBaseWithoutComplement(groupLabel, originalOptionName = null) {
+    const cleanLabel = String(groupLabel || '').trim();
+    if (!cleanLabel) return null;
+
+    const candidates = [];
+    if (originalOptionName) {
+        const normOrig = normalizeForPieceMatch(originalOptionName);
+        if (normOrig) {
+            candidates.push(normOrig);
+            const firstToken = normOrig.split(' ')[0];
+            if (firstToken && firstToken.length >= 4 && firstToken !== normOrig) {
+                candidates.push(firstToken);
+            }
+        }
+    }
+    for (const suf of KNOWN_COMPLEMENT_SUFFIXES) {
+        candidates.push(normalizeForPieceMatch(suf));
+    }
+    const uniqueSuffixes = Array.from(new Set(candidates.filter(Boolean))).sort(
+        (a, b) => b.length - a.length
+    );
+
+    const words = cleanLabel.split(/\s+/).filter(Boolean);
+    const normWords = words.map((w) => normalizeForPieceMatch(w));
+
+    for (const suf of uniqueSuffixes) {
+        const sufTokens = suf.split(' ').filter(Boolean);
+        if (sufTokens.length === 0 || sufTokens.length >= words.length) continue;
+        const tailStr = normWords.slice(words.length - sufTokens.length).join(' ');
+        if (tailStr === suf) {
+            const prefixWords = words.slice(0, words.length - sufTokens.length);
+            while (
+                prefixWords.length > 1 &&
+                ['com', 'de', 'do', 'da', '-'].includes(normalizeForPieceMatch(prefixWords[prefixWords.length - 1]))
+            ) {
+                prefixWords.pop();
+            }
+            const result = prefixWords.join(' ').trim();
+            if (result) return result;
+        }
+    }
+
+    return null;
+}
+
+function findMatchingPieceIndex(pieces, groupLabel, originalOptionName, usedIndices) {
+    const normLabel = normalizeForPieceMatch(groupLabel);
+    if (!normLabel || !Array.isArray(pieces) || pieces.length === 0) return -1;
+    const labelCount = extractLeadingCount(groupLabel);
+
+    // 1) Correspondência exata
+    for (let i = 0; i < pieces.length; i++) {
+        if (usedIndices.has(i)) continue;
+        if (normalizeForPieceMatch(pieces[i].text) === normLabel) {
+            return i;
+        }
+    }
+
+    // 2) Prefixo mútuo (ex.: "10 Hot Gambei" <-> "10 Hot Gambei Couve Frita", "5 Joy Cream Cheese" <-> "5 Joy Cream")
+    for (let i = 0; i < pieces.length; i++) {
+        if (usedIndices.has(i)) continue;
+        const normPiece = normalizeForPieceMatch(pieces[i].text);
+        if (normPiece.length < 6) continue;
+        const pieceCount = extractLeadingCount(pieces[i].text);
+        if (labelCount !== null && pieceCount !== null && labelCount !== pieceCount) {
+            continue;
+        }
+        if (normPiece.startsWith(normLabel) || normLabel.startsWith(normPiece)) {
+            return i;
+        }
+    }
+
+    // 3) Fallback por quantidade + palavra-base + complemento original
+    const normOrig = normalizeForPieceMatch(originalOptionName || '');
+    const origHead = normOrig ? normOrig.split(' ')[0] : '';
+    const baseWords = normLabel
+        .replace(/^\d+\s*/, '')
+        .split(' ')
+        .filter((w) => w.length >= 3);
+    const primaryWord = baseWords[0] || '';
+
+    if (primaryWord && origHead) {
+        for (let i = 0; i < pieces.length; i++) {
+            if (usedIndices.has(i)) continue;
+            const normPiece = normalizeForPieceMatch(pieces[i].text);
+            const pieceCount = extractLeadingCount(pieces[i].text);
+            if (labelCount !== null && pieceCount !== null && labelCount !== pieceCount) {
+                continue;
+            }
+            if (normPiece.includes(primaryWord) && normPiece.includes(origHead)) {
+                return i;
+            }
+        }
+    }
+
+    return -1;
+}
+
+function stripPriceSuffixForKitchen(line) {
+    return String(line || '')
+        .replace(/\s*\(\+R\$\s*[\d.,]+\)/gi, '')
+        .trim();
+}
+
+/**
+ * Monta a representação de peças para a comanda da Cozinha aplicando customizações inline
+ * nos itens do combo/Yakisoba (com `highlighted: true` para negrito) e removendo bullets
+ * redundantes da observação do item (preservando observação livre + fallback seguro).
+ */
+function buildKitchenItemPresentation(ingredientsText, customizations = [], baseNotes = null) {
+    const rawPieces =
+        typeof ingredientsText === 'string' && ingredientsText.trim()
+            ? ingredientsText
+                  .split(',')
+                  .map((part) => part.trim())
+                  .filter(Boolean)
+                  .map((text) => ({ text, highlighted: false }))
+            : [];
+
+    const list = Array.isArray(customizations) ? customizations.filter(Boolean) : [];
+    const unmatchedKitchenBullets = [];
+    const pushUnmatchedBullet = (text) => {
+        const clean = stripPriceSuffixForKitchen(text);
+        if (!clean) return;
+        const bullet = clean.startsWith('•') ? clean : `• ${clean}`;
+        if (!unmatchedKitchenBullets.includes(bullet)) {
+            unmatchedKitchenBullets.push(bullet);
+        }
+    };
+
+    // Agrupa customizações de combo (swap, remove, paid_group_topping) por group_label
+    const groupBuckets = new Map();
+    const extraPieces = [];
+    const yakisobaFlavors = [];
+    const yakisobaRemovedVeggies = [];
+
+    for (const c of list) {
+        const type = c.customization_type;
+        if (type === 'swap' || type === 'remove' || type === 'paid_group_topping') {
+            const label = String(c.group_label || '').trim();
+            const key = normalizeForPieceMatch(label) || `__unnamed_${groupBuckets.size}`;
+            if (!groupBuckets.has(key)) {
+                groupBuckets.set(key, {
+                    label,
+                    swap: null,
+                    remove: null,
+                    paidToppings: [],
+                    raw: [],
+                });
+            }
+            const bucket = groupBuckets.get(key);
+            bucket.raw.push(c);
+            if (type === 'swap') bucket.swap = c;
+            else if (type === 'remove') bucket.remove = c;
+            else if (type === 'paid_group_topping') bucket.paidToppings.push(c);
+        } else if (type === 'extra_piece') {
+            extraPieces.push(c);
+        } else if (type === 'yakisoba_flavor') {
+            yakisobaFlavors.push(c);
+        } else if (type === 'yakisoba_remove_veg') {
+            yakisobaRemovedVeggies.push(c);
+        } else {
+            const fallback = formatCustomizationDiffLine(c);
+            if (fallback) pushUnmatchedBullet(fallback);
+        }
+    }
+
+    const usedIndices = new Set();
+
+    // 1) Aplica alterações de grupos de combo diretamente na linha da peça correspondente
+    for (const bucket of groupBuckets.values()) {
+        const origOptionName =
+            (bucket.remove && bucket.remove.original_option_name) ||
+            (bucket.swap && bucket.swap.original_option_name) ||
+            (bucket.paidToppings[0] && bucket.paidToppings[0].original_option_name) ||
+            null;
+
+        const matchIdx = findMatchingPieceIndex(rawPieces, bucket.label, origOptionName, usedIndices);
+        if (matchIdx < 0) {
+            for (const c of bucket.raw) {
+                const line = formatCustomizationDiffLine(c);
+                if (line) pushUnmatchedBullet(line);
+            }
+            continue;
+        }
+
+        const base = extractPieceBaseWithoutComplement(bucket.label, origOptionName);
+        const isCreamBase =
+            Boolean(bucket.remove) &&
+            (normalizeForPieceMatch(bucket.remove.original_option_name || '') === 'cream cheese' ||
+                normalizeForPieceMatch(bucket.label).includes('cream'));
+
+        let rewritten = null;
+        if (bucket.swap) {
+            const target = String(bucket.swap.selected_option_name || '').trim();
+            rewritten = base
+                ? `${base} ${target} [ALTERADO]`
+                : `${bucket.label} -> ${target} [ALTERADO]`;
+        } else if (bucket.remove && bucket.paidToppings.length > 0) {
+            const semLabel = isCreamBase ? '(SEM Cream Cheese)' : '(SEM complemento)';
+            const toppingsStr = bucket.paidToppings
+                .map((t) => `+ ${String(t.selected_option_name || '').trim()}`)
+                .filter((s) => s !== '+')
+                .join(' ');
+            rewritten = base
+                ? `${base} ${semLabel} ${toppingsStr} [ALTERADO]`
+                : `${bucket.label} ${semLabel} ${toppingsStr} [ALTERADO]`;
+        } else if (bucket.remove) {
+            const semLabel = isCreamBase ? '(SEM Cream Cheese)' : '(SEM complemento)';
+            rewritten = base
+                ? `${base} ${semLabel} [ALTERADO]`
+                : `${bucket.label} ${semLabel} [ALTERADO]`;
+        } else if (bucket.paidToppings.length > 0) {
+            const toppingsStr = bucket.paidToppings
+                .map((t) => `+ ${String(t.selected_option_name || '').trim()}`)
+                .filter((s) => s !== '+')
+                .join(' ');
+            rewritten = `${bucket.label} ${toppingsStr} [ALTERADO]`;
+        }
+
+        if (rewritten) {
+            rawPieces[matchIdx] = { text: rewritten.replace(/\s+/g, ' ').trim(), highlighted: true };
+            usedIndices.add(matchIdx);
+        }
+    }
+
+    // 2) Aplica legumes removidos/pausados do Yakisoba inline nos ingredientes
+    for (const c of yakisobaRemovedVeggies) {
+        const veg = String(c.selected_option_name || '').trim();
+        const normVeg = normalizeForPieceMatch(veg);
+        if (!normVeg) continue;
+
+        let matched = false;
+        for (let i = 0; i < rawPieces.length; i++) {
+            const pieceText = rawPieces[i].text;
+            const normPiece = normalizeForPieceMatch(pieceText);
+            if (normPiece === normVeg) {
+                rawPieces[i] = { text: `SEM ${veg} [ALTERADO]`, highlighted: true };
+                matched = true;
+                break;
+            }
+            // Ex.: "cenoura e molho especial da casa (contém molho de ostra)"
+            const splitMatch = pieceText.match(/^(.+?)\s+e\s+(.+)$/i);
+            if (splitMatch && normalizeForPieceMatch(splitMatch[1]) === normVeg) {
+                rawPieces.splice(
+                    i,
+                    1,
+                    { text: `SEM ${veg} [ALTERADO]`, highlighted: true },
+                    { text: splitMatch[2].trim(), highlighted: false }
+                );
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            pushUnmatchedBullet(`Sem ${veg}`);
+        }
+    }
+
+    // 3) Sabor do Yakisoba da Promoção destacado no topo dos ingredientes
+    const flavorPieces = [];
+    for (const c of yakisobaFlavors) {
+        const flavor = String(c.selected_option_name || '').trim();
+        if (flavor) {
+            flavorPieces.push({ text: `Sabor: ${flavor} [ALTERADO]`, highlighted: true });
+        }
+    }
+
+    // 4) Peças extras vinculadas ao combo agrupadas ao final do bloco em negrito
+    const extraKitchenPieces = [];
+    for (const c of extraPieces) {
+        const target = String(c.selected_option_name || '').trim();
+        const qty = Number(c.quantity || 1);
+        if (target && qty > 0) {
+            extraKitchenPieces.push({ text: `+ ${qty}x ${target} [EXTRA]`, highlighted: true });
+        }
+    }
+
+    const kitchenPieces = [...flavorPieces, ...rawPieces, ...extraKitchenPieces];
+
+    // 5) Preserva observação livre do item + eventuais fallbacks não casados (sem duplicar bullets aplicados inline)
+    const noteParts = [];
+    const trimmedBase = baseNotes ? String(baseNotes).trim() : '';
+    if (trimmedBase) {
+        noteParts.push(trimmedBase);
+    }
+    for (const bullet of unmatchedKitchenBullets) {
+        if (!trimmedBase || !trimmedBase.includes(bullet.replace(/^•\s*/, ''))) {
+            noteParts.push(bullet);
+        }
+    }
+
+    return {
+        kitchenPieces,
+        remainingNotes: noteParts.length > 0 ? noteParts.join('\n') : null,
+    };
+}
+
 module.exports = {
     ALLOWED_CUSTOMIZATION_TYPES,
     ALLOWED_YAKISOBA_FLAVORS,
@@ -659,6 +981,7 @@ module.exports = {
     getYakisobaRequiredProteins,
     formatCustomizationDiffLine,
     buildCustomizationDiffLines,
+    buildKitchenItemPresentation,
     validateAndPriceItemCustomizations,
     validateAddonsOnlyOrderRule,
     isEligibleHighlightCombo,

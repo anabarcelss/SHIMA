@@ -1336,6 +1336,8 @@ class OrderController extends Controller {
                                     unit_price: unitPrice,
                                     subtotal: Number((unitPrice * addedQty).toFixed(2)),
                                     notes: resolvedEditItemPrintNotes[entry.idx],
+                                    raw_notes: entry.reqItem && entry.reqItem.notes ? String(entry.reqItem.notes).trim() : null,
+                                    customizations: resolvedEditItemCustomizations[entry.idx] || [],
                                 });
                             }
                         }
@@ -2225,6 +2227,8 @@ class OrderController extends Controller {
                         unit_price: unitPrice,
                         subtotal,
                         notes: printNoteParts.join('\n') || null,
+                        raw_notes: reqItem.notes ? String(reqItem.notes).trim() : null,
+                        customizations: resolvedCustomizations || [],
                     });
                 }
 

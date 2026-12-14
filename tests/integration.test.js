@@ -5169,4 +5169,144 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             'Pedido público via QR Code na mesa deve continuar exigindo nome do cliente'
         )
     })
+
+    it('T-FE-27: Yakisoba unificado (Pequeno/Médio/Grande/Família) seleciona sabor no modal com preço dinâmico (site e PDV) e bloqueia sabor de proteína pausada', async () => {
+        const origMenuSnapshot = mockServer.state.menuItems.slice()
+        const origCatalogSnapshot = mockServer.state.catalogOptions.map((o) => ({ ...o }))
+        try {
+            mockServer.state.menuItems.length = 0
+            mockServer.state.menuItems.push(
+                {
+                    id: 601,
+                    name: 'Yakisoba Pequeno',
+                    category: 'Yakisoba',
+                    price: 24.0,
+                    stock: 40,
+                    ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial',
+                    images: [],
+                    complement_groups: [],
+                },
+                {
+                    id: 602,
+                    name: 'Yakisoba Médio',
+                    category: 'Yakisoba',
+                    price: 31.0,
+                    stock: 40,
+                    ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial',
+                    images: [],
+                    complement_groups: [],
+                },
+                {
+                    id: 603,
+                    name: 'Yakisoba Grande',
+                    category: 'Yakisoba',
+                    price: 41.0,
+                    stock: 40,
+                    ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial',
+                    images: [],
+                    complement_groups: [],
+                },
+                {
+                    id: 604,
+                    name: 'Yakisoba Família',
+                    category: 'Yakisoba',
+                    price: 65.0,
+                    stock: 30,
+                    ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial',
+                    images: [],
+                    complement_groups: [],
+                }
+            )
+
+            // 1) Cardápio do cliente exibe os 4 tamanhos e modal atualiza preço conforme sabor
+            const cardapioPage = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+            await cardapioPage.flushAsync(140)
+
+            const cardsYak = cardapioPage.document.querySelectorAll('#yakisoba article')
+            assert.equal(cardsYak.length, 4, 'Aba Yakisoba deve exibir exatamente os 4 tamanhos')
+
+            // Abre modal do Yakisoba Pequeno (base R$ 24,00 -> Carne R$ 26,00)
+            await cardsYak[0].querySelector('button').click()
+            const selSabor = cardapioPage.document.querySelector('#yakisoba_sabor_select')
+            assert.ok(selSabor, 'Modal do Yakisoba Pequeno deve exibir seletor de sabor')
+            assert.equal(selSabor.value, 'Frango')
+            assert.ok(cardapioPage.document.querySelector('#modal_preco_dinamico').textContent.includes('24,00'))
+
+            await cardapioPage.setInput('#yakisoba_sabor_select', 'Carne')
+            assert.ok(cardapioPage.document.querySelector('#modal_preco_dinamico').textContent.includes('26,00'))
+
+            await cardapioPage.document.querySelector('#confirmar_adicionais').click()
+            const carrinhoSalvo = JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho') || '[]')
+            assert.equal(carrinhoSalvo.length, 1)
+            assert.equal(carrinhoSalvo[0].precoTotal, 26)
+            assert.ok(
+                carrinhoSalvo[0].customizations.some(
+                    (c) => c.customization_type === 'yakisoba_flavor' && c.value === 'Carne'
+                )
+            )
+
+            // 2) Pausar Carne desabilita Carne e Misto no modal mas mantém Frango disponível
+            const carneOpt = mockServer.state.catalogOptions.find(
+                (o) => o.type === 'yakisoba_protein' && o.name === 'Carne'
+            )
+            carneOpt.is_active = false
+
+            const cardapioPausado = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+            await cardapioPausado.flushAsync(140)
+            const cardMedio = cardapioPausado.document.querySelectorAll('#yakisoba article')[1]
+            assert.equal(cardMedio.querySelector('button').disabled, false, 'Card deve permanecer ativo enquanto Frango estiver disponível')
+            await cardMedio.querySelector('button').click()
+            const optsSabor = Array.from(cardapioPausado.document.querySelectorAll('#yakisoba_sabor_select option'))
+            assert.equal(optsSabor.find((o) => o.textContent.includes('Frango')).disabled, false)
+            assert.equal(optsSabor.find((o) => o.textContent.includes('Carne')).disabled, true)
+            assert.equal(optsSabor.find((o) => o.textContent.includes('Misto')).disabled, true)
+
+            // 3) PDV: reativa Carne, abre Yakisoba Médio, escolhe Misto (+R$ 4 -> R$ 35,00) e salva na Mesa 10 sem cliente
+            carneOpt.is_active = true
+            const cpfAdmin = gerarCpfValido(94)
+            const adminId = mockServer.state.nextId++
+            mockServer.state.users.push({
+                id: adminId,
+                name: 'Admin Yaki PDV',
+                password: 'SenhaAdminFe27!',
+                cpf: cpfAdmin,
+                phone: '27999009494',
+                role: 'admin',
+            })
+            const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+            const pdvPage = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Yaki PDV' }) },
+            })
+            await pdvPage.flushAsync(120)
+
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.setInput('#pdvModalidade', 'dine_in')
+            await pdvPage.setInput('#pdvMesa', '10')
+            await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba Médio')
+            await pdvPage.flushAsync(30)
+            await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+
+            const pdvSaborSel = pdvPage.document.querySelector('#pdvYakisobaSaborSelect')
+            assert.ok(pdvSaborSel, 'Modal PDV do Yakisoba Médio deve exibir seletor de sabor')
+            await pdvPage.setInput('#pdvYakisobaSaborSelect', 'Misto')
+            assert.ok(pdvPage.document.querySelector('#pdvItemSubtotal').textContent.includes('35,00'))
+            await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+            await pdvPage.document.querySelector('#btnPdvSalvarMesaAberto').click()
+            await pdvPage.flushAsync(140)
+
+            const pedMesa10 = mockServer.state.orders.find((o) => String(o.table_number) === '10')
+            assert.ok(pedMesa10, 'Pedido de Yakisoba Médio Misto na Mesa 10 deve ser salvo')
+            assert.equal(Number(pedMesa10.total_amount), 35.0)
+        } finally {
+            mockServer.state.menuItems.length = 0
+            mockServer.state.menuItems.push(...origMenuSnapshot)
+            mockServer.state.catalogOptions.length = 0
+            mockServer.state.catalogOptions.push(...origCatalogSnapshot)
+        }
+    })
 })

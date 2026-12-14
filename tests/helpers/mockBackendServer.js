@@ -1911,6 +1911,21 @@ async function createMockBackendServer(initialOptions = {}) {
                                 cUnit = Number(optObj.price || 1)
                                 cSub = Number((cUnit * cQty).toFixed(2))
                                 extraUnitCust = Number((extraUnitCust + cSub).toFixed(2))
+                            } else if (ctype === 'yakisoba_flavor') {
+                                const normCat = normalizarSemAcentoMock(menu.category || '')
+                                const normName = normalizarSemAcentoMock(menu.name || '')
+                                const normFlav = normalizarSemAcentoMock(c.value || c.selected_option_name || '')
+                                if ((normCat === 'yakisoba' || normCat === 'yakisobas') && !normName.includes('familia')) {
+                                    if (normName.includes('pequeno') && (normFlav === 'carne' || normFlav === 'misto')) {
+                                        cUnit = 2.0
+                                    } else if ((normName.includes('medio') || normName.includes('grande')) && normFlav === 'carne') {
+                                        cUnit = 2.0
+                                    } else if ((normName.includes('medio') || normName.includes('grande')) && normFlav === 'misto') {
+                                        cUnit = 4.0
+                                    }
+                                    cSub = Number(cUnit.toFixed(2))
+                                    extraUnitCust = Number((extraUnitCust + cSub).toFixed(2))
+                                }
                             }
                             custsSalvas.push({
                                 group_id: grp ? grp.id : null,

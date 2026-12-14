@@ -172,12 +172,54 @@ function ehPromoYakisoba(item) {
     return (cat === 'promocoes' || cat === 'promocao') && nome.startsWith('yakisoba')
 }
 
+function ehYakisobaUnificado(item) {
+    if (!ehYakisobaPuro(item)) return false
+    const nome = normalizarTexto(item.name)
+    if (nome.includes('frango') || nome.includes('carne') || nome.includes('misto')) {
+        return false
+    }
+    return (
+        nome.includes('pequeno') ||
+        nome.includes('medio') ||
+        nome.includes('grande') ||
+        nome.includes('familia')
+    )
+}
+
+function ehYakisobaComSaborNoModal(item) {
+    return ehPromoYakisoba(item) || ehYakisobaUnificado(item)
+}
+
+function obterAdicionalSaborYakisoba(item, sabor) {
+    if (!ehYakisobaUnificado(item)) return 0
+    const s = normalizarTexto(sabor)
+    if (!s || s === 'frango') return 0
+    const nome = normalizarTexto(item.name)
+    if (nome.includes('familia')) return 0
+    if (nome.includes('pequeno')) {
+        return s === 'carne' || s === 'misto' ? 2.0 : 0
+    }
+    if (nome.includes('medio') || nome.includes('grande')) {
+        if (s === 'carne') return 2.0
+        if (s === 'misto') return 4.0
+    }
+    return 0
+}
+
 function obterProteinaPausadaYakisoba(item) {
     const proteinas = obterOpcoesPorTipo('yakisoba_protein', false)
     const pausadas = new Map(
         proteinas.filter((p) => p.is_active === false).map((p) => [normalizarTexto(p.name), p.name])
     )
     if (pausadas.size === 0) return null
+
+    if (ehYakisobaComSaborNoModal(item)) {
+        const ativas = proteinas.filter((p) => p.is_active !== false)
+        if (proteinas.length > 0 && ativas.length === 0) {
+            return 'Frango/Carne'
+        }
+        return null
+    }
 
     if (ehYakisobaPuro(item)) {
         const nome = normalizarTexto(item.name)
@@ -191,13 +233,6 @@ function obterProteinaPausadaYakisoba(item) {
             return pausadas.get('carne') || null
         }
         return null
-    }
-
-    if (ehPromoYakisoba(item)) {
-        const ativas = proteinas.filter((p) => p.is_active !== false)
-        if (proteinas.length > 0 && ativas.length === 0) {
-            return 'Frango/Carne'
-        }
     }
 
     return null
@@ -377,6 +412,13 @@ function calcularExtrasAtuaisModal() {
                     : (opt ? Number(opt.price || 1) : 1)
                 totalExtras += unitPrice * pieceCount
             }
+        }
+    }
+
+    if (MODAL_YAKISOBA && !MODAL_YAKISOBA.hidden && itemEmSelecao && itemEmSelecao.rawItem) {
+        const selSabor = MODAL_YAKISOBA.querySelector('#yakisoba_sabor_select')
+        if (selSabor && selSabor.value) {
+            totalExtras += obterAdicionalSaborYakisoba(itemEmSelecao.rawItem, selSabor.value)
         }
     }
 
@@ -561,7 +603,7 @@ function renderizarModalPersonalizacao(item) {
             const legumes = obterOpcoesPorTipo('yakisoba_vegetable', false)
             const proteinas = obterOpcoesPorTipo('yakisoba_protein', false)
 
-            if (ehYakPromo) {
+            if (ehYakisobaComSaborNoModal(rawItem)) {
                 const h4Sabor = document.createElement('h4')
                 h4Sabor.textContent = 'Sabor do Yakisoba (obrigatório)'
                 MODAL_YAKISOBA.appendChild(h4Sabor)
@@ -570,7 +612,7 @@ function renderizarModalPersonalizacao(item) {
                     proteinas.filter((p) => p.is_active === false).map((p) => normalizarTexto(p.name))
                 )
                 const selSabor = document.createElement('select')
-                selSabor.id = 'yakisoba_sabor_select'
+                selSabor.setAttribute('id', 'yakisoba_sabor_select')
                 selSabor.className = 'grupo__select'
 
                 const sabores = [
@@ -578,19 +620,33 @@ function renderizarModalPersonalizacao(item) {
                     { nome: 'Carne', req: ['carne'] },
                     { nome: 'Misto', req: ['frango', 'carne'] },
                 ]
+                const precoBaseYak = Number(item.precoBase || (rawItem && rawItem.price) || 0)
+                const ehUnificado = ehYakisobaUnificado(rawItem)
                 let primeiroDisponivel = ''
                 for (const s of sabores) {
                     const bloqueado = s.req.some((r) => pausadasProt.has(r))
+                    const extraSabor = obterAdicionalSaborYakisoba(rawItem, s.nome)
+                    const precoSabor = Number((precoBaseYak + extraSabor).toFixed(2))
                     const optEl = document.createElement('option')
                     optEl.value = bloqueado ? '' : s.nome
                     optEl.disabled = bloqueado
-                    optEl.textContent = bloqueado ? `${s.nome} (Indisponível hoje)` : s.nome
+                    if (bloqueado) {
+                        optEl.textContent = `${s.nome} (Indisponível hoje)`
+                    } else if (ehUnificado) {
+                        optEl.textContent =
+                            extraSabor > 0
+                                ? `${s.nome} (${formatarMoeda(precoSabor)} | +${formatarMoeda(extraSabor)})`
+                                : `${s.nome} (${formatarMoeda(precoSabor)})`
+                    } else {
+                        optEl.textContent = s.nome
+                    }
                     selSabor.appendChild(optEl)
                     if (!bloqueado && !primeiroDisponivel) {
                         primeiroDisponivel = s.nome
                     }
                 }
                 selSabor.value = primeiroDisponivel
+                selSabor.addEventListener('change', atualizarPrecoDinamicoModal)
                 MODAL_YAKISOBA.appendChild(selSabor)
             }
 
@@ -627,7 +683,7 @@ function renderizarModalPersonalizacao(item) {
         }
     }
 
-    // 3) Adicionais extras por peça (escondido nos 9 Yakisobas puros; sem molhos/gengibre/wasabi)
+    // 3) Adicionais extras por peça (escondido nos Yakisobas puros; sem molhos/gengibre/wasabi)
     if (MODAL_ADICIONAIS_PECA) {
         MODAL_ADICIONAIS_PECA.replaceChildren()
         if (!ehYakPuro && complementosAtivos.length > 0) {
@@ -808,11 +864,17 @@ if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
                     mostrarAvisoCardapio(MODAL_ERRO, 'Selecione um sabor disponível para o Yakisoba.')
                     return
                 }
+                const extraSabor = obterAdicionalSaborYakisoba(rawItem, selSabor.value)
+                totalExtras += extraSabor
                 customizations.push({
                     customization_type: 'yakisoba_flavor',
                     value: selSabor.value,
                 })
-                customizationsResumo.push(`Sabor: ${selSabor.value}`)
+                customizationsResumo.push(
+                    extraSabor > 0
+                        ? `Sabor: ${selSabor.value} (+${formatarMoeda(extraSabor)})`
+                        : `Sabor: ${selSabor.value}`
+                )
             }
 
             const checksLegumes = MODAL_YAKISOBA.querySelectorAll('input.yakisoba__legume-check')

@@ -855,21 +855,56 @@ function ehPromoYakisobaPdv(item) {
     return (cat === 'promocoes' || cat === 'promocao') && nome.startsWith('yakisoba')
 }
 
+function ehYakisobaUnificadoPdv(item) {
+    if (!ehYakisobaPuroPdv(item)) return false
+    const nome = normalizarTextoPdv(item.name)
+    if (nome.includes('frango') || nome.includes('carne') || nome.includes('misto')) {
+        return false
+    }
+    return (
+        nome.includes('pequeno') ||
+        nome.includes('medio') ||
+        nome.includes('grande') ||
+        nome.includes('familia')
+    )
+}
+
+function ehYakisobaComSaborNoModalPdv(item) {
+    return ehPromoYakisobaPdv(item) || ehYakisobaUnificadoPdv(item)
+}
+
+function obterAdicionalSaborYakisobaPdv(item, sabor) {
+    if (!ehYakisobaUnificadoPdv(item)) return 0
+    const s = normalizarTextoPdv(sabor)
+    if (!s || s === 'frango') return 0
+    const nome = normalizarTextoPdv(item.name)
+    if (nome.includes('familia')) return 0
+    if (nome.includes('pequeno')) {
+        return s === 'carne' || s === 'misto' ? 2.0 : 0
+    }
+    if (nome.includes('medio') || nome.includes('grande')) {
+        if (s === 'carne') return 2.0
+        if (s === 'misto') return 4.0
+    }
+    return 0
+}
+
 function obterProteinaPausadaYakisobaPdv(item) {
     const proteinas = obterOpcoesPdvPorTipo('yakisoba_protein', false)
     const pausadas = new Map(
         proteinas.filter((p) => p.is_active === false).map((p) => [normalizarTextoPdv(p.name), p.name])
     )
     if (pausadas.size === 0) return null
+    if (ehYakisobaComSaborNoModalPdv(item)) {
+        const ativas = proteinas.filter((p) => p.is_active !== false)
+        if (proteinas.length > 0 && ativas.length === 0) return 'Frango/Carne'
+        return null
+    }
     if (ehYakisobaPuroPdv(item)) {
         const nome = normalizarTextoPdv(item.name)
         if (nome.includes('misto')) return pausadas.get('frango') || pausadas.get('carne') || null
         if (nome.includes('frango')) return pausadas.get('frango') || null
         if (nome.includes('carne')) return pausadas.get('carne') || null
-    }
-    if (ehPromoYakisobaPdv(item)) {
-        const ativas = proteinas.filter((p) => p.is_active !== false)
-        if (proteinas.length > 0 && ativas.length === 0) return 'Frango/Carne'
     }
     return null
 }
@@ -1083,6 +1118,12 @@ function calcularExtraGruposModalPdv() {
             }
         }
     }
+    if (PDV_ITEM_YAKISOBA && PDV_ITEM_YAKISOBA_SECTION && !PDV_ITEM_YAKISOBA_SECTION.hidden && itemPdvEmEdicao && itemPdvEmEdicao.item) {
+        const selSabor = PDV_ITEM_YAKISOBA.querySelector('#pdvYakisobaSaborSelect')
+        if (selSabor && selSabor.value) {
+            extraUnit += obterAdicionalSaborYakisobaPdv(itemPdvEmEdicao.item, selSabor.value)
+        }
+    }
     return Number(extraUnit.toFixed(2))
 }
 
@@ -1291,12 +1332,14 @@ function abrirModalItemPdv(origemTipo, item) {
             PDV_ITEM_YAKISOBA_SECTION.hidden = false
             const legumes = obterOpcoesPdvPorTipo('yakisoba_vegetable', false)
             const proteinas = obterOpcoesPdvPorTipo('yakisoba_protein', false)
-            if (ehYakPromo) {
+            if (ehYakisobaComSaborNoModalPdv(item)) {
                 const pausadasProt = new Set(
                     proteinas.filter((p) => p.is_active === false).map((p) => normalizarTextoPdv(p.name))
                 )
                 const selSabor = document.createElement('select')
-                selSabor.id = 'pdvYakisobaSaborSelect'
+                selSabor.setAttribute('id', 'pdvYakisobaSaborSelect')
+                const precoBasePdv = Number(item.price || 0)
+                const ehUnifPdv = ehYakisobaUnificadoPdv(item)
                 let primeiroDisp = ''
                 for (const s of [
                     { nome: 'Frango', req: ['frango'] },
@@ -1304,14 +1347,26 @@ function abrirModalItemPdv(origemTipo, item) {
                     { nome: 'Misto', req: ['frango', 'carne'] },
                 ]) {
                     const bloq = s.req.some((r) => pausadasProt.has(r))
+                    const extraSabor = obterAdicionalSaborYakisobaPdv(item, s.nome)
+                    const precoSabor = Number((precoBasePdv + extraSabor).toFixed(2))
                     const oEl = document.createElement('option')
                     oEl.value = bloq ? '' : s.nome
                     oEl.disabled = bloq
-                    oEl.textContent = bloq ? `${s.nome} (Indisponível)` : `Sabor: ${s.nome}`
+                    if (bloq) {
+                        oEl.textContent = `${s.nome} (Indisponível)`
+                    } else if (ehUnifPdv) {
+                        oEl.textContent =
+                            extraSabor > 0
+                                ? `Sabor: ${s.nome} (${formatarMoeda(precoSabor)} | +${formatarMoeda(extraSabor)})`
+                                : `Sabor: ${s.nome} (${formatarMoeda(precoSabor)})`
+                    } else {
+                        oEl.textContent = `Sabor: ${s.nome}`
+                    }
                     selSabor.appendChild(oEl)
                     if (!bloq && !primeiroDisp) primeiroDisp = s.nome
                 }
                 selSabor.value = primeiroDisp
+                selSabor.addEventListener('change', atualizarSubtotalItemPdv)
                 PDV_ITEM_YAKISOBA.appendChild(selSabor)
             }
             const pausadosLeg = legumes.filter((l) => l.is_active === false)
@@ -1508,8 +1563,14 @@ function confirmarItemPdv() {
                 }
                 return
             }
+            const extraSabor = obterAdicionalSaborYakisobaPdv(item, selSabor.value)
+            unitExtraPrice = Number((unitExtraPrice + extraSabor).toFixed(2))
             customizations.push({ customization_type: 'yakisoba_flavor', value: selSabor.value })
-            customizationsResumo.push(`Sabor: ${selSabor.value}`)
+            customizationsResumo.push(
+                extraSabor > 0
+                    ? `Sabor: ${selSabor.value} (+${formatarMoeda(extraSabor)})`
+                    : `Sabor: ${selSabor.value}`
+            )
         }
         for (const chk of PDV_ITEM_YAKISOBA.querySelectorAll('input.pdv-yakisoba-leg-check')) {
             if (!chk.checked) {

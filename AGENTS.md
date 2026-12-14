@@ -16,6 +16,11 @@ Frontend estático do restaurante **Shima Culinária Oriental**, construído par
 - **Branches permitidas:** o agente só está autorizado a trabalhar exclusivamente em **`frontend-test`** (frontend test), **`frontend-dev`** (frontend dev) e **`backend-dev`** (backend dev).
 - Antes de qualquer alteração ou operação Git, verifique sempre a branch ativa para garantir que nenhuma modificação encoste em `backend` (prod) ou `main` (prod).
 
+## Regra Inegociável de Deploy (Proibido Deploy Automático sem Autorização Explícita)
+
+- **Regra inegociável:** o agente **NÃO fará deploy automático** (incluindo `git push` que dispare pipelines de CI/CD para a VPS, `gh run rerun` de deploy ou execução de scripts de deploy) **sem que o usuário diga explicitamente** para que o deploy seja feito.
+- Após implementar e validar localmente nos testes, aguarde sempre a autorização explícita do usuário antes de executar `push` ou acionar qualquer deploy.
+
 ## Uso Obrigatório da Skill `/grill-me` em TODOS os Prompts
 
 - **Regra inegociável de fluxo de trabalho:** a skill **`grill-me`** DEVE ser acionada em **TODOS os prompts** antes de começar qualquer implementação neste projeto (ou na integração frontend/backend).

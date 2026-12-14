@@ -10116,4 +10116,166 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             await dataSource.Customer.destroy({ where: { id: adminUser.id } }).catch(() => {});
         }
     });
+
+    it('REG-084: GET /addresses/?mine=true isola endereços do admin no checkout, POST ?include_delivery_fee=true retorna taxa e PUT /pedidos/:id atualiza delivery_address e frete ao trocar address_id', async () => {
+        const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+        const adminUser = await dataSource.Customer.create({
+            name: `Admin Addr REG084 ${suffix}`,
+            phone: `2799${String(suffix).slice(-7)}`,
+            password: 'hash_not_used_in_jwt_test',
+            cpf: null,
+            address: null,
+            role: 'admin',
+        });
+        const clientUser = await dataSource.Customer.create({
+            name: `Cliente Addr REG084 ${suffix}`,
+            phone: `2798${String(suffix).slice(-7)}`,
+            password: 'hash_not_used_in_jwt_test',
+            cpf: null,
+            address: null,
+            role: 'user',
+        });
+        const adminJwt = jwt.sign({ id: adminUser.id }, process.env.JWTSECRET, {
+            algorithm: 'HS256',
+            expiresIn: '1h',
+        });
+
+        const createdAddressIds = [];
+        const createdOrderIds = [];
+        try {
+            await withServer(async (url) => {
+                // 1) Cria endereço para o cliente e outro para o admin via POST /addresses/?include_delivery_fee=true
+                const clientAddrRes = await fetch(`${url}/addresses/?include_delivery_fee=true`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        customer_id: clientUser.id,
+                        name: 'Casa Cliente',
+                        CEP: '29055200',
+                        estado: 'ES',
+                        rua: 'Rua Aleixo Netto',
+                        numero_casa: '100',
+                        bairro: 'Praia do Canto',
+                        cidade: 'Vitória',
+                    }),
+                });
+                assert.equal(clientAddrRes.status, 201);
+                const clientAddr = await clientAddrRes.json();
+                createdAddressIds.push(clientAddr.id);
+                assert.ok(clientAddr.delivery && typeof clientAddr.delivery.covered === 'boolean');
+
+                const clientAddr2Res = await fetch(`${url}/addresses/?include_delivery_fee=true`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        customer_id: clientUser.id,
+                        name: 'Trabalho Cliente',
+                        CEP: '29060720',
+                        estado: 'ES',
+                        rua: 'Avenida Adalberto Simão Nader',
+                        numero_casa: '500',
+                        bairro: 'Jardim Camburi',
+                        cidade: 'Vitória',
+                    }),
+                });
+                assert.equal(clientAddr2Res.status, 201);
+                const clientAddr2 = await clientAddr2Res.json();
+                createdAddressIds.push(clientAddr2.id);
+
+                const adminAddrRes = await fetch(`${url}/addresses/?include_delivery_fee=true`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        name: 'Casa Admin',
+                        CEP: '29055200',
+                        estado: 'ES',
+                        rua: 'Rua Saturnino de Brito',
+                        numero_casa: '77',
+                        bairro: 'Praia do Canto',
+                        cidade: 'Vitória',
+                    }),
+                });
+                assert.equal(adminAddrRes.status, 201);
+                const adminAddr = await adminAddrRes.json();
+                createdAddressIds.push(adminAddr.id);
+                assert.equal(Number(adminAddr.customer_id), Number(adminUser.id));
+
+                // 2) GET /addresses/?mine=true&include_delivery_fee=true para admin retorna APENAS endereços do próprio admin
+                const mineRes = await fetch(`${url}/addresses/?mine=true&include_delivery_fee=true`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(mineRes.status, 200);
+                const mineList = await mineRes.json();
+                assert.ok(Array.isArray(mineList));
+                assert.equal(mineList.length, 1);
+                assert.equal(Number(mineList[0].id), Number(adminAddr.id));
+                assert.equal(Number(mineList[0].customer_id), Number(adminUser.id));
+
+                // 3) Cria pedido PDV delivery no primeiro endereço e troca para o segundo via PUT /pedidos/:id
+                const menuItem = await dataSource.Menu_item.findOne({ order: [['id', 'ASC']] });
+                assert.ok(menuItem, 'Precisa haver ao menos 1 item de cardápio');
+                const orderRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: clientUser.id,
+                        order_type: 'delivery',
+                        address_id: clientAddr.id,
+                        paid: false,
+                        skip_auto_print: true,
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(orderRes.status, 201);
+                const createdOrder = await orderRes.json();
+                createdOrderIds.push(createdOrder.id);
+                assert.ok(String(createdOrder.delivery_address || '').includes('Rua Aleixo Netto'));
+
+                // Trocar para endereço de outro cliente (adminAddr) deve bloquear com 403
+                const wrongOwnerPut = await fetch(`${url}/pedidos/${createdOrder.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'delivery',
+                        address_id: adminAddr.id,
+                        skip_auto_print: true,
+                    }),
+                });
+                assert.equal(wrongOwnerPut.status, 403);
+
+                // Trocar para o segundo endereço do mesmo cliente atualiza delivery_address e recalcula taxa/total
+                const updatePut = await fetch(`${url}/pedidos/${createdOrder.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'delivery',
+                        address_id: clientAddr2.id,
+                        skip_auto_print: true,
+                    }),
+                });
+                assert.equal(updatePut.status, 200);
+
+                const reloadedOrder = await dataSource.Order.findByPk(createdOrder.id);
+                assert.equal(Number(reloadedOrder.address_id), Number(clientAddr2.id));
+                assert.ok(
+                    String(reloadedOrder.delivery_address || '').includes('Jardim Camburi'),
+                    `delivery_address deveria refletir o novo endereço, obtido: ${reloadedOrder.delivery_address}`
+                );
+                if (clientAddr2.delivery && clientAddr2.delivery.covered) {
+                    assert.equal(Number(reloadedOrder.delivery_fee), Number(clientAddr2.delivery.fee));
+                }
+            });
+        } finally {
+            for (const oid of createdOrderIds) {
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            for (const aid of createdAddressIds) {
+                await dataSource.Address.destroy({ where: { id: aid } }).catch(() => {});
+            }
+            await dataSource.Customer.destroy({ where: { id: clientUser.id } }).catch(() => {});
+            await dataSource.Customer.destroy({ where: { id: adminUser.id } }).catch(() => {});
+        }
+    });
 });

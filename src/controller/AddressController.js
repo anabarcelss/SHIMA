@@ -64,12 +64,13 @@ class AddressController extends Controller {
         return result;
     }
 
-    // Admin visualiza todos os endereços; cliente comum visualiza apenas os próprios endereços
+    // Admin visualiza todos os endereços (exceto quando ?mine=true); cliente comum visualiza apenas os próprios endereços
     async getAll(req, res, next) {
         try {
             const authUser = await loadAuthenticatedUser(req);
             const includeFee = String(req.query?.include_delivery_fee || '').toLowerCase() === 'true';
-            const list = authUser.role === 'admin'
+            const onlyMine = String(req.query?.mine || '').toLowerCase() === 'true';
+            const list = authUser.role === 'admin' && !onlyMine
                 ? await this.entityService.getAllRegistries({
                     pagination: req.pagination || null,
                 })
@@ -160,6 +161,12 @@ class AddressController extends Controller {
                 await this._syncCustomerAddressSummary(targetCustomerId, transaction);
                 return record;
             });
+
+            const includeFee = String(req.query?.include_delivery_fee || '').toLowerCase() === 'true';
+            if (includeFee) {
+                const [enriched] = await this._attachDeliveryFees([createdAddress]);
+                return res.status(201).json(enriched);
+            }
 
             return res.status(201).json(createdAddress);
         } catch (erro) {

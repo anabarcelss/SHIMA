@@ -1153,6 +1153,52 @@ class OrderController extends Controller {
                     if (updatePayload.order_type !== undefined) {
                         updatePayload.table_number = null;
                     }
+                    if (
+                        updatePayload.address_id !== undefined &&
+                        updatePayload.address_id !== null &&
+                        !isUnmockedModelUnderFakeTx(dataSource.Address, 'findByPk', transaction)
+                    ) {
+                        const nextAddress = await dataSource.Address.findByPk(updatePayload.address_id, {
+                            transaction,
+                        });
+                        if (!nextAddress) {
+                            throw new RequisicaoIncorreta('Endereço não encontrado');
+                        }
+                        const targetOrderCustomerId =
+                            updatePayload.customer_id !== undefined
+                                ? Number(updatePayload.customer_id)
+                                : Number(existing.customer_id);
+                        if (Number(nextAddress.customer_id) !== targetOrderCustomerId) {
+                            throw new BaseError(
+                                'Acesso negado: endereço não pertence ao cliente.',
+                                403
+                            );
+                        }
+                        updatePayload.address_id = Number(nextAddress.id);
+                        updatePayload.delivery_address = formatOrderDeliveryAddress(
+                            typeof nextAddress.toJSON === 'function' ? nextAddress.toJSON() : nextAddress
+                        );
+                        if (updatePayload.delivery_fee === undefined) {
+                            const feeResolution = await deliveryFeeServices.resolveDeliveryFeeForLocation(
+                                {
+                                    cidade: nextAddress.cidade,
+                                    bairro: nextAddress.bairro,
+                                    estado: nextAddress.estado,
+                                },
+                                { transaction }
+                            );
+                            if (feeResolution.covered) {
+                                const resolvedFee = Number(Number(feeResolution.fee).toFixed(2));
+                                updatePayload.delivery_fee = resolvedFee;
+                                updatePayload.delivery_fee_to_be_arranged = false;
+                                effectiveDeliveryFee = resolvedFee;
+                            } else {
+                                updatePayload.delivery_fee = 0;
+                                updatePayload.delivery_fee_to_be_arranged = true;
+                                effectiveDeliveryFee = 0;
+                            }
+                        }
+                    }
                     if (updatePayload.delivery_fee !== undefined) {
                         const nextFee = Number(Number(updatePayload.delivery_fee).toFixed(2));
                         updatePayload.delivery_fee = nextFee;

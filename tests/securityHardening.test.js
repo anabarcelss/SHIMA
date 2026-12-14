@@ -3312,4 +3312,60 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             whatsappMod.clearWhatsAppDedupCache();
         }
     });
+
+    it('REG-084 (offline): AddressController.getAll deve respeitar ?mine=true para admin sem retornar endereços de outros clientes', async () => {
+        const AddressController = require('../src/controller/AddressController.js');
+        const dataSource = require('../src/models');
+        const controller = new AddressController();
+
+        const origFindByPk = dataSource.Customer.findByPk;
+        const origGetAll = controller.entityService.getAllRegistries;
+        const origGetByCustomer = controller.entityService.getAddressesByCustomerId;
+        let calledAll = false;
+        let calledByCustomerId = null;
+
+        dataSource.Customer.findByPk = async () => ({ id: 99, role: 'admin', name: 'Admin Teste' });
+        controller.entityService.getAllRegistries = async () => {
+            calledAll = true;
+            return [{ id: 1, customer_id: 10 }, { id: 2, customer_id: 99 }];
+        };
+        controller.entityService.getAddressesByCustomerId = async (cid) => {
+            calledByCustomerId = cid;
+            return [{ id: 2, customer_id: 99 }];
+        };
+
+        try {
+            let statusCode = null;
+            let body = null;
+            const res = {
+                status(code) {
+                    statusCode = code;
+                    return this;
+                },
+                json(payload) {
+                    body = payload;
+                    return this;
+                },
+            };
+            const req = {
+                user: { id: 99 },
+                query: { mine: 'true' },
+            };
+            let nextErr = null;
+            await controller.getAll(req, res, (err) => {
+                nextErr = err;
+            });
+
+            assert.equal(nextErr, null);
+            assert.equal(statusCode, 200);
+            assert.equal(calledAll, false);
+            assert.equal(calledByCustomerId, 99);
+            assert.equal(body.length, 1);
+            assert.equal(body[0].customer_id, 99);
+        } finally {
+            dataSource.Customer.findByPk = origFindByPk;
+            controller.entityService.getAllRegistries = origGetAll;
+            controller.entityService.getAddressesByCustomerId = origGetByCustomer;
+        }
+    });
 });

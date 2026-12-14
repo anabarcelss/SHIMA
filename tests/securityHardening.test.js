@@ -953,7 +953,7 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         const { MENU_ITEMS } = menuSeeder;
         const { TARGET_ITEMS } = syncMigration;
 
-        assert.equal(MENU_ITEMS.length, 46);
+        assert.equal(MENU_ITEMS.length, 41);
         assert.equal(TARGET_ITEMS.length, 16);
 
         const entradas = TARGET_ITEMS.filter((i) => i.category === 'Entradas');
@@ -991,9 +991,9 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         assert.ok(guarana15.description.includes('Guaraná Antarctica'));
         assert.ok(guaranaLata.description.includes('Guaraná Antarctica'));
 
-        // Simula banco em produção contendo apenas os 26 itens iniciais (sem Entradas nem Bebidas)
+        // Simula banco em produção contendo apenas os 21 itens iniciais (sem Entradas nem Bebidas)
         let nextId = 1;
-        const dbRows = MENU_ITEMS.slice(0, 26).map((item) => ({
+        const dbRows = MENU_ITEMS.slice(0, 21).map((item) => ({
             id: nextId++,
             ...item,
             stock: 17,
@@ -1026,17 +1026,17 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             },
         };
 
-        // 1ª execução: insere exatamente os 16 itens faltantes sem alterar stock dos 26 existentes
+        // 1ª execução: insere exatamente os 16 itens faltantes sem alterar stock dos 21 existentes
         await syncMigration.up(mockQueryInterface);
         assert.equal(bulkInsertCalls.length, 1);
         assert.equal(bulkInsertCalls[0].length, 16);
-        assert.equal(dbRows.length, 42);
-        assert.ok(dbRows.slice(0, 26).every((r) => r.stock === 17));
+        assert.equal(dbRows.length, 37);
+        assert.ok(dbRows.slice(0, 21).every((r) => r.stock === 17));
 
         // 2ª execução (idempotência): não duplica nenhum registro e preserva stock
         await syncMigration.up(mockQueryInterface);
         assert.equal(bulkInsertCalls.length, 1);
-        assert.equal(dbRows.length, 42);
+        assert.equal(dbRows.length, 37);
         assert.equal(bulkUpdateCalls.length, 16);
     });
 

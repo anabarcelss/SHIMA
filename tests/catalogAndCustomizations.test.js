@@ -729,4 +729,118 @@ describe('Catálogo Unificado, Complementos, Yakisoba, Adicionais Avulsos e Dest
         assert.ok(fallbackRes.remainingNotes.includes('• 5 Joy Cream Cheese -> + Doritos'));
         assert.equal(fallbackRes.remainingNotes.includes('R$'), false);
     });
+
+    it('CAT-11: Yakisoba unificado (Pequeno/Médio/Grande/Família) calcula preço por sabor no servidor, exige sabor, respeita pausa de proteína e migration arquiva legados com histórico', async () => {
+        const {
+            getYakisobaFlavorExtraPrice,
+            validateAndPriceItemCustomizations,
+            buildKitchenItemPresentation,
+        } = require('../src/cfg/customizationRules.js');
+        const unifyMigration = require('../src/migrations/20261213220000-unify-yakisoba-sizes.js');
+
+        const opts = buildMockCatalog();
+        const yakPeq = { id: 101, name: 'Yakisoba Pequeno', category: 'Yakisoba', price: 24.0 };
+        const yakMed = { id: 102, name: 'Yakisoba Médio', category: 'Yakisoba', price: 31.0 };
+        const yakGra = { id: 103, name: 'Yakisoba Grande', category: 'Yakisoba', price: 41.0 };
+        const yakFam = { id: 104, name: 'Yakisoba Família', category: 'Yakisoba', price: 65.0 };
+
+        // 1) Tabela oficial de preços extras por tamanho e sabor
+        assert.equal(getYakisobaFlavorExtraPrice(yakPeq, 'Frango'), 0);
+        assert.equal(getYakisobaFlavorExtraPrice(yakPeq, 'Carne'), 2);
+        assert.equal(getYakisobaFlavorExtraPrice(yakPeq, 'Misto'), 2);
+        assert.equal(getYakisobaFlavorExtraPrice(yakMed, 'Frango'), 0);
+        assert.equal(getYakisobaFlavorExtraPrice(yakMed, 'Carne'), 2);
+        assert.equal(getYakisobaFlavorExtraPrice(yakMed, 'Misto'), 4);
+        assert.equal(getYakisobaFlavorExtraPrice(yakGra, 'Frango'), 0);
+        assert.equal(getYakisobaFlavorExtraPrice(yakGra, 'Carne'), 2);
+        assert.equal(getYakisobaFlavorExtraPrice(yakGra, 'Misto'), 4);
+        assert.equal(getYakisobaFlavorExtraPrice(yakFam, 'Misto'), 0);
+
+        // 2) Exige sabor nos 4 tamanhos unificados
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: yakPeq,
+                    groups: [],
+                    rawCustomizations: [],
+                    catalogOptions: opts,
+                }),
+            /Selecione o sabor do Yakisoba/i
+        );
+
+        // 3) Valida preço final + diffLine (com +R$ na entrega e sem R$ na cozinha)
+        const resMedMisto = validateAndPriceItemCustomizations({
+            menuItem: yakMed,
+            groups: [],
+            rawCustomizations: [
+                { customization_type: 'yakisoba_flavor', value: 'Misto' },
+                { customization_type: 'yakisoba_remove_veg', option_name: 'Brócolis' },
+            ],
+            catalogOptions: opts,
+        });
+        assert.equal(resMedMisto.unitExtraPrice, 4.0);
+        assert.ok(resMedMisto.diffLines.includes('Sabor: Misto (+R$ 4,00)'));
+
+        const kitchenView = buildKitchenItemPresentation(
+            unifyMigration.UNIFIED_YAKISOBA_ITEMS[1].ingredients,
+            resMedMisto.resolvedCustomizations,
+            null
+        );
+        assert.deepEqual(kitchenView.kitchenPieces[0], { text: 'Sabor: Misto [ALTERADO]', highlighted: true });
+        assert.ok(kitchenView.kitchenPieces.some((p) => p.text === 'SEM Brócolis [ALTERADO]' && p.highlighted));
+        assert.equal(kitchenView.kitchenPieces.some((p) => p.text.includes('R$')), false);
+
+        // 4) Migration idempotente: insere 4 tamanhos, remove legado sem pedido e arquiva legado com histórico
+        const dbRows = [
+            { id: 13, name: 'Yakisoba de Frango (Médio)', category: 'Yakisoba', stock: 10 },
+            { id: 14, name: 'Yakisoba de Carne (Médio)', category: 'Yakisoba', stock: 10 },
+        ];
+        const referencedIds = new Set([13]); // id 13 tem pedido histórico -> deve arquivar; id 14 -> deve deletar
+        let nextId = 50;
+        const mockQi = {
+            sequelize: {
+                async query(sql) {
+                    if (sql.includes('SELECT id, name, category FROM menu_items')) {
+                        return [dbRows.map((r) => ({ id: r.id, name: r.name, category: r.category }))];
+                    }
+                    if (sql.includes('LEFT JOIN orders')) {
+                        return [
+                            dbRows
+                                .filter((r) => unifyMigration.LEGACY_YAKISOBA_NAMES.includes(r.name) && !referencedIds.has(r.id))
+                                .map((r) => ({ id: r.id })),
+                        ];
+                    }
+                    return [[]];
+                },
+            },
+            async bulkInsert(table, rows) {
+                assert.equal(table, 'menu_items');
+                for (const r of rows) dbRows.push({ id: nextId++, ...r });
+            },
+            async bulkUpdate(table, values, where) {
+                assert.equal(table, 'menu_items');
+                const ids = Array.isArray(where.id) ? where.id : [where.id];
+                for (const r of dbRows) {
+                    if (ids.includes(r.id)) Object.assign(r, values);
+                }
+            },
+            async bulkDelete(table, where) {
+                assert.equal(table, 'menu_items');
+                const ids = new Set(Array.isArray(where.id) ? where.id : [where.id]);
+                for (let i = dbRows.length - 1; i >= 0; i--) {
+                    if (ids.has(dbRows[i].id)) dbRows.splice(i, 1);
+                }
+            },
+        };
+
+        await unifyMigration.up(mockQi);
+        assert.equal(dbRows.filter((r) => r.category === 'Yakisoba').length, 4);
+        assert.equal(dbRows.some((r) => r.id === 14), false, 'Legado sem histórico deve ser removido');
+        const archived13 = dbRows.find((r) => r.id === 13);
+        assert.ok(archived13 && archived13.category === 'Yakisoba (Arquivo)' && archived13.stock === 0);
+
+        // 2ª execução idempotente não duplica
+        await unifyMigration.up(mockQi);
+        assert.equal(dbRows.filter((r) => r.category === 'Yakisoba').length, 4);
+    });
 });

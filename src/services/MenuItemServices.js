@@ -47,7 +47,7 @@ class MenuItemServices extends Services {
 
     // Inclui imagens, grupos de complementos e suporta filtro por destaque (?featured=) e busca FULLTEXT (?search=)
     async getAllRegistries({ pagination = null, featuredOnly = null, search = null, searchItemId = null } = {}) {
-        const andConditions = [];
+        const andConditions = [{ category: { [Op.ne]: 'Yakisoba (Arquivo)' } }];
         let order = [['id', 'ASC']];
 
         if (featuredOnly === true) {

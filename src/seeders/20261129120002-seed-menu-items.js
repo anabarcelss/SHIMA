@@ -1,6 +1,6 @@
 'use strict';
 
-// Cardápio oficial SHIMA (46 itens): Combos Simples, Combos Classic, Combos Premium, Yakisoba, Promoções, Temaki, Entradas e Bebidas
+// Cardápio oficial SHIMA (41 itens): Combos Simples, Combos Classic, Combos Premium, Yakisoba (4 tamanhos), Promoções, Temaki, Entradas e Bebidas
 const MENU_ITEMS = [
   // COMBOS SIMPLES
   {
@@ -116,31 +116,22 @@ const MENU_ITEMS = [
     stock: 25,
   },
 
-  // YAKISOBA — MÉDIO
+  // YAKISOBA — 4 TAMANHOS (sabor escolhido no modal: Frango, Carne ou Misto)
   {
-    name: 'Yakisoba de Frango (Médio)',
+    name: 'Yakisoba Pequeno',
     category: 'Yakisoba',
-    ingredients: 'Macarrão, frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa (contém molho de ostra)',
+    ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial da casa (sabor à escolha: frango, carne ou misto — contém molho de ostra)',
+    price: 24.0,
+    description: 'Macarrão salteado com brócolis, couve-flor, repolho, cenoura e molho especial da casa. Escolha o sabor no pedido (Frango R$ 24,00, Carne R$ 26,00 ou Misto R$ 26,00). Alérgicos: contém molho de ostra.',
+    quantity: 1,
+    stock: 45,
+  },
+  {
+    name: 'Yakisoba Médio',
+    category: 'Yakisoba',
+    ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial da casa (sabor à escolha: frango, carne ou misto — contém molho de ostra)',
     price: 31.0,
-    description: 'Macarrão salteado com frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa. Alérgicos: contém molho de ostra.',
-    quantity: 1,
-    stock: 45,
-  },
-  {
-    name: 'Yakisoba de Carne (Médio)',
-    category: 'Yakisoba',
-    ingredients: 'Macarrão, carne, brócolis, couve-flor, repolho, cenoura e molho especial da casa (contém molho de ostra)',
-    price: 33.0,
-    description: 'Macarrão salteado com carne, brócolis, couve-flor, repolho, cenoura e molho especial da casa. Alérgicos: contém molho de ostra.',
-    quantity: 1,
-    stock: 45,
-  },
-  {
-    name: 'Yakisoba Misto (Médio)',
-    category: 'Yakisoba',
-    ingredients: 'Macarrão, carne, frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa (contém molho de ostra)',
-    price: 35.0,
-    description: 'Macarrão salteado com carne, frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa. Alérgicos: contém molho de ostra.',
+    description: 'Macarrão salteado com brócolis, couve-flor, repolho, cenoura e molho especial da casa. Escolha o sabor no pedido (Frango R$ 31,00, Carne R$ 33,00 ou Misto R$ 35,00). Alérgicos: contém molho de ostra.',
     quantity: 1,
     stock: 45,
   },
@@ -153,32 +144,12 @@ const MENU_ITEMS = [
     quantity: 1,
     stock: 40,
   },
-
-  // YAKISOBA — GRANDE
   {
-    name: 'Yakisoba de Frango (Grande)',
+    name: 'Yakisoba Grande',
     category: 'Yakisoba',
-    ingredients: 'Macarrão, frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa (contém molho de ostra)',
+    ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial da casa (sabor à escolha: frango, carne ou misto — contém molho de ostra)',
     price: 41.0,
-    description: 'Macarrão salteado com frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa. Alérgicos: contém molho de ostra.',
-    quantity: 1,
-    stock: 40,
-  },
-  {
-    name: 'Yakisoba de Carne (Grande)',
-    category: 'Yakisoba',
-    ingredients: 'Macarrão, carne, brócolis, couve-flor, repolho, cenoura e molho especial da casa (contém molho de ostra)',
-    price: 43.0,
-    description: 'Macarrão salteado com carne, brócolis, couve-flor, repolho, cenoura e molho especial da casa. Alérgicos: contém molho de ostra.',
-    quantity: 1,
-    stock: 40,
-  },
-  {
-    name: 'Yakisoba Misto (Grande)',
-    category: 'Yakisoba',
-    ingredients: 'Macarrão, carne, frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa (contém molho de ostra)',
-    price: 45.0,
-    description: 'Macarrão salteado com carne, frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa. Alérgicos: contém molho de ostra.',
+    description: 'Macarrão salteado com brócolis, couve-flor, repolho, cenoura e molho especial da casa. Escolha o sabor no pedido (Frango R$ 41,00, Carne R$ 43,00 ou Misto R$ 45,00). Alérgicos: contém molho de ostra.',
     quantity: 1,
     stock: 40,
   },
@@ -191,32 +162,12 @@ const MENU_ITEMS = [
     quantity: 1,
     stock: 35,
   },
-
-  // YAKISOBA — FAMÍLIA
   {
-    name: 'Yakisoba de Frango (Família)',
+    name: 'Yakisoba Família',
     category: 'Yakisoba',
-    ingredients: 'Macarrão, frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa (contém molho de ostra)',
+    ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial da casa (sabor à escolha: frango, carne ou misto — contém molho de ostra)',
     price: 65.0,
-    description: 'Macarrão salteado com frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa. Alérgicos: contém molho de ostra.',
-    quantity: 1,
-    stock: 30,
-  },
-  {
-    name: 'Yakisoba de Carne (Família)',
-    category: 'Yakisoba',
-    ingredients: 'Macarrão, carne, brócolis, couve-flor, repolho, cenoura e molho especial da casa (contém molho de ostra)',
-    price: 65.0,
-    description: 'Macarrão salteado com carne, brócolis, couve-flor, repolho, cenoura e molho especial da casa. Alérgicos: contém molho de ostra.',
-    quantity: 1,
-    stock: 30,
-  },
-  {
-    name: 'Yakisoba Misto (Família)',
-    category: 'Yakisoba',
-    ingredients: 'Macarrão, carne, frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa (contém molho de ostra)',
-    price: 65.0,
-    description: 'Macarrão salteado com carne, frango, brócolis, couve-flor, repolho, cenoura e molho especial da casa. Alérgicos: contém molho de ostra.',
+    description: 'Macarrão salteado com brócolis, couve-flor, repolho, cenoura e molho especial da casa. Escolha o sabor no pedido (Frango, Carne ou Misto — R$ 65,00). Alérgicos: contém molho de ostra.',
     quantity: 1,
     stock: 30,
   },

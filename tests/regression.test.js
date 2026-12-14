@@ -1123,21 +1123,21 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         }
     });
 
-    it('REG-018: seeder oficial do cardápio SHIMA (46 itens em 8 categorias) deve ser idempotente, respeitar limites de validação e responder no GET /menu/', async () => {
+    it('REG-018: seeder oficial do cardápio SHIMA (41 itens em 8 categorias) deve ser idempotente, respeitar limites de validação e responder no GET /menu/', async () => {
         const menuSeeder = require('../src/seeders/20261129120002-seed-menu-items.js');
         const { MENU_ITEMS } = menuSeeder;
 
-        assert.equal(MENU_ITEMS.length, 46);
-        assert.equal(new Set(MENU_ITEMS.map((item) => item.name)).size, 46, 'Nomes do cardápio devem ser únicos');
+        assert.equal(MENU_ITEMS.length, 41);
+        assert.equal(new Set(MENU_ITEMS.map((item) => item.name)).size, 41, 'Nomes do cardápio devem ser únicos');
         assert.deepEqual(
             MENU_ITEMS.map((item) => item.price),
             [
                 45, 48, 52, 52,
                 70, 70, 75, 92,
                 82, 110, 130, 150,
-                31, 33, 35, 49,
-                41, 43, 45, 61,
-                65, 65, 65, 83,
+                24, 31, 49,
+                41, 61,
+                65, 83,
                 47, 42,
                 33,
                 12, 12, 7, 7,
@@ -1152,9 +1152,9 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 20, 20, 20, 20,
                 30, 30, 40, 40,
                 30, 50, 70, 70,
-                1, 1, 1, 1,
-                1, 1, 1, 1,
-                1, 1, 1, 1,
+                1, 1, 1,
+                1, 1,
+                1, 1,
                 1, 1,
                 10,
                 1, 1, 1, 1,
@@ -1172,7 +1172,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             'Combos Simples': 4,
             'Combos Classic': 4,
             'Combos Premium': 4,
-            Yakisoba: 9,
+            Yakisoba: 4,
             Promoções: 7,
             Temaki: 2,
             Entradas: 1,
@@ -1205,7 +1205,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 where: { name: expectedNames },
                 order: [['id', 'ASC']],
             });
-            assert.equal(dbItems.length, 46, 'Execuções repetidas do seeder não devem duplicar itens');
+            assert.equal(dbItems.length, 41, 'Execuções repetidas do seeder não devem duplicar itens');
 
             await withEphemeralServer(async (url) => {
                 const res = await fetch(`${url}/menu/`);
@@ -9954,6 +9954,164 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
             if (createdTableCustomerId) {
                 await dataSource.Customer.destroy({ where: { id: createdTableCustomerId } }).catch(() => {});
+            }
+            await dataSource.Customer.destroy({ where: { id: adminUser.id } }).catch(() => {});
+        }
+    });
+
+    it('REG-083: cardápio exibe apenas os 4 tamanhos de Yakisoba (Pequeno/Médio/Grande/Família) com sabor obrigatório e precificação server-side por sabor', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const hashedPw = await EncryptPassword('AdminReg083!');
+        const adminUser = await dataSource.Customer.create({
+            name: `Admin REG083 ${uniqueSuffix}`,
+            password: hashedPw,
+            cpf: buildValidCpf(830),
+            address: 'Rua Admin 83',
+            phone: `27983${String(Date.now()).slice(-6)}`,
+            role: 'admin',
+        });
+        const adminJwt = await generateToken({
+            id: adminUser.id,
+            cpf: adminUser.cpf,
+            role: 'admin',
+            name: adminUser.name,
+        });
+        const createdOrderIds = [];
+        const carneOpt = await dataSource.Catalog_option.findOne({
+            where: { type: 'yakisoba_protein', name: 'Carne' },
+        });
+        const origCarneActive = carneOpt ? carneOpt.is_active : true;
+
+        try {
+            await withEphemeralServer(async (url) => {
+                // 1) GET /menu/ mostra apenas os 4 tamanhos na categoria Yakisoba (sem legados nem arquivados)
+                const menuRes = await fetch(`${url}/menu/`);
+                assert.equal(menuRes.status, 200);
+                const menuList = await menuRes.json();
+                const yakis = menuList.filter((m) => m.category === 'Yakisoba');
+                const yakNames = yakis.map((m) => m.name).sort();
+                assert.deepEqual(yakNames, [
+                    'Yakisoba Família',
+                    'Yakisoba Grande',
+                    'Yakisoba Médio',
+                    'Yakisoba Pequeno',
+                ]);
+                assert.equal(
+                    menuList.some((m) => m.category === 'Yakisoba (Arquivo)'),
+                    false,
+                    'Itens arquivados não devem aparecer em GET /menu/'
+                );
+
+                const yakPeq = yakis.find((m) => m.name === 'Yakisoba Pequeno');
+                const yakMed = yakis.find((m) => m.name === 'Yakisoba Médio');
+                const yakFam = yakis.find((m) => m.name === 'Yakisoba Família');
+                assert.equal(Number(yakPeq.price), 24);
+                assert.equal(Number(yakMed.price), 31);
+                assert.equal(Number(yakFam.price), 65);
+
+                // 2) Sem sabor -> 400
+                const semSaborRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        order_type: 'dine_in',
+                        table_number: '12',
+                        paid: false,
+                        skip_auto_print: true,
+                        order_items: [{ menu_item_id: yakPeq.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(semSaborRes.status, 400);
+
+                // 3) Pequeno Misto -> R$ 26,00 | Médio Misto -> R$ 35,00 | Família Misto -> R$ 65,00
+                const pedidoRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        order_type: 'dine_in',
+                        table_number: '12',
+                        paid: false,
+                        skip_auto_print: true,
+                        order_items: [
+                            {
+                                menu_item_id: yakPeq.id,
+                                quantity: 1,
+                                customizations: [{ customization_type: 'yakisoba_flavor', value: 'Misto' }],
+                            },
+                            {
+                                menu_item_id: yakMed.id,
+                                quantity: 1,
+                                customizations: [{ customization_type: 'yakisoba_flavor', value: 'Misto' }],
+                            },
+                            {
+                                menu_item_id: yakFam.id,
+                                quantity: 1,
+                                customizations: [{ customization_type: 'yakisoba_flavor', value: 'Misto' }],
+                            },
+                        ],
+                    }),
+                });
+                assert.equal(pedidoRes.status, 201);
+                const pedidoBody = await pedidoRes.json();
+                createdOrderIds.push(pedidoBody.id);
+                assert.equal(Number(pedidoBody.total_amount), 126.0, '26 + 35 + 65 = 126,00');
+
+                // 4) Pausar Carne bloqueia Misto/Carne (400) mas libera Frango (R$ 24,00)
+                if (carneOpt) {
+                    await carneOpt.update({ is_active: false });
+                    const bloqCarne = await fetch(`${url}/pedidos/`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({
+                            origin: 'pdv',
+                            order_type: 'dine_in',
+                            table_number: '12',
+                            paid: false,
+                            skip_auto_print: true,
+                            order_items: [
+                                {
+                                    menu_item_id: yakPeq.id,
+                                    quantity: 1,
+                                    customizations: [{ customization_type: 'yakisoba_flavor', value: 'Carne' }],
+                                },
+                            ],
+                        }),
+                    });
+                    assert.equal(bloqCarne.status, 400);
+
+                    const okFrango = await fetch(`${url}/pedidos/`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({
+                            origin: 'pdv',
+                            order_type: 'dine_in',
+                            table_number: '12',
+                            paid: false,
+                            skip_auto_print: true,
+                            order_items: [
+                                {
+                                    menu_item_id: yakPeq.id,
+                                    quantity: 1,
+                                    customizations: [{ customization_type: 'yakisoba_flavor', value: 'Frango' }],
+                                },
+                            ],
+                        }),
+                    });
+                    assert.equal(okFrango.status, 201);
+                    const frangoBody = await okFrango.json();
+                    createdOrderIds.push(frangoBody.id);
+                    assert.equal(Number(frangoBody.total_amount), 24.0);
+                }
+            });
+        } finally {
+            if (carneOpt) {
+                await carneOpt.update({ is_active: origCarneActive }).catch(() => {});
+            }
+            for (const oid of createdOrderIds) {
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
             }
             await dataSource.Customer.destroy({ where: { id: adminUser.id } }).catch(() => {});
         }

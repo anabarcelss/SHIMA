@@ -45,6 +45,40 @@ function isPromoYakisobaMenuItem(menuItem) {
     return (cat === 'promocoes' || cat === 'promocao') && name.startsWith('yakisoba');
 }
 
+function isUnifiedYakisobaMenuItem(menuItem) {
+    if (!isPureYakisobaMenuItem(menuItem)) return false;
+    const normName = normalizeAddonKey(menuItem.name);
+    if (normName.includes('frango') || normName.includes('carne') || normName.includes('misto')) {
+        return false;
+    }
+    return (
+        normName.includes('pequeno') ||
+        normName.includes('medio') ||
+        normName.includes('grande') ||
+        normName.includes('familia')
+    );
+}
+
+function yakisobaNeedsFlavorSelection(menuItem) {
+    return isPromoYakisobaMenuItem(menuItem) || isUnifiedYakisobaMenuItem(menuItem);
+}
+
+function getYakisobaFlavorExtraPrice(menuItem, rawFlavor) {
+    if (!isUnifiedYakisobaMenuItem(menuItem)) return 0;
+    const flavor = normalizeYakisobaFlavor(rawFlavor);
+    if (!flavor || flavor === 'Frango') return 0;
+    const normName = normalizeAddonKey(menuItem.name);
+    if (normName.includes('familia')) return 0;
+    if (normName.includes('pequeno')) {
+        return flavor === 'Carne' || flavor === 'Misto' ? 2.0 : 0;
+    }
+    if (normName.includes('medio') || normName.includes('grande')) {
+        if (flavor === 'Carne') return 2.0;
+        if (flavor === 'Misto') return 4.0;
+    }
+    return 0;
+}
+
 function isYakisobaMenuItem(menuItem) {
     return isPureYakisobaMenuItem(menuItem) || isPromoYakisobaMenuItem(menuItem);
 }
@@ -59,19 +93,19 @@ function normalizeYakisobaFlavor(rawFlavor) {
 
 // Retorna os nomes normalizados das proteínas obrigatórias para um Yakisoba
 function getYakisobaRequiredProteins(menuItem, explicitFlavor = null) {
+    if (yakisobaNeedsFlavorSelection(menuItem)) {
+        const flavor = normalizeYakisobaFlavor(explicitFlavor);
+        if (flavor === 'Misto') return ['frango', 'carne'];
+        if (flavor === 'Frango') return ['frango'];
+        if (flavor === 'Carne') return ['carne'];
+        return [];
+    }
+
     if (isPureYakisobaMenuItem(menuItem)) {
         const normName = normalizeAddonKey(menuItem.name);
         if (normName.includes('misto')) return ['frango', 'carne'];
         if (normName.includes('frango')) return ['frango'];
         if (normName.includes('carne')) return ['carne'];
-        return [];
-    }
-
-    if (isPromoYakisobaMenuItem(menuItem)) {
-        const flavor = normalizeYakisobaFlavor(explicitFlavor);
-        if (flavor === 'Misto') return ['frango', 'carne'];
-        if (flavor === 'Frango') return ['frango'];
-        if (flavor === 'Carne') return ['carne'];
         return [];
     }
 
@@ -117,7 +151,10 @@ function formatCustomizationDiffLine(c) {
 
     if (type === 'yakisoba_flavor') {
         const flavor = String(c.selected_option_name || '').trim();
-        return flavor ? `Sabor: ${flavor}` : null;
+        if (!flavor) return null;
+        const sub = roundMoney(c.subtotal);
+        const priceSuffix = sub > 0 ? ` (+R$ ${formatMoneyBr(sub)})` : '';
+        return `Sabor: ${flavor}${priceSuffix}`;
     }
 
     if (type === 'yakisoba_remove_veg') {
@@ -432,7 +469,7 @@ function validateAndPriceItemCustomizations({
         }
 
         if (type === 'yakisoba_flavor') {
-            if (!isPromoYakisobaMenuItem(menuItem)) {
+            if (!yakisobaNeedsFlavorSelection(menuItem)) {
                 throw new RequisicaoIncorreta(
                     `O item "${menuItem?.name || ''}" não aceita seleção de sabor de Yakisoba`
                 );
@@ -442,6 +479,8 @@ function validateAndPriceItemCustomizations({
                 throw new RequisicaoIncorreta('Sabor do Yakisoba inválido (use Frango, Carne ou Misto)');
             }
             chosenYakisobaFlavor = flavor;
+            const flavorExtra = roundMoney(getYakisobaFlavorExtraPrice(menuItem, flavor));
+            unitExtraPrice = roundMoney(unitExtraPrice + flavorExtra);
             resolvedCustomizations.push({
                 group_id: null,
                 group_label: 'Yakisoba',
@@ -450,8 +489,8 @@ function validateAndPriceItemCustomizations({
                 selected_option_id: null,
                 selected_option_name: flavor,
                 quantity: 1,
-                unit_price: 0,
-                subtotal: 0,
+                unit_price: flavorExtra,
+                subtotal: flavorExtra,
             });
             continue;
         }
@@ -509,13 +548,16 @@ function validateAndPriceItemCustomizations({
                 .map((p) => [p.normalized_name, p])
         );
 
-        if (isPromoYakisobaMenuItem(menuItem) && !chosenYakisobaFlavor) {
+        if (yakisobaNeedsFlavorSelection(menuItem) && !chosenYakisobaFlavor) {
             // Se TODAS as proteínas estiverem pausadas, bloqueia mesmo sem sabor informado
             const activeProteins = indexes.byType.yakisoba_protein.filter((p) => p.is_active);
             if (indexes.byType.yakisoba_protein.length > 0 && activeProteins.length === 0) {
                 throw new RequisicaoIncorreta(
                     `"${menuItem.name}" está temporariamente indisponível porque todas as proteínas do Yakisoba estão pausadas`
                 );
+            }
+            if (isUnifiedYakisobaMenuItem(menuItem)) {
+                throw new RequisicaoIncorreta('Selecione o sabor do Yakisoba (Frango, Carne ou Misto)');
             }
         }
 
@@ -976,6 +1018,9 @@ module.exports = {
     formatMoneyBr,
     isPureYakisobaMenuItem,
     isPromoYakisobaMenuItem,
+    isUnifiedYakisobaMenuItem,
+    yakisobaNeedsFlavorSelection,
+    getYakisobaFlavorExtraPrice,
     isYakisobaMenuItem,
     normalizeYakisobaFlavor,
     getYakisobaRequiredProteins,

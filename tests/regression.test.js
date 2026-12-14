@@ -10118,6 +10118,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
     });
 
     it('REG-084: GET /addresses/?mine=true isola endereços do admin no checkout, POST ?include_delivery_fee=true retorna taxa e PUT /pedidos/:id atualiza delivery_address e frete ao trocar address_id', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
         const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
         const adminUser = await dataSource.Customer.create({
             name: `Admin Addr REG084 ${suffix}`,
@@ -10135,15 +10136,17 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             address: null,
             role: 'user',
         });
-        const adminJwt = jwt.sign({ id: adminUser.id }, process.env.JWTSECRET, {
-            algorithm: 'HS256',
-            expiresIn: '1h',
+        const adminJwt = await generateToken({
+            id: adminUser.id,
+            cpf: adminUser.cpf,
+            role: 'admin',
+            name: adminUser.name,
         });
 
         const createdAddressIds = [];
         const createdOrderIds = [];
         try {
-            await withServer(async (url) => {
+            await withEphemeralServer(async (url) => {
                 // 1) Cria endereço para o cliente e outro para o admin via POST /addresses/?include_delivery_fee=true
                 const clientAddrRes = await fetch(`${url}/addresses/?include_delivery_fee=true`, {
                     method: 'POST',

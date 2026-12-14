@@ -22,10 +22,12 @@ const BLOCO_ENDERECO_ENTREGA = document.querySelector('#bloco_endereco_entrega')
 const LISTA_ENDERECOS_PAGAMENTO = document.querySelector('#lista_enderecos_pagamento')
 const BTN_TOGGLE_NOVO_ENDERECO = document.querySelector('#btn_toggle_novo_endereco')
 const BLOCO_NOVO_ENDERECO = document.querySelector('#bloco_novo_endereco_pagamento')
+const TITULO_FORM_ENDERECO = document.querySelector('#titulo_form_endereco_pagamento')
 const INPUT_NOVO_END_NOME = document.querySelector('#novo_end_nome')
 const INPUT_NOVO_END_CEP = document.querySelector('#novo_end_cep')
 const INPUT_NOVO_END_RUA = document.querySelector('#novo_end_rua')
 const INPUT_NOVO_END_NUMERO = document.querySelector('#novo_end_numero')
+const BTN_NOVO_END_SEM_NUMERO = document.querySelector('#btn_novo_end_sem_numero')
 const INPUT_NOVO_END_BAIRRO = document.querySelector('#novo_end_bairro')
 const INPUT_NOVO_END_CIDADE = document.querySelector('#novo_end_cidade')
 const INPUT_NOVO_END_ESTADO = document.querySelector('#novo_end_estado')
@@ -76,6 +78,7 @@ let salvandoNovoEndereco = false
 let pedidoAtualId = null
 let enderecosCliente = []
 let enderecoSelecionadoId = null
+let enderecoEmEdicaoId = null
 let usuarioNaoAutenticado = false
 let sequenciaCepCheckout = 0
 
@@ -260,6 +263,11 @@ function renderizarListaEnderecos() {
     if (!Array.isArray(enderecosCliente) || enderecosCliente.length === 0) {
         const aviso = document.createElement('p')
         aviso.className = 'endereco__pagamento__aviso'
+        if (usuarioNaoAutenticado) {
+            aviso.textContent = 'Entre na sua conta para ver ou cadastrar um endereço de entrega.'
+            LISTA_ENDERECOS_PAGAMENTO.appendChild(aviso)
+            return
+        }
         aviso.textContent = 'Nenhum endereço cadastrado. Cadastre abaixo para receber seu delivery.'
         LISTA_ENDERECOS_PAGAMENTO.appendChild(aviso)
         if (BLOCO_NOVO_ENDERECO && obterTipoPedidoSelecionado() === 'delivery') {
@@ -274,6 +282,9 @@ function renderizarListaEnderecos() {
     }
 
     for (const end of enderecosCliente) {
+        const itemWrap = document.createElement('div')
+        itemWrap.className = 'endereco__pagamento__item'
+
         const label = document.createElement('label')
         label.className = 'opcao__pagamento'
 
@@ -308,19 +319,40 @@ function renderizarListaEnderecos() {
         info.appendChild(linhaEnd)
         label.appendChild(radio)
         label.appendChild(info)
-        LISTA_ENDERECOS_PAGAMENTO.appendChild(label)
+
+        const btnEditar = document.createElement('button')
+        btnEditar.type = 'button'
+        btnEditar.className = 'btn__editar__endereco'
+        btnEditar.textContent = '\u270E'
+        btnEditar.setAttribute('title', 'Editar endereço')
+        btnEditar.setAttribute('aria-label', `Editar endereço ${end.name || `#${end.id}`}`)
+        btnEditar.addEventListener('click', () => {
+            abrirEdicaoEnderecoCheckout(end)
+        })
+
+        itemWrap.appendChild(label)
+        itemWrap.appendChild(btnEditar)
+        LISTA_ENDERECOS_PAGAMENTO.appendChild(itemWrap)
     }
 }
 
-async function carregarEnderecosCliente() {
+async function carregarEnderecosCliente(fallbackEndereco) {
     try {
-        const res = await requisicaoApi('/addresses?include_delivery_fee=true', {
+        const res = await requisicaoApi('/addresses?include_delivery_fee=true&mine=true', {
             method: 'GET',
             comAuth: true,
         })
         if (!res.ok) {
             usuarioNaoAutenticado = res.status === 401
-            enderecosCliente = []
+            if (fallbackEndereco && fallbackEndereco.id && !usuarioNaoAutenticado) {
+                const existe = enderecosCliente.some((e) => Number(e.id) === Number(fallbackEndereco.id))
+                if (!existe) {
+                    enderecosCliente = [...enderecosCliente, fallbackEndereco]
+                }
+                enderecoSelecionadoId = Number(fallbackEndereco.id)
+            } else {
+                enderecosCliente = []
+            }
             renderizarListaEnderecos()
             renderizarResumo()
             return
@@ -329,20 +361,41 @@ async function carregarEnderecosCliente() {
         const lista = Array.isArray(res.dados)
             ? res.dados
             : (res.dados && Array.isArray(res.dados.data) ? res.dados.data : [])
-        enderecosCliente = lista
-        if (lista.length > 0 && !lista.some((e) => Number(e.id) === Number(enderecoSelecionadoId))) {
-            enderecoSelecionadoId = Number(lista[0].id)
+        enderecosCliente = lista.slice()
+        if (
+            fallbackEndereco &&
+            fallbackEndereco.id &&
+            !enderecosCliente.some((e) => Number(e.id) === Number(fallbackEndereco.id))
+        ) {
+            enderecosCliente.push(fallbackEndereco)
+        }
+        if (
+            enderecosCliente.length > 0 &&
+            !enderecosCliente.some((e) => Number(e.id) === Number(enderecoSelecionadoId))
+        ) {
+            enderecoSelecionadoId = Number(enderecosCliente[0].id)
         }
         renderizarListaEnderecos()
         renderizarResumo()
     } catch (_erro) {
-        enderecosCliente = []
+        if (fallbackEndereco && fallbackEndereco.id) {
+            const existe = enderecosCliente.some((e) => Number(e.id) === Number(fallbackEndereco.id))
+            if (!existe) {
+                enderecosCliente = [...enderecosCliente, fallbackEndereco]
+            }
+            enderecoSelecionadoId = Number(fallbackEndereco.id)
+        } else {
+            enderecosCliente = []
+        }
         renderizarListaEnderecos()
         renderizarResumo()
     }
 }
 
 function limparFormularioNovoEndereco() {
+    enderecoEmEdicaoId = null
+    if (TITULO_FORM_ENDERECO) TITULO_FORM_ENDERECO.textContent = 'Novo endereço (busca automática por CEP)'
+    if (BTN_SALVAR_NOVO_ENDERECO) BTN_SALVAR_NOVO_ENDERECO.textContent = 'Salvar endereço'
     if (INPUT_NOVO_END_NOME) INPUT_NOVO_END_NOME.value = ''
     if (INPUT_NOVO_END_CEP) INPUT_NOVO_END_CEP.value = ''
     if (INPUT_NOVO_END_RUA) INPUT_NOVO_END_RUA.value = ''
@@ -355,6 +408,28 @@ function limparFormularioNovoEndereco() {
     mostrarMensagemNovoEndereco('', null)
 }
 
+function abrirEdicaoEnderecoCheckout(end) {
+    if (!end || !end.id) return
+    sequenciaCepCheckout += 1
+    enderecoSelecionadoId = Number(end.id)
+    enderecoEmEdicaoId = Number(end.id)
+    if (TITULO_FORM_ENDERECO) TITULO_FORM_ENDERECO.textContent = `Editar endereço (${end.name || `#${end.id}`})`
+    if (BTN_SALVAR_NOVO_ENDERECO) BTN_SALVAR_NOVO_ENDERECO.textContent = 'Salvar alterações'
+    if (INPUT_NOVO_END_NOME) INPUT_NOVO_END_NOME.value = end.name || ''
+    if (INPUT_NOVO_END_CEP) INPUT_NOVO_END_CEP.value = end.CEP ? mascaraCep(end.CEP) : ''
+    if (INPUT_NOVO_END_RUA) INPUT_NOVO_END_RUA.value = end.rua || ''
+    if (INPUT_NOVO_END_NUMERO) INPUT_NOVO_END_NUMERO.value = end.numero_casa || ''
+    if (INPUT_NOVO_END_BAIRRO) INPUT_NOVO_END_BAIRRO.value = end.bairro || ''
+    if (INPUT_NOVO_END_CIDADE) INPUT_NOVO_END_CIDADE.value = end.cidade || ''
+    if (INPUT_NOVO_END_ESTADO) INPUT_NOVO_END_ESTADO.value = end.estado ? String(end.estado).toUpperCase() : ''
+    if (INPUT_NOVO_END_REFERENCIA) INPUT_NOVO_END_REFERENCIA.value = end.referencia || ''
+    mostrarInfoCepNovoEndereco('', null)
+    mostrarMensagemNovoEndereco('', null)
+    if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = false
+    renderizarListaEnderecos()
+    renderizarResumo()
+}
+
 async function consultarCepCheckout(cepDigitos) {
     const seqAtual = ++sequenciaCepCheckout
     mostrarInfoCepNovoEndereco('Buscando CEP...', null)
@@ -365,10 +440,10 @@ async function consultarCepCheckout(cepDigitos) {
         return
     }
     const dados = res.dados
-    if (INPUT_NOVO_END_RUA && dados.rua) INPUT_NOVO_END_RUA.value = dados.rua
-    if (INPUT_NOVO_END_BAIRRO && dados.bairro) INPUT_NOVO_END_BAIRRO.value = dados.bairro
-    if (INPUT_NOVO_END_CIDADE && dados.cidade) INPUT_NOVO_END_CIDADE.value = dados.cidade
-    if (INPUT_NOVO_END_ESTADO && dados.estado) INPUT_NOVO_END_ESTADO.value = dados.estado
+    if (INPUT_NOVO_END_RUA) INPUT_NOVO_END_RUA.value = dados.rua || ''
+    if (INPUT_NOVO_END_BAIRRO) INPUT_NOVO_END_BAIRRO.value = dados.bairro || ''
+    if (INPUT_NOVO_END_CIDADE) INPUT_NOVO_END_CIDADE.value = dados.cidade || ''
+    if (INPUT_NOVO_END_ESTADO) INPUT_NOVO_END_ESTADO.value = dados.estado ? String(dados.estado).toUpperCase() : ''
     if (INPUT_NOVO_END_REFERENCIA && !INPUT_NOVO_END_REFERENCIA.value && dados.complemento) {
         INPUT_NOVO_END_REFERENCIA.value = dados.complemento
     }
@@ -383,8 +458,21 @@ async function consultarCepCheckout(cepDigitos) {
     }
 }
 
+function formularioNovoEnderecoTemDados() {
+    const campos = [
+        INPUT_NOVO_END_CEP,
+        INPUT_NOVO_END_RUA,
+        INPUT_NOVO_END_NUMERO,
+        INPUT_NOVO_END_BAIRRO,
+        INPUT_NOVO_END_CIDADE,
+        INPUT_NOVO_END_ESTADO,
+        INPUT_NOVO_END_REFERENCIA,
+    ]
+    return campos.some((el) => el && typeof el.value === 'string' && el.value.trim() !== '')
+}
+
 async function salvarNovoEnderecoCheckout() {
-    if (salvandoNovoEndereco) return
+    if (salvandoNovoEndereco) return false
     const cep = limparDigitos(INPUT_NOVO_END_CEP ? INPUT_NOVO_END_CEP.value : '')
     const rua = INPUT_NOVO_END_RUA ? INPUT_NOVO_END_RUA.value.trim() : ''
     const numero = INPUT_NOVO_END_NUMERO ? INPUT_NOVO_END_NUMERO.value.trim() : ''
@@ -394,10 +482,19 @@ async function salvarNovoEnderecoCheckout() {
     const nome = INPUT_NOVO_END_NOME ? INPUT_NOVO_END_NOME.value.trim() : ''
     const referencia = INPUT_NOVO_END_REFERENCIA ? INPUT_NOVO_END_REFERENCIA.value.trim() : ''
 
-    if (cep.length !== 8 || !numero) {
-        mostrarMensagemNovoEndereco('Informe um CEP válido (8 dígitos) e o número do endereço.', 'erro')
-        return
+    if (nome && nome.length < 2) {
+        mostrarMensagemNovoEndereco('O apelido do endereço deve ter pelo menos 2 caracteres.', 'erro')
+        return false
     }
+
+    if (cep.length !== 8 || !numero) {
+        mostrarMensagemNovoEndereco('Informe um CEP válido (8 dígitos) e o número do endereço (ou S/N).', 'erro')
+        return false
+    }
+
+    const editandoId = Number.isInteger(Number(enderecoEmEdicaoId)) && Number(enderecoEmEdicaoId) > 0
+        ? Number(enderecoEmEdicaoId)
+        : null
 
     const corpo = {
         name: nome || 'Principal',
@@ -408,34 +505,49 @@ async function salvarNovoEnderecoCheckout() {
     if (bairro) corpo.bairro = bairro
     if (cidade) corpo.cidade = cidade
     if (estado) corpo.estado = estado
-    if (referencia) corpo.referencia = referencia
+    if (referencia) {
+        corpo.referencia = referencia
+    } else if (editandoId) {
+        corpo.referencia = null
+    }
 
     salvandoNovoEndereco = true
     if (BTN_SALVAR_NOVO_ENDERECO) BTN_SALVAR_NOVO_ENDERECO.disabled = true
     mostrarMensagemNovoEndereco('', null)
 
     try {
-        const res = await requisicaoApi('/addresses', {
-            method: 'POST',
-            comAuth: true,
-            body: corpo,
-        })
+        const res = await requisicaoApi(
+            editandoId ? `/addresses/${editandoId}` : '/addresses?include_delivery_fee=true',
+            {
+                method: editandoId ? 'PUT' : 'POST',
+                comAuth: true,
+                body: corpo,
+            }
+        )
         if (!res.ok) {
             if (res.status === 401) {
                 window.location.assign(montarUrlLoginComRedirecionamento('pagamento.html'))
-                return
+                return false
             }
             mostrarMensagemNovoEndereco(res.erro || 'Não foi possível salvar o endereço.', 'erro')
-            return
+            return false
         }
-        const criado = res.dados
-        if (criado && criado.id) {
+        const criado = editandoId ? null : res.dados
+        if (editandoId) {
+            enderecoSelecionadoId = editandoId
+        } else if (criado && criado.id) {
             enderecoSelecionadoId = Number(criado.id)
         }
         limparFormularioNovoEndereco()
         if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = true
-        await carregarEnderecosCliente()
-        mostrarMensagemPagamento('Endereço cadastrado e selecionado para entrega.', 'sucesso')
+        await carregarEnderecosCliente(criado)
+        mostrarMensagemPagamento(
+            editandoId
+                ? 'Endereço atualizado e selecionado para entrega.'
+                : 'Endereço cadastrado e selecionado para entrega.',
+            'sucesso'
+        )
+        return true
     } finally {
         salvandoNovoEndereco = false
         if (BTN_SALVAR_NOVO_ENDERECO) BTN_SALVAR_NOVO_ENDERECO.disabled = false
@@ -658,7 +770,15 @@ for (const radioTipo of RADIOS_TIPO_PEDIDO) {
 if (BTN_TOGGLE_NOVO_ENDERECO) {
     BTN_TOGGLE_NOVO_ENDERECO.addEventListener('click', () => {
         if (!BLOCO_NOVO_ENDERECO) return
+        if (enderecoEmEdicaoId !== null) {
+            limparFormularioNovoEndereco()
+            BLOCO_NOVO_ENDERECO.hidden = false
+            return
+        }
         BLOCO_NOVO_ENDERECO.hidden = !BLOCO_NOVO_ENDERECO.hidden
+        if (!BLOCO_NOVO_ENDERECO.hidden) {
+            mostrarMensagemNovoEndereco('', null)
+        }
     })
 }
 
@@ -666,6 +786,13 @@ if (BTN_CANCELAR_NOVO_ENDERECO) {
     BTN_CANCELAR_NOVO_ENDERECO.addEventListener('click', () => {
         limparFormularioNovoEndereco()
         if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = true
+    })
+}
+
+if (BTN_NOVO_END_SEM_NUMERO && INPUT_NOVO_END_NUMERO) {
+    BTN_NOVO_END_SEM_NUMERO.addEventListener('click', () => {
+        INPUT_NOVO_END_NUMERO.value = 'S/N'
+        mostrarMensagemNovoEndereco('', null)
     })
 }
 
@@ -679,6 +806,32 @@ if (INPUT_NOVO_END_CEP) {
         } else {
             sequenciaCepCheckout += 1
             mostrarInfoCepNovoEndereco('', null)
+        }
+    })
+    INPUT_NOVO_END_CEP.addEventListener('blur', () => {
+        const digitos = limparDigitos(INPUT_NOVO_END_CEP.value)
+        if (digitos.length === 8 && INPUT_NOVO_END_RUA && !INPUT_NOVO_END_RUA.value.trim()) {
+            consultarCepCheckout(digitos)
+        }
+    })
+}
+
+const INPUTS_NOVO_ENDERECO_CHECKOUT = [
+    INPUT_NOVO_END_NOME,
+    INPUT_NOVO_END_CEP,
+    INPUT_NOVO_END_RUA,
+    INPUT_NOVO_END_NUMERO,
+    INPUT_NOVO_END_BAIRRO,
+    INPUT_NOVO_END_CIDADE,
+    INPUT_NOVO_END_ESTADO,
+    INPUT_NOVO_END_REFERENCIA,
+]
+for (const campoNovoEnd of INPUTS_NOVO_ENDERECO_CHECKOUT) {
+    if (!campoNovoEnd) continue
+    campoNovoEnd.addEventListener('keydown', (evento) => {
+        if (evento.key === 'Enter') {
+            evento.preventDefault()
+            salvarNovoEnderecoCheckout()
         }
     })
 }
@@ -911,6 +1064,19 @@ async function enviarPedido(comoEncomenda) {
             'erro'
         )
         return
+    }
+    if (
+        !usuarioNaoAutenticado &&
+        tipoPedido === 'delivery' &&
+        BLOCO_NOVO_ENDERECO &&
+        !BLOCO_NOVO_ENDERECO.hidden &&
+        formularioNovoEnderecoTemDados()
+    ) {
+        const salvouNovo = await salvarNovoEnderecoCheckout()
+        if (!salvouNovo) {
+            mostrarMensagemPagamento('Finalize ou corrija o cadastro do novo endereço antes de enviar o pedido.', 'erro')
+            return
+        }
     }
     if (!usuarioNaoAutenticado && tipoPedido === 'delivery' && !obterEnderecoSelecionado()) {
         mostrarMensagemPagamento('Selecione ou cadastre um endereço de entrega para continuar.', 'erro')

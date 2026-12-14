@@ -39,8 +39,23 @@
         'CPF ou telefone e senha são obrigatórios': 'Informe seu acesso e senha para entrar.',
         'Formato de credenciais inválido': 'Dados de acesso inválidos. Confira suas informações e tente novamente.',
         'Estado inválido: informe uma sigla UF válida (ex: ES, SP)': 'Informe uma sigla de estado (UF) válida.',
+        'Estado inválido: informe entre 2 e 60 caracteres com letras': 'Informe um estado (UF) válido (ex: ES).',
+        'Rua inválida: informe entre 2 e 150 caracteres com letras': 'Informe uma rua ou logradouro válido.',
+        'Bairro inválido: informe entre 2 e 120 caracteres com letras': 'Informe um bairro válido.',
+        'Cidade inválida: informe entre 2 e 120 caracteres com letras': 'Informe uma cidade válida.',
+        'Nome do endereço inválido: informe entre 2 e 80 caracteres válidos':
+            'Informe um apelido válido para o endereço (entre 2 e 80 caracteres).',
         'Número da casa inválido': 'Informe um número de endereço válido ou "S/N".',
+        'Número da casa inválido: informe entre 1 e 20 caracteres válidos':
+            'Informe um número de endereço válido ou "S/N".',
         'Referência inválida: máximo de 255 caracteres': 'A referência deve ter no máximo 255 caracteres.',
+        'Selecione um endereço de entrega para pedidos de Delivery':
+            'Selecione ou cadastre um endereço de entrega para continuar.',
+        'Endereço não encontrado': 'Endereço não encontrado. Selecione ou cadastre outro endereço.',
+        'Acesso negado: endereço não pertence ao cliente.':
+            'O endereço selecionado não pertence à sua conta. Selecione ou cadastre um endereço válido.',
+        'Serviço ViaCEP temporariamente indisponível':
+            'Consulta automática de CEP indisponível no momento. Preencha rua, bairro, cidade e estado manualmente.',
         'A senha atual (currentPassword) é obrigatória para alterar CPF ou senha':
             'Informe a senha atual para alterar CPF ou senha.',
         'A senha atual (currentPassword) é obrigatória para alterar CPF, telefone ou senha':
@@ -603,6 +618,9 @@
                 }
                 if (/^Campo (rua|bairro|cidade|ingredients|description) inválido/.test(msgLimpa)) {
                     return 'Preencha corretamente os campos de texto obrigatórios.'
+                }
+                if (/^CEP encontrado no ViaCEP sem os seguintes campos obrigatórios completos: [a-zA-ZÀ-ÿ, ]+\. Informe-os manualmente\.$/.test(msgLimpa)) {
+                    return msgLimpa
                 }
                 if (/^O pedido #\d+ já foi liberado para entrega/.test(msgLimpa)) {
                     return 'Este pedido já foi liberado para entrega.'

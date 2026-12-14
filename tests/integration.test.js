@@ -5309,4 +5309,307 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             mockServer.state.catalogOptions.push(...origCatalogSnapshot)
         }
     })
+
+    it('T-FE-28: Adição de endereço na finalização de pedidos (checkout isola admin com ?mine=true, botão S/N, auto-save ao enviar pedido; PDV com botão + Novo endereço e auto-fill CEP sem campos vazios)', async () => {
+        // 1) Admin acessando pagamento.html NÃO deve receber endereços de outros clientes (usa ?mine=true)
+        const cpfOutro = gerarCpfValido(95)
+        const outroId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: outroId,
+            name: 'Cliente Outro TFE28',
+            password: 'SenhaOutro28!',
+            cpf: cpfOutro,
+            phone: '27999009595',
+            role: 'user',
+        })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: outroId,
+            name: 'Casa Outro',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua De Terceiro',
+            numero_casa: '999',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: null,
+        })
+
+        const cpfAdmin = gerarCpfValido(96)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Checkout TFE28',
+            password: 'SenhaAdmin28!',
+            cpf: cpfAdmin,
+            phone: '27999009696',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const itemRef = mockServer.state.menuItems[0]
+        const carrinho = [
+            {
+                menu_item_id: itemRef.id,
+                nome: itemRef.name,
+                precoUnitario: Number(itemRef.price),
+                quantidade: 1,
+            },
+        ]
+
+        const pagAdmin = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Checkout TFE28' }),
+                shima_carrinho: JSON.stringify(carrinho),
+            },
+        })
+        await pagAdmin.flushAsync(120)
+
+        const listaEndHtml = pagAdmin.document.querySelector('#lista_enderecos_pagamento').textContent
+        assert.ok(
+            !listaEndHtml.includes('Rua De Terceiro'),
+            'Checkout não deve listar endereços de outros clientes quando admin está logado'
+        )
+        assert.equal(
+            pagAdmin.document.querySelector('#bloco_novo_endereco_pagamento').hidden,
+            false,
+            'Sem endereços próprios, formulário de novo endereço deve abrir automaticamente'
+        )
+
+        // 2) Preenche CEP + clica S/N e clica direto em "Confirmar e Enviar Pedido" (auto-salva endereço e finaliza pedido)
+        await pagAdmin.setInput('#novo_end_nome', 'Minha Casa')
+        await pagAdmin.setInput('#novo_end_cep', '29055200')
+        await pagAdmin.flushAsync(80)
+        await pagAdmin.document.querySelector('#btn_novo_end_sem_numero').click()
+        assert.equal(pagAdmin.document.querySelector('#novo_end_numero').value, 'S/N')
+
+        await pagAdmin.submitForm('#form_pagamento')
+        await pagAdmin.flushAsync(180)
+
+        const endCriadoAdmin = mockServer.state.addresses.find(
+            (a) => a.customer_id === adminId && a.name === 'Minha Casa'
+        )
+        assert.ok(endCriadoAdmin, 'Endereço preenchido no checkout deve ser salvo automaticamente ao enviar pedido')
+        assert.equal(endCriadoAdmin.numero_casa, 'S/N')
+
+        const reqPedidoCheckout = [...mockServer.state.requests]
+            .reverse()
+            .find((r) => r.method === 'POST' && r.path === '/pedidos')
+        assert.ok(reqPedidoCheckout, 'Pedido deve ser enviado após salvar o novo endereço automaticamente')
+        assert.equal(Number(reqPedidoCheckout.body.address_id), Number(endCriadoAdmin.id))
+
+        // 3) PDV: botão direto #btnPdvAbrirNovoEndereco e submit apenas com CEP (sem rua/bairro preenchidos) sem enviar strings vazias
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Checkout TFE28' }) },
+        })
+        await pdvPage.flushAsync(120)
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.flushAsync(40)
+
+        const btnNovoEndPdv = pdvPage.document.querySelector('#btnPdvAbrirNovoEndereco')
+        assert.ok(btnNovoEndPdv, 'PDV deve expor botão direto + Novo endereço')
+        assert.equal(btnNovoEndPdv.disabled, true, 'Botão + Novo endereço deve começar desabilitado sem cliente')
+
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Outro TFE28')
+        await pdvPage.waitFor(
+            () => pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item').length >= 1,
+            { timeoutMs: 2000 }
+        )
+        pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(120)
+        assert.equal(btnNovoEndPdv.disabled, false, 'Botão + Novo endereço deve habilitar após selecionar cliente')
+
+        await btnNovoEndPdv.click()
+        const modalEnd = pdvPage.document.querySelector('#modalPdvNovoEndereco')
+        assert.equal(modalEnd.open, true, 'Clique em + Novo endereço deve abrir o modal de endereço')
+
+        // Simula operador digitando CEP sem aguardar preenchimento de rua/bairro/cidade (deixa vazios)
+        pdvPage.document.querySelector('#pdvEndApelido').value = 'Escritório'
+        pdvPage.document.querySelector('#pdvEndCep').value = '29055-200'
+        pdvPage.document.querySelector('#pdvEndRua').value = ''
+        pdvPage.document.querySelector('#pdvEndBairro').value = ''
+        pdvPage.document.querySelector('#pdvEndCidade').value = ''
+        pdvPage.document.querySelector('#pdvEndNumero').value = '220'
+        await pdvPage.submitForm('#formPdvNovoEndereco')
+        await pdvPage.flushAsync(120)
+
+        const reqPostAddrPdv = [...mockServer.state.requests]
+            .reverse()
+            .find((r) => r.method === 'POST' && r.path === '/addresses' && r.body.customer_id === outroId)
+        assert.ok(reqPostAddrPdv, 'PDV deve enviar POST /addresses para o cliente selecionado')
+        assert.equal(reqPostAddrPdv.body.rua, undefined, 'PDV não deve enviar rua vazia para não bloquear auto-fill ViaCEP')
+        assert.equal(reqPostAddrPdv.body.bairro, undefined, 'PDV não deve enviar bairro vazio para não bloquear auto-fill ViaCEP')
+        assert.equal(reqPostAddrPdv.body.cidade, undefined, 'PDV não deve enviar cidade vazia para não bloquear auto-fill ViaCEP')
+        assert.equal(modalEnd.open, false, 'Modal de novo endereço do PDV deve fechar após salvar com sucesso')
+
+        const novoEndPdv = mockServer.state.addresses.find(
+            (a) => a.customer_id === outroId && a.name === 'Escritório'
+        )
+        assert.ok(novoEndPdv, 'Novo endereço do cliente deve ser criado no PDV via auto-fill CEP')
+        assert.equal(
+            String(pdvPage.document.querySelector('#pdvSelectEndereco').value),
+            String(novoEndPdv.id),
+            'Novo endereço salvo no PDV deve ficar automaticamente selecionado no dropdown'
+        )
+    })
+
+    it('T-FE-29: Botão lápis à direita do endereço no PDV, Painel de Clientes (Admin + Perfil) e Pedido do Cliente (Checkout) edita o endereço selecionado via PUT /addresses/:id', async () => {
+        const cpfCli = gerarCpfValido(97)
+        const cliId = mockServer.state.nextId++
+        const addrId = mockServer.state.nextAddressId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente Lapis TFE29',
+            password: 'SenhaLapis29!',
+            cpf: cpfCli,
+            phone: '27999009797',
+            address: 'Rua Original, 10 - Centro, Vitória/ES - CEP 29010000',
+            role: 'user',
+        })
+        mockServer.state.addresses.push({
+            id: addrId,
+            customer_id: cliId,
+            name: 'Casa',
+            CEP: '29010000',
+            estado: 'ES',
+            rua: 'Rua Original',
+            numero_casa: '10',
+            bairro: 'Centro',
+            cidade: 'Vitória',
+            referencia: 'Portão verde',
+        })
+
+        const cpfAdm = gerarCpfValido(98)
+        const admId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: admId,
+            name: 'Admin Lapis TFE29',
+            password: 'SenhaAdmin29!',
+            cpf: cpfAdm,
+            phone: '27999009898',
+            role: 'admin',
+        })
+        const tokenCli = mockServer.signJwt({ id: cliId, cpf: cpfCli, role: 'user' })
+        const tokenAdm = mockServer.signJwt({ id: admId, cpf: cpfAdm, role: 'admin' })
+
+        // 1) PDV: lápis #btnPdvEditarEndereco ao lado do select edita o endereço selecionado via PUT /addresses/:id
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdm },
+            initialStorage: { shima_usuario: JSON.stringify({ id: admId, name: 'Admin Lapis TFE29' }) },
+        })
+        await pdvPage.flushAsync(120)
+        await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+        await pdvPage.flushAsync(40)
+
+        const btnLapisPdv = pdvPage.document.querySelector('#btnPdvEditarEndereco')
+        assert.ok(btnLapisPdv, 'PDV deve ter botão lápis #btnPdvEditarEndereco à direita do select')
+        assert.equal(btnLapisPdv.disabled, true, 'Lápis do PDV deve ficar desabilitado sem endereço selecionado')
+
+        await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Lapis TFE29')
+        await pdvPage.waitFor(
+            () => pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item').length >= 1,
+            { timeoutMs: 2000 }
+        )
+        pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+        await pdvPage.flushAsync(120)
+
+        assert.equal(btnLapisPdv.disabled, false, 'Lápis do PDV deve habilitar ao selecionar cliente com endereço')
+        await btnLapisPdv.click()
+        const modalEndPdv = pdvPage.document.querySelector('#modalPdvNovoEndereco')
+        assert.equal(modalEndPdv.open, true, 'Clique no lápis do PDV deve abrir o modal de edição de endereço')
+        assert.equal(pdvPage.document.querySelector('#pdvEndRua').value, 'Rua Original')
+        assert.equal(pdvPage.document.querySelector('#pdvEndNumero').value, '10')
+
+        await pdvPage.setInput('#pdvEndNumero', '25')
+        await pdvPage.submitForm('#formPdvNovoEndereco')
+        await pdvPage.flushAsync(120)
+
+        assert.equal(modalEndPdv.open, false)
+        assert.equal(mockServer.state.addresses.find((a) => a.id === addrId).numero_casa, '25')
+        assert.ok(
+            pdvPage.document.querySelector('#pdvSelectEndereco').textContent.includes('25'),
+            'Select de endereços do PDV deve refletir o número editado'
+        )
+
+        // 2) Painel de Clientes (admin.html): lápis no card do cliente abre #modalEditarEndereco mesmo com aba Endereços oculta
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdm },
+            initialStorage: { shima_usuario: JSON.stringify({ id: admId, name: 'Admin Lapis TFE29' }) },
+        })
+        await adminPage.flushAsync(140)
+        const tabClientes = adminPage.document.querySelector('[data-aba="aba_clientes"]')
+        if (tabClientes) await tabClientes.click()
+        await adminPage.flushAsync(120)
+
+        const cardCli = Array.from(adminPage.document.querySelectorAll('#listaClientes .admin__card')).find((c) =>
+            c.textContent.includes('Cliente Lapis TFE29')
+        )
+        assert.ok(cardCli, 'Card do cliente deve aparecer na aba Clientes do Admin')
+        const btnLapisAdminCli = cardCli.querySelector('.admin__btn__lapis')
+        assert.ok(btnLapisAdminCli, 'Card do cliente deve ter botão lápis à direita do endereço')
+
+        await btnLapisAdminCli.click()
+        await adminPage.flushAsync(120)
+        const modalEditEndAdmin = adminPage.document.querySelector('#modalEditarEndereco')
+        assert.equal(modalEditEndAdmin.open, true, 'Clique no lápis do Painel de Clientes deve abrir #modalEditarEndereco')
+        assert.equal(adminPage.document.querySelector('#editEnderecoId').value, String(addrId))
+        assert.equal(adminPage.document.querySelector('#editEnderecoNumero').value, '25')
+
+        await adminPage.setInput('#editEnderecoNumero', '30')
+        await adminPage.submitForm('#formEditarEndereco')
+        await adminPage.flushAsync(140)
+        assert.equal(modalEditEndAdmin.open, false)
+        assert.equal(mockServer.state.addresses.find((a) => a.id === addrId).numero_casa, '30')
+
+        // 3) Pedido do Cliente (pagamento.html): lápis à direita do endereço abre edição inline e atualiza via PUT /addresses/:id
+        const itemRef = mockServer.state.menuItems[0]
+        const pagPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCli },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: cliId, name: 'Cliente Lapis TFE29' }),
+                shima_carrinho: JSON.stringify([
+                    { menu_item_id: itemRef.id, nome: itemRef.name, precoUnitario: Number(itemRef.price), quantidade: 1 },
+                ]),
+            },
+        })
+        await pagPage.flushAsync(140)
+
+        const btnLapisCheckout = pagPage.document.querySelector('#lista_enderecos_pagamento .btn__editar__endereco')
+        assert.ok(btnLapisCheckout, 'Checkout do cliente deve exibir lápis à direita do endereço')
+        await btnLapisCheckout.click()
+        assert.equal(pagPage.document.querySelector('#bloco_novo_endereco_pagamento').hidden, false)
+        assert.equal(pagPage.document.querySelector('#novo_end_numero').value, '30')
+
+        await pagPage.setInput('#novo_end_numero', '45')
+        await pagPage.setInput('#novo_end_referencia', 'Apto 402')
+        await pagPage.document.querySelector('#btn_salvar_novo_endereco').click()
+        await pagPage.flushAsync(140)
+
+        const endFinal = mockServer.state.addresses.find((a) => a.id === addrId)
+        assert.equal(endFinal.numero_casa, '45')
+        assert.equal(endFinal.referencia, 'Apto 402')
+        assert.ok(
+            pagPage.document.querySelector('#lista_enderecos_pagamento').textContent.includes('45'),
+            'Lista de endereços do checkout deve refletir o endereço editado'
+        )
+
+        // 4) Perfil do Cliente (perfil.html): lápis à direita do endereço abre modal de edição preenchido
+        const perfilPage = loadHtmlPage('html/perfil.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCli },
+            initialStorage: { shima_usuario: JSON.stringify({ id: cliId, name: 'Cliente Lapis TFE29' }) },
+        })
+        await perfilPage.flushAsync(140)
+        const btnLapisPerfil = perfilPage.document.querySelector('#listaEnderecosPerfil .perfil__btn__lapis')
+        assert.ok(btnLapisPerfil, 'Perfil do cliente deve exibir lápis à direita do endereço')
+        await btnLapisPerfil.click()
+        assert.equal(perfilPage.document.querySelector('#modalEnderecoPerfil').open, true)
+        assert.equal(perfilPage.document.querySelector('#perfilEndNumero').value, '45')
+    })
 })

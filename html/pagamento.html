@@ -114,14 +114,14 @@
                 <div id="lista_enderecos_pagamento" class="enderecos__pagamento__lista"></div>
 
                 <div id="bloco_novo_endereco_pagamento" class="novo__endereco__box" hidden>
-                    <h4>Novo endereço (busca automática por CEP)</h4>
+                    <h4 id="titulo_form_endereco_pagamento">Novo endereço (busca automática por CEP)</h4>
                     <div class="novo__endereco__grid">
                         <label>
                             Apelido (ex: Casa, Trabalho)
                             <input type="text" id="novo_end_nome" maxlength="80" placeholder="Ex: Casa">
                         </label>
                         <label>
-                            CEP
+                            CEP *
                             <input type="text" id="novo_end_cep" maxlength="9" inputmode="numeric" placeholder="00000-000">
                         </label>
                         <label class="campo__largo">
@@ -129,8 +129,11 @@
                             <input type="text" id="novo_end_rua" maxlength="150" placeholder="Preenchido pelo CEP">
                         </label>
                         <label>
-                            Número
-                            <input type="text" id="novo_end_numero" maxlength="20" placeholder="Ex: 120">
+                            Número *
+                            <div class="novo__endereco__numero">
+                                <input type="text" id="novo_end_numero" maxlength="20" placeholder="Ex: 120">
+                                <button type="button" id="btn_novo_end_sem_numero" class="btn__link__endereco">S/N</button>
+                            </div>
                         </label>
                         <label>
                             Bairro

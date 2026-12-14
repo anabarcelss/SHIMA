@@ -387,13 +387,26 @@ function renderizarEnderecos(enderecos) {
 
         const titulo = end.name ? `${end.name} (#${end.id})` : `Endereço #${end.id}`
         card.appendChild(criarTexto('h4', titulo, 'perfil__card__titulo'))
-        card.appendChild(
+        const linhaEndereco = document.createElement('div')
+        linhaEndereco.className = 'perfil__endereco__linha'
+        linhaEndereco.appendChild(
             criarTexto(
                 'p',
                 `${end.rua || ''}, ${end.numero_casa || ''} - ${end.bairro || ''}, ${end.cidade || ''}/${end.estado || ''} — CEP ${mascaraCep(end.CEP || '')}`,
                 'perfil__card__texto'
             )
         )
+        const btnLapis = document.createElement('button')
+        btnLapis.type = 'button'
+        btnLapis.className = 'perfil__btn__lapis'
+        btnLapis.textContent = '\u270E'
+        btnLapis.setAttribute('title', 'Editar endereço')
+        btnLapis.setAttribute('aria-label', 'Editar endereço')
+        btnLapis.addEventListener('click', () => {
+            abrirModalEndereco(end)
+        })
+        linhaEndereco.appendChild(btnLapis)
+        card.appendChild(linhaEndereco)
         if (end.referencia) {
             card.appendChild(criarTexto('p', `Referência: ${end.referencia}`, 'perfil__card__texto'))
         }

@@ -2160,6 +2160,33 @@ function abrirModalEditarCliente(cliente) {
     abrirModalAdmin(MODAL_EDITAR_CLIENTE, MENSAGEM_MODAL_EDITAR_CLIENTE)
 }
 
+async function abrirEdicaoEnderecoDoClienteAdmin(cliente) {
+    if (!cliente || !ehIdPositivo(cliente.id)) return
+    let listaEnd = Array.isArray(cliente.addresses) ? cliente.addresses : null
+    if (!listaEnd || listaEnd.length === 0) {
+        const res = await requisicaoApi(`/users/${Number(cliente.id)}`, { method: 'GET', comAuth: true })
+        if (res.ok && res.dados && Array.isArray(res.dados.addresses)) {
+            listaEnd = res.dados.addresses
+        }
+    }
+    if (!listaEnd || listaEnd.length === 0) {
+        mostrarMensagemAdmin('Este cliente ainda não possui endereço cadastrado para edição.', 'erro')
+        return
+    }
+    abrirModalEditarEndereco(listaEnd[0])
+}
+
+function criarBotaoLapisEnderecoAdmin(aoClicar) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'admin__btn__lapis'
+    btn.textContent = '\u270E'
+    btn.setAttribute('title', 'Editar endereço')
+    btn.setAttribute('aria-label', 'Editar endereço')
+    btn.addEventListener('click', aoClicar)
+    return btn
+}
+
 function renderizarClientes(clientes) {
     if (!LISTA_CLIENTES) return
     LISTA_CLIENTES.replaceChildren()
@@ -2178,13 +2205,27 @@ function renderizarClientes(clientes) {
         const card = document.createElement('article')
         card.className = 'admin__card'
         card.appendChild(criarTexto('h4', `#${cliente.id} — ${cliente.name} (${cliente.role || 'user'})`, 'admin__card__titulo'))
-        card.appendChild(
+        const linhaEndereco = document.createElement('div')
+        linhaEndereco.className = 'admin__endereco__linha'
+        linhaEndereco.appendChild(
             criarTexto(
                 'p',
                 `WhatsApp: ${mascaraTelefone(cliente.phone || '') || '-'} | Endereço: ${cliente.address || '-'}`,
                 'admin__card__texto'
             )
         )
+        const temEnderecoCliente = Boolean(
+            (typeof cliente.address === 'string' && cliente.address.trim()) ||
+            (Array.isArray(cliente.addresses) && cliente.addresses.length > 0)
+        )
+        if (temEnderecoCliente) {
+            linhaEndereco.appendChild(
+                criarBotaoLapisEnderecoAdmin(() => {
+                    abrirEdicaoEnderecoDoClienteAdmin(cliente)
+                })
+            )
+        }
+        card.appendChild(linhaEndereco)
 
         const acoes = document.createElement('div')
         acoes.className = 'admin__card__acoes'
@@ -2260,13 +2301,21 @@ function renderizarEnderecos(enderecos) {
         const card = document.createElement('article')
         card.className = 'admin__card'
         card.appendChild(criarTexto('h4', `Endereço #${end.id} (Cliente #${end.customer_id})`, 'admin__card__titulo'))
-        card.appendChild(
+        const linhaEnd = document.createElement('div')
+        linhaEnd.className = 'admin__endereco__linha'
+        linhaEnd.appendChild(
             criarTexto(
                 'p',
                 `${end.rua || ''}, ${end.numero_casa || ''} - ${end.bairro || ''}, ${end.cidade || ''}/${end.estado || ''} — CEP ${mascaraCep(end.CEP || '')}`,
                 'admin__card__texto'
             )
         )
+        linhaEnd.appendChild(
+            criarBotaoLapisEnderecoAdmin(() => {
+                abrirModalEditarEndereco(end)
+            })
+        )
+        card.appendChild(linhaEnd)
         if (end.referencia) {
             card.appendChild(criarTexto('p', `Referência: ${end.referencia}`, 'admin__card__texto'))
         }
@@ -3569,7 +3618,7 @@ if (FORM_EDITAR_ENDERECO) {
 
         fecharModalAdmin(MODAL_EDITAR_ENDERECO)
         mostrarMensagemAdmin(`Endereço #${Number(idEdicao)} atualizado.`, 'sucesso')
-        await carregarEnderecos()
+        await Promise.allSettled([carregarEnderecos(), carregarClientes()])
     })
 }
 

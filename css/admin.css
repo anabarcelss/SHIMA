@@ -422,6 +422,40 @@
     margin-top: 6px;
 }
 
+#adminConteudo .admin__endereco__linha {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+#adminConteudo .admin__endereco__linha .admin__card__texto {
+    flex: 1 1 auto;
+}
+
+#adminConteudo .admin__btn__lapis {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid rgba(244, 223, 131, 0.38);
+    border-radius: 6px;
+    background-color: transparent;
+    color: var(--dourado-texto);
+    font-size: 0.9rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+#adminConteudo .admin__btn__lapis:hover {
+    border-color: var(--dourado-texto);
+    background-color: rgba(244, 223, 131, 0.12);
+}
+
 #adminConteudo .admin__btn {
     border: 1px solid rgba(244, 223, 131, 0.28);
     background-color: transparent;

@@ -1865,6 +1865,48 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
     color: var(--color-primary);
 }
 
+.sidebar-address-row {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+}
+
+.sidebar-address-row select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.btn-icon-edit-address {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    padding: 0;
+    border: 1px solid var(--border-input);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.btn-icon-edit-address:hover:not(:disabled) {
+    border-color: var(--shima-gold);
+    color: var(--color-primary);
+}
+
+.btn-icon-edit-address:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.icon-16 {
+    width: 16px;
+    height: 16px;
+    display: block;
+}
+
 .sidebar-client-box,
 .sidebar-client-search {
     display: flex;

@@ -3109,8 +3109,9 @@ async function createMockBackendServer(initialOptions = {}) {
                 if (req.method === 'GET') {
                     const parsedAddrUrl = new URL(req.url || '/addresses', 'http://localhost')
                     const includeFee = String(parsedAddrUrl.searchParams.get('include_delivery_fee') || '').toLowerCase() === 'true'
+                    const onlyMine = String(parsedAddrUrl.searchParams.get('mine') || '').toLowerCase() === 'true'
                     const list =
-                        authUser.role === 'admin'
+                        authUser.role === 'admin' && !onlyMine
                             ? state.addresses
                             : state.addresses.filter((a) => a.customer_id === authUser.id)
                     const result = includeFee
@@ -3123,11 +3124,19 @@ async function createMockBackendServer(initialOptions = {}) {
                     return
                 }
                 if (req.method === 'POST') {
+                    const parsedPostAddrUrl = new URL(req.url || '/addresses', 'http://localhost')
+                    const includeFeePost = String(parsedPostAddrUrl.searchParams.get('include_delivery_fee') || '').toLowerCase() === 'true'
                     const targetCustomerId =
                         authUser.role === 'admin' && body.customer_id !== undefined
                             ? Number(body.customer_id)
                             : authUser.id
-                    if (!body.CEP || !body.estado || !body.rua || !body.numero_casa || !body.bairro || !body.cidade) {
+                    const cepDigits = cleanDigits(body.CEP || '')
+                    const cepLookup = CEP_MOCK_CATALOG[cepDigits] || null
+                    const resolvedEstado = body.estado || (cepLookup && cepLookup.estado) || ''
+                    const resolvedRua = body.rua || (cepLookup && cepLookup.rua) || ''
+                    const resolvedBairro = body.bairro || (cepLookup && cepLookup.bairro) || ''
+                    const resolvedCidade = body.cidade || (cepLookup && cepLookup.cidade) || ''
+                    if (!cepDigits || !resolvedEstado || !resolvedRua || !body.numero_casa || !resolvedBairro || !resolvedCidade) {
                         sendJson(res, 400, {
                             msg: 'Todos os campos obrigatórios do endereço (CEP, estado, rua, numero_casa, bairro, cidade) devem ser informados',
                             status: 400,
@@ -3137,17 +3146,23 @@ async function createMockBackendServer(initialOptions = {}) {
                     const novoEnd = {
                         id: state.nextAddressId++,
                         customer_id: targetCustomerId,
-                        name: body.name ? String(body.name) : 'Endereço',
-                        CEP: cleanDigits(body.CEP),
-                        estado: String(body.estado).toUpperCase(),
-                        rua: String(body.rua),
+                        name: body.name ? String(body.name) : 'Principal',
+                        CEP: cepDigits,
+                        estado: String(resolvedEstado).toUpperCase(),
+                        rua: String(resolvedRua),
                         numero_casa: String(body.numero_casa),
-                        bairro: String(body.bairro),
-                        cidade: String(body.cidade),
+                        bairro: String(resolvedBairro),
+                        cidade: String(resolvedCidade),
                         referencia: body.referencia ?? null,
                     }
                     state.addresses.push(novoEnd)
-                    sendJson(res, 201, novoEnd)
+                    const createdPayload = includeFeePost
+                        ? {
+                            ...novoEnd,
+                            delivery: resolveMockDeliveryFee({ cidade: novoEnd.cidade, bairro: novoEnd.bairro }),
+                        }
+                        : novoEnd
+                    sendJson(res, 201, createdPayload)
                     return
                 }
             }

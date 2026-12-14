@@ -279,6 +279,39 @@
     overflow-wrap: anywhere;
 }
 
+.perfil__endereco__linha {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.perfil__endereco__linha .perfil__card__texto {
+    flex: 1 1 auto;
+}
+
+.perfil__btn__lapis {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
+    border-radius: 6px;
+    background-color: transparent;
+    color: var(--dourado-texto);
+    font-size: 0.9rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.perfil__btn__lapis:hover {
+    border-color: var(--dourado-texto);
+    background-color: rgba(244, 223, 131, 0.12);
+}
+
 .perfil__badge {
     display: inline-block;
     padding: 4px 10px;

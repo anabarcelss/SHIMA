@@ -220,6 +220,7 @@ const MENSAGEM_MODAL_PDV_NOVO_CLIENTE = document.querySelector('#mensagemModalPd
 const BTN_SALVAR_PDV_NOVO_CLIENTE = document.querySelector('#btnSalvarPdvNovoCliente')
 
 const MODAL_PDV_NOVO_ENDERECO = document.querySelector('#modalPdvNovoEndereco')
+const TITULO_MODAL_PDV_NOVO_ENDERECO = document.querySelector('#tituloModalPdvNovoEndereco')
 const BTN_FECHAR_MODAL_PDV_NOVO_ENDERECO = document.querySelector('#btnFecharModalPdvNovoEndereco')
 const BTN_PDV_CANCELAR_NOVO_ENDERECO = document.querySelector('#btnPdvCancelarNovoEndereco')
 const FORM_PDV_NOVO_ENDERECO = document.querySelector('#formPdvNovoEndereco')
@@ -242,6 +243,8 @@ const BTN_PDV_APLICAR_OPCOES = document.querySelector('#btnPdvAplicarOpcoes')
 const MENSAGEM_MODAL_PDV_OPCOES = document.querySelector('#mensagemModalPdvOpcoes')
 const PDV_MODALIDADE = document.querySelector('#pdvModalidade')
 const PDV_SELECT_ENDERECO = document.querySelector('#pdvSelectEndereco')
+const BTN_PDV_ABRIR_NOVO_ENDERECO = document.querySelector('#btnPdvAbrirNovoEndereco')
+const BTN_PDV_EDITAR_ENDERECO = document.querySelector('#btnPdvEditarEndereco')
 const PDV_TAXA_INFO = document.querySelector('#pdvTaxaInfo')
 const PDV_GRUPO_TAXA_MANUAL = document.querySelector('#pdvGrupoTaxaManual')
 const PDV_TAXA_MANUAL = document.querySelector('#pdvTaxaManual')
@@ -361,6 +364,7 @@ let itemPdvEmEdicao = null
 let clientePdvSelecionado = null
 let enderecoAtualPdv = null
 let ultimoEnderecoSelecionadoIdPdv = ''
+let enderecoEmEdicaoIdPdv = null
 let pedidoPdvBloqueado = false
 let exibicaoCompletaPdv = true
 let pagamentosPdv = []
@@ -1791,6 +1795,20 @@ function fecharPopoverProdutosPdv() {
     }
 }
 
+function obterEnderecoSelecionadoPdv() {
+    if (!clientePdvSelecionado || !Array.isArray(clientePdvSelecionado.addresses) || !PDV_SELECT_ENDERECO) {
+        return null
+    }
+    const valor = String(PDV_SELECT_ENDERECO.value || '')
+    if (!ehIdPositivo(valor)) return null
+    return clientePdvSelecionado.addresses.find((a) => String(a.id) === valor) || null
+}
+
+function atualizarEstadoBotaoEditarEnderecoPdv() {
+    if (!BTN_PDV_EDITAR_ENDERECO) return
+    BTN_PDV_EDITAR_ENDERECO.disabled = !obterEnderecoSelecionadoPdv()
+}
+
 function preencherSelectEnderecosPdv(enderecos) {
     if (!PDV_SELECT_ENDERECO) return
     PDV_SELECT_ENDERECO.replaceChildren()
@@ -1801,10 +1819,13 @@ function preencherSelectEnderecosPdv(enderecos) {
         optSemCliente.textContent = 'Selecione um cliente para ver os endereços'
         PDV_SELECT_ENDERECO.appendChild(optSemCliente)
         PDV_SELECT_ENDERECO.disabled = true
+        if (BTN_PDV_ABRIR_NOVO_ENDERECO) BTN_PDV_ABRIR_NOVO_ENDERECO.disabled = true
+        atualizarEstadoBotaoEditarEnderecoPdv()
         return
     }
 
     PDV_SELECT_ENDERECO.disabled = false
+    if (BTN_PDV_ABRIR_NOVO_ENDERECO) BTN_PDV_ABRIR_NOVO_ENDERECO.disabled = false
     const lista = Array.isArray(enderecos) ? enderecos : []
     if (lista.length === 0) {
         const optVazio = document.createElement('option')
@@ -1825,6 +1846,7 @@ function preencherSelectEnderecosPdv(enderecos) {
     optNovo.value = '__new__'
     optNovo.textContent = '+ Adicionar novo endereço...'
     PDV_SELECT_ENDERECO.appendChild(optNovo)
+    atualizarEstadoBotaoEditarEnderecoPdv()
 }
 
 async function buscarCepPdv(cepBruto, campos, chaveAlvo, elementoMensagemErro) {
@@ -1905,11 +1927,13 @@ function aplicarEnderecoPdv(end) {
         taxaEntregaPdvCalculada = 0
         taxaEntregaACombinarPdv = false
         if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = ''
+        atualizarEstadoBotaoEditarEnderecoPdv()
         atualizarPreviewTotalPdv()
         return
     }
     enderecoAtualPdv = end
     ultimoEnderecoSelecionadoIdPdv = String(end.id || '')
+    atualizarEstadoBotaoEditarEnderecoPdv()
     if (limparDigitos(end.CEP || '').length === 8) {
         consultarTaxaPorCepPdv(end.CEP)
     } else {
@@ -1958,6 +1982,7 @@ async function carregarEnderecosClientePdv(customerId, opcoes = {}) {
         PDV_SELECT_ENDERECO.value = alvoId
         ultimoEnderecoSelecionadoIdPdv = alvoId
     }
+    atualizarEstadoBotaoEditarEnderecoPdv()
 }
 
 function atualizarResumoClientePdv() {
@@ -2047,6 +2072,7 @@ function selecionarClientePdv(cli, opcoes = {}) {
     if (!temListaEnderecos && cli && ehIdPositivo(cli.id)) {
         carregarEnderecosClientePdv(cli.id, opcoes)
     }
+    atualizarEstadoBotaoEditarEnderecoPdv()
     sincronizarRascunhoComandaAtualPdv()
 }
 
@@ -2101,6 +2127,10 @@ async function buscarClientesPdv() {
 
 function abrirModalNovoEnderecoPdv() {
     if (!clientePdvSelecionado) return
+    if (MODAL_PDV_NOVO_ENDERECO && MODAL_PDV_NOVO_ENDERECO.open) return
+    enderecoEmEdicaoIdPdv = null
+    if (TITULO_MODAL_PDV_NOVO_ENDERECO) TITULO_MODAL_PDV_NOVO_ENDERECO.textContent = 'Adicionar Novo Endereço'
+    if (BTN_SALVAR_PDV_NOVO_ENDERECO) BTN_SALVAR_PDV_NOVO_ENDERECO.textContent = 'Salvar Endereço'
     if (PDV_END_APELIDO) PDV_END_APELIDO.value = 'Casa'
     if (PDV_END_CEP) PDV_END_CEP.value = ''
     if (PDV_END_ESTADO) PDV_END_ESTADO.value = 'ES'
@@ -2112,11 +2142,31 @@ function abrirModalNovoEnderecoPdv() {
     abrirModalPdv(MODAL_PDV_NOVO_ENDERECO, MENSAGEM_MODAL_PDV_NOVO_ENDERECO)
 }
 
+function abrirModalEditarEnderecoPdv() {
+    const end = obterEnderecoSelecionadoPdv()
+    if (!clientePdvSelecionado || !end) return
+    if (MODAL_PDV_NOVO_ENDERECO && MODAL_PDV_NOVO_ENDERECO.open) return
+    enderecoEmEdicaoIdPdv = Number(end.id)
+    if (TITULO_MODAL_PDV_NOVO_ENDERECO) TITULO_MODAL_PDV_NOVO_ENDERECO.textContent = `Editar Endereço #${end.id}`
+    if (BTN_SALVAR_PDV_NOVO_ENDERECO) BTN_SALVAR_PDV_NOVO_ENDERECO.textContent = 'Salvar Alterações'
+    if (PDV_END_APELIDO) PDV_END_APELIDO.value = end.name || 'Principal'
+    if (PDV_END_CEP) PDV_END_CEP.value = end.CEP ? mascaraCep(end.CEP) : ''
+    if (PDV_END_ESTADO) PDV_END_ESTADO.value = end.estado ? String(end.estado).toUpperCase() : 'ES'
+    if (PDV_END_NUMERO) PDV_END_NUMERO.value = end.numero_casa || ''
+    if (PDV_END_RUA) PDV_END_RUA.value = end.rua || ''
+    if (PDV_END_BAIRRO) PDV_END_BAIRRO.value = end.bairro || ''
+    if (PDV_END_CIDADE) PDV_END_CIDADE.value = end.cidade || ''
+    if (PDV_END_REFERENCIA) PDV_END_REFERENCIA.value = end.referencia || ''
+    abrirModalPdv(MODAL_PDV_NOVO_ENDERECO, MENSAGEM_MODAL_PDV_NOVO_ENDERECO)
+}
+
 function fecharModalNovoEnderecoComRestauracaoPdv() {
+    enderecoEmEdicaoIdPdv = null
     fecharModalPdv(MODAL_PDV_NOVO_ENDERECO)
     if (PDV_SELECT_ENDERECO && PDV_SELECT_ENDERECO.value === '__new__') {
         PDV_SELECT_ENDERECO.value = ultimoEnderecoSelecionadoIdPdv || ''
     }
+    atualizarEstadoBotaoEditarEnderecoPdv()
 }
 
 function resetarConfirmacaoExcluirPdv() {
@@ -3416,6 +3466,12 @@ if (FORM_PDV_NOVO_CLIENTE) {
     })
 }
 
+if (BTN_PDV_ABRIR_NOVO_ENDERECO) {
+    BTN_PDV_ABRIR_NOVO_ENDERECO.addEventListener('click', abrirModalNovoEnderecoPdv)
+}
+if (BTN_PDV_EDITAR_ENDERECO) {
+    BTN_PDV_EDITAR_ENDERECO.addEventListener('click', abrirModalEditarEnderecoPdv)
+}
 if (BTN_FECHAR_MODAL_PDV_NOVO_ENDERECO) {
     BTN_FECHAR_MODAL_PDV_NOVO_ENDERECO.addEventListener('click', fecharModalNovoEnderecoComRestauracaoPdv)
 }
@@ -3426,6 +3482,22 @@ if (PDV_END_CEP) {
     PDV_END_CEP.addEventListener('input', () => {
         PDV_END_CEP.value = mascaraCep(PDV_END_CEP.value)
         if (limparDigitos(PDV_END_CEP.value).length === 8) {
+            buscarCepPdv(
+                PDV_END_CEP.value,
+                {
+                    cep: PDV_END_CEP,
+                    estado: PDV_END_ESTADO,
+                    rua: PDV_END_RUA,
+                    bairro: PDV_END_BAIRRO,
+                    cidade: PDV_END_CIDADE,
+                },
+                'pdvNovoEndereco',
+                MENSAGEM_MODAL_PDV_NOVO_ENDERECO
+            )
+        }
+    })
+    PDV_END_CEP.addEventListener('blur', () => {
+        if (limparDigitos(PDV_END_CEP.value).length === 8 && PDV_END_RUA && !lerTexto(PDV_END_RUA)) {
             buscarCepPdv(
                 PDV_END_CEP.value,
                 {
@@ -3462,26 +3534,55 @@ if (FORM_PDV_NOVO_ENDERECO) {
         }
         mostrarMensagemElemento(MENSAGEM_MODAL_PDV_NOVO_ENDERECO, '', null)
 
-        const corpoEndereco = {
-            customer_id: Number(clientePdvSelecionado.id),
-            name: lerTexto(PDV_END_APELIDO) || 'Principal',
-            CEP: limparDigitos(PDV_END_CEP ? PDV_END_CEP.value : ''),
-            estado: lerTexto(PDV_END_ESTADO).toUpperCase() || 'ES',
-            rua: lerTexto(PDV_END_RUA),
-            numero_casa: lerTexto(PDV_END_NUMERO) || 'S/N',
-            bairro: lerTexto(PDV_END_BAIRRO),
-            cidade: lerTexto(PDV_END_CIDADE),
+        const cepLimpo = limparDigitos(PDV_END_CEP ? PDV_END_CEP.value : '')
+        const apelidoTexto = lerTexto(PDV_END_APELIDO)
+        if (apelidoTexto && apelidoTexto.length < 2) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_PDV_NOVO_ENDERECO,
+                'O apelido do endereço deve ter pelo menos 2 caracteres.',
+                'erro'
+            )
+            return
         }
+        if (cepLimpo.length !== 8) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_PDV_NOVO_ENDERECO,
+                'Informe um CEP válido com 8 dígitos.',
+                'erro'
+            )
+            return
+        }
+
+        const estadoTexto = lerTexto(PDV_END_ESTADO).toUpperCase()
+        const ruaTexto = lerTexto(PDV_END_RUA)
+        const bairroTexto = lerTexto(PDV_END_BAIRRO)
+        const cidadeTexto = lerTexto(PDV_END_CIDADE)
+
+        const editandoId = ehIdPositivo(enderecoEmEdicaoIdPdv) ? Number(enderecoEmEdicaoIdPdv) : null
+        const corpoEndereco = {
+            name: apelidoTexto || 'Principal',
+            CEP: cepLimpo,
+            numero_casa: lerTexto(PDV_END_NUMERO) || 'S/N',
+        }
+        if (!editandoId) {
+            corpoEndereco.customer_id = Number(clientePdvSelecionado.id)
+        }
+        if (estadoTexto) corpoEndereco.estado = estadoTexto
+        if (ruaTexto) corpoEndereco.rua = ruaTexto
+        if (bairroTexto) corpoEndereco.bairro = bairroTexto
+        if (cidadeTexto) corpoEndereco.cidade = cidadeTexto
         const refTexto = lerTexto(PDV_END_REFERENCIA)
         if (refTexto) {
             corpoEndereco.referencia = refTexto
+        } else if (editandoId) {
+            corpoEndereco.referencia = null
         }
 
         enviandoNovoEnderecoPdv = true
         if (BTN_SALVAR_PDV_NOVO_ENDERECO) BTN_SALVAR_PDV_NOVO_ENDERECO.disabled = true
         try {
-            const res = await requisicaoApi('/addresses', {
-                method: 'POST',
+            const res = await requisicaoApi(editandoId ? `/addresses/${editandoId}` : '/addresses', {
+                method: editandoId ? 'PUT' : 'POST',
                 comAuth: true,
                 body: corpoEndereco,
             })
@@ -3493,17 +3594,34 @@ if (FORM_PDV_NOVO_ENDERECO) {
                 )
                 return
             }
-            const novoEnd = res.dados
             if (!Array.isArray(clientePdvSelecionado.addresses)) {
                 clientePdvSelecionado.addresses = []
             }
-            clientePdvSelecionado.addresses.push(novoEnd)
+            let endAlvo = null
+            if (editandoId) {
+                const idx = clientePdvSelecionado.addresses.findIndex((a) => Number(a.id) === editandoId)
+                const base = idx >= 0 ? clientePdvSelecionado.addresses[idx] : { id: editandoId, customer_id: Number(clientePdvSelecionado.id) }
+                endAlvo = {
+                    ...base,
+                    ...corpoEndereco,
+                    id: editandoId,
+                }
+                if (idx >= 0) {
+                    clientePdvSelecionado.addresses[idx] = endAlvo
+                } else {
+                    clientePdvSelecionado.addresses.push(endAlvo)
+                }
+            } else {
+                endAlvo = res.dados
+                clientePdvSelecionado.addresses.push(endAlvo)
+            }
+            enderecoEmEdicaoIdPdv = null
             preencherSelectEnderecosPdv(clientePdvSelecionado.addresses)
             if (PDV_SELECT_ENDERECO) {
-                PDV_SELECT_ENDERECO.value = String(novoEnd.id)
+                PDV_SELECT_ENDERECO.value = String(endAlvo.id)
             }
             fecharModalPdv(MODAL_PDV_NOVO_ENDERECO)
-            aplicarEnderecoPdv(novoEnd)
+            aplicarEnderecoPdv(endAlvo)
             sincronizarRascunhoComandaAtualPdv()
         } finally {
             enviandoNovoEnderecoPdv = false

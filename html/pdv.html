@@ -620,10 +620,21 @@
                     </div>
 
                     <div id="pdvGrupoEntregaSidebar" class="sidebar-field">
-                        <label for="pdvSelectEndereco">Endereço de entrega</label>
-                        <select id="pdvSelectEndereco" aria-label="Endereço de entrega do cliente" disabled>
-                            <option value="">Selecione um cliente para ver os endereços</option>
-                        </select>
+                        <div class="sidebar-field__header">
+                            <label for="pdvSelectEndereco">Endereço de entrega</label>
+                            <button type="button" id="btnPdvAbrirNovoEndereco" class="btn-sidebar-inline-link" disabled>+ Novo endereço</button>
+                        </div>
+                        <div class="sidebar-address-row">
+                            <select id="pdvSelectEndereco" aria-label="Endereço de entrega do cliente" disabled>
+                                <option value="">Selecione um cliente para ver os endereços</option>
+                            </select>
+                            <button type="button" id="btnPdvEditarEndereco" class="btn-icon-edit-address" title="Editar endereço selecionado" aria-label="Editar endereço selecionado" disabled>
+                                <svg class="icon-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 20h9" />
+                                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                                </svg>
+                            </button>
+                        </div>
                         <p id="pdvTaxaInfo" class="options-hint"></p>
                     </div>
 

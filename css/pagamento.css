@@ -126,6 +126,39 @@ main section.pagamento__bloco:nth-of-type(n) {
     gap: 8px;
 }
 
+.endereco__pagamento__item {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+}
+
+.endereco__pagamento__item .opcao__pagamento {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.btn__editar__endereco {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    padding: 0;
+    background-color: var(--cor-de-fundo);
+    border: 1px solid rgba(244, 223, 131, 0.35);
+    border-radius: 8px;
+    color: var(--dourado-texto);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.btn__editar__endereco:hover {
+    border-color: var(--dourado-texto);
+    background-color: rgba(244, 223, 131, 0.12);
+}
+
 .endereco__pagamento__aviso {
     margin: 0;
     font-family: Montserrat, sans-serif;
@@ -165,6 +198,17 @@ main section.pagamento__bloco:nth-of-type(n) {
 
 .novo__endereco__grid .campo__largo {
     grid-column: 1 / -1;
+}
+
+.novo__endereco__numero {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+}
+
+.novo__endereco__numero input {
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 .novo__endereco__acoes {

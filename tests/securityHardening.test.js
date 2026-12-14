@@ -3243,4 +3243,73 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             whatsappMod.clearWhatsAppDedupCache();
         }
     });
+
+    it('BOT-PIX-01 (offline): confirmação de pedido Pix recebida pelo bot envia automaticamente os dados do Pix, ignora fromMe/grupos/chat comum e deduplica por pedido', async () => {
+        const whatsappMod = require('../src/cfg/whatsappWeb.js');
+        const origSendMessage = whatsappMod.bot.sendMessage;
+        const sent = [];
+
+        try {
+            whatsappMod.clearWhatsAppDedupCache();
+            whatsappMod.bot.sendMessage = async (chatId, text, options) => {
+                sent.push({ chatId, text, options });
+                return { id: { _serialized: `pix_${sent.length}` } };
+            };
+
+            const expectedReply =
+                'Segue PIX para confirmação do pedido:\n\n (27) 99863-0737 - Agnaldo Moura dos Santos\n\nApós o pagamento, envie o comprovante. 😊🍣';
+            assert.equal(whatsappMod.PIX_CONFIRMATION_REPLY, expectedReply);
+            assert.equal(
+                whatsappMod.isPixOrderConfirmationMessage(
+                    'Olá! Gostaria de confirmar meu pedido #101 no Shima (pagamento via Pix).\nTotal: R$ 60,00'
+                ),
+                true
+            );
+            assert.equal(whatsappMod.isPixOrderConfirmationMessage('Oi, tudo bem?'), false);
+            assert.equal(whatsappMod.isPixOrderConfirmationMessage(expectedReply), false);
+
+            const customerChat = '5527998887766@c.us';
+            const msg101 =
+                'Olá! Gostaria de confirmar meu pedido #101 no Shima (pagamento via Pix).\nModalidade: Entrega\nTotal: R$ 60,00';
+
+            await whatsappMod.handleIncomingMessage({
+                from: customerChat,
+                fromMe: false,
+                isStatus: false,
+                body: msg101,
+            });
+            assert.equal(sent.length, 1);
+            assert.equal(sent[0].chatId, customerChat);
+            assert.equal(sent[0].text, expectedReply);
+            assert.deepEqual(sent[0].options, { sendSeen: false });
+
+            // Duplicado mesmo pedido #101 -> bloqueado
+            await whatsappMod.handleIncomingMessage({
+                from: customerChat,
+                fromMe: false,
+                isStatus: false,
+                body: msg101,
+            });
+            assert.equal(sent.length, 1);
+
+            // Novo pedido #102 do mesmo cliente -> enviado normalmente
+            await whatsappMod.handleIncomingMessage({
+                from: customerChat,
+                fromMe: false,
+                isStatus: false,
+                body: 'Olá! Gostaria de confirmar meu pedido #102 no Shima (pagamento via Pix).\nTotal: R$ 40,00',
+            });
+            assert.equal(sent.length, 2);
+
+            // Não dispara para fromMe, grupos, status ou a própria mensagem de resposta Pix
+            await whatsappMod.handleIncomingMessage({ from: customerChat, fromMe: true, isStatus: false, body: msg101 });
+            await whatsappMod.handleIncomingMessage({ from: '999999@g.us', fromMe: false, isStatus: false, body: msg101 });
+            await whatsappMod.handleIncomingMessage({ from: 'status@broadcast', fromMe: false, isStatus: true, body: msg101 });
+            await whatsappMod.handleIncomingMessage({ from: customerChat, fromMe: false, isStatus: false, body: expectedReply });
+            assert.equal(sent.length, 2);
+        } finally {
+            whatsappMod.bot.sendMessage = origSendMessage;
+            whatsappMod.clearWhatsAppDedupCache();
+        }
+    });
 });

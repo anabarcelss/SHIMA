@@ -68,7 +68,12 @@ const MAX_CHATID_CACHE_ENTRIES = 500;
 const inFlightOrderSends = new Map();
 const recentOrderSends = new Map();
 const recentMessageContentSends = new Map();
+const recentPixReplySends = new Map();
 const MAX_DEDUP_CACHE_ENTRIES = 1000;
+
+const PIX_CONFIRMATION_HEADER = 'Segue PIX para confirmação do pedido:';
+const PIX_CONFIRMATION_REPLY =
+    'Segue PIX para confirmação do pedido:\n\n (27) 99863-0737 - Agnaldo Moura dos Santos\n\nApós o pagamento, envie o comprovante. 😊🍣';
 
 function clearChatIdCache() {
     chatIdCache.clear();
@@ -78,6 +83,7 @@ function clearWhatsAppDedupCache() {
     inFlightOrderSends.clear();
     recentOrderSends.clear();
     recentMessageContentSends.clear();
+    recentPixReplySends.clear();
 }
 
 function resolveDedupWindowMs() {
@@ -1678,9 +1684,33 @@ async function sendTextMessage(phone, text) {
     });
 }
 
-// Processa mensagens de teste tanto de outros contatos quanto do próprio número
-const handleTestMessage = async (message) => {
+function isPixOrderConfirmationMessage(body) {
+    if (typeof body !== 'string' || !body.trim()) return false;
+    const normalized = body
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+    const hasConfirmIntent =
+        normalized.includes('gostaria de confirmar meu pedido') ||
+        normalized.includes('confirmar meu pedido');
+    const hasPixMarker =
+        normalized.includes('pagamento via pix') ||
+        normalized.includes('via pix');
+    return hasConfirmIntent && hasPixMarker;
+}
+
+function extractPixOrderIdFromMessage(body) {
+    if (typeof body !== 'string') return null;
+    const match = body.match(/pedido\s*#(\d+)/i);
+    return match ? match[1] : null;
+}
+
+// Processa mensagens de teste e resposta automática com chave Pix após confirmação do cliente
+const handleIncomingMessage = async (message) => {
     if (
+        !message ||
         message.isStatus ||
         message.from === 'status@broadcast' ||
         message.to === 'status@broadcast'
@@ -1693,6 +1723,7 @@ const handleTestMessage = async (message) => {
     if (
         !body ||
         body === TEST_REPLY ||
+        body.startsWith(PIX_CONFIRMATION_HEADER) ||
         body.startsWith(BOT_SIGNATURE_PREFIX) ||
         body.startsWith(DISPATCH_HEADER) ||
         body.startsWith(DISPATCH_PICKUP_HEADER) ||
@@ -1716,16 +1747,46 @@ const handleTestMessage = async (message) => {
         } catch (error) {
             console.error('Erro ao enviar mensagem de teste:', error);
         }
+        return;
+    }
+
+    // Resposta automática com dados do Pix quando o cliente envia a mensagem de confirmação do pedido via Pix
+    const contact = String(message.from || '').trim();
+    const isGroupChat = contact.endsWith('@g.us');
+    if (!message.fromMe && contact && !isGroupChat && isPixOrderConfirmationMessage(body)) {
+        const orderRef = extractPixOrderIdFromMessage(body) || 'generic';
+        const dedupKey = `${contact}::${orderRef}`;
+        const existing = recentPixReplySends.get(dedupKey);
+        if (existing && existing.expiresAt > Date.now()) {
+            return;
+        }
+
+        pruneExpiredCacheEntries(recentPixReplySends);
+        recentPixReplySends.set(dedupKey, {
+            expiresAt: Date.now() + resolveDedupWindowMs(),
+        });
+
+        try {
+            await enqueueWhatsAppOperation(() =>
+                sendWhatsAppMessage(contact, PIX_CONFIRMATION_REPLY, { skipDedup: true })
+            );
+        } catch (error) {
+            // Libera chave de deduplicação apenas em erro não-504 (504 é ambíguo)
+            if (!error || error.status !== 504) {
+                recentPixReplySends.delete(dedupKey);
+            }
+            console.error('Erro ao enviar chave Pix automática no WhatsApp:', error);
+        }
     }
 };
 
 // Mensagens recebidas de outros contatos (fromMe === false)
-bot.on('message', handleTestMessage);
+bot.on('message', handleIncomingMessage);
 
 // Mensagens enviadas pelo próprio número conectado (ex.: chat consigo mesmo, fromMe === true)
 bot.on('message_create', async (message) => {
     if (!message.fromMe) return;
-    await handleTestMessage(message);
+    await handleIncomingMessage(message);
 });
 
 // Reutiliza o navegador já ativo via DevToolsActivePort para permitir scripts CLI simultâneos
@@ -1883,5 +1944,8 @@ module.exports = {
     disconnectBot,
     resolveWhatsAppChatId,
     formatPhoneDisplay,
+    PIX_CONFIRMATION_REPLY,
+    isPixOrderConfirmationMessage,
+    handleIncomingMessage,
     isWaitingQr: () => isQrPending,
 };

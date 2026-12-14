@@ -746,5 +746,70 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
             assert.equal(rManual.orderId, firstOrderId);
             assert.equal(mockWhatsAppState.sendMessageCalls.length, 2);
         });
+
+        it('BOT-PIX-01: ao receber mensagem de confirmação de pedido via Pix do cliente, envia automaticamente a chave Pix com deduplicação por pedido', async () => {
+            const whatsappMod = require('../src/cfg/whatsappWeb.js');
+            const expectedPixReply =
+                'Segue PIX para confirmação do pedido:\n\n (27) 99863-0737 - Agnaldo Moura dos Santos\n\nApós o pagamento, envie o comprovante. 😊🍣';
+
+            assert.equal(whatsappMod.PIX_CONFIRMATION_REPLY, expectedPixReply);
+            whatsappMod.clearWhatsAppDedupCache();
+            mockWhatsAppState.sendMessageCalls.length = 0;
+
+            const customerChatId = '5527999991111@c.us';
+            const pixMsgOrder42 =
+                'Olá! Gostaria de confirmar meu pedido #42 no Shima (pagamento via Pix).\nModalidade: Entrega\n\nItens:\n- 1x Combo Shima Start\nTotal: R$ 45,00';
+
+            // 1) Mensagem de confirmação Pix do cliente -> envia exatamente a mensagem Pix
+            await whatsappMod.handleIncomingMessage({
+                from: customerChatId,
+                to: '5527988460599@c.us',
+                fromMe: false,
+                isStatus: false,
+                body: pixMsgOrder42,
+            });
+            assert.equal(mockWhatsAppState.sendMessageCalls.length, 1);
+            assert.equal(mockWhatsAppState.sendMessageCalls[0].chatId, customerChatId);
+            assert.equal(mockWhatsAppState.sendMessageCalls[0].text, expectedPixReply);
+
+            // 2) Reenvio duplicado do mesmo pedido #42 na janela -> não duplica envio
+            await whatsappMod.handleIncomingMessage({
+                from: customerChatId,
+                fromMe: false,
+                isStatus: false,
+                body: pixMsgOrder42,
+            });
+            assert.equal(mockWhatsAppState.sendMessageCalls.length, 1);
+
+            // 3) Novo pedido #43 do mesmo cliente -> envia novamente o Pix
+            await whatsappMod.handleIncomingMessage({
+                from: customerChatId,
+                fromMe: false,
+                isStatus: false,
+                body: 'Olá! Gostaria de confirmar meu pedido #43 no Shima (pagamento via Pix).\nTotal: R$ 52,00',
+            });
+            assert.equal(mockWhatsAppState.sendMessageCalls.length, 2);
+
+            // 4) Mensagens comuns, fromMe, grupos e status NÃO disparam Pix
+            await whatsappMod.handleIncomingMessage({
+                from: customerChatId,
+                fromMe: false,
+                isStatus: false,
+                body: 'Oi, boa noite! Qual o prazo de entrega?',
+            });
+            await whatsappMod.handleIncomingMessage({
+                from: customerChatId,
+                fromMe: true,
+                isStatus: false,
+                body: 'Olá! Gostaria de confirmar meu pedido #44 no Shima (pagamento via Pix).',
+            });
+            await whatsappMod.handleIncomingMessage({
+                from: '120363000000000000@g.us',
+                fromMe: false,
+                isStatus: false,
+                body: 'Olá! Gostaria de confirmar meu pedido #45 no Shima (pagamento via Pix).',
+            });
+            assert.equal(mockWhatsAppState.sendMessageCalls.length, 2);
+        });
     });
 });

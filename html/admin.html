@@ -93,33 +93,145 @@
             <section id="aba_dashboard" class="admin__painel">
                 <div class="admin__barra">
                     <h3>Dashboard do Restaurante</h3>
-                    <div class="admin__barra__acoes">
+                    <div class="admin__barra__acoes dashboard__filtros">
                         <select id="filtroPeriodoDashboard" aria-label="Filtrar período do dashboard">
                             <option value="today">Hoje</option>
                             <option value="7d">Últimos 7 dias</option>
                             <option value="30d">Últimos 30 dias</option>
+                            <option value="this_month">Este mês</option>
+                            <option value="last_month">Mês anterior</option>
                             <option value="all">Todo o período</option>
+                            <option value="custom">Personalizado</option>
                         </select>
-                        <input type="date" id="filtroDataDashboard" aria-label="Filtrar dashboard por data específica">
+                        <label class="dashboard__campo__data" for="filtroDataInicioDashboard">
+                            <span>De</span>
+                            <input type="date" id="filtroDataInicioDashboard" aria-label="Data inicial do dashboard">
+                        </label>
+                        <label class="dashboard__campo__data" for="filtroDataFimDashboard">
+                            <span>Até</span>
+                            <input type="date" id="filtroDataFimDashboard" aria-label="Data final do dashboard">
+                        </label>
                         <button type="button" id="btnRecarregarDashboard" class="container__botao container__botao--secundario">Atualizar</button>
                     </div>
                 </div>
+                <p id="msgErroFiltroDashboard" class="mensagem__form erro" hidden></p>
 
                 <h4 class="admin__subsecao">Resumo de Hoje (Horário de Brasília)</h4>
                 <div id="dashboardCardsHoje" class="dashboard__cards"></div>
 
-                <h4 id="tituloPeriodoDashboard" class="admin__subsecao">Resumo do Período</h4>
+                <div class="dashboard__periodo__cabecalho">
+                    <h4 id="tituloPeriodoDashboard" class="admin__subsecao">Resumo do Período</h4>
+                    <span id="badgeDiasPeriodoDashboard" class="dashboard__badge__dias" hidden></span>
+                </div>
                 <div id="dashboardCardsPeriodo" class="dashboard__cards"></div>
 
-                <div class="dashboard__colunas">
+                <div class="dashboard__colunas dashboard__colunas--tres">
                     <div class="dashboard__painel__lista">
                         <h4 class="admin__subsecao">Formas de Pagamento</h4>
                         <div id="dashboardPagamentos" class="dashboard__lista"></div>
                     </div>
                     <div class="dashboard__painel__lista">
-                        <h4 class="admin__subsecao">Combos Mais Populares</h4>
-                        <div id="dashboardCombosPopulares" class="dashboard__lista"></div>
+                        <h4 class="admin__subsecao">Vendas por Origem</h4>
+                        <div id="dashboardOrigens" class="dashboard__lista"></div>
                     </div>
+                    <div class="dashboard__painel__lista">
+                        <h4 class="admin__subsecao">Vendas por Modalidade</h4>
+                        <div id="dashboardModalidades" class="dashboard__lista"></div>
+                    </div>
+                </div>
+
+                <div class="dashboard__painel__lista dashboard__painel__bloco">
+                    <div class="dashboard__painel__cabecalho">
+                        <div>
+                            <h4 class="admin__subsecao">Combos Mais Populares no Período</h4>
+                            <p class="dashboard__painel__subtitulo">Padrão Somente Combos (pedidos Cancelados e Pendentes não pontuam no score).</p>
+                        </div>
+                        <label class="dashboard__campo__select" for="filtroCategoriaPopularesDashboard">
+                            <span>Visualizar</span>
+                            <select id="filtroCategoriaPopularesDashboard" aria-label="Filtrar categoria dos itens populares">
+                                <option value="combos" selected>Somente Combos (padrão)</option>
+                                <option value="all">Todos os Itens</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div id="dashboardCombosPopulares" class="dashboard__lista"></div>
+                </div>
+
+                <div id="secaoResumoDiarioDashboard" class="dashboard__painel__lista dashboard__painel__bloco" hidden>
+                    <div class="dashboard__painel__cabecalho">
+                        <h4 class="admin__subsecao">Resumo Diário de Vendas</h4>
+                        <span class="dashboard__painel__subtitulo">Dia a dia no intervalo filtrado (mais recente primeiro)</span>
+                    </div>
+                    <div class="dashboard__tabela__wrap">
+                        <table class="dashboard__tabela">
+                            <thead>
+                                <tr>
+                                    <th>Data</th>
+                                    <th>Confirmados</th>
+                                    <th>Pendentes</th>
+                                    <th>Cancelados</th>
+                                    <th>Faturamento Conf.</th>
+                                    <th>Ticket Médio</th>
+                                </tr>
+                            </thead>
+                            <tbody id="dashboardTabelaDiaria"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div id="painelConfigDestaques" class="dashboard__painel__lista dashboard__painel__bloco dashboard__destaques__painel">
+                    <div class="dashboard__destaques__topo">
+                        <div>
+                            <h4 class="admin__subsecao">⭐ Base e Prévia da Aba Destaques (Cardápio)</h4>
+                            <p id="badgeStatusDestaques" class="dashboard__destaques__status">Carregando configuração ativa...</p>
+                            <p class="dashboard__painel__subtitulo">Explorar datas acima no Dashboard não altera o cardápio; a base dos Destaques só muda ao clicar em Salvar.</p>
+                        </div>
+                        <button type="button" id="btnCopiarPeriodoDashboard" class="container__botao container__botao--secundario">Usar período atual do Dashboard</button>
+                    </div>
+
+                    <div class="dashboard__destaques__controles">
+                        <label class="dashboard__campo__select" for="cfgDestaquesModo">
+                            <span>Base temporal</span>
+                            <select id="cfgDestaquesModo" aria-label="Base temporal dos destaques">
+                                <option value="7d">Automático — Últimos 7 dias</option>
+                                <option value="14d">Automático — Últimos 14 dias</option>
+                                <option value="30d" selected>Automático — Últimos 30 dias (padrão)</option>
+                                <option value="60d">Automático — Últimos 60 dias</option>
+                                <option value="90d">Automático — Últimos 90 dias</option>
+                                <option value="all">Automático — Todo o histórico</option>
+                                <option value="custom">Período personalizado (De → Até)</option>
+                            </select>
+                        </label>
+
+                        <div id="grupoDatasDestaques" class="dashboard__destaques__datas" hidden>
+                            <label class="dashboard__campo__data" for="cfgDestaquesInicio">
+                                <span>De</span>
+                                <input type="date" id="cfgDestaquesInicio" aria-label="Data inicial dos destaques">
+                            </label>
+                            <label class="dashboard__campo__data" for="cfgDestaquesFim">
+                                <span>Até</span>
+                                <input type="date" id="cfgDestaquesFim" aria-label="Data final dos destaques">
+                            </label>
+                        </div>
+
+                        <label class="dashboard__campo__select" for="cfgDestaquesLimite">
+                            <span>Quantidade</span>
+                            <select id="cfgDestaquesLimite" aria-label="Quantidade de combos na aba Destaques">
+                                <option value="4">Top 4 combos</option>
+                                <option value="6">Top 6 combos</option>
+                                <option value="8" selected>Top 8 combos (padrão)</option>
+                                <option value="10">Top 10 combos</option>
+                                <option value="12">Top 12 combos</option>
+                            </select>
+                        </label>
+
+                        <button type="button" id="btnSalvarDestaques" class="container__botao">Salvar base dos Destaques</button>
+                    </div>
+
+                    <p id="msgConfigDestaques" class="mensagem__form" hidden></p>
+                    <p id="textoRegraDestaques" class="dashboard__destaques__regra"></p>
+
+                    <div id="dashboardPreviaDestaques" class="dashboard__destaques__grid"></div>
                 </div>
             </section>
 

@@ -1274,7 +1274,7 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
         const item = [{ id: 1, menu_item_id: 1, nome: 'Combo Salmão Individual', quantidade: 1, precoUnitario: 49.9 }]
 
-        // 1) Cliente sem endereço tenta enviar delivery -> bloqueia e abre formulário inline
+        // 1) Cliente sem endereço tenta enviar delivery -> bloqueia e abre modal de novo endereço
         const pagDelivery = loadHtmlPage('html/pagamento.html', {
             apiUrl: mockServer.url,
             initialCookies: { shima_access_token: tokenCli },
@@ -1284,12 +1284,13 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             },
         })
         await pagDelivery.flushAsync(60)
-        assert.equal(pagDelivery.document.querySelector('#bloco_novo_endereco_pagamento').hidden, false)
+        assert.equal(pagDelivery.document.querySelector('#modal_endereco_pagamento').open, false)
         await pagDelivery.submitForm('#form_pagamento')
         await pagDelivery.flushAsync(40)
         assert.ok(pagDelivery.document.querySelector('#mensagemPagamento').textContent.includes('Selecione ou cadastre um endereço'))
+        assert.equal(pagDelivery.document.querySelector('#modal_endereco_pagamento').open, true)
 
-        // Cadastra endereço inline via CEP (GET /cep/:cep + POST /addresses) -> taxa R$ 10,00 somada ao vivo
+        // Cadastra endereço pelo modal via CEP (GET /cep/:cep + POST /addresses) -> taxa R$ 10,00 somada ao vivo
         await pagDelivery.setInput('#novo_end_nome', 'Trabalho')
         await pagDelivery.setInput('#novo_end_cep', '29055200')
         await pagDelivery.flushAsync(60)
@@ -1298,6 +1299,7 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pagDelivery.setInput('#novo_end_referencia', 'Sala 2')
         await pagDelivery.document.querySelector('#btn_salvar_novo_endereco').click()
         await pagDelivery.flushAsync(80)
+        assert.equal(pagDelivery.document.querySelector('#modal_endereco_pagamento').open, false)
 
         assert.ok(pagDelivery.document.querySelector('#pagamento_valor_taxa').textContent.includes('10,00'))
         assert.ok(pagDelivery.document.querySelector('#pagamento_valor_total').textContent.includes('59,90'))
@@ -5371,18 +5373,26 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             !listaEndHtml.includes('Rua De Terceiro'),
             'Checkout não deve listar endereços de outros clientes quando admin está logado'
         )
+        const modalEndAdmin = pagAdmin.document.querySelector('#modal_endereco_pagamento')
+        assert.ok(modalEndAdmin, 'Checkout deve possuir o modal <dialog id="modal_endereco_pagamento">')
         assert.equal(
-            pagAdmin.document.querySelector('#bloco_novo_endereco_pagamento').hidden,
+            modalEndAdmin.open,
             false,
-            'Sem endereços próprios, formulário de novo endereço deve abrir automaticamente'
+            'Modal de endereço deve iniciar fechado até o cliente clicar em "+ Cadastrar novo endereço"'
         )
 
-        // 2) Preenche CEP + clica S/N e clica direto em "Confirmar e Enviar Pedido" (auto-salva endereço e finaliza pedido)
+        // 2) Clica em "+ Cadastrar novo endereço" para abrir o modal, preenche CEP + S/N e salva pelo modal
+        await pagAdmin.document.querySelector('#btn_toggle_novo_endereco').click()
+        assert.equal(modalEndAdmin.open, true, 'Clique em "+ Cadastrar novo endereço" deve abrir o modal')
         await pagAdmin.setInput('#novo_end_nome', 'Minha Casa')
         await pagAdmin.setInput('#novo_end_cep', '29055200')
         await pagAdmin.flushAsync(80)
         await pagAdmin.document.querySelector('#btn_novo_end_sem_numero').click()
         assert.equal(pagAdmin.document.querySelector('#novo_end_numero').value, 'S/N')
+
+        await pagAdmin.document.querySelector('#btn_salvar_novo_endereco').click()
+        await pagAdmin.flushAsync(120)
+        assert.equal(modalEndAdmin.open, false, 'Modal de endereço deve fechar após salvar')
 
         await pagAdmin.submitForm('#form_pagamento')
         await pagAdmin.flushAsync(180)
@@ -5582,14 +5592,16 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         const btnLapisCheckout = pagPage.document.querySelector('#lista_enderecos_pagamento .btn__editar__endereco')
         assert.ok(btnLapisCheckout, 'Checkout do cliente deve exibir lápis à direita do endereço')
+        assert.equal(pagPage.document.querySelector('#modal_endereco_pagamento').open, false)
         await btnLapisCheckout.click()
-        assert.equal(pagPage.document.querySelector('#bloco_novo_endereco_pagamento').hidden, false)
+        assert.equal(pagPage.document.querySelector('#modal_endereco_pagamento').open, true)
         assert.equal(pagPage.document.querySelector('#novo_end_numero').value, '30')
 
         await pagPage.setInput('#novo_end_numero', '45')
         await pagPage.setInput('#novo_end_referencia', 'Apto 402')
         await pagPage.document.querySelector('#btn_salvar_novo_endereco').click()
         await pagPage.flushAsync(140)
+        assert.equal(pagPage.document.querySelector('#modal_endereco_pagamento').open, false)
 
         const endFinal = mockServer.state.addresses.find((a) => a.id === addrId)
         assert.equal(endFinal.numero_casa, '45')
@@ -5611,5 +5623,155 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await btnLapisPerfil.click()
         assert.equal(perfilPage.document.querySelector('#modalEnderecoPerfil').open, true)
         assert.equal(perfilPage.document.querySelector('#perfilEndNumero').value, '45')
+    })
+
+    it('T-FE-30: Dashboard filtra vendas por intervalo De/Até, separa Somente Combos vs Todos os Itens, exibe resumo diário/origens/modalidades e configura base da aba Destaques', async () => {
+        const cpfAdmin = gerarCpfValido(91)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Dash TFE30',
+            password: 'SenhaAdminTfe30!',
+            cpf: cpfAdmin,
+            phone: '27999303030',
+            address: 'Rua Dash, 30',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin', name: 'Admin Dash TFE30' })
+
+        // Garante itens distintos (2 combos + 1 bebida)
+        const comboFreqId = mockServer.state.nextMenuId++
+        const comboOutId = mockServer.state.nextMenuId++
+        const bebidaId = mockServer.state.nextMenuId++
+        mockServer.state.menuItems.push(
+            { id: comboFreqId, name: 'Combo Frequente TFE30', category: 'Combos Classic', price: 82.0, stock: 50, images: [] },
+            { id: comboOutId, name: 'Combo Outlier TFE30', category: 'Combos Premium', price: 95.0, stock: 50, images: [] },
+            { id: bebidaId, name: 'Coca-Cola TFE30', category: 'Bebidas', price: 7.0, stock: 100, images: [] }
+        )
+
+        // 5 pedidos distintos confirmados do comboFreq entre 05/12/2026 e 12/12/2026 + bebidas
+        const datas = ['2026-12-05T19:00:00.000-03:00', '2026-12-06T20:00:00.000-03:00', '2026-12-08T20:00:00.000-03:00', '2026-12-10T20:00:00.000-03:00', '2026-12-12T20:00:00.000-03:00']
+        for (const dIso of datas) {
+            mockServer.state.orders.push({
+                id: mockServer.state.nextOrderId++,
+                customer_id: adminId,
+                order_items_id: comboFreqId,
+                total_amount: 98.0,
+                discount_amount: 5.0,
+                delivery_fee: 0,
+                status: 'Entregue',
+                payment_method: 'Pix',
+                origin: 'site',
+                order_type: 'delivery',
+                order_date: dIso,
+                order_items: [
+                    { menu_item_id: comboFreqId, quantity: 1, unit_price: 82.0, subtotal: 82.0 },
+                    { menu_item_id: bebidaId, quantity: 3, unit_price: 7.0, subtotal: 21.0 },
+                ],
+            })
+        }
+        // 1 pedido isolado de 20 unidades do comboOut em 11/12/2026
+        mockServer.state.orders.push({
+            id: mockServer.state.nextOrderId++,
+            customer_id: adminId,
+            order_items_id: comboOutId,
+            total_amount: 1900.0,
+            discount_amount: 0,
+            delivery_fee: 0,
+            status: 'Confirmado',
+            payment_method: 'Cartão Crédito',
+            origin: 'pdv',
+            order_type: 'pickup',
+            order_date: '2026-12-11T19:00:00.000-03:00',
+            order_items: [{ menu_item_id: comboOutId, quantity: 20, unit_price: 95.0, subtotal: 1900.0 }],
+        })
+        // 3 pedidos Pendentes (Pix não confirmado) que não devem pontuar nos Destaques
+        mockServer.state.orders.push({
+            id: mockServer.state.nextOrderId++,
+            customer_id: adminId,
+            order_items_id: comboOutId,
+            total_amount: 475.0,
+            discount_amount: 0,
+            delivery_fee: 0,
+            status: 'Pendente',
+            payment_method: 'Pix',
+            origin: 'site',
+            order_type: 'delivery',
+            order_date: '2026-12-12T21:00:00.000-03:00',
+            order_items: [{ menu_item_id: comboOutId, quantity: 5, unit_price: 95.0, subtotal: 475.0 }],
+        })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Dash TFE30' }) },
+        })
+        await adminPage.flushAsync(160)
+
+        const setDateAndChange = async (sel, val) => {
+            const el = adminPage.document.querySelector(sel)
+            el.value = val
+            await el.dispatchEvent({ type: 'change', target: el })
+        }
+
+        // 1) Validação de intervalo invertido (De > Até) bloqueia antes de consultar
+        await setDateAndChange('#filtroDataInicioDashboard', '2026-12-31')
+        await setDateAndChange('#filtroDataFimDashboard', '2026-12-04')
+        assert.equal(adminPage.document.querySelector('#msgErroFiltroDashboard').hidden, false)
+
+        // 2) Intervalo válido 04/12/2026 até 31/12/2026 carrega métricas, origens, modalidades e tabela diária
+        await setDateAndChange('#filtroDataInicioDashboard', '2026-12-04')
+        await setDateAndChange('#filtroDataFimDashboard', '2026-12-31')
+        await adminPage.waitFor(
+            () => adminPage.document.querySelector('#tituloPeriodoDashboard').textContent.includes('04/12/2026 até 31/12/2026'),
+            { timeoutMs: 2500 }
+        )
+
+        assert.equal(adminPage.document.querySelector('#msgErroFiltroDashboard').hidden, true)
+        assert.ok(adminPage.document.querySelector('#tituloPeriodoDashboard').textContent.includes('04/12/2026 até 31/12/2026'))
+        assert.ok(adminPage.document.querySelector('#dashboardOrigens').textContent.includes('Site'))
+        assert.ok(adminPage.document.querySelector('#dashboardModalidades').textContent.includes('Delivery'))
+        assert.equal(adminPage.document.querySelector('#secaoResumoDiarioDashboard').hidden, false)
+        assert.ok(adminPage.document.querySelectorAll('#dashboardTabelaDiaria tr').length >= 5)
+
+        // 3) Combos Mais Populares exibe Somente Combos por padrão (sem Coca-Cola!) e comboFreq lidera sobre comboOut
+        const listaPop = adminPage.document.querySelector('#dashboardCombosPopulares')
+        assert.equal(listaPop.textContent.includes('Coca-Cola TFE30'), false, 'Bebida não deve aparecer em Somente Combos')
+        assert.ok(listaPop.textContent.includes('Combo Frequente TFE30'))
+        assert.ok(
+            listaPop.textContent.indexOf('Combo Frequente TFE30') < listaPop.textContent.indexOf('Combo Outlier TFE30'),
+            'Combo com 5 pedidos distintos deve aparecer acima do outlier de 20 un.'
+        )
+
+        // Alternar seletor para Todos os Itens mostra a Bebida
+        await adminPage.setInput('#filtroCategoriaPopularesDashboard', 'all', 'change')
+        assert.ok(adminPage.document.querySelector('#dashboardCombosPopulares').textContent.includes('Coca-Cola TFE30'))
+
+        // 4) Copiar período do Dashboard para prévia dos Destaques NÃO altera a configuração salva ainda
+        assert.equal(mockServer.state.highlightsConfig.mode, '30d')
+        await adminPage.document.querySelector('#btnCopiarPeriodoDashboard').click()
+        await adminPage.flushAsync(120)
+        assert.equal(mockServer.state.highlightsConfig.mode, '30d', 'Copiar período não pode salvar automaticamente')
+        assert.equal(adminPage.document.querySelector('#cfgDestaquesModo').value, 'custom')
+        assert.equal(adminPage.document.querySelector('#cfgDestaquesInicio').value, '2026-12-04')
+        assert.equal(adminPage.document.querySelector('#cfgDestaquesFim').value, '2026-12-31')
+
+        // 5) Salvar base dos Destaques com Top 6 persiste no servidor e reflete no cardapio.html
+        await adminPage.setInput('#cfgDestaquesLimite', '6', 'change')
+        await adminPage.document.querySelector('#btnSalvarDestaques').click()
+        await adminPage.flushAsync(140)
+
+        assert.equal(mockServer.state.highlightsConfig.mode, 'custom')
+        assert.equal(mockServer.state.highlightsConfig.limit, 6)
+        assert.ok(adminPage.document.querySelector('#badgeStatusDestaques').textContent.includes('Top 6'))
+
+        const cardapioPage = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+        await cardapioPage.waitFor(
+            () => cardapioPage.document.querySelectorAll('#destaques article').length >= 1,
+            { timeoutMs: 2500 }
+        )
+        const cardsDestaques = cardapioPage.document.querySelectorAll('#destaques article')
+        assert.ok(cardsDestaques.length <= 6, `Aba Destaques deveria respeitar o limite salvo (6), obteve ${cardsDestaques.length}`)
+        assert.ok(cardsDestaques[0].textContent.includes('Combo Frequente TFE30'), 'Combo Frequente TFE30 deveria liderar a aba Destaques')
     })
 })

@@ -21,6 +21,8 @@ const RADIOS_TIPO_PEDIDO = document.querySelectorAll('input[name="tipo_pedido"]'
 const BLOCO_ENDERECO_ENTREGA = document.querySelector('#bloco_endereco_entrega')
 const LISTA_ENDERECOS_PAGAMENTO = document.querySelector('#lista_enderecos_pagamento')
 const BTN_TOGGLE_NOVO_ENDERECO = document.querySelector('#btn_toggle_novo_endereco')
+const MODAL_ENDERECO_PAGAMENTO = document.querySelector('#modal_endereco_pagamento')
+const BTN_FECHAR_MODAL_ENDERECO = document.querySelector('#btn_fechar_modal_endereco')
 const BLOCO_NOVO_ENDERECO = document.querySelector('#bloco_novo_endereco_pagamento')
 const TITULO_FORM_ENDERECO = document.querySelector('#titulo_form_endereco_pagamento')
 const INPUT_NOVO_END_NOME = document.querySelector('#novo_end_nome')
@@ -268,11 +270,8 @@ function renderizarListaEnderecos() {
             LISTA_ENDERECOS_PAGAMENTO.appendChild(aviso)
             return
         }
-        aviso.textContent = 'Nenhum endereço cadastrado. Cadastre abaixo para receber seu delivery.'
+        aviso.textContent = 'Nenhum endereço cadastrado. Clique em "+ Cadastrar novo endereço" para informar onde entregar.'
         LISTA_ENDERECOS_PAGAMENTO.appendChild(aviso)
-        if (BLOCO_NOVO_ENDERECO && obterTipoPedidoSelecionado() === 'delivery') {
-            BLOCO_NOVO_ENDERECO.hidden = false
-        }
         return
     }
 
@@ -408,6 +407,32 @@ function limparFormularioNovoEndereco() {
     mostrarMensagemNovoEndereco('', null)
 }
 
+function abrirModalEnderecoCheckout() {
+    if (!MODAL_ENDERECO_PAGAMENTO) return
+    if (typeof MODAL_ENDERECO_PAGAMENTO.showModal === 'function') {
+        if (!MODAL_ENDERECO_PAGAMENTO.open) {
+            MODAL_ENDERECO_PAGAMENTO.showModal()
+        }
+    } else {
+        MODAL_ENDERECO_PAGAMENTO.open = true
+    }
+}
+
+function fecharModalEnderecoCheckout() {
+    if (!MODAL_ENDERECO_PAGAMENTO) return
+    if (typeof MODAL_ENDERECO_PAGAMENTO.close === 'function') {
+        if (MODAL_ENDERECO_PAGAMENTO.open) {
+            MODAL_ENDERECO_PAGAMENTO.close()
+        }
+    } else {
+        MODAL_ENDERECO_PAGAMENTO.open = false
+    }
+}
+
+function modalEnderecoEstaAberto() {
+    return Boolean(MODAL_ENDERECO_PAGAMENTO && MODAL_ENDERECO_PAGAMENTO.open)
+}
+
 function abrirEdicaoEnderecoCheckout(end) {
     if (!end || !end.id) return
     sequenciaCepCheckout += 1
@@ -425,7 +450,7 @@ function abrirEdicaoEnderecoCheckout(end) {
     if (INPUT_NOVO_END_REFERENCIA) INPUT_NOVO_END_REFERENCIA.value = end.referencia || ''
     mostrarInfoCepNovoEndereco('', null)
     mostrarMensagemNovoEndereco('', null)
-    if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = false
+    abrirModalEnderecoCheckout()
     renderizarListaEnderecos()
     renderizarResumo()
 }
@@ -539,7 +564,7 @@ async function salvarNovoEnderecoCheckout() {
             enderecoSelecionadoId = Number(criado.id)
         }
         limparFormularioNovoEndereco()
-        if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = true
+        fecharModalEnderecoCheckout()
         await carregarEnderecosCliente(criado)
         mostrarMensagemPagamento(
             editandoId
@@ -769,23 +794,38 @@ for (const radioTipo of RADIOS_TIPO_PEDIDO) {
 
 if (BTN_TOGGLE_NOVO_ENDERECO) {
     BTN_TOGGLE_NOVO_ENDERECO.addEventListener('click', () => {
-        if (!BLOCO_NOVO_ENDERECO) return
-        if (enderecoEmEdicaoId !== null) {
-            limparFormularioNovoEndereco()
-            BLOCO_NOVO_ENDERECO.hidden = false
-            return
-        }
-        BLOCO_NOVO_ENDERECO.hidden = !BLOCO_NOVO_ENDERECO.hidden
-        if (!BLOCO_NOVO_ENDERECO.hidden) {
-            mostrarMensagemNovoEndereco('', null)
-        }
+        limparFormularioNovoEndereco()
+        abrirModalEnderecoCheckout()
+    })
+}
+
+if (BTN_FECHAR_MODAL_ENDERECO) {
+    BTN_FECHAR_MODAL_ENDERECO.addEventListener('click', () => {
+        limparFormularioNovoEndereco()
+        fecharModalEnderecoCheckout()
     })
 }
 
 if (BTN_CANCELAR_NOVO_ENDERECO) {
     BTN_CANCELAR_NOVO_ENDERECO.addEventListener('click', () => {
         limparFormularioNovoEndereco()
-        if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = true
+        fecharModalEnderecoCheckout()
+    })
+}
+
+if (MODAL_ENDERECO_PAGAMENTO) {
+    MODAL_ENDERECO_PAGAMENTO.addEventListener('click', (evento) => {
+        if (evento.target === MODAL_ENDERECO_PAGAMENTO) {
+            limparFormularioNovoEndereco()
+            fecharModalEnderecoCheckout()
+        }
+    })
+}
+
+if (BLOCO_NOVO_ENDERECO) {
+    BLOCO_NOVO_ENDERECO.addEventListener('submit', (evento) => {
+        evento.preventDefault()
+        salvarNovoEnderecoCheckout()
     })
 }
 
@@ -816,28 +856,11 @@ if (INPUT_NOVO_END_CEP) {
     })
 }
 
-const INPUTS_NOVO_ENDERECO_CHECKOUT = [
-    INPUT_NOVO_END_NOME,
-    INPUT_NOVO_END_CEP,
-    INPUT_NOVO_END_RUA,
-    INPUT_NOVO_END_NUMERO,
-    INPUT_NOVO_END_BAIRRO,
-    INPUT_NOVO_END_CIDADE,
-    INPUT_NOVO_END_ESTADO,
-    INPUT_NOVO_END_REFERENCIA,
-]
-for (const campoNovoEnd of INPUTS_NOVO_ENDERECO_CHECKOUT) {
-    if (!campoNovoEnd) continue
-    campoNovoEnd.addEventListener('keydown', (evento) => {
-        if (evento.key === 'Enter') {
-            evento.preventDefault()
-            salvarNovoEnderecoCheckout()
-        }
-    })
-}
-
 if (BTN_SALVAR_NOVO_ENDERECO) {
-    BTN_SALVAR_NOVO_ENDERECO.addEventListener('click', salvarNovoEnderecoCheckout)
+    BTN_SALVAR_NOVO_ENDERECO.addEventListener('click', (evento) => {
+        evento.preventDefault()
+        salvarNovoEnderecoCheckout()
+    })
 }
 
 for (const radio of RADIOS_PAGAMENTO) {
@@ -1068,8 +1091,7 @@ async function enviarPedido(comoEncomenda) {
     if (
         !usuarioNaoAutenticado &&
         tipoPedido === 'delivery' &&
-        BLOCO_NOVO_ENDERECO &&
-        !BLOCO_NOVO_ENDERECO.hidden &&
+        modalEnderecoEstaAberto() &&
         formularioNovoEnderecoTemDados()
     ) {
         const salvouNovo = await salvarNovoEnderecoCheckout()
@@ -1080,7 +1102,8 @@ async function enviarPedido(comoEncomenda) {
     }
     if (!usuarioNaoAutenticado && tipoPedido === 'delivery' && !obterEnderecoSelecionado()) {
         mostrarMensagemPagamento('Selecione ou cadastre um endereço de entrega para continuar.', 'erro')
-        if (BLOCO_NOVO_ENDERECO) BLOCO_NOVO_ENDERECO.hidden = false
+        limparFormularioNovoEndereco()
+        abrirModalEnderecoCheckout()
         return
     }
 

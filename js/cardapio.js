@@ -1259,7 +1259,7 @@ async function carregarDestaques(itensFallback = []) {
     if (h2) secaoDestaques.appendChild(h2)
 
     let destaques = []
-    const res = await requisicaoApi('/menu/destaques?limit=8', { method: 'GET' })
+    const res = await requisicaoApi('/menu/destaques', { method: 'GET' })
     if (res && res.ok && res.dados) {
         destaques = extrairListaDados(res.dados)
     }

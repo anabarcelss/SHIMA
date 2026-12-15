@@ -169,13 +169,84 @@ main section.pagamento__bloco:nth-of-type(n) {
 .novo__endereco__box {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding-top: 10px;
-    border-top: 1px solid rgba(244, 223, 131, 0.16);
+    gap: 12px;
+    padding-top: 8px;
 }
 
 .novo__endereco__box[hidden] {
     display: none;
+}
+
+.modal__endereco__pagamento {
+    margin: auto;
+    background-color: var(--cor-de-fundo-baloes);
+    color: var(--branco-destaque);
+    border: 1px solid var(--dourado-texto);
+    border-radius: 12px;
+    padding: 20px;
+    box-sizing: border-box;
+    width: calc(100% - 24px);
+    max-width: 560px;
+    max-height: 90vh;
+    overflow-y: auto;
+    font-family: Poppins, sans-serif;
+}
+
+.modal__endereco__pagamento::backdrop {
+    background-color: rgba(0, 0, 0, 0.85);
+}
+
+.modal__endereco__topo {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(244, 223, 131, 0.2);
+}
+
+.modal__endereco__topo h4 {
+    margin: 0;
+    color: var(--dourado-texto);
+    font-size: 1rem;
+}
+
+.modal__endereco__fechar {
+    background: transparent;
+    border: 1px solid rgba(244, 223, 131, 0.35);
+    color: var(--branco-destaque);
+    border-radius: 6px;
+    width: 32px;
+    height: 32px;
+    font-size: 1.25rem;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.modal__endereco__fechar:hover {
+    border-color: var(--dourado-texto);
+    color: var(--dourado-texto);
+}
+
+.modal__endereco__pagamento label {
+    font-family: Montserrat, sans-serif;
+    font-size: 0.82rem;
+    color: var(--dourado-texto);
+}
+
+.modal__endereco__pagamento input {
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
+    border-radius: 6px;
+    padding: 10px;
+    font-family: Poppins, sans-serif;
+    font-size: 0.88rem;
+    box-sizing: border-box;
+    width: 100%;
 }
 
 .novo__endereco__box h4 {

@@ -415,6 +415,7 @@ async function createMockBackendServer(initialOptions = {}) {
                 : true,
         storeOpen: initialOptions.storeOpen !== undefined ? Boolean(initialOptions.storeOpen) : true,
         storeClosedMessage: initialOptions.storeClosedMessage || null,
+        highlightsConfig: { mode: '30d', start_date: null, end_date: null, limit: 8 },
         autoScheduleEnabled: initialOptions.autoScheduleEnabled !== undefined ? Boolean(initialOptions.autoScheduleEnabled) : true,
         businessHours: initialOptions.businessHours || {
             '0': { enabled: true, shifts: [{ open: '18:30', close: '22:30' }] },
@@ -1193,41 +1194,125 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
             }
 
-            // GET /menu/destaques (antes de /menu/:id)
-            if (req.method === 'GET' && cleanPath === '/menu/destaques') {
-                const parsedUrl = new URL(req.url || '/menu/destaques', 'http://localhost')
-                const limit = Math.max(1, Math.min(20, Number(parsedUrl.searchParams.get('limit') || 8)))
-                const salesMap = new Map()
+            const ALLOWED_HIGHLIGHTS_MODES_MOCK = ['7d', '14d', '30d', '60d', '90d', 'all', 'custom']
+            const ELIGIBLE_COMBO_CATS_MOCK = new Set([
+                'combos simples', 'combo simples', 'combos individuais', 'combo individual',
+                'combos classic', 'combo classic', 'combos premium', 'combo premium',
+            ])
+            const isComboItemMock = (m) => {
+                if (!m) return false
+                const cNorm = normalizarSemAcentoMock(m.category).trim()
+                if (ELIGIBLE_COMBO_CATS_MOCK.has(cNorm)) return true
+                if ((cNorm === 'promocoes' || cNorm === 'promocao') && normalizarSemAcentoMock(m.name).includes('combo')) return true
+                return false
+            }
+            const qtyWeightMock = (qty) => {
+                const q = Math.max(0, Number(qty || 0))
+                if (q <= 0) return 0
+                if (q <= 3) return q
+                return Number((3 + Math.log2(q - 2)).toFixed(4))
+            }
+            const scoreMock = (orders, damped, recentOrders, recentDamped, applyRecency) => {
+                if (orders <= 0 && damped <= 0) return 0
+                const base = orders * 2 + damped
+                const bonus = applyRecency ? (recentOrders * 2 + recentDamped) * 0.35 : 0
+                return Number((base + bonus).toFixed(2))
+            }
+            const fmtBrDateMock = (iso) => {
+                if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || ''
+                const [y, m, d] = iso.split('-')
+                return `${d}/${m}/${y}`
+            }
+            const computeHighlightsMock = (cfgOverride = null, explicitLimit = null) => {
+                const cfg = cfgOverride || state.highlightsConfig || { mode: '30d', start_date: null, end_date: null, limit: 8 }
+                const todayStr = toBrtDateStr(new Date())
+                let startStr = addDaysMock(todayStr, -29)
+                let endStr = todayStr
+                let applyRecency = true
+                let label = 'Automático — Últimos 30 dias'
+                if (cfg.mode === '7d') { startStr = addDaysMock(todayStr, -6); applyRecency = false; label = 'Automático — Últimos 7 dias' }
+                else if (cfg.mode === '14d') { startStr = addDaysMock(todayStr, -13); applyRecency = true; label = 'Automático — Últimos 14 dias' }
+                else if (cfg.mode === '60d') { startStr = addDaysMock(todayStr, -59); applyRecency = true; label = 'Automático — Últimos 60 dias' }
+                else if (cfg.mode === '90d') { startStr = addDaysMock(todayStr, -89); applyRecency = true; label = 'Automático — Últimos 90 dias' }
+                else if (cfg.mode === 'all') { startStr = null; endStr = null; applyRecency = true; label = 'Automático — Todo o histórico' }
+                else if (cfg.mode === 'custom' && cfg.start_date) {
+                    startStr = cfg.start_date
+                    endStr = cfg.end_date || cfg.start_date
+                    applyRecency = false
+                    label = startStr === endStr ? `Personalizado — ${fmtBrDateMock(startStr)}` : `Personalizado — ${fmtBrDateMock(startStr)} até ${fmtBrDateMock(endStr)}`
+                }
+
+                const recentStart = addDaysMock(todayStr, -6)
+                const winMap = new Map()
+                const allMap = new Map()
                 for (const ord of state.orders) {
-                    if (ord.status === 'Cancelado') continue
+                    if (ord.status === 'Cancelado' || ord.status === 'Pendente') continue
+                    const ordDateStr = toBrtDateStr(ord.order_date || ord.createdAt || new Date())
+                    const inWin = !startStr || !endStr || (ordDateStr >= startStr && ordDateStr <= endStr)
+                    const inRecent = ordDateStr >= recentStart && ordDateStr <= todayStr
+                    const qtyByMid = new Map()
+                    const revByMid = new Map()
                     for (const oi of Array.isArray(ord.order_items) ? ord.order_items : []) {
                         const mid = Number(oi.menu_item_id)
-                        salesMap.set(mid, (salesMap.get(mid) || 0) + Number(oi.quantity || 1))
+                        const q = Number(oi.quantity || 1)
+                        if (!mid || q <= 0) continue
+                        const menu = state.menuItems.find((m) => Number(m.id) === mid) || {}
+                        const sub = Number(oi.subtotal || Number(oi.unit_price || menu.price || 0) * q)
+                        qtyByMid.set(mid, (qtyByMid.get(mid) || 0) + q)
+                        revByMid.set(mid, roundMoneyMock((revByMid.get(mid) || 0) + sub))
+                    }
+                    for (const [mid, qInOrd] of qtyByMid.entries()) {
+                        const damped = qtyWeightMock(qInOrd)
+                        const rev = revByMid.get(mid) || 0
+                        const a = allMap.get(mid) || { orders: 0, qty: 0, damped: 0, rev: 0 }
+                        a.orders += 1; a.qty += qInOrd; a.damped += damped; a.rev = roundMoneyMock(a.rev + rev)
+                        allMap.set(mid, a)
+                        if (inWin) {
+                            const w = winMap.get(mid) || { orders: 0, qty: 0, damped: 0, rev: 0, rOrders: 0, rDamped: 0 }
+                            w.orders += 1; w.qty += qInOrd; w.damped += damped; w.rev = roundMoneyMock(w.rev + rev)
+                            if (inRecent) { w.rOrders += 1; w.rDamped += damped }
+                            winMap.set(mid, w)
+                        }
                     }
                 }
-                const eligibleCats = new Set([
-                    'combos simples', 'combo simples', 'combos individuais', 'combo individual',
-                    'combos classic', 'combo classic', 'combos premium', 'combo premium',
-                ])
-                const eligible = state.menuItems
-                    .filter((m) => {
-                        if (m.stock !== undefined && m.stock !== null && Number(m.stock) <= 0) return false
-                        const cNorm = normalizarSemAcentoMock(m.category).trim()
-                        if (eligibleCats.has(cNorm)) return true
-                        if ((cNorm === 'promocoes' || cNorm === 'promocao') && normalizarSemAcentoMock(m.name).includes('combo')) return true
-                        return false
-                    })
+
+                const eligible = state.menuItems.filter((m) => {
+                    if (m.stock !== undefined && m.stock !== null && Number(m.stock) <= 0) return false
+                    return isComboItemMock(m)
+                })
+                const totalWinQty = eligible.reduce((acc, m) => acc + ((winMap.get(Number(m.id)) || {}).qty || 0), 0)
+                const limit = explicitLimit !== null && explicitLimit !== undefined
+                    ? Math.max(1, Math.min(20, Number(explicitLimit)))
+                    : Number(cfg.limit || 8)
+
+                const preview = eligible
                     .map((m) => {
-                        const sales = Number(salesMap.get(Number(m.id)) || 0)
+                        const id = Number(m.id)
+                        const w = winMap.get(id) || { orders: 0, qty: 0, damped: 0, rev: 0, rOrders: 0, rDamped: 0 }
+                        const a = allMap.get(id) || { orders: 0, qty: 0, damped: 0, rev: 0 }
+                        const popScore = scoreMock(w.orders, w.damped, w.rOrders, w.rDamped, applyRecency)
+                        const allScore = scoreMock(a.orders, a.damped, 0, 0, false)
+                        const source = popScore > 0
+                            ? (cfg.mode === '30d' ? 'sales_30d' : 'sales_window')
+                            : a.qty > 0 ? 'sales_all_time' : m.is_featured ? 'featured_fallback' : 'default_fallback'
                         return {
                             ...enrichMenuItemWithGroups(m),
-                            sales_30d: sales,
-                            sales_all_time: sales,
-                            highlight_source: sales > 0 ? 'sales_30d' : m.is_featured ? 'featured_fallback' : 'default_fallback',
+                            sales_30d: w.qty,
+                            sales_all_time: a.qty,
+                            window_order_count: w.orders,
+                            window_quantity: w.qty,
+                            window_revenue: w.rev,
+                            window_share_percent: totalWinQty > 0 ? Number(((w.qty / totalWinQty) * 100).toFixed(1)) : 0,
+                            popularity_score: popScore,
+                            highlight_source: source,
+                            _allScore: allScore,
                         }
                     })
                     .sort((a, b) => {
-                        if (b.sales_30d !== a.sales_30d) return b.sales_30d - a.sales_30d
+                        if (b.popularity_score !== a.popularity_score) return b.popularity_score - a.popularity_score
+                        if (b.window_revenue !== a.window_revenue) return b.window_revenue - a.window_revenue
+                        if (b._allScore !== a._allScore) return b._allScore - a._allScore
+                        if (b.sales_all_time !== a.sales_all_time) return b.sales_all_time - a.sales_all_time
                         const fa = a.is_featured ? 1 : 0
                         const fb = b.is_featured ? 1 : 0
                         if (fb !== fa) return fb - fa
@@ -1237,9 +1322,92 @@ async function createMockBackendServer(initialOptions = {}) {
                         return a.id - b.id
                     })
                     .slice(0, limit)
-                    .map((item, idx) => ({ ...item, highlight_rank: idx + 1 }))
-                sendJson(res, 200, eligible)
+                    .map((item, idx) => {
+                        const { _allScore, ...clean } = item
+                        return { ...clean, highlight_rank: idx + 1 }
+                    })
+
+                return {
+                    config: state.highlightsConfig,
+                    preview_config: cfg,
+                    label,
+                    start_date_brt: startStr,
+                    end_date_brt: endStr,
+                    apply_recency_bonus: applyRecency,
+                    preview,
+                }
+            }
+
+            // GET /menu/destaques (antes de /menu/:id)
+            if (req.method === 'GET' && cleanPath === '/menu/destaques') {
+                const parsedUrl = new URL(req.url || '/menu/destaques', 'http://localhost')
+                const rawLimit = parsedUrl.searchParams.get('limit')
+                const explicitLimit = rawLimit !== null && rawLimit !== '' ? Number(rawLimit) : null
+                const result = computeHighlightsMock(state.highlightsConfig, explicitLimit)
+                sendJson(res, 200, result.preview)
                 return
+            }
+
+            // GET / PUT /store/highlights-config
+            if (cleanPath === '/store/highlights-config') {
+                if (!requireAdmin()) return
+                if (req.method === 'GET') {
+                    const parsedUrl = new URL(req.url || '/store/highlights-config', 'http://localhost')
+                    const pMode = parsedUrl.searchParams.get('preview_mode')
+                    const pStart = parsedUrl.searchParams.get('preview_start_date')
+                    const pEnd = parsedUrl.searchParams.get('preview_end_date')
+                    const pLimit = parsedUrl.searchParams.get('preview_limit')
+                    let previewCfg = null
+                    if (pMode || pStart || pEnd || pLimit) {
+                        const mode = pMode || state.highlightsConfig.mode
+                        if (!ALLOWED_HIGHLIGHTS_MODES_MOCK.includes(mode)) {
+                            sendJson(res, 400, { msg: 'Modo de base dos destaques inválido', status: 400 })
+                            return
+                        }
+                        if (mode === 'custom' && pStart && pEnd && pStart > pEnd) {
+                            sendJson(res, 400, { msg: 'Data inicial não pode ser maior que a data final', status: 400 })
+                            return
+                        }
+                        previewCfg = {
+                            mode,
+                            start_date: mode === 'custom' ? (pStart || null) : null,
+                            end_date: mode === 'custom' ? (pEnd || pStart || null) : null,
+                            limit: pLimit ? Number(pLimit) : state.highlightsConfig.limit,
+                        }
+                    }
+                    sendJson(res, 200, computeHighlightsMock(previewCfg || state.highlightsConfig))
+                    return
+                }
+                if (req.method === 'PUT') {
+                    const mode = String((body && body.mode) || '').trim().toLowerCase()
+                    if (!ALLOWED_HIGHLIGHTS_MODES_MOCK.includes(mode)) {
+                        sendJson(res, 400, { msg: 'Modo de base dos destaques inválido. Opções permitidas: 7d, 14d, 30d, 60d, 90d, all, custom', status: 400 })
+                        return
+                    }
+                    const limit = body && body.limit !== undefined ? Number(body.limit) : state.highlightsConfig.limit
+                    if (!Number.isInteger(limit) || limit < 4 || limit > 12) {
+                        sendJson(res, 400, { msg: 'Limite de destaques inválido: informe um inteiro entre 4 e 12', status: 400 })
+                        return
+                    }
+                    let startDate = null
+                    let endDate = null
+                    if (mode === 'custom') {
+                        startDate = body && body.start_date ? String(body.start_date).trim() : ''
+                        endDate = body && body.end_date ? String(body.end_date).trim() : startDate
+                        if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+                            sendJson(res, 400, { msg: 'Informe uma data inicial válida (YYYY-MM-DD) para o período personalizado dos destaques', status: 400 })
+                            return
+                        }
+                        if (startDate > endDate) {
+                            sendJson(res, 400, { msg: 'Data inicial não pode ser maior que a data final', status: 400 })
+                            return
+                        }
+                    }
+                    state.highlightsConfig = { mode, start_date: startDate, end_date: endDate, limit }
+                    const meta = computeHighlightsMock(state.highlightsConfig)
+                    sendJson(res, 200, { msg: 'Configuração da aba Destaques atualizada com sucesso.', ...meta })
+                    return
+                }
             }
 
             // PUT /menu/:id/complement-groups
@@ -2298,17 +2466,40 @@ async function createMockBackendServer(initialOptions = {}) {
                 const parsedDashUrl = new URL(req.url || '/pedidos/dashboard', 'http://localhost')
                 const periodParam = parsedDashUrl.searchParams.get('period') || 'today'
                 const dateParam = parsedDashUrl.searchParams.get('date') || null
+                let startParam = parsedDashUrl.searchParams.get('start_date') || null
+                let endParam = parsedDashUrl.searchParams.get('end_date') || null
                 const todayStr = toBrtDateStr(new Date())
+
+                if (startParam && endParam && startParam > endParam) {
+                    sendJson(res, 400, { msg: 'Data inicial não pode ser maior que a data final', status: 400 })
+                    return
+                }
+                if (startParam && !endParam) endParam = startParam
+                if (!startParam && endParam) startParam = endParam
+                if (periodParam === 'custom' && !startParam && !endParam && !dateParam) {
+                    sendJson(res, 400, { msg: 'Informe start_date e/ou end_date para o período personalizado', status: 400 })
+                    return
+                }
 
                 let startStr = todayStr
                 let endStr = todayStr
                 let filterLabel = 'Hoje'
                 let effectivePeriod = periodParam
 
-                if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+                if (startParam && endParam) {
+                    startStr = startParam
+                    endStr = endParam
+                    if (startStr === endStr) {
+                        effectivePeriod = 'date'
+                        filterLabel = `Data ${fmtBrDateMock(startStr)}`
+                    } else {
+                        effectivePeriod = 'custom'
+                        filterLabel = `${fmtBrDateMock(startStr)} até ${fmtBrDateMock(endStr)}`
+                    }
+                } else if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
                     startStr = dateParam
                     endStr = dateParam
-                    filterLabel = `Data ${dateParam}`
+                    filterLabel = `Data ${fmtBrDateMock(dateParam)}`
                     effectivePeriod = 'date'
                 } else if (periodParam === '7d') {
                     startStr = addDaysMock(todayStr, -6)
@@ -2316,6 +2507,17 @@ async function createMockBackendServer(initialOptions = {}) {
                 } else if (periodParam === '30d') {
                     startStr = addDaysMock(todayStr, -29)
                     filterLabel = 'Últimos 30 dias'
+                } else if (periodParam === 'this_month') {
+                    startStr = `${todayStr.slice(0, 8)}01`
+                    endStr = todayStr
+                    filterLabel = 'Este mês'
+                } else if (periodParam === 'last_month') {
+                    const [y, m] = todayStr.split('-').map(Number)
+                    const firstPrev = new Date(Date.UTC(y, m - 2, 1))
+                    const lastPrev = new Date(Date.UTC(firstPrev.getUTCFullYear(), firstPrev.getUTCMonth() + 1, 0))
+                    startStr = firstPrev.toISOString().slice(0, 10)
+                    endStr = lastPrev.toISOString().slice(0, 10)
+                    filterLabel = 'Mês anterior'
                 } else if (periodParam === 'all') {
                     startStr = null
                     endStr = null
@@ -2324,9 +2526,14 @@ async function createMockBackendServer(initialOptions = {}) {
 
                 const mkBucket = () => ({
                     valid_orders: 0,
+                    confirmed_orders: 0,
                     total_revenue: 0,
+                    confirmed_revenue: 0,
                     total_delivery_fees: 0,
+                    total_discounts: 0,
+                    confirmed_discounts: 0,
                     average_ticket: 0,
+                    confirmed_average_ticket: 0,
                     pending_orders: 0,
                     pending_revenue: 0,
                     preorder_count: 0,
@@ -2335,11 +2542,17 @@ async function createMockBackendServer(initialOptions = {}) {
                 const todaySum = mkBucket()
                 const periodSum = mkBucket()
                 const payMap = new Map()
-                const comboMap = new Map()
+                const itemMap = new Map()
+                const dailyMap = new Map()
                 const originSummary = {
-                    site: { count: 0, total: 0 },
-                    pdv: { count: 0, total: 0 },
-                    whatsapp: { count: 0, total: 0 },
+                    site: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
+                    pdv: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
+                    whatsapp: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
+                }
+                const orderTypeSummary = {
+                    delivery: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
+                    pickup: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
+                    dine_in: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
                 }
 
                 const accBucket = (b, order) => {
@@ -2349,16 +2562,25 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                     const amt = Number(order.total_amount || 0)
                     const fee = Number(order.delivery_fee || 0)
+                    const disc = Number(order.discount_amount || 0)
                     b.valid_orders += 1
                     b.total_revenue = roundMoneyMock(b.total_revenue + amt)
                     b.total_delivery_fees = roundMoneyMock(b.total_delivery_fees + fee)
+                    b.total_discounts = roundMoneyMock(b.total_discounts + disc)
                     if (order.status === 'Pendente') {
                         b.pending_orders += 1
                         b.pending_revenue = roundMoneyMock(b.pending_revenue + amt)
+                    } else {
+                        b.confirmed_orders += 1
+                        b.confirmed_revenue = roundMoneyMock(b.confirmed_revenue + amt)
+                        b.confirmed_discounts = roundMoneyMock(b.confirmed_discounts + disc)
                     }
                     if (order.is_preorder) b.preorder_count += 1
                     return true
                 }
+
+                const recentStartStr = addDaysMock(todayStr, -6)
+                const applyRecency = !['today', '7d', 'date', 'custom'].includes(effectivePeriod)
 
                 for (const order of state.orders) {
                     const ordDateStr = toBrtDateStr(order.order_date || order.createdAt || new Date())
@@ -2367,46 +2589,104 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                     const inPeriod = !startStr || !endStr || (ordDateStr >= startStr && ordDateStr <= endStr)
                     if (!inPeriod) continue
+
+                    let dBucket = dailyMap.get(ordDateStr)
+                    if (!dBucket) {
+                        dBucket = { date_brt: ordDateStr, ...mkBucket() }
+                        dailyMap.set(ordDateStr, dBucket)
+                    }
+                    accBucket(dBucket, order)
+
                     if (!accBucket(periodSum, order)) continue
+
+                    const isPending = order.status === 'Pendente'
+                    const amt = Number(order.total_amount || 0)
 
                     const metodo = order.payment_method || 'Não informado'
                     const pEntry = payMap.get(metodo) || { method: metodo, count: 0, total: 0 }
                     pEntry.count += 1
-                    pEntry.total = roundMoneyMock(pEntry.total + Number(order.total_amount || 0))
+                    pEntry.total = roundMoneyMock(pEntry.total + amt)
                     payMap.set(metodo, pEntry)
 
                     const origKey = originSummary[order.origin] ? order.origin : 'site'
                     originSummary[origKey].count += 1
-                    originSummary[origKey].total = roundMoneyMock(originSummary[origKey].total + Number(order.total_amount || 0))
+                    originSummary[origKey].total = roundMoneyMock(originSummary[origKey].total + amt)
+                    if (!isPending) {
+                        originSummary[origKey].confirmed_count += 1
+                        originSummary[origKey].confirmed_total = roundMoneyMock(originSummary[origKey].confirmed_total + amt)
+                    }
 
+                    const typeKey = orderTypeSummary[order.order_type] ? order.order_type : 'delivery'
+                    orderTypeSummary[typeKey].count += 1
+                    orderTypeSummary[typeKey].total = roundMoneyMock(orderTypeSummary[typeKey].total + amt)
+                    if (!isPending) {
+                        orderTypeSummary[typeKey].confirmed_count += 1
+                        orderTypeSummary[typeKey].confirmed_total = roundMoneyMock(orderTypeSummary[typeKey].confirmed_total + amt)
+                    }
+
+                    const isRecent = ordDateStr >= recentStartStr && ordDateStr <= todayStr
                     const orderItems = Array.isArray(order.order_items) ? order.order_items : []
-                    const seenInOrder = new Set()
+                    const qtyByMid = new Map()
+                    const revByMid = new Map()
                     for (const oi of orderItems) {
                         const menuId = Number(oi.menu_item_id)
                         if (!menuId) continue
-                        const menu = state.menuItems.find((m) => m.id === menuId) || {}
-                        const cur = comboMap.get(menuId) || {
+                        const menu = state.menuItems.find((m) => Number(m.id) === menuId) || {}
+                        const qty = Number(oi.quantity || 1)
+                        const sub = Number(oi.subtotal || Number(oi.unit_price || menu.price || 0) * qty)
+                        qtyByMid.set(menuId, (qtyByMid.get(menuId) || 0) + qty)
+                        revByMid.set(menuId, roundMoneyMock((revByMid.get(menuId) || 0) + sub))
+                    }
+                    for (const [menuId, qtyInOrd] of qtyByMid.entries()) {
+                        const menu = state.menuItems.find((m) => Number(m.id) === menuId) || {}
+                        const cur = itemMap.get(menuId) || {
                             menu_item_id: menuId,
                             name: menu.name || `Item #${menuId}`,
                             category: menu.category || 'Cardápio',
+                            is_combo: isComboItemMock(menu),
+                            in_stock: menu.stock === undefined || menu.stock === null ? true : Number(menu.stock) > 0,
                             total_quantity: 0,
                             order_count: 0,
                             total_revenue: 0,
+                            confirmed_quantity: 0,
+                            confirmed_order_count: 0,
+                            confirmed_revenue: 0,
+                            pending_quantity: 0,
+                            _damped: 0,
+                            _rOrders: 0,
+                            _rDamped: 0,
                         }
-                        const qty = Number(oi.quantity || 1)
-                        const sub = Number(oi.subtotal || Number(oi.unit_price || menu.price || 0) * qty)
-                        cur.total_quantity += qty
-                        cur.total_revenue = roundMoneyMock(cur.total_revenue + sub)
-                        if (!seenInOrder.has(menuId)) {
-                            cur.order_count += 1
-                            seenInOrder.add(menuId)
+                        const rev = revByMid.get(menuId) || 0
+                        cur.total_quantity += qtyInOrd
+                        cur.order_count += 1
+                        cur.total_revenue = roundMoneyMock(cur.total_revenue + rev)
+                        if (isPending) {
+                            cur.pending_quantity += qtyInOrd
+                        } else {
+                            const damped = qtyWeightMock(qtyInOrd)
+                            cur.confirmed_quantity += qtyInOrd
+                            cur.confirmed_order_count += 1
+                            cur.confirmed_revenue = roundMoneyMock(cur.confirmed_revenue + rev)
+                            cur._damped += damped
+                            if (isRecent) { cur._rOrders += 1; cur._rDamped += damped }
                         }
-                        comboMap.set(menuId, cur)
+                        itemMap.set(menuId, cur)
                     }
                 }
 
-                todaySum.average_ticket = todaySum.valid_orders > 0 ? roundMoneyMock(todaySum.total_revenue / todaySum.valid_orders) : 0
-                periodSum.average_ticket = periodSum.valid_orders > 0 ? roundMoneyMock(periodSum.total_revenue / periodSum.valid_orders) : 0
+                const finAvg = (b) => {
+                    b.average_ticket = b.valid_orders > 0 ? roundMoneyMock(b.total_revenue / b.valid_orders) : 0
+                    b.confirmed_average_ticket = b.confirmed_orders > 0 ? roundMoneyMock(b.confirmed_revenue / b.confirmed_orders) : 0
+                }
+                finAvg(todaySum)
+                finAvg(periodSum)
+
+                for (const k of Object.keys(originSummary)) {
+                    originSummary[k].percentage = periodSum.valid_orders > 0 ? Number(((originSummary[k].count / periodSum.valid_orders) * 100).toFixed(1)) : 0
+                }
+                for (const k of Object.keys(orderTypeSummary)) {
+                    orderTypeSummary[k].percentage = periodSum.valid_orders > 0 ? Number(((orderTypeSummary[k].count / periodSum.valid_orders) * 100).toFixed(1)) : 0
+                }
 
                 const paymentMethods = Array.from(payMap.values())
                     .sort((a, b) => b.count - a.count || b.total - a.total)
@@ -2414,17 +2694,44 @@ async function createMockBackendServer(initialOptions = {}) {
                         ...entry,
                         percentage: periodSum.valid_orders > 0 ? Number(((entry.count / periodSum.valid_orders) * 100).toFixed(1)) : 0,
                     }))
-                const popularCombos = Array.from(comboMap.values())
-                    .sort((a, b) => b.total_quantity - a.total_quantity || b.total_revenue - a.total_revenue)
-                    .slice(0, 10)
+
+                const allItems = Array.from(itemMap.values()).map((it) => {
+                    const popScore = scoreMock(it.confirmed_order_count, it._damped, it._rOrders, it._rDamped, applyRecency)
+                    const { _damped, _rOrders, _rDamped, ...clean } = it
+                    return { ...clean, popularity_score: popScore }
+                })
+                const sortItems = (a, b) => b.popularity_score - a.popularity_score || b.confirmed_revenue - a.confirmed_revenue || b.total_quantity - a.total_quantity
+                const attachShare = (list) => {
+                    const sumConf = list.reduce((acc, i) => acc + i.confirmed_quantity, 0)
+                    const denom = sumConf > 0 ? sumConf : list.reduce((acc, i) => acc + i.total_quantity, 0)
+                    return list.map((i) => ({
+                        ...i,
+                        share_percent: denom > 0 ? Number((((sumConf > 0 ? i.confirmed_quantity : i.total_quantity) / denom) * 100).toFixed(1)) : 0,
+                    }))
+                }
+
+                const popularCombos = attachShare(allItems.filter((i) => i.is_combo).sort(sortItems)).slice(0, 20)
+                const popularItems = attachShare([...allItems].sort(sortItems)).slice(0, 50)
+                const dailySales = Array.from(dailyMap.values())
+                    .map((d) => { finAvg(d); return d })
+                    .sort((a, b) => (b.date_brt > a.date_brt ? 1 : b.date_brt < a.date_brt ? -1 : 0))
+                let daysCount = dailySales.length
+                if (startStr && endStr) {
+                    const sMs = Date.parse(`${startStr}T00:00:00Z`)
+                    const eMs = Date.parse(`${endStr}T00:00:00Z`)
+                    daysCount = Math.max(1, Math.round((eMs - sMs) / 86400000) + 1)
+                }
 
                 sendJson(res, 200, {
                     restaurant_open: Boolean(state.storeOpen),
                     today: { date_brt: todayStr, ...todaySum },
-                    period: { filter: effectivePeriod, label: filterLabel, start_date_brt: startStr, end_date_brt: endStr, ...periodSum },
+                    period: { filter: effectivePeriod, label: filterLabel, start_date_brt: startStr, end_date_brt: endStr, days_count: daysCount, apply_recency_bonus: applyRecency, ...periodSum },
                     payment_methods: paymentMethods,
                     popular_combos: popularCombos,
+                    popular_items: popularItems,
                     origins: originSummary,
+                    order_types: orderTypeSummary,
+                    daily_sales: dailySales,
                 })
                 return
             }

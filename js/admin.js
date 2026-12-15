@@ -174,13 +174,37 @@ const MENSAGEM_HORARIOS = document.querySelector('#mensagemHorarios')
 const BTN_SALVAR_HORARIOS = document.querySelector('#btnSalvarHorarios')
 
 const FILTRO_PERIODO_DASHBOARD = document.querySelector('#filtroPeriodoDashboard')
-const FILTRO_DATA_DASHBOARD = document.querySelector('#filtroDataDashboard')
+const FILTRO_DATA_INICIO_DASHBOARD = document.querySelector('#filtroDataInicioDashboard')
+const FILTRO_DATA_FIM_DASHBOARD = document.querySelector('#filtroDataFimDashboard')
 const BTN_RECARREGAR_DASHBOARD = document.querySelector('#btnRecarregarDashboard')
+const MSG_ERRO_FILTRO_DASHBOARD = document.querySelector('#msgErroFiltroDashboard')
 const DASHBOARD_CARDS_HOJE = document.querySelector('#dashboardCardsHoje')
 const TITULO_PERIODO_DASHBOARD = document.querySelector('#tituloPeriodoDashboard')
+const BADGE_DIAS_PERIODO_DASHBOARD = document.querySelector('#badgeDiasPeriodoDashboard')
 const DASHBOARD_CARDS_PERIODO = document.querySelector('#dashboardCardsPeriodo')
 const DASHBOARD_PAGAMENTOS = document.querySelector('#dashboardPagamentos')
+const DASHBOARD_ORIGENS = document.querySelector('#dashboardOrigens')
+const DASHBOARD_MODALIDADES = document.querySelector('#dashboardModalidades')
+const FILTRO_CATEGORIA_POPULARES_DASHBOARD = document.querySelector('#filtroCategoriaPopularesDashboard')
 const DASHBOARD_COMBOS_POPULARES = document.querySelector('#dashboardCombosPopulares')
+const SECAO_RESUMO_DIARIO_DASHBOARD = document.querySelector('#secaoResumoDiarioDashboard')
+const DASHBOARD_TABELA_DIARIA = document.querySelector('#dashboardTabelaDiaria')
+
+const BADGE_STATUS_DESTAQUES = document.querySelector('#badgeStatusDestaques')
+const BTN_COPIAR_PERIODO_DASHBOARD = document.querySelector('#btnCopiarPeriodoDashboard')
+const CFG_DESTAQUES_MODO = document.querySelector('#cfgDestaquesModo')
+const GRUPO_DATAS_DESTAQUES = document.querySelector('#grupoDatasDestaques')
+const CFG_DESTAQUES_INICIO = document.querySelector('#cfgDestaquesInicio')
+const CFG_DESTAQUES_FIM = document.querySelector('#cfgDestaquesFim')
+const CFG_DESTAQUES_LIMITE = document.querySelector('#cfgDestaquesLimite')
+const BTN_SALVAR_DESTAQUES = document.querySelector('#btnSalvarDestaques')
+const MSG_CONFIG_DESTAQUES = document.querySelector('#msgConfigDestaques')
+const TEXTO_REGRA_DESTAQUES = document.querySelector('#textoRegraDestaques')
+const DASHBOARD_PREVIA_DESTAQUES = document.querySelector('#dashboardPreviaDestaques')
+
+let ultimoDadosDashboard = null
+let configDestaquesSalva = null
+let salvandoDestaques = false
 
 const FILTRO_STATUS_PEDIDO = document.querySelector('#filtroStatusPedido')
 const FILTRO_TIPO_PEDIDO = document.querySelector('#filtroTipoPedido')
@@ -726,6 +750,60 @@ async function carregarStatusImpressora() {
     atualizarUiImpressora(res.dados)
 }
 
+function formatarDataBrCurta(isoDate) {
+    if (typeof isoDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate.trim())) {
+        return String(isoDate || '')
+    }
+    const [ano, mes, dia] = isoDate.trim().split('-')
+    return `${dia}/${mes}/${ano}`
+}
+
+function mostrarErroFiltroDashboard(texto) {
+    if (!MSG_ERRO_FILTRO_DASHBOARD) return
+    if (!texto) {
+        MSG_ERRO_FILTRO_DASHBOARD.textContent = ''
+        MSG_ERRO_FILTRO_DASHBOARD.hidden = true
+        return
+    }
+    MSG_ERRO_FILTRO_DASHBOARD.textContent = String(texto)
+    MSG_ERRO_FILTRO_DASHBOARD.hidden = false
+}
+
+function mostrarMensagemConfigDestaques(texto, tipo = 'sucesso') {
+    if (!MSG_CONFIG_DESTAQUES) return
+    if (!texto) {
+        MSG_CONFIG_DESTAQUES.textContent = ''
+        MSG_CONFIG_DESTAQUES.hidden = true
+        return
+    }
+    MSG_CONFIG_DESTAQUES.className = `mensagem__form ${tipo === 'erro' ? 'erro' : 'sucesso'}`
+    MSG_CONFIG_DESTAQUES.textContent = String(texto)
+    MSG_CONFIG_DESTAQUES.hidden = false
+}
+
+function descreverConfigDestaques(cfg) {
+    if (!cfg || typeof cfg !== 'object') {
+        return 'Automático · Últimos 30 dias · Top 8'
+    }
+    const limite = Number(cfg.limit || 8)
+    const modo = String(cfg.mode || '30d')
+    const mapa = {
+        '7d': 'Automático · Últimos 7 dias',
+        '14d': 'Automático · Últimos 14 dias',
+        '30d': 'Automático · Últimos 30 dias',
+        '60d': 'Automático · Últimos 60 dias',
+        '90d': 'Automático · Últimos 90 dias',
+        all: 'Automático · Todo o histórico',
+    }
+    if (modo === 'custom' && cfg.start_date) {
+        const ini = formatarDataBrCurta(cfg.start_date)
+        const fim = formatarDataBrCurta(cfg.end_date || cfg.start_date)
+        const faixa = ini === fim ? `Data ${ini}` : `${ini} até ${fim}`
+        return `Personalizado · ${faixa} · Top ${limite}`
+    }
+    return `${mapa[modo] || 'Automático · Últimos 30 dias'} · Top ${limite}`
+}
+
 function criarCardMetricaDashboard(titulo, valor, detalhe) {
     const card = document.createElement('article')
     card.className = 'admin__card dashboard__card'
@@ -737,8 +815,123 @@ function criarCardMetricaDashboard(titulo, valor, detalhe) {
     return card
 }
 
+function atualizarOpcoesCategoriaPopulares(dados) {
+    if (!FILTRO_CATEGORIA_POPULARES_DASHBOARD) return
+    const valorAtual = FILTRO_CATEGORIA_POPULARES_DASHBOARD.value || 'combos'
+    const itens = Array.isArray(dados && dados.popular_items)
+        ? dados.popular_items
+        : Array.isArray(dados && dados.popular_combos)
+            ? dados.popular_combos
+            : []
+
+    const categoriasUnicas = Array.from(
+        new Set(
+            itens
+                .map((it) => String(it && it.category ? it.category : '').trim())
+                .filter(Boolean)
+        )
+    ).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+
+    FILTRO_CATEGORIA_POPULARES_DASHBOARD.replaceChildren()
+    const optCombos = document.createElement('option')
+    optCombos.value = 'combos'
+    optCombos.textContent = 'Somente Combos (padrão)'
+    FILTRO_CATEGORIA_POPULARES_DASHBOARD.appendChild(optCombos)
+
+    const optTodos = document.createElement('option')
+    optTodos.value = 'all'
+    optTodos.textContent = 'Todos os Itens'
+    FILTRO_CATEGORIA_POPULARES_DASHBOARD.appendChild(optTodos)
+
+    for (const cat of categoriasUnicas) {
+        const opt = document.createElement('option')
+        opt.value = cat
+        opt.textContent = cat
+        FILTRO_CATEGORIA_POPULARES_DASHBOARD.appendChild(opt)
+    }
+
+    const opcoesValidas = new Set(['combos', 'all', ...categoriasUnicas])
+    FILTRO_CATEGORIA_POPULARES_DASHBOARD.value = opcoesValidas.has(valorAtual) ? valorAtual : 'combos'
+}
+
+function renderizarPopularesDashboard() {
+    if (!DASHBOARD_COMBOS_POPULARES) return
+    DASHBOARD_COMBOS_POPULARES.replaceChildren()
+    const dados = ultimoDadosDashboard || {}
+    const filtro = FILTRO_CATEGORIA_POPULARES_DASHBOARD
+        ? FILTRO_CATEGORIA_POPULARES_DASHBOARD.value || 'combos'
+        : 'combos'
+
+    let lista = []
+    if (filtro === 'combos') {
+        lista = Array.isArray(dados.popular_combos) ? dados.popular_combos : []
+    } else {
+        const base = Array.isArray(dados.popular_items)
+            ? dados.popular_items
+            : Array.isArray(dados.popular_combos)
+                ? dados.popular_combos
+                : []
+        lista = filtro === 'all'
+            ? base
+            : base.filter((it) => String(it && it.category ? it.category : '').trim() === filtro)
+    }
+
+    if (lista.length === 0) {
+        const msgVazio =
+            filtro === 'combos'
+                ? 'Nenhum combo vendido no período.'
+                : 'Nenhum item vendido nessa categoria no período.'
+        DASHBOARD_COMBOS_POPULARES.appendChild(criarTexto('p', msgVazio, 'admin__vazio'))
+        return
+    }
+
+    lista.forEach((item, idx) => {
+        const linha = document.createElement('div')
+        linha.className = 'dashboard__linha'
+
+        const blocoTitulo = document.createElement('div')
+        blocoTitulo.className = 'dashboard__linha__titulo'
+        blocoTitulo.appendChild(criarTexto('strong', `${idx + 1}º ${item.name || 'Combo'}`))
+        if (item.category) {
+            blocoTitulo.appendChild(criarTexto('span', String(item.category), 'dashboard__tag__categoria'))
+        }
+        if (item.in_stock === false) {
+            blocoTitulo.appendChild(criarTexto('span', 'Sem estoque', 'dashboard__tag__categoria'))
+        }
+        linha.appendChild(blocoTitulo)
+
+        const temScore = item.popularity_score !== undefined && item.popularity_score !== null
+        const qtdConfirmada = item.confirmed_quantity !== undefined ? Number(item.confirmed_quantity) : Number(item.total_quantity || 0)
+        const pedConfirmados = item.confirmed_order_count !== undefined ? Number(item.confirmed_order_count) : Number(item.order_count || 0)
+        const recConfirmada = item.confirmed_revenue !== undefined ? Number(item.confirmed_revenue) : Number(item.total_revenue || 0)
+        const qtdPendente = Number(item.pending_quantity || 0)
+
+        let resumoTexto = ''
+        if (qtdConfirmada === 0 && qtdPendente > 0) {
+            resumoTexto = `${qtdPendente} un. pendente(s) (Pix não confirmado — fora do score) — ${formatarMoeda(item.total_revenue || 0)}`
+        } else {
+            const partes = [
+                `${pedConfirmados} ped.`,
+                `${qtdConfirmada} un.${item.share_percent !== undefined ? ` (${item.share_percent}%)` : ''}`,
+                formatarMoeda(recConfirmada),
+            ]
+            if (temScore) {
+                partes.push(`Score ${Number(item.popularity_score || 0).toFixed(1).replace('.', ',')}`)
+            }
+            if (qtdPendente > 0) {
+                partes.push(`+${qtdPendente} pend.`)
+            }
+            resumoTexto = partes.join(' · ')
+        }
+
+        linha.appendChild(criarTexto('span', resumoTexto))
+        DASHBOARD_COMBOS_POPULARES.appendChild(linha)
+    })
+}
+
 function renderizarDashboard(dados) {
     if (!dados || typeof dados !== 'object') return
+    ultimoDadosDashboard = dados
     if (dados.restaurant_open !== undefined) {
         atualizarUiStatusLoja(dados.restaurant_open)
     }
@@ -748,32 +941,38 @@ function renderizarDashboard(dados) {
 
     if (DASHBOARD_CARDS_HOJE) {
         DASHBOARD_CARDS_HOJE.replaceChildren()
+        const hojeConf = hoje.confirmed_orders !== undefined ? hoje.confirmed_orders : (hoje.valid_orders || 0)
+        const hojeConfRev = hoje.confirmed_revenue !== undefined ? hoje.confirmed_revenue : (hoje.total_revenue || 0)
+        const hojeTicket = hoje.confirmed_orders > 0 && hoje.confirmed_average_ticket !== undefined
+            ? hoje.confirmed_average_ticket
+            : (hoje.average_ticket || 0)
+
         DASHBOARD_CARDS_HOJE.appendChild(
             criarCardMetricaDashboard(
                 'Pedidos hoje',
                 String(hoje.valid_orders || 0),
-                `${hoje.canceled_orders || 0} cancelado(s)`
+                `${hojeConf} confirmado(s) · ${hoje.canceled_orders || 0} cancelado(s)`
             )
         )
         DASHBOARD_CARDS_HOJE.appendChild(
             criarCardMetricaDashboard(
                 'Faturamento hoje',
                 formatarMoeda(hoje.total_revenue || 0),
-                `Taxas entrega: ${formatarMoeda(hoje.total_delivery_fees || 0)}`
+                `Confirmado: ${formatarMoeda(hojeConfRev)} · Entregas: ${formatarMoeda(hoje.total_delivery_fees || 0)}`
             )
         )
         DASHBOARD_CARDS_HOJE.appendChild(
             criarCardMetricaDashboard(
                 'Ticket médio hoje',
-                formatarMoeda(hoje.average_ticket || 0),
-                'Média dos pedidos válidos'
+                formatarMoeda(hojeTicket),
+                `Descontos: ${formatarMoeda(hoje.total_discounts || 0)} · Encomendas: ${hoje.preorder_count || 0}`
             )
         )
         DASHBOARD_CARDS_HOJE.appendChild(
             criarCardMetricaDashboard(
                 'Pendentes hoje',
                 `${hoje.pending_orders || 0} (${formatarMoeda(hoje.pending_revenue || 0)})`,
-                `Encomendas: ${hoje.preorder_count || 0}`
+                'Aguardando confirmação (fora do score)'
             )
         )
     }
@@ -783,35 +982,53 @@ function renderizarDashboard(dados) {
             ? `Resumo — ${periodo.label}`
             : 'Resumo do Período'
     }
+    if (BADGE_DIAS_PERIODO_DASHBOARD) {
+        const qtdDias = Number(periodo.days_count || 0)
+        if (qtdDias > 1) {
+            BADGE_DIAS_PERIODO_DASHBOARD.textContent = `${qtdDias} dias no intervalo`
+            BADGE_DIAS_PERIODO_DASHBOARD.hidden = false
+        } else if (qtdDias === 1) {
+            BADGE_DIAS_PERIODO_DASHBOARD.textContent = 'Dia único'
+            BADGE_DIAS_PERIODO_DASHBOARD.hidden = false
+        } else {
+            BADGE_DIAS_PERIODO_DASHBOARD.hidden = true
+        }
+    }
 
     if (DASHBOARD_CARDS_PERIODO) {
         DASHBOARD_CARDS_PERIODO.replaceChildren()
+        const perConf = periodo.confirmed_orders !== undefined ? periodo.confirmed_orders : (periodo.valid_orders || 0)
+        const perConfRev = periodo.confirmed_revenue !== undefined ? periodo.confirmed_revenue : (periodo.total_revenue || 0)
+        const perTicket = periodo.confirmed_orders > 0 && periodo.confirmed_average_ticket !== undefined
+            ? periodo.confirmed_average_ticket
+            : (periodo.average_ticket || 0)
+
         DASHBOARD_CARDS_PERIODO.appendChild(
             criarCardMetricaDashboard(
                 'Pedidos no período',
                 String(periodo.valid_orders || 0),
-                `${periodo.canceled_orders || 0} cancelado(s)`
+                `${perConf} confirmado(s) · ${periodo.canceled_orders || 0} cancelado(s)`
             )
         )
         DASHBOARD_CARDS_PERIODO.appendChild(
             criarCardMetricaDashboard(
-                'Faturamento do período',
-                formatarMoeda(periodo.total_revenue || 0),
-                `Taxas entrega: ${formatarMoeda(periodo.total_delivery_fees || 0)}`
+                'Faturamento confirmado',
+                formatarMoeda(perConfRev),
+                `Bruto c/ pendentes: ${formatarMoeda(periodo.total_revenue || 0)} · Entregas: ${formatarMoeda(periodo.total_delivery_fees || 0)}`
             )
         )
         DASHBOARD_CARDS_PERIODO.appendChild(
             criarCardMetricaDashboard(
-                'Ticket médio',
-                formatarMoeda(periodo.average_ticket || 0),
-                `Encomendas: ${periodo.preorder_count || 0}`
+                'Ticket médio (confirmados)',
+                formatarMoeda(perTicket),
+                `Descontos: ${formatarMoeda(periodo.total_discounts || 0)} · Encomendas: ${periodo.preorder_count || 0}`
             )
         )
         DASHBOARD_CARDS_PERIODO.appendChild(
             criarCardMetricaDashboard(
                 'Pendentes no período',
                 `${periodo.pending_orders || 0} (${formatarMoeda(periodo.pending_revenue || 0)})`,
-                'Aguardando confirmação'
+                'Pix aguardando confirmação'
             )
         )
     }
@@ -837,34 +1054,279 @@ function renderizarDashboard(dados) {
         }
     }
 
-    if (DASHBOARD_COMBOS_POPULARES) {
-        DASHBOARD_COMBOS_POPULARES.replaceChildren()
-        const combos = Array.isArray(dados.popular_combos) ? dados.popular_combos : []
-        if (combos.length === 0) {
-            DASHBOARD_COMBOS_POPULARES.appendChild(criarTexto('p', 'Nenhum combo vendido no período.', 'admin__vazio'))
+    if (DASHBOARD_ORIGENS) {
+        DASHBOARD_ORIGENS.replaceChildren()
+        const origens = dados.origins || {}
+        const entradasOrigens = [
+            { chave: 'site', rotulo: 'Site (Cardápio)' },
+            { chave: 'pdv', rotulo: 'PDV (Balcão/Salão)' },
+            { chave: 'whatsapp', rotulo: 'WhatsApp' },
+        ]
+        const totalOrigens = entradasOrigens.reduce((acc, item) => acc + Number((origens[item.chave] && origens[item.chave].count) || 0), 0)
+        if (totalOrigens === 0) {
+            DASHBOARD_ORIGENS.appendChild(criarTexto('p', 'Nenhum pedido válido no período.', 'admin__vazio'))
         } else {
-            combos.forEach((combo, idx) => {
+            for (const item of entradasOrigens) {
+                const info = origens[item.chave] || { count: 0, total: 0, percentage: 0 }
+                const pct = info.percentage !== undefined
+                    ? info.percentage
+                    : Number(((Number(info.count || 0) / totalOrigens) * 100).toFixed(1))
                 const linha = document.createElement('div')
                 linha.className = 'dashboard__linha'
-                linha.appendChild(criarTexto('strong', `${idx + 1}º ${combo.name || 'Combo'}`))
+                linha.appendChild(criarTexto('strong', item.rotulo))
                 linha.appendChild(
-                    criarTexto(
-                        'span',
-                        `${combo.total_quantity || 0} un. (${combo.order_count || 0} pedido(s)) — ${formatarMoeda(combo.total_revenue || 0)}`
-                    )
+                    criarTexto('span', `${info.count || 0} ped. (${pct}%) — ${formatarMoeda(info.total || 0)}`)
                 )
-                DASHBOARD_COMBOS_POPULARES.appendChild(linha)
-            })
+                DASHBOARD_ORIGENS.appendChild(linha)
+            }
+        }
+    }
+
+    if (DASHBOARD_MODALIDADES) {
+        DASHBOARD_MODALIDADES.replaceChildren()
+        const tipos = dados.order_types || {}
+        const entradasTipos = [
+            { chave: 'delivery', rotulo: 'Delivery (Entrega)' },
+            { chave: 'pickup', rotulo: 'Retirada no Balcão' },
+            { chave: 'dine_in', rotulo: 'Mesa / Salão' },
+        ]
+        const totalTipos = entradasTipos.reduce((acc, item) => acc + Number((tipos[item.chave] && tipos[item.chave].count) || 0), 0)
+        if (totalTipos === 0) {
+            DASHBOARD_MODALIDADES.appendChild(criarTexto('p', 'Nenhum pedido válido no período.', 'admin__vazio'))
+        } else {
+            for (const item of entradasTipos) {
+                const info = tipos[item.chave] || { count: 0, total: 0, percentage: 0 }
+                const pct = info.percentage !== undefined
+                    ? info.percentage
+                    : Number(((Number(info.count || 0) / totalTipos) * 100).toFixed(1))
+                const linha = document.createElement('div')
+                linha.className = 'dashboard__linha'
+                linha.appendChild(criarTexto('strong', item.rotulo))
+                linha.appendChild(
+                    criarTexto('span', `${info.count || 0} ped. (${pct}%) — ${formatarMoeda(info.total || 0)}`)
+                )
+                DASHBOARD_MODALIDADES.appendChild(linha)
+            }
+        }
+    }
+
+    atualizarOpcoesCategoriaPopulares(dados)
+    renderizarPopularesDashboard()
+
+    if (SECAO_RESUMO_DIARIO_DASHBOARD && DASHBOARD_TABELA_DIARIA) {
+        const diarias = Array.isArray(dados.daily_sales) ? dados.daily_sales : []
+        const mostrarDiario = diarias.length > 1 || (Number(periodo.days_count || 0) > 1 && diarias.length > 0)
+        SECAO_RESUMO_DIARIO_DASHBOARD.hidden = !mostrarDiario
+        DASHBOARD_TABELA_DIARIA.replaceChildren()
+        if (mostrarDiario) {
+            for (const dia of diarias) {
+                const tr = document.createElement('tr')
+                const confQtd = dia.confirmed_orders !== undefined ? dia.confirmed_orders : (dia.valid_orders || 0)
+                const confRev = dia.confirmed_revenue !== undefined ? dia.confirmed_revenue : (dia.total_revenue || 0)
+                const ticketDia = dia.confirmed_orders > 0 && dia.confirmed_average_ticket !== undefined
+                    ? dia.confirmed_average_ticket
+                    : (dia.average_ticket || 0)
+                const colunas = [
+                    formatarDataBrCurta(dia.date_brt),
+                    String(confQtd),
+                    String(dia.pending_orders || 0),
+                    String(dia.canceled_orders || 0),
+                    formatarMoeda(confRev),
+                    formatarMoeda(ticketDia),
+                ]
+                for (const valorCol of colunas) {
+                    const td = document.createElement('td')
+                    td.textContent = valorCol
+                    tr.appendChild(td)
+                }
+                DASHBOARD_TABELA_DIARIA.appendChild(tr)
+            }
         }
     }
 }
 
+function renderizarPreviaDestaques(payload, sincronizarInputs = false) {
+    if (!payload || typeof payload !== 'object') return
+    if (payload.config) {
+        configDestaquesSalva = payload.config
+    }
+
+    const cfgSalva = configDestaquesSalva || payload.config || { mode: '30d', start_date: null, end_date: null, limit: 8 }
+    if (BADGE_STATUS_DESTAQUES) {
+        BADGE_STATUS_DESTAQUES.textContent = `Ativo no cardápio: ${descreverConfigDestaques(cfgSalva)}`
+    }
+
+    if (sincronizarInputs) {
+        if (CFG_DESTAQUES_MODO) CFG_DESTAQUES_MODO.value = cfgSalva.mode || '30d'
+        if (CFG_DESTAQUES_LIMITE) CFG_DESTAQUES_LIMITE.value = String(cfgSalva.limit || 8)
+        if (CFG_DESTAQUES_INICIO) CFG_DESTAQUES_INICIO.value = cfgSalva.start_date || ''
+        if (CFG_DESTAQUES_FIM) CFG_DESTAQUES_FIM.value = cfgSalva.end_date || ''
+    }
+
+    if (GRUPO_DATAS_DESTAQUES && CFG_DESTAQUES_MODO) {
+        GRUPO_DATAS_DESTAQUES.hidden = CFG_DESTAQUES_MODO.value !== 'custom'
+    }
+
+    if (TEXTO_REGRA_DESTAQUES) {
+        const usaRecencia = Boolean(payload.apply_recency_bonus)
+        TEXTO_REGRA_DESTAQUES.textContent = usaRecencia
+            ? 'Regra da prévia: 2 pts/pedido + 1 pt/unidade (amortecido >3 un./pedido) + bônus de +35% nos últimos 7 dias · ignora Cancelados, Pendentes e estoque 0.'
+            : 'Regra da prévia: 2 pts/pedido + 1 pt/unidade (amortecido >3 un./pedido) · peso igual em todo o período · ignora Cancelados, Pendentes e estoque 0.'
+    }
+
+    if (DASHBOARD_PREVIA_DESTAQUES) {
+        DASHBOARD_PREVIA_DESTAQUES.replaceChildren()
+        const lista = Array.isArray(payload.preview) ? payload.preview : []
+        if (lista.length === 0) {
+            DASHBOARD_PREVIA_DESTAQUES.appendChild(
+                criarTexto('p', 'Nenhum combo elegível em estoque para a aba Destaques.', 'admin__vazio')
+            )
+            return
+        }
+
+        const mapaFonte = {
+            sales_30d: 'Vendas na base',
+            sales_window: 'Vendas na base',
+            sales_all_time: 'Histórico geral',
+            featured_fallback: 'Fallback padrão',
+            default_fallback: 'Fallback padrão',
+        }
+
+        lista.forEach((item, idx) => {
+            const card = document.createElement('article')
+            card.className = 'dashboard__destaques__card'
+
+            const topo = document.createElement('div')
+            topo.className = 'dashboard__destaques__card__topo'
+            topo.appendChild(criarTexto('strong', `#${Number(item.highlight_rank || idx + 1)} ${item.name || 'Combo'}`))
+
+            const fonteChave = String(item.highlight_source || 'default_fallback')
+            const ehFallback = fonteChave === 'featured_fallback' || fonteChave === 'default_fallback'
+            topo.appendChild(
+                criarTexto(
+                    'span',
+                    mapaFonte[fonteChave] || 'Vendas na base',
+                    ehFallback ? 'dashboard__destaques__badge dashboard__destaques__badge--fallback' : 'dashboard__destaques__badge'
+                )
+            )
+            card.appendChild(topo)
+
+            const ped = Number(item.window_order_count || 0)
+            const un = Number(item.window_quantity || 0)
+            const share = Number(item.window_share_percent || 0)
+            const rev = Number(item.window_revenue || 0)
+            const score = Number(item.popularity_score || 0)
+
+            const metaTexto = ped > 0 || un > 0
+                ? `${ped} ped. · ${un} un. (${share}%) · ${formatarMoeda(rev)} · Score ${score.toFixed(1).replace('.', ',')}`
+                : item.sales_all_time > 0
+                    ? `Sem vendas na janela · Histórico geral: ${item.sales_all_time} un.`
+                    : 'Sem vendas ainda — mantido por Destaque padrão (fallback)'
+            card.appendChild(criarTexto('p', metaTexto, 'dashboard__destaques__meta'))
+
+            DASHBOARD_PREVIA_DESTAQUES.appendChild(card)
+        })
+    }
+}
+
+async function carregarConfiguracaoDestaques(opcoesPreview = null) {
+    let query = ''
+    if (opcoesPreview && typeof opcoesPreview === 'object') {
+        const params = new URLSearchParams()
+        if (opcoesPreview.mode) params.set('preview_mode', opcoesPreview.mode)
+        if (opcoesPreview.limit) params.set('preview_limit', String(opcoesPreview.limit))
+        if (opcoesPreview.mode === 'custom' && opcoesPreview.start_date) {
+            params.set('preview_start_date', opcoesPreview.start_date)
+            params.set('preview_end_date', opcoesPreview.end_date || opcoesPreview.start_date)
+        }
+        const qs = params.toString()
+        if (qs) query = `?${qs}`
+    }
+
+    const res = await requisicaoApi(`/store/highlights-config${query}`, {
+        method: 'GET',
+        comAuth: true,
+    })
+    if (!res.ok || !res.dados) {
+        if (BADGE_STATUS_DESTAQUES) {
+            BADGE_STATUS_DESTAQUES.textContent = 'Não foi possível carregar a configuração dos Destaques.'
+        }
+        return
+    }
+    renderizarPreviaDestaques(res.dados, opcoesPreview === null)
+}
+
+async function salvarConfiguracaoDestaques() {
+    if (salvandoDestaques) return
+    const mode = CFG_DESTAQUES_MODO ? CFG_DESTAQUES_MODO.value : '30d'
+    const limit = CFG_DESTAQUES_LIMITE ? Number(CFG_DESTAQUES_LIMITE.value || 8) : 8
+    const startDate = CFG_DESTAQUES_INICIO ? CFG_DESTAQUES_INICIO.value.trim() : ''
+    const endDate = CFG_DESTAQUES_FIM ? CFG_DESTAQUES_FIM.value.trim() : ''
+
+    if (mode === 'custom') {
+        if (!startDate) {
+            mostrarMensagemConfigDestaques('Informe a data inicial (De) para o período personalizado dos Destaques.', 'erro')
+            return
+        }
+        if (endDate && startDate > endDate) {
+            mostrarMensagemConfigDestaques('A data inicial (De) não pode ser maior que a data final (Até).', 'erro')
+            return
+        }
+    }
+
+    salvandoDestaques = true
+    if (BTN_SALVAR_DESTAQUES) BTN_SALVAR_DESTAQUES.disabled = true
+    mostrarMensagemConfigDestaques('', 'sucesso')
+
+    try {
+        const body = {
+            mode,
+            limit,
+            start_date: mode === 'custom' ? startDate : null,
+            end_date: mode === 'custom' ? (endDate || startDate) : null,
+        }
+        const res = await requisicaoApi('/store/highlights-config', {
+            method: 'PUT',
+            body,
+            comAuth: true,
+        })
+        if (!res.ok || !res.dados) {
+            mostrarMensagemConfigDestaques(res.erro || 'Não foi possível salvar a base dos Destaques.', 'erro')
+            return
+        }
+        renderizarPreviaDestaques(res.dados, true)
+        mostrarMensagemConfigDestaques(
+            `Base dos Destaques salva! Cardápio atualizado (${descreverConfigDestaques(res.dados.config)}).`,
+            'sucesso'
+        )
+    } finally {
+        salvandoDestaques = false
+        if (BTN_SALVAR_DESTAQUES) BTN_SALVAR_DESTAQUES.disabled = false
+    }
+}
+
 async function carregarDashboard() {
-    const dataEspecifica = FILTRO_DATA_DASHBOARD ? FILTRO_DATA_DASHBOARD.value.trim() : ''
+    const dataInicio = FILTRO_DATA_INICIO_DASHBOARD ? FILTRO_DATA_INICIO_DASHBOARD.value.trim() : ''
+    const dataFim = FILTRO_DATA_FIM_DASHBOARD ? FILTRO_DATA_FIM_DASHBOARD.value.trim() : ''
     const periodoSelecionado = FILTRO_PERIODO_DASHBOARD ? FILTRO_PERIODO_DASHBOARD.value : 'today'
-    const query = dataEspecifica
-        ? `date=${encodeURIComponent(dataEspecifica)}`
-        : `period=${encodeURIComponent(periodoSelecionado || 'today')}`
+
+    if (dataInicio && dataFim && dataInicio > dataFim) {
+        mostrarErroFiltroDashboard('A data inicial (De) não pode ser maior que a data final (Até).')
+        return
+    }
+    mostrarErroFiltroDashboard('')
+
+    let query = ''
+    if (dataInicio || dataFim) {
+        const ini = dataInicio || dataFim
+        const fim = dataFim || dataInicio
+        query = `period=custom&start_date=${encodeURIComponent(ini)}&end_date=${encodeURIComponent(fim)}`
+    } else if (periodoSelecionado === 'custom') {
+        mostrarErroFiltroDashboard('Selecione ao menos uma data (De ou Até) para consultar o período personalizado.')
+        return
+    } else {
+        query = `period=${encodeURIComponent(periodoSelecionado || 'today')}`
+    }
 
     const res = await requisicaoApi(`/pedidos/dashboard?${query}`, {
         method: 'GET',
@@ -2549,15 +3011,104 @@ if (BTN_ALTERNAR_STATUS_LOJA) {
 
 if (FILTRO_PERIODO_DASHBOARD) {
     FILTRO_PERIODO_DASHBOARD.addEventListener('change', () => {
-        if (FILTRO_DATA_DASHBOARD) FILTRO_DATA_DASHBOARD.value = ''
+        if (FILTRO_PERIODO_DASHBOARD.value !== 'custom') {
+            if (FILTRO_DATA_INICIO_DASHBOARD) FILTRO_DATA_INICIO_DASHBOARD.value = ''
+            if (FILTRO_DATA_FIM_DASHBOARD) FILTRO_DATA_FIM_DASHBOARD.value = ''
+            mostrarErroFiltroDashboard('')
+            carregarDashboard()
+        } else {
+            const temData =
+                (FILTRO_DATA_INICIO_DASHBOARD && FILTRO_DATA_INICIO_DASHBOARD.value.trim()) ||
+                (FILTRO_DATA_FIM_DASHBOARD && FILTRO_DATA_FIM_DASHBOARD.value.trim())
+            if (temData) carregarDashboard()
+        }
+    })
+}
+if (FILTRO_DATA_INICIO_DASHBOARD) {
+    FILTRO_DATA_INICIO_DASHBOARD.addEventListener('change', () => {
+        if (FILTRO_PERIODO_DASHBOARD) FILTRO_PERIODO_DASHBOARD.value = 'custom'
         carregarDashboard()
     })
 }
-if (FILTRO_DATA_DASHBOARD) {
-    FILTRO_DATA_DASHBOARD.addEventListener('change', carregarDashboard)
+if (FILTRO_DATA_FIM_DASHBOARD) {
+    FILTRO_DATA_FIM_DASHBOARD.addEventListener('change', () => {
+        if (FILTRO_PERIODO_DASHBOARD) FILTRO_PERIODO_DASHBOARD.value = 'custom'
+        carregarDashboard()
+    })
 }
 if (BTN_RECARREGAR_DASHBOARD) {
-    BTN_RECARREGAR_DASHBOARD.addEventListener('click', carregarDashboard)
+    BTN_RECARREGAR_DASHBOARD.addEventListener('click', () => {
+        Promise.all([carregarDashboard(), carregarConfiguracaoDestaques()])
+    })
+}
+if (FILTRO_CATEGORIA_POPULARES_DASHBOARD) {
+    FILTRO_CATEGORIA_POPULARES_DASHBOARD.addEventListener('change', renderizarPopularesDashboard)
+}
+
+function dispararPreviaConfigDestaques() {
+    const mode = CFG_DESTAQUES_MODO ? CFG_DESTAQUES_MODO.value : '30d'
+    const limit = CFG_DESTAQUES_LIMITE ? Number(CFG_DESTAQUES_LIMITE.value || 8) : 8
+    if (GRUPO_DATAS_DESTAQUES) {
+        GRUPO_DATAS_DESTAQUES.hidden = mode !== 'custom'
+    }
+    mostrarMensagemConfigDestaques('', 'sucesso')
+    if (mode === 'custom') {
+        const ini = CFG_DESTAQUES_INICIO ? CFG_DESTAQUES_INICIO.value.trim() : ''
+        const fim = CFG_DESTAQUES_FIM ? CFG_DESTAQUES_FIM.value.trim() : ''
+        if (!ini) return
+        if (fim && ini > fim) {
+            mostrarMensagemConfigDestaques('A data inicial (De) não pode ser maior que a data final (Até).', 'erro')
+            return
+        }
+        carregarConfiguracaoDestaques({ mode: 'custom', start_date: ini, end_date: fim || ini, limit })
+        return
+    }
+    carregarConfiguracaoDestaques({ mode, limit })
+}
+
+if (CFG_DESTAQUES_MODO) {
+    CFG_DESTAQUES_MODO.addEventListener('change', dispararPreviaConfigDestaques)
+}
+if (CFG_DESTAQUES_LIMITE) {
+    CFG_DESTAQUES_LIMITE.addEventListener('change', dispararPreviaConfigDestaques)
+}
+if (CFG_DESTAQUES_INICIO) {
+    CFG_DESTAQUES_INICIO.addEventListener('change', dispararPreviaConfigDestaques)
+}
+if (CFG_DESTAQUES_FIM) {
+    CFG_DESTAQUES_FIM.addEventListener('change', dispararPreviaConfigDestaques)
+}
+if (BTN_COPIAR_PERIODO_DASHBOARD) {
+    BTN_COPIAR_PERIODO_DASHBOARD.addEventListener('click', () => {
+        const periodoDash = FILTRO_PERIODO_DASHBOARD ? FILTRO_PERIODO_DASHBOARD.value : 'today'
+        const iniDash = FILTRO_DATA_INICIO_DASHBOARD ? FILTRO_DATA_INICIO_DASHBOARD.value.trim() : ''
+        const fimDash = FILTRO_DATA_FIM_DASHBOARD ? FILTRO_DATA_FIM_DASHBOARD.value.trim() : ''
+        const periodoMeta = (ultimoDadosDashboard && ultimoDadosDashboard.period) || {}
+
+        if (CFG_DESTAQUES_MODO) {
+            if (iniDash || fimDash) {
+                CFG_DESTAQUES_MODO.value = 'custom'
+                if (CFG_DESTAQUES_INICIO) CFG_DESTAQUES_INICIO.value = iniDash || fimDash
+                if (CFG_DESTAQUES_FIM) CFG_DESTAQUES_FIM.value = fimDash || iniDash
+            } else if (['7d', '30d', 'all'].includes(periodoDash)) {
+                CFG_DESTAQUES_MODO.value = periodoDash
+            } else if (periodoMeta.start_date_brt) {
+                CFG_DESTAQUES_MODO.value = 'custom'
+                if (CFG_DESTAQUES_INICIO) CFG_DESTAQUES_INICIO.value = periodoMeta.start_date_brt
+                if (CFG_DESTAQUES_FIM) CFG_DESTAQUES_FIM.value = periodoMeta.end_date_brt || periodoMeta.start_date_brt
+            } else {
+                CFG_DESTAQUES_MODO.value = '30d'
+            }
+        }
+        dispararPreviaConfigDestaques()
+        mostrarMensagemConfigDestaques(
+            'Período copiado para a prévia. Clique em "Salvar base dos Destaques" para publicar no cardápio.',
+            'sucesso'
+        )
+    })
+}
+if (BTN_SALVAR_DESTAQUES) {
+    BTN_SALVAR_DESTAQUES.addEventListener('click', salvarConfiguracaoDestaques)
 }
 
 if (BTN_RECARREGAR_PEDIDOS) {
@@ -5783,6 +6334,7 @@ async function verificarAcessoAdmin() {
         carregarStatusLoja(),
         carregarStatusImpressora(),
         carregarDashboard(),
+        carregarConfiguracaoDestaques(),
         carregarPedidos(),
         carregarMenuItems(),
         carregarMenuImages(),

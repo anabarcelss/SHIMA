@@ -3995,4 +3995,98 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await pdvPage.document.querySelector('#btnPdvMaisOpcoesF12').click()
         assert.equal(pdvPage.document.querySelector('#pdvConfirmacaoExcluirPedido').hidden, true)
     })
+
+    it('REG-072: novos blocos do Dashboard (Origens, Modalidades, Tabela Diária, Prévia Destaques) usam DOM seguro sem innerHTML e cardapio.js respeita limite dinâmico de /menu/destaques', async () => {
+        const cardapioJs = fs.readFileSync(path.join(ROOT_DIR, 'js/cardapio.js'), 'utf8')
+        assert.equal(
+            cardapioJs.includes('/menu/destaques?limit=8'),
+            false,
+            'js/cardapio.js não deve fixar ?limit=8 ao chamar /menu/destaques'
+        )
+        assert.ok(
+            cardapioJs.includes("'/menu/destaques'"),
+            'js/cardapio.js deve chamar /menu/destaques respeitando o limite configurado no servidor'
+        )
+
+        const cpfAdmin = gerarCpfValido(72)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG072',
+            password: 'SenhaAdminReg72!',
+            cpf: cpfAdmin,
+            phone: '27988727272',
+            address: 'Rua Reg, 72',
+            role: 'admin',
+        })
+        const xssComboId = mockServer.state.nextMenuId++
+        mockServer.state.menuItems.push({
+            id: xssComboId,
+            name: '<img src=x onerror=alert(1)> Combo XSS REG072',
+            category: 'Combos Classic',
+            price: 75.0,
+            stock: 20,
+            images: [],
+        })
+        mockServer.state.orders.push(
+            {
+                id: mockServer.state.nextOrderId++,
+                customer_id: adminId,
+                order_items_id: xssComboId,
+                total_amount: 75.0,
+                status: 'Confirmado',
+                payment_method: 'Pix',
+                origin: 'site',
+                order_type: 'delivery',
+                order_date: '2026-12-10T20:00:00.000-03:00',
+                order_items: [{ menu_item_id: xssComboId, quantity: 1, unit_price: 75.0, subtotal: 75.0 }],
+            },
+            {
+                id: mockServer.state.nextOrderId++,
+                customer_id: adminId,
+                order_items_id: xssComboId,
+                total_amount: 75.0,
+                status: 'Confirmado',
+                payment_method: 'Dinheiro',
+                origin: 'pdv',
+                order_type: 'pickup',
+                order_date: '2026-12-11T20:00:00.000-03:00',
+                order_items: [{ menu_item_id: xssComboId, quantity: 1, unit_price: 75.0, subtotal: 75.0 }],
+            }
+        )
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG072' }) },
+        })
+        await adminPage.flushAsync(140)
+        const elIni = adminPage.document.querySelector('#filtroDataInicioDashboard')
+        const elFim = adminPage.document.querySelector('#filtroDataFimDashboard')
+        elIni.value = '2026-12-09'
+        await elIni.dispatchEvent({ type: 'change', target: elIni })
+        elFim.value = '2026-12-12'
+        await elFim.dispatchEvent({ type: 'change', target: elFim })
+        await adminPage.waitFor(
+            () => adminPage.document.querySelector('#dashboardCombosPopulares').textContent.includes('Combo XSS REG072'),
+            { timeoutMs: 2500 }
+        )
+
+        for (const sel of [
+            '#dashboardOrigens',
+            '#dashboardModalidades',
+            '#dashboardTabelaDiaria',
+            '#dashboardPreviaDestaques',
+            '#dashboardCombosPopulares',
+        ]) {
+            const el = adminPage.document.querySelector(sel)
+            assert.ok(el, `Elemento ${sel} deve existir`)
+            assert.equal(el._innerHTMLWrites, 0, `${sel} nunca deve usar innerHTML`)
+        }
+        assert.ok(
+            adminPage.document.querySelector('#dashboardCombosPopulares').textContent.includes('<img src=x onerror=alert(1)>'),
+            'Payload XSS no nome do combo deve ser renderizado como texto literal via textContent'
+        )
+    })
 })

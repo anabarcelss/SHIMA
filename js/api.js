@@ -139,6 +139,20 @@
             'A mensagem de fechamento deve ter no máximo 255 caracteres.',
         'Parâmetro date inválido: use o formato YYYY-MM-DD':
             'Informe uma data válida para o filtro do painel.',
+        'Parâmetro start_date inválido: use o formato YYYY-MM-DD':
+            'Informe uma data inicial válida para o filtro.',
+        'Parâmetro end_date inválido: use o formato YYYY-MM-DD':
+            'Informe uma data final válida para o filtro.',
+        'Data inicial não pode ser maior que a data final':
+            'A data inicial (De) não pode ser maior que a data final (Até).',
+        'Informe start_date e/ou end_date para o período personalizado':
+            'Informe ao menos uma data (De ou Até) para filtrar o período personalizado.',
+        'Modo de base dos destaques inválido. Opções permitidas: 7d, 14d, 30d, 60d, 90d, all, custom':
+            'Selecione uma base temporal válida para a aba Destaques.',
+        'Limite de destaques inválido: informe um inteiro entre 4 e 12':
+            'Selecione uma quantidade entre 4 e 12 combos para a aba Destaques.',
+        'Informe uma data inicial válida (YYYY-MM-DD) para o período personalizado dos destaques':
+            'Informe uma data inicial válida para o período personalizado dos Destaques.',
         'Parâmetro hours inválido: informe um número positivo até 8760':
             'Informe uma quantidade de horas válida (entre 1 e 8760).',
         'Parâmetro order_id inválido: informe um número inteiro positivo':

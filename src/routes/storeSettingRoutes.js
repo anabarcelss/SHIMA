@@ -7,6 +7,8 @@ const {
   validateStoreScheduleInput,
   validateStoreTablesInput,
   validateTableNumberParam,
+  validateHighlightsConfigInput,
+  validateHighlightsConfigPreviewQuery,
 } = require('../middlewares/inputValidator.js');
 
 const routes = express.Router();
@@ -58,6 +60,20 @@ routes.get(
   '/public/mesa/:number',
   validateTableNumberParam,
   (req, res, next) => storeSettingController.getPublicTableStatus(req, res, next)
+);
+routes.get(
+  '/store/highlights-config',
+  tokenValidate,
+  requireRole('admin'),
+  validateHighlightsConfigPreviewQuery,
+  (req, res, next) => storeSettingController.getHighlightsConfig(req, res, next)
+);
+routes.put(
+  '/store/highlights-config',
+  tokenValidate,
+  requireRole('admin'),
+  validateHighlightsConfigInput,
+  (req, res, next) => storeSettingController.updateHighlightsConfig(req, res, next)
 );
 
 module.exports = routes;

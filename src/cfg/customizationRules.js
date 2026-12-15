@@ -12,6 +12,15 @@ const ALLOWED_CUSTOMIZATION_TYPES = [
 
 const ALLOWED_YAKISOBA_FLAVORS = ['Frango', 'Carne', 'Misto'];
 
+const ALLOWED_HIGHLIGHTS_MODES = ['7d', '14d', '30d', '60d', '90d', 'all', 'custom'];
+
+const DEFAULT_HIGHLIGHTS_CONFIG = Object.freeze({
+    mode: '30d',
+    start_date: null,
+    end_date: null,
+    limit: 8,
+});
+
 const HIGHLIGHT_COMBO_CATEGORIES = new Set([
     'combos simples',
     'combo simples',
@@ -613,13 +622,9 @@ function validateAddonsOnlyOrderRule({
     }
 }
 
-// Regra Q12: Apenas combos em estoque são elegíveis para a aba Destaques
-function isEligibleHighlightCombo(menuItem) {
+// Verifica se o item pertence às categorias de combos (independente de estoque, usado no Dashboard)
+function isComboMenuItem(menuItem) {
     if (!menuItem) return false;
-    if (menuItem.stock !== null && menuItem.stock !== undefined && Number(menuItem.stock) <= 0) {
-        return false;
-    }
-
     const normCat = normalizeAddonKey(menuItem.category);
     if (HIGHLIGHT_COMBO_CATEGORIES.has(normCat)) {
         return true;
@@ -633,20 +638,151 @@ function isEligibleHighlightCombo(menuItem) {
     return false;
 }
 
+// Regra Q12: Apenas combos em estoque são elegíveis para a aba Destaques
+function isEligibleHighlightCombo(menuItem) {
+    if (!menuItem) return false;
+    if (menuItem.stock !== null && menuItem.stock !== undefined && Number(menuItem.stock) <= 0) {
+        return false;
+    }
+
+    return isComboMenuItem(menuItem);
+}
+
+// Peso suavizado da quantidade dentro de um único pedido (1..3 peso integral; >3 amortecimento logarítmico)
+function computeOrderQuantityWeight(quantity) {
+    const qty = Math.max(0, Number(quantity || 0));
+    if (qty <= 0) return 0;
+    if (qty <= 3) return qty;
+    return Number((3 + Math.log2(qty - 2)).toFixed(4));
+}
+
+// Score balanceado de popularidade: 2 pts/pedido + 1 pt/un. amortecida (+35% nos últimos 7 dias quando aplicável)
+function computePopularityScore({
+    orderCount = 0,
+    dampedQty = 0,
+    recentOrderCount = 0,
+    recentDampedQty = 0,
+    applyRecencyBonus = false,
+} = {}) {
+    const orders = Math.max(0, Number(orderCount || 0));
+    const qtyWeight = Math.max(0, Number(dampedQty || 0));
+    if (orders <= 0 && qtyWeight <= 0) return 0;
+
+    const base = orders * 2 + qtyWeight;
+    const recencyBonus = applyRecencyBonus
+        ? (Math.max(0, Number(recentOrderCount || 0)) * 2 + Math.max(0, Number(recentDampedQty || 0))) * 0.35
+        : 0;
+    return Number((base + recencyBonus).toFixed(2));
+}
+
 function rankHighlightCombos({
     combos = [],
     sales30dMap = new Map(),
     salesAllTimeMap = new Map(),
+    windowStatsMap = null,
+    allTimeStatsMap = null,
+    windowMode = '30d',
+    applyRecencyBonus = false,
     limit = 8,
 } = {}) {
     const safeLimit = Math.max(1, Math.min(20, Number(limit) || 8));
     const eligible = (combos || []).filter((item) => isEligibleHighlightCombo(item));
 
+    // Caminho legado (usado diretamente por testes unitários que passam apenas sales30dMap/salesAllTimeMap)
+    if (!(windowStatsMap instanceof Map)) {
+        const enrichedLegacy = eligible.map((item) => {
+            const plain = typeof item.toJSON === 'function' ? item.toJSON() : { ...item };
+            const id = Number(plain.id);
+            const sales30d = Number(sales30dMap.get(id) || 0);
+            const salesAllTime = Number(salesAllTimeMap.get(id) || 0);
+            const isFeatured = Boolean(plain.is_featured);
+            const featuredOrder =
+                plain.featured_order !== null && plain.featured_order !== undefined
+                    ? Number(plain.featured_order)
+                    : null;
+
+            let highlightSource = 'default_fallback';
+            if (sales30d > 0) {
+                highlightSource = 'sales_30d';
+            } else if (salesAllTime > 0) {
+                highlightSource = 'sales_all_time';
+            } else if (isFeatured) {
+                highlightSource = 'featured_fallback';
+            }
+
+            return {
+                ...plain,
+                sales_30d: sales30d,
+                sales_all_time: salesAllTime,
+                highlight_source: highlightSource,
+                _sort_is_featured: isFeatured ? 1 : 0,
+                _sort_featured_order: featuredOrder === null ? Number.MAX_SAFE_INTEGER : featuredOrder,
+            };
+        });
+
+        enrichedLegacy.sort((a, b) => {
+            if (b.sales_30d !== a.sales_30d) return b.sales_30d - a.sales_30d;
+            if (b.sales_all_time !== a.sales_all_time) return b.sales_all_time - a.sales_all_time;
+            if (b._sort_is_featured !== a._sort_is_featured) return b._sort_is_featured - a._sort_is_featured;
+            if (a._sort_featured_order !== b._sort_featured_order) return a._sort_featured_order - b._sort_featured_order;
+            return Number(a.id) - Number(b.id);
+        });
+
+        return enrichedLegacy.slice(0, safeLimit).map((item, idx) => {
+            const { _sort_is_featured, _sort_featured_order, ...clean } = item;
+            return {
+                ...clean,
+                highlight_rank: idx + 1,
+            };
+        });
+    }
+
+    // Caminho preciso com score balanceado (pedidos distintos + unidades amortecidas + recência + desempate por receita)
+    let totalWindowConfirmedQty = 0;
+    for (const item of eligible) {
+        const plainId = Number(item.id);
+        const w = windowStatsMap.get(plainId);
+        if (w && Number(w.totalQuantity || 0) > 0) {
+            totalWindowConfirmedQty += Number(w.totalQuantity || 0);
+        }
+    }
+
     const enriched = eligible.map((item) => {
         const plain = typeof item.toJSON === 'function' ? item.toJSON() : { ...item };
         const id = Number(plain.id);
-        const sales30d = Number(sales30dMap.get(id) || 0);
-        const salesAllTime = Number(salesAllTimeMap.get(id) || 0);
+        const wStats = windowStatsMap.get(id) || {
+            orderCount: 0,
+            totalQuantity: 0,
+            dampedQty: 0,
+            revenue: 0,
+            recentOrderCount: 0,
+            recentDampedQty: 0,
+        };
+        const aStats = (allTimeStatsMap instanceof Map ? allTimeStatsMap.get(id) : null) || {
+            orderCount: 0,
+            totalQuantity: Number(salesAllTimeMap.get(id) || 0),
+            dampedQty: Number(salesAllTimeMap.get(id) || 0),
+            revenue: 0,
+        };
+        const sales30d = Number(sales30dMap.get(id) ?? wStats.totalQuantity ?? 0);
+        const salesAllTime = Number(aStats.totalQuantity || salesAllTimeMap.get(id) || 0);
+        const popularityScore = computePopularityScore({
+            orderCount: wStats.orderCount,
+            dampedQty: wStats.dampedQty,
+            recentOrderCount: wStats.recentOrderCount,
+            recentDampedQty: wStats.recentDampedQty,
+            applyRecencyBonus,
+        });
+        const allTimeScore = computePopularityScore({
+            orderCount: aStats.orderCount,
+            dampedQty: aStats.dampedQty,
+            applyRecencyBonus: false,
+        });
+        const windowSharePercent =
+            totalWindowConfirmedQty > 0
+                ? Number(((Number(wStats.totalQuantity || 0) / totalWindowConfirmedQty) * 100).toFixed(1))
+                : 0;
+
         const isFeatured = Boolean(plain.is_featured);
         const featuredOrder =
             plain.featured_order !== null && plain.featured_order !== undefined
@@ -654,8 +790,8 @@ function rankHighlightCombos({
                 : null;
 
         let highlightSource = 'default_fallback';
-        if (sales30d > 0) {
-            highlightSource = 'sales_30d';
+        if (popularityScore > 0) {
+            highlightSource = windowMode === '30d' ? 'sales_30d' : 'sales_window';
         } else if (salesAllTime > 0) {
             highlightSource = 'sales_all_time';
         } else if (isFeatured) {
@@ -666,14 +802,23 @@ function rankHighlightCombos({
             ...plain,
             sales_30d: sales30d,
             sales_all_time: salesAllTime,
+            window_order_count: Number(wStats.orderCount || 0),
+            window_quantity: Number(wStats.totalQuantity || 0),
+            window_revenue: roundMoney(wStats.revenue || 0),
+            window_share_percent: windowSharePercent,
+            popularity_score: popularityScore,
             highlight_source: highlightSource,
+            highlight_window_mode: windowMode,
+            _sort_all_time_score: allTimeScore,
             _sort_is_featured: isFeatured ? 1 : 0,
             _sort_featured_order: featuredOrder === null ? Number.MAX_SAFE_INTEGER : featuredOrder,
         };
     });
 
     enriched.sort((a, b) => {
-        if (b.sales_30d !== a.sales_30d) return b.sales_30d - a.sales_30d;
+        if (b.popularity_score !== a.popularity_score) return b.popularity_score - a.popularity_score;
+        if (b.window_revenue !== a.window_revenue) return b.window_revenue - a.window_revenue;
+        if (b._sort_all_time_score !== a._sort_all_time_score) return b._sort_all_time_score - a._sort_all_time_score;
         if (b.sales_all_time !== a.sales_all_time) return b.sales_all_time - a.sales_all_time;
         if (b._sort_is_featured !== a._sort_is_featured) return b._sort_is_featured - a._sort_is_featured;
         if (a._sort_featured_order !== b._sort_featured_order) return a._sort_featured_order - b._sort_featured_order;
@@ -681,7 +826,7 @@ function rankHighlightCombos({
     });
 
     return enriched.slice(0, safeLimit).map((item, idx) => {
-        const { _sort_is_featured, _sort_featured_order, ...clean } = item;
+        const { _sort_all_time_score, _sort_is_featured, _sort_featured_order, ...clean } = item;
         return {
             ...clean,
             highlight_rank: idx + 1,
@@ -1014,6 +1159,8 @@ function buildKitchenItemPresentation(ingredientsText, customizations = [], base
 module.exports = {
     ALLOWED_CUSTOMIZATION_TYPES,
     ALLOWED_YAKISOBA_FLAVORS,
+    ALLOWED_HIGHLIGHTS_MODES,
+    DEFAULT_HIGHLIGHTS_CONFIG,
     roundMoney,
     formatMoneyBr,
     isPureYakisobaMenuItem,
@@ -1029,6 +1176,9 @@ module.exports = {
     buildKitchenItemPresentation,
     validateAndPriceItemCustomizations,
     validateAddonsOnlyOrderRule,
+    isComboMenuItem,
     isEligibleHighlightCombo,
+    computeOrderQuantityWeight,
+    computePopularityScore,
     rankHighlightCombos,
 };

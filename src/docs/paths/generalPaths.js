@@ -232,4 +232,81 @@ module.exports = {
             },
         },
     },
+    '/store/highlights-config': {
+        get: {
+            tags: ['Geral'],
+            summary: 'Consultar configuração e prévia da aba Destaques (Admin)',
+            description:
+                'Retorna a configuração persistida da base temporal e limite da aba Destaques (`store_settings.highlights_config`) junto com a prévia ranqueada dos combos. Aceita parâmetros opcionais `preview_mode`, `preview_start_date`, `preview_end_date` e `preview_limit` para simular a prévia sem salvar.',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                {
+                    name: 'preview_mode',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', enum: ['7d', '14d', '30d', '60d', '90d', 'all', 'custom'] },
+                },
+                {
+                    name: 'preview_start_date',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', format: 'date' },
+                },
+                {
+                    name: 'preview_end_date',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', format: 'date' },
+                },
+                {
+                    name: 'preview_limit',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'integer', minimum: 4, maximum: 12 },
+                },
+            ],
+            responses: {
+                200: { description: 'Configuração ativa e prévia do ranking de Destaques.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+        put: {
+            tags: ['Geral'],
+            summary: 'Atualizar configuração da base temporal e limite da aba Destaques (Admin)',
+            description:
+                'Persiste o modo da base temporal (`7d`, `14d`, `30d`, `60d`, `90d`, `all` ou `custom` com `start_date`/`end_date`) e o limite (`4` a `12`) que alimentam a aba Destaques do cardápio.',
+            security: [{ bearerAuth: [] }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            required: ['mode'],
+                            properties: {
+                                mode: {
+                                    type: 'string',
+                                    enum: ['7d', '14d', '30d', '60d', '90d', 'all', 'custom'],
+                                    example: '30d',
+                                },
+                                start_date: { type: 'string', format: 'date', nullable: true, example: '2026-12-04' },
+                                end_date: { type: 'string', format: 'date', nullable: true, example: '2026-12-31' },
+                                limit: { type: 'integer', minimum: 4, maximum: 12, example: 8 },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                200: { description: 'Configuração dos Destaques atualizada com sucesso.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
 };

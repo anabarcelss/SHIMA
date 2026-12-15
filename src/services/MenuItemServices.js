@@ -1,10 +1,116 @@
 const { Op } = require("sequelize");
 const Services = require("./Services.js");
+const StoreSettingServices = require("./StoreSettingServices.js");
 const NotFound = require("../errors/NotFound.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const { buildFullTextBooleanQuery } = require("../middlewares/inputValidator.js");
-const { isEligibleHighlightCombo, rankHighlightCombos } = require("../cfg/customizationRules.js");
+const {
+    isEligibleHighlightCombo,
+    computeOrderQuantityWeight,
+    rankHighlightCombos,
+    roundMoney,
+} = require("../cfg/customizationRules.js");
 const dataSource = require("../models");
+
+const storeSettingServices = new StoreSettingServices();
+
+const BRT_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+});
+
+function toBrtDateStr(value) {
+    const dt = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(dt.getTime())) return null;
+    return BRT_DATE_FORMATTER.format(dt);
+}
+
+function addDaysToBrtDate(dateStr, deltaDays) {
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const utc = new Date(Date.UTC(year, month - 1, day + deltaDays));
+    return utc.toISOString().slice(0, 10);
+}
+
+function formatBrDateStr(dateStr) {
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || '';
+    const [y, m, d] = dateStr.split('-');
+    return `${d}/${m}/${y}`;
+}
+
+function resolveHighlightsWindow(config, now = new Date()) {
+    const effectiveNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    const todayStr = toBrtDateStr(effectiveNow);
+    const normalized = StoreSettingServices.normalizeHighlightsConfig(config);
+    const mode = normalized.mode;
+
+    let startStr = addDaysToBrtDate(todayStr, -29);
+    let endStr = todayStr;
+    let applyRecencyBonus = true;
+    let label = 'Automático — Últimos 30 dias';
+
+    if (mode === '7d') {
+        startStr = addDaysToBrtDate(todayStr, -6);
+        endStr = todayStr;
+        applyRecencyBonus = false;
+        label = 'Automático — Últimos 7 dias';
+    } else if (mode === '14d') {
+        startStr = addDaysToBrtDate(todayStr, -13);
+        endStr = todayStr;
+        applyRecencyBonus = true;
+        label = 'Automático — Últimos 14 dias';
+    } else if (mode === '30d') {
+        startStr = addDaysToBrtDate(todayStr, -29);
+        endStr = todayStr;
+        applyRecencyBonus = true;
+        label = 'Automático — Últimos 30 dias';
+    } else if (mode === '60d') {
+        startStr = addDaysToBrtDate(todayStr, -59);
+        endStr = todayStr;
+        applyRecencyBonus = true;
+        label = 'Automático — Últimos 60 dias';
+    } else if (mode === '90d') {
+        startStr = addDaysToBrtDate(todayStr, -89);
+        endStr = todayStr;
+        applyRecencyBonus = true;
+        label = 'Automático — Últimos 90 dias';
+    } else if (mode === 'all') {
+        startStr = null;
+        endStr = null;
+        applyRecencyBonus = true;
+        label = 'Automático — Todo o histórico';
+    } else if (mode === 'custom' && normalized.start_date) {
+        startStr = normalized.start_date;
+        endStr = normalized.end_date || normalized.start_date;
+        applyRecencyBonus = false;
+        label =
+            startStr === endStr
+                ? `Personalizado — ${formatBrDateStr(startStr)}`
+                : `Personalizado — ${formatBrDateStr(startStr)} até ${formatBrDateStr(endStr)}`;
+    }
+
+    const start = startStr ? new Date(`${startStr}T00:00:00.000-03:00`) : null;
+    const end = endStr ? new Date(`${endStr}T23:59:59.999-03:00`) : null;
+    const recentStartStr = addDaysToBrtDate(todayStr, -6);
+    const recentStart = new Date(`${recentStartStr}T00:00:00.000-03:00`);
+    const todayEnd = new Date(`${todayStr}T23:59:59.999-03:00`);
+    const cutoff30dStart = new Date(`${addDaysToBrtDate(todayStr, -29)}T00:00:00.000-03:00`);
+
+    return {
+        config: normalized,
+        mode,
+        startStr,
+        endStr,
+        start,
+        end,
+        recentStart,
+        todayEnd,
+        cutoff30dStart,
+        applyRecencyBonus,
+        label,
+    };
+}
 
 const MENU_IMAGES_INCLUDE = {
     model: dataSource.Menu_image,
@@ -165,8 +271,17 @@ class MenuItemServices extends Services {
         return this.getRegistryById(menuItem.id);
     }
 
-    // Ranking automático dos Top N combos mais vendidos (30d -> histórico geral -> is_featured/featured_order -> id)
-    async getBestSellingComboHighlights({ limit = 8, now = new Date() } = {}) {
+    // Ranking automático preciso dos Top N combos mais vendidos (base configurável em store_settings, exclui Cancelado e Pendente)
+    async getBestSellingComboHighlights({ limit = null, config = null, now = new Date(), includeMeta = false } = {}) {
+        const savedConfig = config
+            ? StoreSettingServices.normalizeHighlightsConfig(config)
+            : await storeSettingServices.getHighlightsConfig();
+        const windowInfo = resolveHighlightsWindow(savedConfig, now);
+        const effectiveLimit =
+            limit !== null && limit !== undefined
+                ? Math.max(1, Math.min(20, Number(limit) || savedConfig.limit || 8))
+                : savedConfig.limit;
+
         const allItems = await dataSource.Menu_item.findAll({
             include: getMenuIncludes(),
             order: [['id', 'ASC']],
@@ -174,25 +289,37 @@ class MenuItemServices extends Services {
 
         const eligibleCombos = allItems.filter((item) => isEligibleHighlightCombo(item));
         if (eligibleCombos.length === 0) {
+            if (includeMeta) {
+                return {
+                    config: savedConfig,
+                    label: windowInfo.label,
+                    start_date_brt: windowInfo.startStr,
+                    end_date_brt: windowInfo.endStr,
+                    apply_recency_bonus: windowInfo.applyRecencyBonus,
+                    preview: [],
+                };
+            }
             return [];
         }
 
         const eligibleIds = eligibleCombos.map((item) => Number(item.id));
-        const cutoff30d = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+        const priceById = new Map(eligibleCombos.map((item) => [Number(item.id), Number(item.price || 0)]));
 
         const sales30dMap = new Map();
         const salesAllTimeMap = new Map();
+        const windowStatsMap = new Map();
+        const allTimeStatsMap = new Map();
 
         const orders = await dataSource.Order.findAll({
             where: {
-                status: { [Op.ne]: 'Cancelado' },
+                status: { [Op.notIn]: ['Cancelado', 'Pendente'] },
             },
-            attributes: ['id', 'order_date', 'createdAt', 'order_items_id'],
+            attributes: ['id', 'order_date', 'createdAt', 'order_items_id', 'total_amount', 'delivery_fee'],
             include: [
                 {
                     model: dataSource.Order_item,
                     as: 'order_items',
-                    attributes: ['menu_item_id', 'quantity'],
+                    attributes: ['menu_item_id', 'quantity', 'unit_price', 'subtotal'],
                     required: false,
                     where: {
                         menu_item_id: { [Op.in]: eligibleIds },
@@ -201,11 +328,39 @@ class MenuItemServices extends Services {
             ],
         });
 
+        const ensureStat = (map, mid) => {
+            let entry = map.get(mid);
+            if (!entry) {
+                entry = {
+                    orderCount: 0,
+                    totalQuantity: 0,
+                    dampedQty: 0,
+                    revenue: 0,
+                    recentOrderCount: 0,
+                    recentDampedQty: 0,
+                };
+                map.set(mid, entry);
+            }
+            return entry;
+        };
+
         const eligibleIdSet = new Set(eligibleIds);
         for (const order of orders) {
             const rawDate = order.order_date || order.createdAt;
             const dt = rawDate ? new Date(rawDate) : null;
-            const isWithin30d = dt && !Number.isNaN(dt.getTime()) && dt.getTime() >= cutoff30d.getTime();
+            const validDt = dt && !Number.isNaN(dt.getTime());
+
+            const isWithinWindow =
+                !windowInfo.start ||
+                !windowInfo.end ||
+                (validDt && dt.getTime() >= windowInfo.start.getTime() && dt.getTime() <= windowInfo.end.getTime());
+            const isWithin30d =
+                validDt && dt.getTime() >= windowInfo.cutoff30dStart.getTime() && dt.getTime() <= windowInfo.todayEnd.getTime();
+            const isRecent7d =
+                validDt && dt.getTime() >= windowInfo.recentStart.getTime() && dt.getTime() <= windowInfo.todayEnd.getTime();
+
+            const orderQtyByMenu = new Map();
+            const orderRevByMenu = new Map();
 
             const items = Array.isArray(order.order_items) ? order.order_items : [];
             if (items.length > 0) {
@@ -213,26 +368,73 @@ class MenuItemServices extends Services {
                     const mid = Number(oi.menu_item_id);
                     const qty = Math.max(0, Number(oi.quantity || 0));
                     if (!eligibleIdSet.has(mid) || qty <= 0) continue;
-                    salesAllTimeMap.set(mid, (salesAllTimeMap.get(mid) || 0) + qty);
-                    if (isWithin30d) {
-                        sales30dMap.set(mid, (sales30dMap.get(mid) || 0) + qty);
-                    }
+                    const unitPrice = Number(oi.unit_price || priceById.get(mid) || 0);
+                    const sub = Number(oi.subtotal || unitPrice * qty);
+                    orderQtyByMenu.set(mid, (orderQtyByMenu.get(mid) || 0) + qty);
+                    orderRevByMenu.set(mid, roundMoney((orderRevByMenu.get(mid) || 0) + sub));
                 }
             } else if (order.order_items_id && eligibleIdSet.has(Number(order.order_items_id))) {
                 const mid = Number(order.order_items_id);
-                salesAllTimeMap.set(mid, (salesAllTimeMap.get(mid) || 0) + 1);
+                const fallbackRev = Math.max(
+                    0,
+                    Number(order.total_amount || 0) - Number(order.delivery_fee || 0)
+                ) || Number(priceById.get(mid) || 0);
+                orderQtyByMenu.set(mid, 1);
+                orderRevByMenu.set(mid, roundMoney(fallbackRev));
+            }
+
+            for (const [mid, qtyInOrder] of orderQtyByMenu.entries()) {
+                const revInOrder = Number(orderRevByMenu.get(mid) || 0);
+                const damped = computeOrderQuantityWeight(qtyInOrder);
+
+                salesAllTimeMap.set(mid, (salesAllTimeMap.get(mid) || 0) + qtyInOrder);
+                const allEntry = ensureStat(allTimeStatsMap, mid);
+                allEntry.orderCount += 1;
+                allEntry.totalQuantity += qtyInOrder;
+                allEntry.dampedQty = Number((allEntry.dampedQty + damped).toFixed(4));
+                allEntry.revenue = roundMoney(allEntry.revenue + revInOrder);
+
                 if (isWithin30d) {
-                    sales30dMap.set(mid, (sales30dMap.get(mid) || 0) + 1);
+                    sales30dMap.set(mid, (sales30dMap.get(mid) || 0) + qtyInOrder);
+                }
+
+                if (isWithinWindow) {
+                    const winEntry = ensureStat(windowStatsMap, mid);
+                    winEntry.orderCount += 1;
+                    winEntry.totalQuantity += qtyInOrder;
+                    winEntry.dampedQty = Number((winEntry.dampedQty + damped).toFixed(4));
+                    winEntry.revenue = roundMoney(winEntry.revenue + revInOrder);
+                    if (isRecent7d) {
+                        winEntry.recentOrderCount += 1;
+                        winEntry.recentDampedQty = Number((winEntry.recentDampedQty + damped).toFixed(4));
+                    }
                 }
             }
         }
 
-        return rankHighlightCombos({
+        const ranked = rankHighlightCombos({
             combos: eligibleCombos,
             sales30dMap,
             salesAllTimeMap,
-            limit,
+            windowStatsMap,
+            allTimeStatsMap,
+            windowMode: windowInfo.mode,
+            applyRecencyBonus: windowInfo.applyRecencyBonus,
+            limit: effectiveLimit,
         });
+
+        if (includeMeta) {
+            return {
+                config: savedConfig,
+                label: windowInfo.label,
+                start_date_brt: windowInfo.startStr,
+                end_date_brt: windowInfo.endStr,
+                apply_recency_bonus: windowInfo.applyRecencyBonus,
+                preview: ranked,
+            };
+        }
+
+        return ranked;
     }
 }
 

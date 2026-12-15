@@ -1,6 +1,6 @@
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
 const { resolveCanonicalAddon, CATALOG_OPTION_TYPES } = require('../cfg/addonCatalog.js');
-const { ALLOWED_CUSTOMIZATION_TYPES } = require('../cfg/customizationRules.js');
+const { ALLOWED_CUSTOMIZATION_TYPES, ALLOWED_HIGHLIGHTS_MODES } = require('../cfg/customizationRules.js');
 const { validateBusinessHours } = require('../cfg/storeSchedule.js');
 const { normalizeDiscountType } = require('../cfg/discountRules.js');
 
@@ -2829,7 +2829,7 @@ function validateUpdateDeliveryFeeInput(req, res, next) {
     return next();
 }
 
-const ALLOWED_DASHBOARD_PERIODS = ['today', '7d', '30d', 'all'];
+const ALLOWED_DASHBOARD_PERIODS = ['today', '7d', '30d', 'this_month', 'last_month', 'all', 'custom'];
 
 // Sanitiza e valida atualização de abertura/fechamento do restaurante (PUT /store/status)
 function validateStoreStatusInput(req, res, next) {
@@ -2877,12 +2877,12 @@ function isValidCalendarDateString(value) {
     );
 }
 
-// Valida filtros do dashboard administrativo (GET /pedidos/dashboard?period=...&date=YYYY-MM-DD)
+// Valida filtros do dashboard administrativo (GET /pedidos/dashboard?period=...&date=YYYY-MM-DD&start_date=YYYY-MM-DD&end_date=YYYY-MM-DD)
 function validateDashboardQuery(req, res, next) {
     const query = req.query || {};
     let period = 'today';
 
-    if (query.period !== undefined) {
+    if (query.period !== undefined && String(query.period).trim() !== '') {
         if (typeof query.period !== 'string') {
             return next(new RequisicaoIncorreta('Parâmetro period inválido'));
         }
@@ -2909,7 +2909,45 @@ function validateDashboardQuery(req, res, next) {
         date = dateClean;
     }
 
-    req.dashboardFilter = { period, date };
+    let startDate = null;
+    if (query.start_date !== undefined && String(query.start_date).trim() !== '') {
+        if (typeof query.start_date !== 'string') {
+            return next(new RequisicaoIncorreta('Parâmetro start_date inválido: use o formato YYYY-MM-DD'));
+        }
+        const cleanStart = sanitizeText(query.start_date);
+        if (!isValidCalendarDateString(cleanStart)) {
+            return next(new RequisicaoIncorreta('Parâmetro start_date inválido: use o formato YYYY-MM-DD'));
+        }
+        startDate = cleanStart;
+    }
+
+    let endDate = null;
+    if (query.end_date !== undefined && String(query.end_date).trim() !== '') {
+        if (typeof query.end_date !== 'string') {
+            return next(new RequisicaoIncorreta('Parâmetro end_date inválido: use o formato YYYY-MM-DD'));
+        }
+        const cleanEnd = sanitizeText(query.end_date);
+        if (!isValidCalendarDateString(cleanEnd)) {
+            return next(new RequisicaoIncorreta('Parâmetro end_date inválido: use o formato YYYY-MM-DD'));
+        }
+        endDate = cleanEnd;
+    }
+
+    if (startDate && endDate && startDate > endDate) {
+        return next(new RequisicaoIncorreta('Data inicial não pode ser maior que a data final'));
+    }
+
+    if (startDate && !endDate) {
+        endDate = startDate;
+    } else if (!startDate && endDate) {
+        startDate = endDate;
+    }
+
+    if (period === 'custom' && !startDate && !endDate && !date) {
+        return next(new RequisicaoIncorreta('Informe start_date e/ou end_date para o período personalizado'));
+    }
+
+    req.dashboardFilter = { period, date, start_date: startDate, end_date: endDate };
     return next();
 }
 
@@ -4282,11 +4320,11 @@ function validateComboComplementGroupsInput(req, res, next) {
     return next();
 }
 
-// Valida GET /menu/destaques (?limit=1..20)
+// Valida GET /menu/destaques (?limit=1..20; quando omitido respeita highlights_config.limit)
 function validateMenuHighlightsQuery(req, res, next) {
     const rawLimit = req.query?.limit;
     if (rawLimit === undefined || rawLimit === '') {
-        req.highlightLimit = 8;
+        req.highlightLimit = null;
         return next();
     }
     if (!isValidPositiveInt(rawLimit)) {
@@ -4300,6 +4338,170 @@ function validateMenuHighlightsQuery(req, res, next) {
     return next();
 }
 
+// Valida PUT /store/highlights-config (base temporal e limite da aba Destaques)
+function validateHighlightsConfigInput(req, res, next) {
+    if (!isPlainObject(req.body) || Object.keys(req.body).length === 0) {
+        return next(new RequisicaoIncorreta('Dados para configuração dos destaques não fornecidos'));
+    }
+
+    const raw = stripDangerousKeys(req.body);
+    if (typeof raw.mode !== 'string' || !raw.mode.trim()) {
+        return next(
+            new RequisicaoIncorreta(
+                `Modo de base dos destaques inválido. Opções permitidas: ${ALLOWED_HIGHLIGHTS_MODES.join(', ')}`
+            )
+        );
+    }
+
+    const mode = sanitizeText(raw.mode).toLowerCase();
+    if (!ALLOWED_HIGHLIGHTS_MODES.includes(mode)) {
+        return next(
+            new RequisicaoIncorreta(
+                `Modo de base dos destaques inválido. Opções permitidas: ${ALLOWED_HIGHLIGHTS_MODES.join(', ')}`
+            )
+        );
+    }
+
+    const cleaned = { mode, start_date: null, end_date: null };
+
+    if (raw.limit !== undefined && raw.limit !== null && raw.limit !== '') {
+        if (!isValidPositiveInt(raw.limit)) {
+            return next(new RequisicaoIncorreta('Limite de destaques inválido: informe um inteiro entre 4 e 12'));
+        }
+        const parsedLimit = Number(String(raw.limit).trim());
+        if (parsedLimit < 4 || parsedLimit > 12) {
+            return next(new RequisicaoIncorreta('Limite de destaques inválido: informe um inteiro entre 4 e 12'));
+        }
+        cleaned.limit = parsedLimit;
+    }
+
+    if (mode === 'custom') {
+        if (typeof raw.start_date !== 'string' || !raw.start_date.trim()) {
+            return next(
+                new RequisicaoIncorreta(
+                    'Informe uma data inicial válida (YYYY-MM-DD) para o período personalizado dos destaques'
+                )
+            );
+        }
+        const startClean = sanitizeText(raw.start_date);
+        if (!isValidCalendarDateString(startClean)) {
+            return next(
+                new RequisicaoIncorreta(
+                    'Informe uma data inicial válida (YYYY-MM-DD) para o período personalizado dos destaques'
+                )
+            );
+        }
+
+        let endClean = startClean;
+        if (raw.end_date !== undefined && raw.end_date !== null && String(raw.end_date).trim() !== '') {
+            if (typeof raw.end_date !== 'string') {
+                return next(new RequisicaoIncorreta('Parâmetro end_date inválido: use o formato YYYY-MM-DD'));
+            }
+            const parsedEnd = sanitizeText(raw.end_date);
+            if (!isValidCalendarDateString(parsedEnd)) {
+                return next(new RequisicaoIncorreta('Parâmetro end_date inválido: use o formato YYYY-MM-DD'));
+            }
+            endClean = parsedEnd;
+        }
+
+        if (startClean > endClean) {
+            return next(new RequisicaoIncorreta('Data inicial não pode ser maior que a data final'));
+        }
+
+        cleaned.start_date = startClean;
+        cleaned.end_date = endClean;
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+// Valida parâmetros opcionais de pré-visualização em GET /store/highlights-config
+function validateHighlightsConfigPreviewQuery(req, res, next) {
+    const query = req.query || {};
+    const hasAnyPreview =
+        (query.preview_mode !== undefined && String(query.preview_mode).trim() !== '') ||
+        (query.preview_start_date !== undefined && String(query.preview_start_date).trim() !== '') ||
+        (query.preview_end_date !== undefined && String(query.preview_end_date).trim() !== '') ||
+        (query.preview_limit !== undefined && String(query.preview_limit).trim() !== '');
+
+    if (!hasAnyPreview) {
+        req.highlightsPreviewConfig = null;
+        return next();
+    }
+
+    const preview = {};
+    if (query.preview_mode !== undefined && String(query.preview_mode).trim() !== '') {
+        if (typeof query.preview_mode !== 'string') {
+            return next(
+                new RequisicaoIncorreta(
+                    `Modo de base dos destaques inválido. Opções permitidas: ${ALLOWED_HIGHLIGHTS_MODES.join(', ')}`
+                )
+            );
+        }
+        const mode = sanitizeText(query.preview_mode).toLowerCase();
+        if (!ALLOWED_HIGHLIGHTS_MODES.includes(mode)) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Modo de base dos destaques inválido. Opções permitidas: ${ALLOWED_HIGHLIGHTS_MODES.join(', ')}`
+                )
+            );
+        }
+        preview.mode = mode;
+    }
+
+    if (query.preview_limit !== undefined && String(query.preview_limit).trim() !== '') {
+        if (!isValidPositiveInt(query.preview_limit)) {
+            return next(new RequisicaoIncorreta('Limite de destaques inválido: informe um inteiro entre 4 e 12'));
+        }
+        const parsedLimit = Number(String(query.preview_limit).trim());
+        if (parsedLimit < 4 || parsedLimit > 12) {
+            return next(new RequisicaoIncorreta('Limite de destaques inválido: informe um inteiro entre 4 e 12'));
+        }
+        preview.limit = parsedLimit;
+    }
+
+    if (preview.mode === 'custom') {
+        if (typeof query.preview_start_date !== 'string' || !query.preview_start_date.trim()) {
+            return next(
+                new RequisicaoIncorreta(
+                    'Informe uma data inicial válida (YYYY-MM-DD) para o período personalizado dos destaques'
+                )
+            );
+        }
+        const startClean = sanitizeText(query.preview_start_date);
+        if (!isValidCalendarDateString(startClean)) {
+            return next(
+                new RequisicaoIncorreta(
+                    'Informe uma data inicial válida (YYYY-MM-DD) para o período personalizado dos destaques'
+                )
+            );
+        }
+
+        let endClean = startClean;
+        if (query.preview_end_date !== undefined && String(query.preview_end_date).trim() !== '') {
+            if (typeof query.preview_end_date !== 'string') {
+                return next(new RequisicaoIncorreta('Parâmetro end_date inválido: use o formato YYYY-MM-DD'));
+            }
+            const parsedEnd = sanitizeText(query.preview_end_date);
+            if (!isValidCalendarDateString(parsedEnd)) {
+                return next(new RequisicaoIncorreta('Parâmetro end_date inválido: use o formato YYYY-MM-DD'));
+            }
+            endClean = parsedEnd;
+        }
+
+        if (startClean > endClean) {
+            return next(new RequisicaoIncorreta('Data inicial não pode ser maior que a data final'));
+        }
+
+        preview.start_date = startClean;
+        preview.end_date = endClean;
+    }
+
+    req.highlightsPreviewConfig = preview;
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     ALLOWED_ORDER_TYPES,
@@ -4308,6 +4510,7 @@ module.exports = {
     ALLOWED_CONNECTION_TYPES,
     ALLOWED_ERROR_REPORT_STATUSES,
     ALLOWED_DASHBOARD_PERIODS,
+    ALLOWED_HIGHLIGHTS_MODES,
     ALLOWED_ORDER_SCOPES,
     MAX_ORDER_HOURS_FILTER,
     DEFAULT_PAGE_LIMIT,
@@ -4388,4 +4591,6 @@ module.exports = {
     validateToggleCatalogOptionInput,
     validateComboComplementGroupsInput,
     validateMenuHighlightsQuery,
+    validateHighlightsConfigInput,
+    validateHighlightsConfigPreviewQuery,
 };

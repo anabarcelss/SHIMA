@@ -3368,4 +3368,98 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             controller.entityService.getAddressesByCustomerId = origGetByCustomer;
         }
     });
+
+    it('REG-085 (offline): validateDashboardQuery (start_date/end_date, this_month, last_month, custom) e validateHighlightsConfigInput/PreviewQuery', async () => {
+        const {
+            validateDashboardQuery,
+            validateHighlightsConfigInput,
+            validateHighlightsConfigPreviewQuery,
+        } = require('../src/middlewares/inputValidator.js');
+
+        const runMw = (mw, req) =>
+            new Promise((resolve) => {
+                mw(req, {}, (err) => resolve({ req, err: err || null }));
+            });
+
+        // Dashboard: período válido com intervalo De/Até
+        const okRange = await runMw(validateDashboardQuery, {
+            query: { period: 'custom', start_date: '2026-12-04', end_date: '2026-12-31' },
+        });
+        assert.equal(okRange.err, null);
+        assert.equal(okRange.req.dashboardFilter.start_date, '2026-12-04');
+        assert.equal(okRange.req.dashboardFilter.end_date, '2026-12-31');
+
+        // Dashboard: apenas start_date preenche end_date automaticamente (dia único)
+        const okSingleStart = await runMw(validateDashboardQuery, {
+            query: { start_date: '2026-12-10' },
+        });
+        assert.equal(okSingleStart.err, null);
+        assert.equal(okSingleStart.req.dashboardFilter.start_date, '2026-12-10');
+        assert.equal(okSingleStart.req.dashboardFilter.end_date, '2026-12-10');
+
+        // Dashboard: novos atalhos this_month e last_month
+        assert.equal((await runMw(validateDashboardQuery, { query: { period: 'this_month' } })).err, null);
+        assert.equal((await runMw(validateDashboardQuery, { query: { period: 'last_month' } })).err, null);
+
+        // Dashboard: erros 400
+        assert.equal(
+            (await runMw(validateDashboardQuery, { query: { start_date: '2026-12-31', end_date: '2026-12-04' } })).err?.status,
+            400
+        );
+        assert.equal(
+            (await runMw(validateDashboardQuery, { query: { start_date: '2026-02-31' } })).err?.status,
+            400
+        );
+        assert.equal(
+            (await runMw(validateDashboardQuery, { query: { period: 'custom' } })).err?.status,
+            400
+        );
+
+        // Highlights config input (PUT /store/highlights-config)
+        assert.equal((await runMw(validateHighlightsConfigInput, { body: {} })).err?.status, 400);
+        assert.equal((await runMw(validateHighlightsConfigInput, { body: { mode: 'bimestral' } })).err?.status, 400);
+        assert.equal((await runMw(validateHighlightsConfigInput, { body: { mode: '30d', limit: 3 } })).err?.status, 400);
+        assert.equal((await runMw(validateHighlightsConfigInput, { body: { mode: '30d', limit: 15 } })).err?.status, 400);
+        assert.equal((await runMw(validateHighlightsConfigInput, { body: { mode: 'custom' } })).err?.status, 400);
+        assert.equal(
+            (
+                await runMw(validateHighlightsConfigInput, {
+                    body: { mode: 'custom', start_date: '2026-12-31', end_date: '2026-12-04', limit: 6 },
+                })
+            ).err?.status,
+            400
+        );
+
+        const okCustomCfg = await runMw(validateHighlightsConfigInput, {
+            body: { mode: 'custom', start_date: '2026-12-04', end_date: '2026-12-31', limit: 6 },
+        });
+        assert.equal(okCustomCfg.err, null);
+        assert.deepEqual(okCustomCfg.req.body, {
+            mode: 'custom',
+            start_date: '2026-12-04',
+            end_date: '2026-12-31',
+            limit: 6,
+        });
+
+        // Preview query (GET /store/highlights-config?preview_mode=...)
+        const noPreview = await runMw(validateHighlightsConfigPreviewQuery, { query: {} });
+        assert.equal(noPreview.err, null);
+        assert.equal(noPreview.req.highlightsPreviewConfig, null);
+
+        const okPreview = await runMw(validateHighlightsConfigPreviewQuery, {
+            query: { preview_mode: 'custom', preview_start_date: '2026-12-04', preview_end_date: '2026-12-31', preview_limit: '10' },
+        });
+        assert.equal(okPreview.err, null);
+        assert.deepEqual(okPreview.req.highlightsPreviewConfig, {
+            mode: 'custom',
+            start_date: '2026-12-04',
+            end_date: '2026-12-31',
+            limit: 10,
+        });
+
+        const badPreview = await runMw(validateHighlightsConfigPreviewQuery, {
+            query: { preview_mode: 'custom', preview_start_date: '2026-12-31', preview_end_date: '2026-12-04' },
+        });
+        assert.equal(badPreview.err?.status, 400);
+    });
 });

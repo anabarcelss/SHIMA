@@ -35,7 +35,10 @@ const {
     validateAndPriceItemCustomizations,
     buildCustomizationDiffLines,
     validateAddonsOnlyOrderRule,
+    isComboMenuItem,
     isEligibleHighlightCombo,
+    computeOrderQuantityWeight,
+    computePopularityScore,
     rankHighlightCombos,
     isPureYakisobaMenuItem,
     isPromoYakisobaMenuItem,
@@ -842,5 +845,71 @@ describe('Catálogo Unificado, Complementos, Yakisoba, Adicionais Avulsos e Dest
         // 2ª execução idempotente não duplica
         await unifyMigration.up(mockQi);
         assert.equal(dbRows.filter((r) => r.category === 'Yakisoba').length, 4);
+    });
+
+    it('CAT-12: score balanceado de popularidade (amortecimento >3 un., recência 7d vs peso igual em custom, desempate receita e isComboMenuItem)', () => {
+        assert.equal(isComboMenuItem({ name: 'Combo Mix', category: 'Combos Simples', stock: 0 }), true);
+        assert.equal(isEligibleHighlightCombo({ name: 'Combo Mix', category: 'Combos Simples', stock: 0 }), false);
+        assert.equal(isComboMenuItem({ name: 'Coca-Cola 350ml', category: 'Bebidas', stock: 50 }), false);
+
+        // Amortecimento logarítmico acima de 3 unidades por pedido
+        assert.equal(computeOrderQuantityWeight(0), 0);
+        assert.equal(computeOrderQuantityWeight(1), 1);
+        assert.equal(computeOrderQuantityWeight(3), 3);
+        const w20 = computeOrderQuantityWeight(20);
+        assert.ok(w20 > 7 && w20 < 8, `Peso de 20 unidades em 1 pedido deveria ficar entre 7 e 8, obtido ${w20}`);
+
+        // 6 pedidos distintos de 1 un. (score 18) devem superar 1 único pedido isolado de 20 un. (score ~9.17)
+        const score6Distinct = computePopularityScore({ orderCount: 6, dampedQty: 6, applyRecencyBonus: false });
+        const score1Outlier20 = computePopularityScore({ orderCount: 1, dampedQty: w20, applyRecencyBonus: false });
+        assert.ok(
+            score6Distinct > score1Outlier20,
+            `6 pedidos distintos (${score6Distinct}) devem superar 1 pedido isolado de 20 un. (${score1Outlier20})`
+        );
+
+        // Bônus de recência (+35% nos últimos 7d) em janela móvel vs peso igual em período fixo custom
+        const items = [
+            { id: 10, name: 'Combo Recente', category: 'Combos Classic', stock: 10, is_featured: false },
+            { id: 11, name: 'Combo Antigo Mesmo Volume', category: 'Combos Classic', stock: 10, is_featured: false },
+            { id: 12, name: 'Combo Outlier 20un', category: 'Combos Premium', stock: 10, is_featured: false },
+            { id: 13, name: 'Combo Fallback', category: 'Combos Simples', stock: 10, is_featured: true, featured_order: 1 },
+            { id: 14, name: 'Combo Zerado', category: 'Combos Classic', stock: 0, is_featured: true, featured_order: 1 },
+        ];
+
+        const windowStatsMap = new Map([
+            [10, { orderCount: 4, totalQuantity: 4, dampedQty: 4, revenue: 300, recentOrderCount: 4, recentDampedQty: 4 }],
+            [11, { orderCount: 4, totalQuantity: 4, dampedQty: 4, revenue: 350, recentOrderCount: 0, recentDampedQty: 0 }],
+            [12, { orderCount: 1, totalQuantity: 20, dampedQty: w20, revenue: 2000, recentOrderCount: 1, recentDampedQty: w20 }],
+        ]);
+
+        // Em janela móvel (30d, applyRecencyBonus=true): Combo Recente (score 16.2) supera Combo Outlier (~12.38) e Combo Antigo (12)
+        const rankedRolling = rankHighlightCombos({
+            combos: items,
+            windowStatsMap,
+            windowMode: '30d',
+            applyRecencyBonus: true,
+            limit: 4,
+        });
+        assert.deepEqual(
+            rankedRolling.map((r) => r.id),
+            [10, 12, 11, 13]
+        );
+        assert.equal(rankedRolling[0].highlight_source, 'sales_30d');
+        assert.equal(rankedRolling[3].highlight_source, 'featured_fallback');
+        assert.equal(rankedRolling.some((r) => r.id === 14), false, 'Combo sem estoque não entra');
+
+        // Em período fixo custom (applyRecencyBonus=false): Combo 10 e 11 empatam no score (12) -> desempate por receita (350 > 300) favorece 11!
+        const rankedCustom = rankHighlightCombos({
+            combos: items,
+            windowStatsMap,
+            windowMode: 'custom',
+            applyRecencyBonus: false,
+            limit: 4,
+        });
+        assert.deepEqual(
+            rankedCustom.map((r) => r.id),
+            [11, 10, 12, 13]
+        );
+        assert.equal(rankedCustom[0].highlight_source, 'sales_window');
     });
 });

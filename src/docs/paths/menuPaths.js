@@ -273,7 +273,7 @@ module.exports = {
             tags: ['Cardápio'],
             summary: 'Listar combos mais vendidos (aba Destaques automática)',
             description:
-                'Retorna automaticamente os Top N combos mais vendidos (padrão 8, janela de 30 dias com fallback para histórico geral e `is_featured`/`featured_order`), excluindo pedidos cancelados e itens sem estoque.',
+                'Retorna automaticamente os Top N combos mais vendidos usando a base temporal e limite configurados em `/store/highlights-config` (padrão 30 dias / Top 8), com score ponderado (pedidos distintos + unidades amortecidas + recência em janelas móveis), excluindo pedidos Cancelados, Pendentes e itens sem estoque.',
             parameters: [
                 {
                     name: 'limit',

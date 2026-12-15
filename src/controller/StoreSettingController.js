@@ -1,7 +1,9 @@
 const Controller = require('./Controller.js');
 const StoreSettingServices = require('../services/StoreSettingServices.js');
+const MenuItemServices = require('../services/MenuItemServices.js');
 
 const storeSettingServices = new StoreSettingServices();
+const menuItemServices = new MenuItemServices();
 
 class StoreSettingController extends Controller {
   constructor() {
@@ -101,6 +103,70 @@ class StoreSettingController extends Controller {
       const token = req.query && typeof req.query.token === 'string' ? req.query.token : '';
       const result = await this.entityService.getPublicTableStatus(req.tableNumber, token);
       return res.status(200).json(result);
+    } catch (erro) {
+      return next(erro);
+    }
+  }
+
+  async getHighlightsConfig(req, res, next) {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const savedConfig = await this.entityService.getHighlightsConfig();
+      const effectivePreviewConfig = req.highlightsPreviewConfig
+        ? StoreSettingServices.normalizeHighlightsConfig({
+            mode: req.highlightsPreviewConfig.mode || savedConfig.mode,
+            start_date:
+              req.highlightsPreviewConfig.mode === 'custom'
+                ? req.highlightsPreviewConfig.start_date
+                : null,
+            end_date:
+              req.highlightsPreviewConfig.mode === 'custom'
+                ? (req.highlightsPreviewConfig.end_date || req.highlightsPreviewConfig.start_date)
+                : null,
+            limit:
+              req.highlightsPreviewConfig.limit !== undefined
+                ? req.highlightsPreviewConfig.limit
+                : savedConfig.limit,
+          })
+        : savedConfig;
+
+      const meta = await menuItemServices.getBestSellingComboHighlights({
+        config: effectivePreviewConfig,
+        includeMeta: true,
+      });
+
+      return res.status(200).json({
+        config: savedConfig,
+        preview_config: effectivePreviewConfig,
+        label: meta.label,
+        start_date_brt: meta.start_date_brt,
+        end_date_brt: meta.end_date_brt,
+        apply_recency_bonus: meta.apply_recency_bonus,
+        preview: meta.preview,
+      });
+    } catch (erro) {
+      return next(erro);
+    }
+  }
+
+  async updateHighlightsConfig(req, res, next) {
+    try {
+      res.set('Cache-Control', 'no-store');
+      const updatedConfig = await this.entityService.updateHighlightsConfig(req.body);
+      const meta = await menuItemServices.getBestSellingComboHighlights({
+        config: updatedConfig,
+        includeMeta: true,
+      });
+      return res.status(200).json({
+        msg: 'Configuração da aba Destaques atualizada com sucesso.',
+        config: updatedConfig,
+        preview_config: updatedConfig,
+        label: meta.label,
+        start_date_brt: meta.start_date_brt,
+        end_date_brt: meta.end_date_brt,
+        apply_recency_bonus: meta.apply_recency_bonus,
+        preview: meta.preview,
+      });
     } catch (erro) {
       return next(erro);
     }

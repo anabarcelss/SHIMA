@@ -65,7 +65,7 @@ class MenuItemController extends Controller {
 
     async getHighlights(req, res, next) {
         try {
-            const limit = req.highlightLimit || 8;
+            const limit = req.highlightLimit !== undefined ? req.highlightLimit : null;
             const list = await this.entityService.getBestSellingComboHighlights({ limit });
             return res.status(200).json(list);
         } catch (erro) {

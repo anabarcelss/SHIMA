@@ -3,6 +3,11 @@ const Services = require("./Services.js");
 const StoreSettingServices = require("./StoreSettingServices.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const { buildFullTextBooleanQuery } = require("../middlewares/inputValidator.js");
+const {
+    isComboMenuItem,
+    computeOrderQuantityWeight,
+    computePopularityScore,
+} = require("../cfg/customizationRules.js");
 const dataSource = require("../models");
 
 const storeSettingServices = new StoreSettingServices();
@@ -32,6 +37,32 @@ function getBrtRangeBounds(startDateStr, endDateStr) {
         start: startDateStr ? new Date(`${startDateStr}T00:00:00.000-03:00`) : null,
         end: endDateStr ? new Date(`${endDateStr}T23:59:59.999-03:00`) : null,
     };
+}
+
+function formatBrDate(isoDateStr) {
+    if (!isoDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoDateStr)) return isoDateStr || '';
+    const [y, m, d] = isoDateStr.split('-');
+    return `${d}/${m}/${y}`;
+}
+
+function getMonthRangeBrt(todayStr, monthOffset = 0) {
+    const [year, month] = todayStr.split('-').map(Number);
+    const firstUtc = new Date(Date.UTC(year, month - 1 + monthOffset, 1));
+    const lastUtc = new Date(Date.UTC(firstUtc.getUTCFullYear(), firstUtc.getUTCMonth() + 1, 0));
+    return {
+        start: firstUtc.toISOString().slice(0, 10),
+        end: lastUtc.toISOString().slice(0, 10),
+    };
+}
+
+function countInclusiveDays(startDateStr, endDateStr) {
+    if (!startDateStr || !endDateStr) return null;
+    const [sy, sm, sd] = startDateStr.split('-').map(Number);
+    const [ey, em, ed] = endDateStr.split('-').map(Number);
+    const sUtc = Date.UTC(sy, sm - 1, sd);
+    const eUtc = Date.UTC(ey, em - 1, ed);
+    if (eUtc < sUtc) return 0;
+    return Math.round((eUtc - sUtc) / 86400000) + 1;
 }
 
 function roundMoney(value) {
@@ -72,7 +103,7 @@ const ORDER_ITEMS_INCLUDE = {
         {
             model: dataSource.Menu_item,
             as: 'menuItem',
-            attributes: ['id', 'name', 'category', 'ingredients', 'price'],
+            attributes: ['id', 'name', 'category', 'ingredients', 'price', 'stock'],
         },
         ...(dataSource.Order_item_customization
             ? [
@@ -461,19 +492,31 @@ class OrderServices extends Services {
     }
 
     // Calcula os indicadores operacionais e financeiros do restaurante (Horário de Brasília)
-    async getDashboardMetrics({ period = 'today', date = null } = {}) {
-        const todayStr = toBrtDateString(new Date());
+    async getDashboardMetrics({ period = 'today', date = null, start_date = null, end_date = null, now = new Date() } = {}) {
+        const effectiveNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+        const todayStr = toBrtDateString(effectiveNow);
         const todayBounds = getBrtRangeBounds(todayStr, todayStr);
+        const recent7dBounds = getBrtRangeBounds(addDaysToDateString(todayStr, -6), todayStr);
 
         let startStr = todayStr;
         let endStr = todayStr;
         let filterLabel = 'Hoje';
         let effectivePeriod = period;
 
-        if (date) {
+        if (start_date || end_date) {
+            startStr = start_date || end_date;
+            endStr = end_date || start_date;
+            if (startStr === endStr) {
+                effectivePeriod = 'date';
+                filterLabel = `Data ${formatBrDate(startStr)}`;
+            } else {
+                effectivePeriod = 'custom';
+                filterLabel = `${formatBrDate(startStr)} até ${formatBrDate(endStr)}`;
+            }
+        } else if (date) {
             startStr = date;
             endStr = date;
-            filterLabel = `Data ${date}`;
+            filterLabel = `Data ${formatBrDate(date)}`;
             effectivePeriod = 'date';
         } else if (period === '7d') {
             startStr = addDaysToDateString(todayStr, -6);
@@ -481,6 +524,16 @@ class OrderServices extends Services {
         } else if (period === '30d') {
             startStr = addDaysToDateString(todayStr, -29);
             filterLabel = 'Últimos 30 dias';
+        } else if (period === 'this_month') {
+            const monthRange = getMonthRangeBrt(todayStr, 0);
+            startStr = monthRange.start;
+            endStr = todayStr;
+            filterLabel = 'Este mês';
+        } else if (period === 'last_month') {
+            const prevRange = getMonthRangeBrt(todayStr, -1);
+            startStr = prevRange.start;
+            endStr = prevRange.end;
+            filterLabel = 'Mês anterior';
         } else if (period === 'all') {
             startStr = null;
             endStr = null;
@@ -493,7 +546,7 @@ class OrderServices extends Services {
                 include: [
                     {
                         model: dataSource.Menu_item,
-                        attributes: ['id', 'name', 'category', 'price'],
+                        attributes: ['id', 'name', 'category', 'price', 'stock'],
                     },
                     ORDER_ITEMS_INCLUDE,
                 ],
@@ -504,9 +557,14 @@ class OrderServices extends Services {
 
         const buildBucketSummary = () => ({
             valid_orders: 0,
+            confirmed_orders: 0,
             total_revenue: 0,
+            confirmed_revenue: 0,
             total_delivery_fees: 0,
+            total_discounts: 0,
+            confirmed_discounts: 0,
             average_ticket: 0,
+            confirmed_average_ticket: 0,
             pending_orders: 0,
             pending_revenue: 0,
             preorder_count: 0,
@@ -516,11 +574,17 @@ class OrderServices extends Services {
         const todaySummary = buildBucketSummary();
         const periodSummary = buildBucketSummary();
         const paymentMap = new Map();
-        const comboMap = new Map();
+        const itemMap = new Map();
+        const dailyMap = new Map();
         const originSummary = {
-            site: { count: 0, total: 0 },
-            pdv: { count: 0, total: 0 },
-            whatsapp: { count: 0, total: 0 },
+            site: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
+            pdv: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
+            whatsapp: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
+        };
+        const orderTypeSummary = {
+            delivery: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
+            pickup: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
+            dine_in: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
         };
 
         const accumulateSummary = (bucket, order) => {
@@ -530,18 +594,26 @@ class OrderServices extends Services {
             }
             const amount = Number(order.total_amount || 0);
             const fee = Number(order.delivery_fee || 0);
+            const discount = Number(order.discount_amount || 0);
             bucket.valid_orders += 1;
             bucket.total_revenue = roundMoney(bucket.total_revenue + amount);
             bucket.total_delivery_fees = roundMoney(bucket.total_delivery_fees + fee);
+            bucket.total_discounts = roundMoney(bucket.total_discounts + discount);
             if (order.status === 'Pendente') {
                 bucket.pending_orders += 1;
                 bucket.pending_revenue = roundMoney(bucket.pending_revenue + amount);
+            } else {
+                bucket.confirmed_orders += 1;
+                bucket.confirmed_revenue = roundMoney(bucket.confirmed_revenue + amount);
+                bucket.confirmed_discounts = roundMoney(bucket.confirmed_discounts + discount);
             }
             if (order.is_preorder) {
                 bucket.preorder_count += 1;
             }
             return true;
         };
+
+        const applyRecencyBonus = !['today', '7d', 'date', 'custom'].includes(effectivePeriod);
 
         for (const order of allOrders) {
             const rawDate = order.order_date || order.createdAt;
@@ -559,74 +631,151 @@ class OrderServices extends Services {
 
             if (!inSelectedPeriod) continue;
 
+            const orderDateBrt = toBrtDateString(orderDate);
+            if (orderDateBrt) {
+                let dayBucket = dailyMap.get(orderDateBrt);
+                if (!dayBucket) {
+                    dayBucket = { date_brt: orderDateBrt, ...buildBucketSummary() };
+                    dailyMap.set(orderDateBrt, dayBucket);
+                }
+                accumulateSummary(dayBucket, order);
+            }
+
             const isValid = accumulateSummary(periodSummary, order);
             if (!isValid) continue;
 
+            const isPending = order.status === 'Pendente';
+            const orderAmount = Number(order.total_amount || 0);
+
             const method = order.payment_method || 'Não informado';
-            const payEntry = paymentMap.get(method) || { method, count: 0, total: 0 };
+            const payEntry = paymentMap.get(method) || { method, count: 0, total: 0, confirmed_count: 0, confirmed_total: 0 };
             payEntry.count += 1;
-            payEntry.total = roundMoney(payEntry.total + Number(order.total_amount || 0));
+            payEntry.total = roundMoney(payEntry.total + orderAmount);
+            if (!isPending) {
+                payEntry.confirmed_count += 1;
+                payEntry.confirmed_total = roundMoney(payEntry.confirmed_total + orderAmount);
+            }
             paymentMap.set(method, payEntry);
 
             const originKey = originSummary[order.origin] ? order.origin : 'site';
             originSummary[originKey].count += 1;
-            originSummary[originKey].total = roundMoney(
-                originSummary[originKey].total + Number(order.total_amount || 0)
-            );
+            originSummary[originKey].total = roundMoney(originSummary[originKey].total + orderAmount);
+            if (!isPending) {
+                originSummary[originKey].confirmed_count += 1;
+                originSummary[originKey].confirmed_total = roundMoney(originSummary[originKey].confirmed_total + orderAmount);
+            }
+
+            const typeKey = orderTypeSummary[order.order_type] ? order.order_type : 'delivery';
+            orderTypeSummary[typeKey].count += 1;
+            orderTypeSummary[typeKey].total = roundMoney(orderTypeSummary[typeKey].total + orderAmount);
+            if (!isPending) {
+                orderTypeSummary[typeKey].confirmed_count += 1;
+                orderTypeSummary[typeKey].confirmed_total = roundMoney(orderTypeSummary[typeKey].confirmed_total + orderAmount);
+            }
+
+            const isRecent7d =
+                orderDate >= recent7dBounds.start && orderDate <= todayBounds.end;
 
             const orderItems = Array.isArray(order.order_items) ? order.order_items : [];
-            const seenMenuInOrder = new Set();
+            const orderItemQtyMap = new Map();
+            const orderItemRevMap = new Map();
+            const orderItemMetaMap = new Map();
 
             if (orderItems.length > 0) {
                 for (const oi of orderItems) {
                     const menuId = Number(oi.menu_item_id);
                     if (!menuId) continue;
                     const menu = oi.menuItem || {};
-                    const current = comboMap.get(menuId) || {
-                        menu_item_id: menuId,
-                        name: menu.name || `Item #${menuId}`,
-                        category: menu.category || 'Cardápio',
-                        total_quantity: 0,
-                        order_count: 0,
-                        total_revenue: 0,
-                    };
-                    const qty = Number(oi.quantity || 1);
-                    const sub = Number(oi.subtotal || Number(oi.unit_price || 0) * qty);
-                    current.total_quantity += qty;
-                    current.total_revenue = roundMoney(current.total_revenue + sub);
-                    if (!seenMenuInOrder.has(menuId)) {
-                        current.order_count += 1;
-                        seenMenuInOrder.add(menuId);
+                    const qty = Math.max(0, Number(oi.quantity || 1));
+                    if (qty <= 0) continue;
+                    const sub = Number(oi.subtotal || Number(oi.unit_price || menu.price || 0) * qty);
+                    orderItemQtyMap.set(menuId, (orderItemQtyMap.get(menuId) || 0) + qty);
+                    orderItemRevMap.set(menuId, roundMoney((orderItemRevMap.get(menuId) || 0) + sub));
+                    if (!orderItemMetaMap.has(menuId)) {
+                        orderItemMetaMap.set(menuId, menu);
                     }
-                    comboMap.set(menuId, current);
                 }
             } else if (order.order_items_id) {
                 const menuId = Number(order.order_items_id);
                 const menu = order.Menu_item || {};
-                const current = comboMap.get(menuId) || {
+                const itemSubtotal = Math.max(0, orderAmount - Number(order.delivery_fee || 0));
+                orderItemQtyMap.set(menuId, 1);
+                orderItemRevMap.set(menuId, roundMoney(itemSubtotal));
+                orderItemMetaMap.set(menuId, menu);
+            }
+
+            for (const [menuId, qtyInOrder] of orderItemQtyMap.entries()) {
+                const menu = orderItemMetaMap.get(menuId) || {};
+                const revInOrder = Number(orderItemRevMap.get(menuId) || 0);
+                const inStock =
+                    menu.stock === null || menu.stock === undefined ? true : Number(menu.stock) > 0;
+                const current = itemMap.get(menuId) || {
                     menu_item_id: menuId,
                     name: menu.name || `Item #${menuId}`,
                     category: menu.category || 'Cardápio',
+                    is_combo: isComboMenuItem(menu),
+                    in_stock: inStock,
                     total_quantity: 0,
                     order_count: 0,
                     total_revenue: 0,
+                    confirmed_quantity: 0,
+                    confirmed_order_count: 0,
+                    confirmed_revenue: 0,
+                    pending_quantity: 0,
+                    _damped_confirmed_qty: 0,
+                    _recent_confirmed_orders: 0,
+                    _recent_damped_confirmed_qty: 0,
                 };
-                const itemSubtotal = Math.max(0, Number(order.total_amount || 0) - Number(order.delivery_fee || 0));
-                current.total_quantity += 1;
+
+                current.total_quantity += qtyInOrder;
                 current.order_count += 1;
-                current.total_revenue = roundMoney(current.total_revenue + itemSubtotal);
-                comboMap.set(menuId, current);
+                current.total_revenue = roundMoney(current.total_revenue + revInOrder);
+
+                if (isPending) {
+                    current.pending_quantity += qtyInOrder;
+                } else {
+                    const damped = computeOrderQuantityWeight(qtyInOrder);
+                    current.confirmed_quantity += qtyInOrder;
+                    current.confirmed_order_count += 1;
+                    current.confirmed_revenue = roundMoney(current.confirmed_revenue + revInOrder);
+                    current._damped_confirmed_qty = Number((current._damped_confirmed_qty + damped).toFixed(4));
+                    if (isRecent7d) {
+                        current._recent_confirmed_orders += 1;
+                        current._recent_damped_confirmed_qty = Number(
+                            (current._recent_damped_confirmed_qty + damped).toFixed(4)
+                        );
+                    }
+                }
+                itemMap.set(menuId, current);
             }
         }
 
-        todaySummary.average_ticket =
-            todaySummary.valid_orders > 0
-                ? roundMoney(todaySummary.total_revenue / todaySummary.valid_orders)
-                : 0;
-        periodSummary.average_ticket =
-            periodSummary.valid_orders > 0
-                ? roundMoney(periodSummary.total_revenue / periodSummary.valid_orders)
-                : 0;
+        const finalizeAverages = (bucket) => {
+            bucket.average_ticket =
+                bucket.valid_orders > 0
+                    ? roundMoney(bucket.total_revenue / bucket.valid_orders)
+                    : 0;
+            bucket.confirmed_average_ticket =
+                bucket.confirmed_orders > 0
+                    ? roundMoney(bucket.confirmed_revenue / bucket.confirmed_orders)
+                    : 0;
+        };
+
+        finalizeAverages(todaySummary);
+        finalizeAverages(periodSummary);
+
+        for (const key of Object.keys(originSummary)) {
+            originSummary[key].percentage =
+                periodSummary.valid_orders > 0
+                    ? Number(((originSummary[key].count / periodSummary.valid_orders) * 100).toFixed(1))
+                    : 0;
+        }
+        for (const key of Object.keys(orderTypeSummary)) {
+            orderTypeSummary[key].percentage =
+                periodSummary.valid_orders > 0
+                    ? Number(((orderTypeSummary[key].count / periodSummary.valid_orders) * 100).toFixed(1))
+                    : 0;
+        }
 
         const paymentMethods = Array.from(paymentMap.values())
             .sort((a, b) => b.count - a.count || b.total - a.total)
@@ -638,9 +787,61 @@ class OrderServices extends Services {
                         : 0,
             }));
 
-        const popularCombos = Array.from(comboMap.values())
-            .sort((a, b) => b.total_quantity - a.total_quantity || b.total_revenue - a.total_revenue)
-            .slice(0, 10);
+        const allRankedItemsRaw = Array.from(itemMap.values()).map((entry) => {
+            const popularityScore = computePopularityScore({
+                orderCount: entry.confirmed_order_count,
+                dampedQty: entry._damped_confirmed_qty,
+                recentOrderCount: entry._recent_confirmed_orders,
+                recentDampedQty: entry._recent_damped_confirmed_qty,
+                applyRecencyBonus,
+            });
+            const {
+                _damped_confirmed_qty,
+                _recent_confirmed_orders,
+                _recent_damped_confirmed_qty,
+                ...clean
+            } = entry;
+            return {
+                ...clean,
+                popularity_score: popularityScore,
+            };
+        });
+
+        const sortRankedItems = (a, b) =>
+            b.popularity_score - a.popularity_score ||
+            b.confirmed_revenue - a.confirmed_revenue ||
+            b.total_quantity - a.total_quantity ||
+            b.total_revenue - a.total_revenue ||
+            a.menu_item_id - b.menu_item_id;
+
+        const attachSharePercent = (list) => {
+            const totalConfirmedUnits = list.reduce((acc, it) => acc + Number(it.confirmed_quantity || 0), 0);
+            const denom =
+                totalConfirmedUnits > 0
+                    ? totalConfirmedUnits
+                    : list.reduce((acc, it) => acc + Number(it.total_quantity || 0), 0);
+            return list.map((it) => {
+                const numerator = totalConfirmedUnits > 0 ? Number(it.confirmed_quantity || 0) : Number(it.total_quantity || 0);
+                return {
+                    ...it,
+                    share_percent: denom > 0 ? Number(((numerator / denom) * 100).toFixed(1)) : 0,
+                };
+            });
+        };
+
+        const comboCandidates = allRankedItemsRaw.filter((it) => it.is_combo).sort(sortRankedItems);
+        const popularCombos = attachSharePercent(comboCandidates).slice(0, 20);
+        const popularItems = attachSharePercent([...allRankedItemsRaw].sort(sortRankedItems)).slice(0, 50);
+
+        const dailySales = Array.from(dailyMap.values())
+            .map((dayBucket) => {
+                finalizeAverages(dayBucket);
+                return dayBucket;
+            })
+            .sort((a, b) => (b.date_brt > a.date_brt ? 1 : b.date_brt < a.date_brt ? -1 : 0));
+
+        const daysCount =
+            startStr && endStr ? countInclusiveDays(startStr, endStr) : dailySales.length;
 
         return {
             restaurant_open: Boolean(storeStatus.is_open),
@@ -653,11 +854,16 @@ class OrderServices extends Services {
                 label: filterLabel,
                 start_date_brt: startStr,
                 end_date_brt: endStr,
+                days_count: daysCount,
+                apply_recency_bonus: applyRecencyBonus,
                 ...periodSummary,
             },
             payment_methods: paymentMethods,
             popular_combos: popularCombos,
+            popular_items: popularItems,
             origins: originSummary,
+            order_types: orderTypeSummary,
+            daily_sales: dailySales,
         };
     }
 }

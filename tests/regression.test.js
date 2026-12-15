@@ -5226,7 +5226,15 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             swaggerSpec.paths['/pedidos/mesa/{number}/imprimir-pre-conta']?.post,
             'OpenAPI deve documentar POST /pedidos/mesa/{number}/imprimir-pre-conta'
         );
-        assert.equal(totalOps, 99, `OpenAPI deve documentar exatamente 99 operações, encontrou ${totalOps}`);
+        assert.ok(
+            swaggerSpec.paths['/store/highlights-config']?.get,
+            'OpenAPI deve documentar GET /store/highlights-config'
+        );
+        assert.ok(
+            swaggerSpec.paths['/store/highlights-config']?.put,
+            'OpenAPI deve documentar PUT /store/highlights-config'
+        );
+        assert.equal(totalOps, 101, `OpenAPI deve documentar exatamente 101 operações, encontrou ${totalOps}`);
     });
 
     it('REG-049: tabela orders persiste order_type (delivery/pickup/dine_in) e table_number, exige endereço em delivery, zera taxa em pickup/dine_in e retorna delivery em /addresses?include_delivery_fee=true', async () => {
@@ -10279,6 +10287,238 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
             await dataSource.Customer.destroy({ where: { id: clientUser.id } }).catch(() => {});
             await dataSource.Customer.destroy({ where: { id: adminUser.id } }).catch(() => {});
+        }
+    });
+
+    it('REG-085: Dashboard filtra por intervalo start_date/end_date separando Combos vs Outros Itens e /store/highlights-config controla /menu/destaques ignorando Pendentes e outliers', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+        const storeSvc = new StoreSettingServices();
+        const prevHighlightsConfig = await storeSvc.getHighlightsConfig();
+
+        const hashedPw = await EncryptPassword('DashReg85!');
+        const adminUser = await dataSource.Customer.create({
+            name: `Admin REG085 ${uniqueSuffix}`,
+            password: hashedPw,
+            cpf: buildValidCpf(850),
+            address: 'Rua Dash 85',
+            phone: `27985${String(Date.now()).slice(-6)}`,
+            role: 'admin',
+        });
+        const commonUser = await dataSource.Customer.create({
+            name: `User REG085 ${uniqueSuffix}`,
+            password: hashedPw,
+            cpf: buildValidCpf(851),
+            address: 'Rua User 85',
+            phone: `27986${String(Date.now()).slice(-6)}`,
+            role: 'user',
+        });
+        const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin', name: adminUser.name });
+        const userJwt = await generateToken({ id: commonUser.id, cpf: commonUser.cpf, role: 'user', name: commonUser.name });
+
+        const createdMenuIds = [];
+        const createdOrderIds = [];
+
+        try {
+            const comboPopular = await dataSource.Menu_item.create({
+                name: `Combo Frequente REG085 ${uniqueSuffix}`,
+                category: 'Combos Classic',
+                ingredients: 'Salmão',
+                price: 80.0,
+                stock: 100,
+            });
+            const comboOutlier = await dataSource.Menu_item.create({
+                name: `Combo Outlier REG085 ${uniqueSuffix}`,
+                category: 'Combos Premium',
+                ingredients: 'Salmão Especial',
+                price: 90.0,
+                stock: 100,
+            });
+            const comboPendingOnly = await dataSource.Menu_item.create({
+                name: `Combo Pendente Pix REG085 ${uniqueSuffix}`,
+                category: 'Combos Simples',
+                ingredients: 'Hot',
+                price: 55.0,
+                stock: 100,
+            });
+            const bebidaTop = await dataSource.Menu_item.create({
+                name: `Coca-Cola REG085 ${uniqueSuffix}`,
+                category: 'Bebidas',
+                ingredients: '350ml',
+                price: 7.0,
+                stock: 200,
+            });
+            createdMenuIds.push(comboPopular.id, comboOutlier.id, comboPendingOnly.id, bebidaTop.id);
+
+            const mkOrder = async ({ dateIso, status, payment_method, origin, order_type, discount_amount, items }) => {
+                const subtotal = items.reduce((acc, it) => acc + it.unit_price * it.quantity, 0);
+                const total = Math.max(0.01, Number((subtotal - (discount_amount || 0)).toFixed(2)));
+                const ord = await dataSource.Order.create({
+                    customer_id: commonUser.id,
+                    order_date: new Date(dateIso),
+                    order_items_id: items[0].menu_item_id,
+                    total_amount: total,
+                    discount_amount: discount_amount || 0,
+                    delivery_fee: 0,
+                    status,
+                    payment_method,
+                    origin,
+                    order_type,
+                });
+                createdOrderIds.push(ord.id);
+                for (const it of items) {
+                    await dataSource.Order_item.create({
+                        order_id: ord.id,
+                        menu_item_id: it.menu_item_id,
+                        quantity: it.quantity,
+                        unit_price: it.unit_price,
+                        subtotal: Number((it.unit_price * it.quantity).toFixed(2)),
+                    });
+                }
+                return ord;
+            };
+
+            // 6 pedidos distintos confirmados de 1 unidade do comboPopular entre 05/12/2026 e 12/12/2026
+            const dates = [
+                '2026-12-05T19:00:00.000-03:00',
+                '2026-12-06T19:30:00.000-03:00',
+                '2026-12-08T20:00:00.000-03:00',
+                '2026-12-09T20:15:00.000-03:00',
+                '2026-12-10T21:00:00.000-03:00',
+                '2026-12-12T21:30:00.000-03:00',
+            ];
+            for (const dIso of dates) {
+                await mkOrder({
+                    dateIso: dIso,
+                    status: 'Entregue',
+                    payment_method: 'Pix',
+                    origin: 'site',
+                    order_type: 'delivery',
+                    discount_amount: 5,
+                    items: [
+                        { menu_item_id: comboPopular.id, quantity: 1, unit_price: 80.0 },
+                        { menu_item_id: bebidaTop.id, quantity: 3, unit_price: 7.0 },
+                    ],
+                });
+            }
+
+            // 1 pedido isolado atípico de 20 unidades do comboOutlier em 11/12/2026
+            await mkOrder({
+                dateIso: '2026-12-11T19:00:00.000-03:00',
+                status: 'Confirmado',
+                payment_method: 'Cartão Crédito',
+                origin: 'pdv',
+                order_type: 'pickup',
+                discount_amount: 0,
+                items: [{ menu_item_id: comboOutlier.id, quantity: 20, unit_price: 90.0 }],
+            });
+
+            // 5 pedidos Pendentes (Pix não pago!) do comboPendingOnly — não devem pontuar nem subir nos Destaques
+            for (let i = 0; i < 5; i += 1) {
+                await mkOrder({
+                    dateIso: '2026-12-12T18:00:00.000-03:00',
+                    status: 'Pendente',
+                    payment_method: 'Pix',
+                    origin: 'site',
+                    order_type: 'delivery',
+                    discount_amount: 0,
+                    items: [{ menu_item_id: comboPendingOnly.id, quantity: 2, unit_price: 55.0 }],
+                });
+            }
+
+            await withEphemeralServer(async (url) => {
+                // 1) Intervalo invertido -> 400
+                const badRange = await fetch(`${url}/pedidos/dashboard?start_date=2026-12-31&end_date=2026-12-04`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(badRange.status, 400);
+
+                // 2) Intervalo 2026-12-04..2026-12-31 no Dashboard
+                const dashRes = await fetch(`${url}/pedidos/dashboard?start_date=2026-12-04&end_date=2026-12-31`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(dashRes.status, 200);
+                const dash = await dashRes.json();
+
+                assert.equal(dash.period.filter, 'custom');
+                assert.equal(dash.period.start_date_brt, '2026-12-04');
+                assert.equal(dash.period.end_date_brt, '2026-12-31');
+                assert.equal(dash.period.days_count, 28);
+                assert.ok(dash.period.confirmed_orders >= 7);
+                assert.ok(dash.period.total_discounts >= 30);
+                assert.ok(dash.order_types && dash.order_types.delivery && dash.order_types.pickup);
+                assert.ok(Array.isArray(dash.daily_sales) && dash.daily_sales.length >= 6);
+
+                // popular_combos contém apenas combos (NUNCA Bebidas!)
+                assert.equal(
+                    dash.popular_combos.some((c) => Number(c.menu_item_id) === bebidaTop.id),
+                    false,
+                    'Bebida não pode aparecer em popular_combos do Dashboard'
+                );
+                assert.equal(
+                    dash.popular_items.some((c) => Number(c.menu_item_id) === bebidaTop.id),
+                    true,
+                    'Bebida deve aparecer em popular_items para visualização de Todos os Itens'
+                );
+
+                // Score balanceado: comboPopular (6 pedidos distintos) lidera sobre comboOutlier (1 pedido de 20 un.)
+                const idxPop = dash.popular_combos.findIndex((c) => Number(c.menu_item_id) === comboPopular.id);
+                const idxOut = dash.popular_combos.findIndex((c) => Number(c.menu_item_id) === comboOutlier.id);
+                const entryPend = dash.popular_combos.find((c) => Number(c.menu_item_id) === comboPendingOnly.id);
+                assert.ok(idxPop >= 0 && idxOut >= 0 && idxPop < idxOut, 'Combo com 6 pedidos distintos deve superar 1 outlier de 20 un.');
+                if (entryPend) {
+                    assert.equal(entryPend.popularity_score, 0, 'Combo apenas com pedidos Pendentes deve ter score 0');
+                }
+
+                // 3) RBAC em /store/highlights-config
+                assert.equal((await fetch(`${url}/store/highlights-config`)).status, 401);
+                assert.equal(
+                    (await fetch(`${url}/store/highlights-config`, { headers: { authorization: `Bearer ${userJwt}` } })).status,
+                    403
+                );
+
+                // 4) Salva base personalizada (04/12/2026..31/12/2026, Top 6) via PUT /store/highlights-config
+                const putCfg = await fetch(`${url}/store/highlights-config`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        mode: 'custom',
+                        start_date: '2026-12-04',
+                        end_date: '2026-12-31',
+                        limit: 6,
+                    }),
+                });
+                assert.equal(putCfg.status, 200);
+                const cfgPayload = await putCfg.json();
+                assert.equal(cfgPayload.config.mode, 'custom');
+                assert.equal(cfgPayload.config.limit, 6);
+                assert.equal(cfgPayload.apply_recency_bonus, false);
+                assert.ok(Array.isArray(cfgPayload.preview) && cfgPayload.preview.length <= 6);
+
+                // 5) GET /menu/destaques (sem ?limit=) respeita o limite salvo (6), ignora Pendentes e mantém comboPopular à frente de comboOutlier
+                const destRes = await fetch(`${url}/menu/destaques`);
+                assert.equal(destRes.status, 200);
+                const destaques = await destRes.json();
+                assert.ok(Array.isArray(destaques) && destaques.length > 0 && destaques.length <= 6);
+
+                const destIdxPop = destaques.findIndex((d) => Number(d.id) === comboPopular.id);
+                const destIdxOut = destaques.findIndex((d) => Number(d.id) === comboOutlier.id);
+                const destEntryPend = destaques.find((d) => Number(d.id) === comboPendingOnly.id);
+                assert.ok(destIdxPop >= 0 && destIdxOut >= 0 && destIdxPop < destIdxOut);
+                if (destEntryPend) {
+                    assert.equal(destEntryPend.popularity_score, 0, 'Pendente Pix nunca deve gerar pontuação em /menu/destaques');
+                }
+            });
+        } finally {
+            await storeSvc.updateHighlightsConfig(prevHighlightsConfig).catch(() => {});
+            for (const oid of createdOrderIds) {
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            await dataSource.Customer.destroy({ where: { id: [adminUser.id, commonUser.id] } }).catch(() => {});
         }
     });
 });

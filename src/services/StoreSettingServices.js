@@ -15,8 +15,65 @@ const {
   isOpenBySchedule,
   computeNextTransition,
 } = require('../cfg/storeSchedule.js');
+const {
+  ALLOWED_HIGHLIGHTS_MODES,
+  DEFAULT_HIGHLIGHTS_CONFIG,
+} = require('../cfg/customizationRules.js');
 
 const DEFAULT_TABLE_COUNT = 10;
+
+function isValidIsoDateStr(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const [y, m, d] = value.split('-').map(Number);
+  if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function normalizeHighlightsConfig(raw) {
+  let parsed = raw;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (_err) {
+      parsed = null;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ...DEFAULT_HIGHLIGHTS_CONFIG };
+  }
+
+  const rawMode = typeof parsed.mode === 'string' ? parsed.mode.trim().toLowerCase() : '';
+  let mode = ALLOWED_HIGHLIGHTS_MODES.includes(rawMode) ? rawMode : DEFAULT_HIGHLIGHTS_CONFIG.mode;
+
+  const rawLimit = Number(parsed.limit);
+  const limit =
+    Number.isInteger(rawLimit) && rawLimit >= 4 && rawLimit <= 12
+      ? rawLimit
+      : DEFAULT_HIGHLIGHTS_CONFIG.limit;
+
+  let startDate = null;
+  let endDate = null;
+  if (mode === 'custom') {
+    const cleanStart = typeof parsed.start_date === 'string' ? parsed.start_date.trim() : '';
+    const cleanEnd = typeof parsed.end_date === 'string' ? parsed.end_date.trim() : '';
+    if (isValidIsoDateStr(cleanStart)) {
+      startDate = cleanStart;
+      endDate = isValidIsoDateStr(cleanEnd) && cleanEnd >= cleanStart ? cleanEnd : cleanStart;
+    } else {
+      mode = DEFAULT_HIGHLIGHTS_CONFIG.mode;
+    }
+  }
+
+  return {
+    mode,
+    start_date: startDate,
+    end_date: endDate,
+    limit,
+  };
+}
 
 function safeTokenEquals(a, b) {
   const bufA = Buffer.from(String(a || ''), 'utf8');
@@ -110,6 +167,7 @@ class StoreSettingServices extends Services {
         'manual_override_until',
         'table_count',
         'table_tokens',
+        'highlights_config',
       ],
       updateFields: [
         'is_open',
@@ -122,6 +180,7 @@ class StoreSettingServices extends Services {
         'manual_override_until',
         'table_count',
         'table_tokens',
+        'highlights_config',
       ],
     });
   }
@@ -455,12 +514,33 @@ class StoreSettingServices extends Services {
       closed_message: storeStatus.closed_message || null,
     };
   }
+
+  async getHighlightsConfig() {
+    const record = await this._findOrCreateRecord();
+    return normalizeHighlightsConfig(record ? record.highlights_config : null);
+  }
+
+  async updateHighlightsConfig({ mode, start_date = null, end_date = null, limit } = {}) {
+    const record = await this._findOrCreateRecord();
+    const current = normalizeHighlightsConfig(record ? record.highlights_config : null);
+    const nextConfig = normalizeHighlightsConfig({
+      mode: mode !== undefined ? mode : current.mode,
+      start_date: mode === 'custom' ? start_date : null,
+      end_date: mode === 'custom' ? (end_date || start_date) : null,
+      limit: limit !== undefined ? limit : current.limit,
+    });
+    await record.update({ highlights_config: nextConfig });
+    return nextConfig;
+  }
 }
 
 StoreSettingServices.DEFAULT_CLOSED_MESSAGE = DEFAULT_CLOSED_MESSAGE;
 StoreSettingServices.DEFAULT_DELIVERY_MINUTES = DEFAULT_DELIVERY_MINUTES;
 StoreSettingServices.PAPER_SIZE_TO_COLUMNS = PAPER_SIZE_TO_COLUMNS;
 StoreSettingServices.DEFAULT_BUSINESS_HOURS = DEFAULT_BUSINESS_HOURS;
+StoreSettingServices.DEFAULT_HIGHLIGHTS_CONFIG = DEFAULT_HIGHLIGHTS_CONFIG;
+StoreSettingServices.ALLOWED_HIGHLIGHTS_MODES = ALLOWED_HIGHLIGHTS_MODES;
+StoreSettingServices.normalizeHighlightsConfig = normalizeHighlightsConfig;
 StoreSettingServices.setNowProvider = setNowProvider;
 StoreSettingServices.resetNowProvider = resetNowProvider;
 

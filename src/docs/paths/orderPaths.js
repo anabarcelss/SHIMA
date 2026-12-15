@@ -246,15 +246,19 @@ module.exports = {
             tags: ['Pedidos'],
             summary: 'Dashboard gerencial do restaurante (Admin)',
             description:
-                'Retorna métricas consolidadas (Horário de Brasília): quantidade de pedidos do dia, soma total de pedidos, ticket médio, pedidos pendentes e cancelados, distribuição por formas de pagamento e combos/itens mais populares. Exclusivo `admin`.',
+                'Retorna métricas consolidadas (Horário de Brasília): resumo fixo de hoje, resumo do período (confirmado vs. pendente, descontos, entregas, ticket médio), formas de pagamento, origens, modalidades, vendas diárias, combos populares (somente combos com score ponderado) e todos os itens populares. Suporta atalhos e intervalo personalizado (`start_date`/`end_date`). Exclusivo `admin`.',
             security: [{ bearerAuth: [] }],
             parameters: [
                 {
                     name: 'period',
                     in: 'query',
                     required: false,
-                    schema: { type: 'string', enum: ['today', '7d', '30d', 'all'], default: 'today' },
-                    description: 'Janela de análise para totais, formas de pagamento e ranking de combos.',
+                    schema: {
+                        type: 'string',
+                        enum: ['today', '7d', '30d', 'this_month', 'last_month', 'all', 'custom'],
+                        default: 'today',
+                    },
+                    description: 'Janela de análise para totais, quebras e ranking de combos.',
                 },
                 {
                     name: 'date',
@@ -262,6 +266,20 @@ module.exports = {
                     required: false,
                     schema: { type: 'string', format: 'date', example: '2026-12-01' },
                     description: 'Data específica no formato YYYY-MM-DD (Horário de Brasília).',
+                },
+                {
+                    name: 'start_date',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', format: 'date', example: '2026-12-04' },
+                    description: 'Data inicial inclusiva do intervalo (YYYY-MM-DD, Horário de Brasília).',
+                },
+                {
+                    name: 'end_date',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', format: 'date', example: '2026-12-31' },
+                    description: 'Data final inclusiva do intervalo (YYYY-MM-DD, Horário de Brasília).',
                 },
             ],
             responses: {

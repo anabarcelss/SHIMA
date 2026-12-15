@@ -37,6 +37,7 @@ const {
     validateAddonsOnlyOrderRule,
     isComboMenuItem,
     isEligibleHighlightCombo,
+    isUnconfirmedPendingOrder,
     computeOrderQuantityWeight,
     computePopularityScore,
     rankHighlightCombos,
@@ -851,6 +852,12 @@ describe('Catálogo Unificado, Complementos, Yakisoba, Adicionais Avulsos e Dest
         assert.equal(isComboMenuItem({ name: 'Combo Mix', category: 'Combos Simples', stock: 0 }), true);
         assert.equal(isEligibleHighlightCombo({ name: 'Combo Mix', category: 'Combos Simples', stock: 0 }), false);
         assert.equal(isComboMenuItem({ name: 'Coca-Cola 350ml', category: 'Bebidas', stock: 50 }), false);
+
+        // Pedidos Pendentes não efetivados (Pix/encomenda) são excluídos, mas pedido PDV ativo com "Não confirmada" conta
+        assert.equal(isUnconfirmedPendingOrder({ status: 'Pendente', origin: 'site', payment_method: 'Pix' }), true);
+        assert.equal(isUnconfirmedPendingOrder({ status: 'Pendente', origin: 'pdv', payment_method: 'Pix' }), true);
+        assert.equal(isUnconfirmedPendingOrder({ status: 'Pendente', origin: 'pdv', payment_method: 'Não confirmada' }), false);
+        assert.equal(isUnconfirmedPendingOrder({ status: 'Confirmado', origin: 'site', payment_method: 'Dinheiro' }), false);
 
         // Amortecimento logarítmico acima de 3 unidades por pedido
         assert.equal(computeOrderQuantityWeight(0), 0);

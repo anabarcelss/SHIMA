@@ -6,6 +6,7 @@ const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const { buildFullTextBooleanQuery } = require("../middlewares/inputValidator.js");
 const {
     isEligibleHighlightCombo,
+    isUnconfirmedPendingOrder,
     computeOrderQuantityWeight,
     rankHighlightCombos,
     roundMoney,
@@ -312,9 +313,9 @@ class MenuItemServices extends Services {
 
         const orders = await dataSource.Order.findAll({
             where: {
-                status: { [Op.notIn]: ['Cancelado', 'Pendente'] },
+                status: { [Op.ne]: 'Cancelado' },
             },
-            attributes: ['id', 'order_date', 'createdAt', 'order_items_id', 'total_amount', 'delivery_fee'],
+            attributes: ['id', 'status', 'origin', 'payment_method', 'order_date', 'createdAt', 'order_items_id', 'total_amount', 'delivery_fee'],
             include: [
                 {
                     model: dataSource.Order_item,
@@ -346,6 +347,7 @@ class MenuItemServices extends Services {
 
         const eligibleIdSet = new Set(eligibleIds);
         for (const order of orders) {
+            if (isUnconfirmedPendingOrder(order)) continue;
             const rawDate = order.order_date || order.createdAt;
             const dt = rawDate ? new Date(rawDate) : null;
             const validDt = dt && !Number.isNaN(dt.getTime());

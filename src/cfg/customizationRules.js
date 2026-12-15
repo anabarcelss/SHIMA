@@ -648,12 +648,22 @@ function isEligibleHighlightCombo(menuItem) {
     return isComboMenuItem(menuItem);
 }
 
-// Peso suavizado da quantidade dentro de um único pedido (1..3 peso integral; >3 amortecimento logarítmico)
+// Exclui pedidos Pendentes não efetivados (Pix/encomenda do site ou Pix pendente no PDV),
+// mantendo pedidos ativos de balcão/mesa lançados pelo atendente no PDV (payment_method === 'Não confirmada')
+function isUnconfirmedPendingOrder(order) {
+    if (!order || order.status !== 'Pendente') return false;
+    if (order.origin === 'pdv' && order.payment_method === 'Não confirmada') {
+        return false;
+    }
+    return true;
+}
+
+// Peso suavizado da quantidade dentro de um único pedido (1..3 peso integral; >3 amortecimento por raiz quadrada)
 function computeOrderQuantityWeight(quantity) {
     const qty = Math.max(0, Number(quantity || 0));
     if (qty <= 0) return 0;
     if (qty <= 3) return qty;
-    return Number((3 + Math.log2(qty - 2)).toFixed(4));
+    return Number((3 + Math.sqrt(qty - 3)).toFixed(4));
 }
 
 // Score balanceado de popularidade: 2 pts/pedido + 1 pt/un. amortecida (+35% nos últimos 7 dias quando aplicável)
@@ -1178,6 +1188,7 @@ module.exports = {
     validateAddonsOnlyOrderRule,
     isComboMenuItem,
     isEligibleHighlightCombo,
+    isUnconfirmedPendingOrder,
     computeOrderQuantityWeight,
     computePopularityScore,
     rankHighlightCombos,

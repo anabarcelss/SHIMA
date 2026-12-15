@@ -5,6 +5,7 @@ const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const { buildFullTextBooleanQuery } = require("../middlewares/inputValidator.js");
 const {
     isComboMenuItem,
+    isUnconfirmedPendingOrder,
     computeOrderQuantityWeight,
     computePopularityScore,
 } = require("../cfg/customizationRules.js");
@@ -645,6 +646,7 @@ class OrderServices extends Services {
             if (!isValid) continue;
 
             const isPending = order.status === 'Pendente';
+            const isUnconfirmedForScore = isUnconfirmedPendingOrder(order);
             const orderAmount = Number(order.total_amount || 0);
 
             const method = order.payment_method || 'Não informado';
@@ -731,7 +733,7 @@ class OrderServices extends Services {
                 current.order_count += 1;
                 current.total_revenue = roundMoney(current.total_revenue + revInOrder);
 
-                if (isPending) {
+                if (isUnconfirmedForScore) {
                     current.pending_quantity += qtyInOrder;
                 } else {
                     const damped = computeOrderQuantityWeight(qtyInOrder);

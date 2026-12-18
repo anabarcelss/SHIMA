@@ -1,6 +1,27 @@
 // Especificação das rotas de pedidos e despacho para entrega
 
 module.exports = {
+    '/pedidos/stream': {
+        get: {
+            tags: ['Pedidos'],
+            summary: 'Stream SSE em tempo real de eventos operacionais do PDV (Admin)',
+            description:
+                'Abre conexão Server-Sent Events (`text/event-stream`) exclusiva para administradores autenticados via cookie `HttpOnly` (`shima_access_token`) ou cabeçalho `Authorization: Bearer`. Emite sinais leves de invalidação sem PII (`connected`, `order.created`, `order.updated`, `order.deleted`, `table.updated`, `cash_register.updated`, `store.status`, `printer.status`) e heartbeat `: ping` a cada 25s, com limites de 10 conexões por admin e 30 conexões globais.',
+            security: [{ bearerAuth: [] }],
+            responses: {
+                200: {
+                    description: 'Stream SSE conectado com sucesso.',
+                    content: {
+                        'text/event-stream': {
+                            schema: { type: 'string' },
+                        },
+                    },
+                },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+            },
+        },
+    },
     '/pedidos/mesa': {
         post: {
             tags: ['Pedidos'],

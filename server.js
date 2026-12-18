@@ -8,6 +8,7 @@ const app = require("./app.js");
 const dataSource = require("./src/models");
 const { setupGracefulShutdown } = require("./src/cfg/gracefulShutdown.js");
 const { initPrintSocket, closePrintSocket } = require("./src/cfg/printSocket.js");
+const { pdvEventBus } = require("./src/cfg/pdvEventBus.js");
 const { PrintServices } = require("./src/services/PrintServices.js");
 
 const PORT = resolveServerPort();
@@ -20,6 +21,12 @@ initPrintSocket(server, {
   },
   onPrintError: async ({ orderId, ticketType, errorMessage }) => {
     await printServices.recordOrderPrintError({ orderId, ticketType, errorMessage });
+  },
+  onAgentStatusChange: (status) => {
+    pdvEventBus.broadcast("printer.status", {
+      printerOnline: Boolean(status && status.online),
+      connectedCount: Number((status && status.connectedCount) || 0),
+    });
   },
 });
 
@@ -42,7 +49,10 @@ const shutdown = setupGracefulShutdown({
   server,
   app,
   db: dataSource,
-  onBeforeClose: closePrintSocket,
+  onBeforeClose: async () => {
+    pdvEventBus.closeAll();
+    await closePrintSocket();
+  },
 });
 
 // Garante drenagem de requisições em voo e fechamento limpo do Socket.IO e Sequelize em SIGTERM/SIGINT

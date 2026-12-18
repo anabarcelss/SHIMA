@@ -273,7 +273,10 @@ function createLimiter(overrides = {}) {
         limit: general,
         standardHeaders: true,
         legacyHeaders: false,
-        skip: (req) => (req.path || '').replace(/\/+$/, '') === '/health',
+        skip: (req) => {
+            const cleanPath = (req.path || '').replace(/\/+$/, '');
+            return cleanPath === '/health' || (req.method === 'GET' && cleanPath === '/pedidos/stream');
+        },
         handler: (req, res, next) => {
             return next(
                 new BaseError(

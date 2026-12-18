@@ -1,13 +1,24 @@
 const Controller = require('./Controller.js');
 const StoreSettingServices = require('../services/StoreSettingServices.js');
 const MenuItemServices = require('../services/MenuItemServices.js');
+const { pdvEventBus } = require('../cfg/pdvEventBus.js');
 
 const storeSettingServices = new StoreSettingServices();
 const menuItemServices = new MenuItemServices();
 
 class StoreSettingController extends Controller {
-  constructor() {
+  constructor(options = {}) {
     super(storeSettingServices);
+    this.pdvEventBus = options.pdvEventBus || pdvEventBus;
+  }
+
+  _emitStoreEvent(eventType, payload) {
+    if (!this.pdvEventBus || typeof this.pdvEventBus.broadcast !== 'function') return;
+    try {
+      this.pdvEventBus.broadcast(eventType, payload);
+    } catch (_err) {
+      // Falha na notificação SSE nunca deve quebrar o fluxo HTTP principal
+    }
   }
 
   async getStatus(req, res, next) {
@@ -24,6 +35,10 @@ class StoreSettingController extends Controller {
     try {
       res.set('Cache-Control', 'no-store');
       const updated = await this.entityService.updateStoreStatus(req.body);
+      this._emitStoreEvent('store.status', {
+        is_open: Boolean(updated && updated.is_open),
+        action: 'status_updated',
+      });
       return res.status(200).json({
         msg: updated.is_open
           ? 'Restaurante aberto para novos pedidos.'
@@ -39,6 +54,10 @@ class StoreSettingController extends Controller {
     try {
       res.set('Cache-Control', 'no-store');
       const updated = await this.entityService.updateStoreSchedule(req.body);
+      this._emitStoreEvent('store.status', {
+        is_open: Boolean(updated && updated.is_open),
+        action: 'schedule_updated',
+      });
       return res.status(200).json({
         msg: 'Horários de funcionamento atualizados com sucesso.',
         ...updated,
@@ -63,6 +82,9 @@ class StoreSettingController extends Controller {
       res.set('Cache-Control', 'no-store');
       const result = await this.entityService.updateTablesConfig({
         table_count: req.body.table_count,
+      });
+      this._emitStoreEvent('table.updated', {
+        action: 'config_updated',
       });
       return res.status(200).json({
         msg: `Quantidade de mesas atualizada para ${result.table_count}.`,

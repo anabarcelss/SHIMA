@@ -1,8 +1,19 @@
 const { CashRegisterServices } = require('../services/CashRegisterServices.js');
+const { pdvEventBus } = require('../cfg/pdvEventBus.js');
 
 class CashRegisterController {
-  constructor(cashRegisterServices = new CashRegisterServices()) {
+  constructor(cashRegisterServices = new CashRegisterServices(), options = {}) {
     this.cashRegisterServices = cashRegisterServices;
+    this.pdvEventBus = options.pdvEventBus || pdvEventBus;
+  }
+
+  _emitCashEvent(payload) {
+    if (!this.pdvEventBus || typeof this.pdvEventBus.broadcast !== 'function') return;
+    try {
+      this.pdvEventBus.broadcast('cash_register.updated', payload);
+    } catch (_err) {
+      // Falha na notificação SSE nunca deve quebrar o fluxo HTTP principal
+    }
   }
 
   async getCurrent(req, res, next) {
@@ -29,6 +40,11 @@ class CashRegisterController {
         openedByUser: req.user || null,
       });
       const currentState = await this.cashRegisterServices.getCurrentState();
+      this._emitCashEvent({
+        cashRegisterId:
+          currentState && currentState.cashRegister ? currentState.cashRegister.id : undefined,
+        action: 'open',
+      });
       return res.status(201).json({
         msg: 'Caixa aberto com sucesso.',
         is_open: true,
@@ -44,6 +60,11 @@ class CashRegisterController {
       res.set('Cache-Control', 'no-store');
       const result = await this.cashRegisterServices.closeCashRegister({
         notes: req.body ? req.body.notes : undefined,
+      });
+      this._emitCashEvent({
+        cashRegisterId:
+          result && result.cashRegister ? result.cashRegister.id : undefined,
+        action: 'close',
       });
       return res.status(200).json({
         msg: 'Caixa fechado com sucesso.',
@@ -65,6 +86,12 @@ class CashRegisterController {
         user: req.user || null,
       });
       const currentState = await this.cashRegisterServices.getCurrentState();
+      this._emitCashEvent({
+        cashRegisterId:
+          currentState && currentState.cashRegister ? currentState.cashRegister.id : undefined,
+        action: 'movement_added',
+        direction: req.body.direction,
+      });
       return res.status(201).json({
         msg: req.body.direction === 'in'
           ? 'Suprimento lançado no caixa com sucesso.'
@@ -83,6 +110,11 @@ class CashRegisterController {
       res.set('Cache-Control', 'no-store');
       await this.cashRegisterServices.deleteMovement(req.params.id);
       const currentState = await this.cashRegisterServices.getCurrentState();
+      this._emitCashEvent({
+        cashRegisterId:
+          currentState && currentState.cashRegister ? currentState.cashRegister.id : undefined,
+        action: 'movement_deleted',
+      });
       return res.status(200).json({
         msg: 'Lançamento excluído do caixa com sucesso.',
         ...currentState,

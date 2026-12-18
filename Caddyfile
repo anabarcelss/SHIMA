@@ -5,8 +5,6 @@
 }
 
 {$DOMAIN::80} {
-    encode zstd gzip
-
     header {
         -Server
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -16,11 +14,26 @@
         Permissions-Policy "geolocation=(), microphone=(), camera=()"
     }
 
-    reverse_proxy api:3000 {
-        header_up X-Real-IP {remote_host}
-        health_uri /health
-        health_interval 30s
-        health_timeout 5s
+    # Stream SSE do PDV sem bufferização nem compressão
+    @sse_stream {
+        path /pedidos/stream
+    }
+    handle @sse_stream {
+        reverse_proxy api:3000 {
+            header_up X-Real-IP {remote_host}
+            flush_interval -1
+        }
+    }
+
+    handle {
+        encode zstd gzip
+
+        reverse_proxy api:3000 {
+            header_up X-Real-IP {remote_host}
+            health_uri /health
+            health_interval 30s
+            health_timeout 5s
+        }
     }
 }
 
@@ -48,24 +61,49 @@
     }
 
     @blocked {
-        path */.* /Backend/* /tests/* /docs/* /deploy/* /node_modules/* *.md *.json *.lock *.py *.sh *.yml *.yaml *.sql *.log *.bak *.old
+        path */.* /Backend/* /src/* /tests/* /docs/* /deploy/* /scripts/* /node_modules/* *.md *.json *.lock *.py *.sh *.yml *.yaml *.sql *.log *.bak *.old
     }
     respond @blocked 404
 
-    redir / /html/index.html 302
-
     # Força revalidação de páginas e scripts após deploys mantendo cache condicional (ETag)
     @revalidate {
-        path /html/* /css/* /js/* /app.js
+        path / /index.html /dist/index.html /html/* /css/* /js/* /app.js
     }
     header @revalidate Cache-Control "no-cache"
 
-    @allowed {
-        path /html/* /css/* /js/* /img/* /app.js /favicon.ico
+    @immutable_assets {
+        path /assets/*
     }
-    handle @allowed {
+    header @immutable_assets Cache-Control "public, max-age=31536000, immutable"
+
+    # Modo 1: React SPA compilado em /srv/frontend/dist (mesmo volume FRONTEND_ROOT=/opt/Front/SHIMA)
+    @react_dist {
+        file /dist/index.html
+    }
+    handle @react_dist {
+        root * /srv/frontend/dist
+        try_files {path} /index.html
         file_server
     }
 
-    respond 404
+    # Modo 2: React SPA montado direto na raiz (FRONTEND_ROOT=/opt/Front/SHIMA/dist)
+    @react_root {
+        file /index.html
+    }
+    handle @react_root {
+        try_files {path} /index.html
+        file_server
+    }
+
+    # Modo 3 (Fallback Legado): apenas quando não existe build React (dist/index.html nem index.html)
+    @allowed {
+        path /html/* /css/* /js/* /img/* /app.js /favicon.ico
+    }
+    handle {
+        redir / /html/index.html 302
+        handle @allowed {
+            file_server
+        }
+        respond 404
+    }
 }

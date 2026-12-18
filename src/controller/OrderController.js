@@ -42,6 +42,8 @@ const { getUnitQuantityStep, formatHotUnitStepError } = require("../cfg/unitRule
 const { resolveOrderDiscount } = require("../cfg/discountRules.js");
 const botClientModule = require("../cfg/botClient.js");
 const { lookupCep } = require("../cfg/viaCep.js");
+const { pdvEventBus } = require("../cfg/pdvEventBus.js");
+const printSocketModule = require("../cfg/printSocket.js");
 const dataSource = require("../models");
 
 const orderServices = new OrderServices();
@@ -78,6 +80,40 @@ class OrderController extends Controller {
         this.printServices = options.printServices || defaultPrintServices;
         this.storeSettingServices = options.storeSettingServices || storeSettingServices;
         this.cashRegisterServices = options.cashRegisterServices || cashRegisterServices;
+        this.pdvEventBus = options.pdvEventBus || pdvEventBus;
+        this.printSocket = options.printSocket || printSocketModule;
+    }
+
+    _emitPdvEvent(eventType, payload = {}) {
+        if (!this.pdvEventBus || typeof this.pdvEventBus.broadcast !== 'function') return;
+        try {
+            this.pdvEventBus.broadcast(eventType, payload);
+        } catch (_err) {
+            // Falha na notificação SSE nunca deve quebrar o fluxo HTTP principal
+        }
+    }
+
+    // Abre stream SSE (Server-Sent Events) para atualizações operacionais do PDV (somente admin)
+    streamPdvEvents(req, res, next) {
+        try {
+            const printerStatus =
+                this.printSocket && typeof this.printSocket.getPrintAgentStatus === 'function'
+                    ? this.printSocket.getPrintAgentStatus()
+                    : { online: false };
+            const adminId =
+                (req.authUser && req.authUser.id) ||
+                (req.user && req.user.id) ||
+                'admin';
+            this.pdvEventBus.addClient({
+                adminId,
+                req,
+                res,
+                printerOnline: Boolean(printerStatus && printerStatus.online),
+            });
+            return undefined;
+        } catch (erro) {
+            return next(erro);
+        }
     }
 
     async _loadCatalogOptionsForOrder(transaction) {
@@ -1010,6 +1046,32 @@ class OrderController extends Controller {
                 createdOrderPayload.whatsapp_error = waResult.whatsapp_error ?? null;
             }
 
+            this._emitPdvEvent('order.created', {
+                orderId: createdOrderPayload.id,
+                order_type: createdOrderPayload.order_type || 'delivery',
+                table_number: createdOrderPayload.table_number || null,
+                origin: authUser && authUser.role === 'admin' ? 'pdv' : 'site',
+                status: createdOrderPayload.status,
+                paid: Boolean(createdOrderPayload.paid),
+                customer_name:
+                    (createdOrderPayload.Customer && createdOrderPayload.Customer.name) ||
+                    (req.body && req.body.customer_name) ||
+                    undefined,
+            });
+            if (createdOrderPayload.order_type === 'dine_in' && createdOrderPayload.table_number) {
+                this._emitPdvEvent('table.updated', {
+                    table_number: String(createdOrderPayload.table_number),
+                    orderId: createdOrderPayload.id,
+                    action: 'opened',
+                });
+            }
+            if (createdOrderPayload.paid) {
+                this._emitPdvEvent('cash_register.updated', {
+                    orderId: createdOrderPayload.id,
+                    action: 'order_paid',
+                });
+            }
+
             return res.status(201).json(createdOrderPayload);
         } catch (erro) {
             return next(erro);
@@ -1085,6 +1147,10 @@ class OrderController extends Controller {
             let previousStatus = null;
             let finalOrderStatus = null;
             let finalOrderType = 'delivery';
+            let finalTableNumber = null;
+            let previousTableNumber = null;
+            let finalPaidState = false;
+            let cashRegisterAffected = false;
             let updatedOrderItemsResult = null;
             let updatedUnitItemsResult = null;
             let updatedOrderAddonsResult = null;
@@ -1101,6 +1167,7 @@ class OrderController extends Controller {
                     throw new NotFound("Registro não encontrado");
                 }
                 previousStatus = existing.status;
+                previousTableNumber = existing.table_number || null;
 
                 if (requireOpenCash && updatePayload.paid === true) {
                     await this.cashRegisterServices.requireOpenCashRegister({ transaction });
@@ -1830,6 +1897,7 @@ class OrderController extends Controller {
 
                 if (updatePayload.status === 'Cancelado' && previousStatus !== 'Cancelado') {
                     await this.cashRegisterServices.reverseOrderMovements(id, { transaction });
+                    cashRegisterAffected = true;
                 } else if (isSettlingOrRechargingPaid) {
                     // Estorna movimentações anteriores (parciais ou totais) de forma idempotente antes de lançar o consolidado
                     await this.cashRegisterServices.reverseOrderMovements(id, { transaction });
@@ -1844,7 +1912,14 @@ class OrderController extends Controller {
                         createdByName: (req.user && req.user.name) || 'Admin',
                         transaction,
                     });
+                    cashRegisterAffected = true;
                 }
+                finalTableNumber =
+                    updatePayload.table_number !== undefined
+                        ? updatePayload.table_number
+                        : existing.table_number || null;
+                finalPaidState =
+                    updatePayload.paid !== undefined ? Boolean(updatePayload.paid) : Boolean(existing.paid);
             });
 
             const baseResponse = {
@@ -1874,6 +1949,27 @@ class OrderController extends Controller {
                 ) {
                     this._triggerAdditionPrint(id, { addedItems: addedItemsForPrint });
                 }
+            }
+
+            this._emitPdvEvent('order.updated', {
+                orderId: id,
+                order_type: finalOrderType,
+                table_number: finalTableNumber ? String(finalTableNumber) : null,
+                status: finalOrderStatus || nextStatus || previousStatus,
+                paid: finalPaidState,
+            });
+            if (finalOrderType === 'dine_in' || finalTableNumber || previousTableNumber) {
+                this._emitPdvEvent('table.updated', {
+                    table_number: String(finalTableNumber || previousTableNumber || ''),
+                    orderId: id,
+                    action: 'updated',
+                });
+            }
+            if (cashRegisterAffected) {
+                this._emitPdvEvent('cash_register.updated', {
+                    orderId: id,
+                    action: 'order_updated',
+                });
             }
 
             if (shouldNotifyConfirmed || shouldNotifyDispatched) {
@@ -1915,6 +2011,9 @@ class OrderController extends Controller {
     async deleteData(req, res, next) {
         const id = Number(req.params.id);
         try {
+            let deletedOrderType = null;
+            let deletedTableNumber = null;
+
             await dataSource.sequelize.transaction(async (transaction) => {
                 const existing = await dataSource.Order.findByPk(id, {
                     lock: transaction.LOCK.UPDATE,
@@ -1923,6 +2022,8 @@ class OrderController extends Controller {
                 if (!existing) {
                     throw new NotFound(`ID ${id} não encontrado`);
                 }
+                deletedOrderType = existing.order_type || 'delivery';
+                deletedTableNumber = existing.table_number || null;
 
                 // Estorna movimentações no Caixa antes do destroy para que order_id não vire NULL antes da atualização
                 await this.cashRegisterServices.reverseOrderMovements(id, { transaction });
@@ -1975,6 +2076,23 @@ class OrderController extends Controller {
                     where: { id },
                     transaction,
                 });
+            });
+
+            this._emitPdvEvent('order.deleted', {
+                orderId: id,
+                order_type: deletedOrderType || 'delivery',
+                table_number: deletedTableNumber ? String(deletedTableNumber) : null,
+            });
+            if (deletedOrderType === 'dine_in' || deletedTableNumber) {
+                this._emitPdvEvent('table.updated', {
+                    table_number: String(deletedTableNumber || ''),
+                    orderId: id,
+                    action: 'deleted',
+                });
+            }
+            this._emitPdvEvent('cash_register.updated', {
+                orderId: id,
+                action: 'order_deleted',
             });
 
             return res.status(200).json({ msg: `ID ${id} deletado com sucesso` });
@@ -2043,6 +2161,11 @@ class OrderController extends Controller {
                     { whatsapp_status: 'sent', whatsapp_error: null },
                     { where: { id: resolvedOrderId } }
                 ).catch(() => {});
+                this._emitPdvEvent('order.updated', {
+                    orderId: Number(resolvedOrderId),
+                    action: 'dispatched',
+                    status: (result && result.status) || 'Saiu para entrega',
+                });
             }
             return res.status(200).json({
                 msg: `Pedido #${result.orderId} liberado para entrega e cliente notificado.`,
@@ -2653,6 +2776,24 @@ class OrderController extends Controller {
             } else {
                 this._triggerAutoPrint(createdOrderPayload.id, { orderType: 'dine_in' });
             }
+
+            this._emitPdvEvent(createdOrderPayload.appended ? 'order.updated' : 'order.created', {
+                orderId: createdOrderPayload.id,
+                order_type: 'dine_in',
+                table_number: createdOrderPayload.table_number ? String(createdOrderPayload.table_number) : null,
+                origin: 'table_qr',
+                status: createdOrderPayload.status || 'Confirmado',
+                paid: Boolean(createdOrderPayload.paid),
+                appended: Boolean(createdOrderPayload.appended),
+                customer_name:
+                    (createdOrderPayload.Customer && createdOrderPayload.Customer.name) || undefined,
+            });
+            this._emitPdvEvent('table.updated', {
+                table_number: createdOrderPayload.table_number ? String(createdOrderPayload.table_number) : null,
+                orderId: createdOrderPayload.id,
+                action: createdOrderPayload.appended ? 'appended' : 'opened',
+            });
+
             return res.status(201).json(createdOrderPayload);
         } catch (erro) {
             return next(erro);
@@ -2806,6 +2947,16 @@ class OrderController extends Controller {
             }
 
             const cashState = await this.cashRegisterServices.getCurrentState();
+            this._emitPdvEvent('table.updated', {
+                table_number: String(result.table_number),
+                order_ids: Array.isArray(result.order_ids) ? result.order_ids : [],
+                action: 'closed',
+            });
+            this._emitPdvEvent('cash_register.updated', {
+                cashRegisterId:
+                    cashState && cashState.cashRegister ? cashState.cashRegister.id : undefined,
+                action: 'table_closed',
+            });
             return res.status(200).json({
                 msg: `Conta da Mesa ${result.table_number} fechada com sucesso (${result.closed_count} pedido(s)).`,
                 ...result,

@@ -13,6 +13,7 @@
     "test:cicd": "node ./tests/runTests.js --cicd",
     "test:printer": "node ./tests/runTests.js --printer",
     "test:catalog": "node ./tests/runTests.js --catalog",
+    "test:sse": "node ./tests/runTests.js --sse",
     "lint": "node ./scripts/lint-imports.js",
     "test:random": "node ./tests/sendRandomOrder.js",
     "test:dispatch": "node ./tests/dispatchLastOrder.js",

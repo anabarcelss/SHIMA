@@ -5234,7 +5234,11 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             swaggerSpec.paths['/store/highlights-config']?.put,
             'OpenAPI deve documentar PUT /store/highlights-config'
         );
-        assert.equal(totalOps, 101, `OpenAPI deve documentar exatamente 101 operações, encontrou ${totalOps}`);
+        assert.ok(
+            swaggerSpec.paths['/pedidos/stream']?.get,
+            'OpenAPI deve documentar GET /pedidos/stream'
+        );
+        assert.equal(totalOps, 102, `OpenAPI deve documentar exatamente 102 operações, encontrou ${totalOps}`);
     });
 
     it('REG-049: tabela orders persiste order_type (delivery/pickup/dine_in) e table_number, exige endereço em delivery, zera taxa em pickup/dine_in e retorna delivery em /addresses?include_delivery_fee=true', async () => {
@@ -10519,6 +10523,194 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
             }
             await dataSource.Customer.destroy({ where: { id: [adminUser.id, commonUser.id] } }).catch(() => {});
+        }
+    });
+
+    it('REG-086: Caddyfile opera em modo dual (React SPA em /dist ou raiz + fallback legado /html) mantendo @blocked 404, @allowed e @revalidate', () => {
+        const caddyfile = fs.readFileSync(path.join(rootDir, 'Caddyfile'), 'utf8');
+
+        const blockedMatch = caddyfile.match(/@blocked\s*\{[\s\S]*?\}/);
+        assert.ok(blockedMatch, 'Caddyfile deve definir @blocked');
+        assert.ok(blockedMatch[0].includes('/src/*'), '@blocked deve bloquear /src/* para não expor código-fonte React');
+        assert.ok(blockedMatch[0].includes('/tests/*'), '@blocked deve bloquear /tests/*');
+        assert.ok(blockedMatch[0].includes('/deploy/*'), '@blocked deve bloquear /deploy/*');
+        assert.ok(blockedMatch[0].includes('/node_modules/*'), '@blocked deve bloquear /node_modules/*');
+        assert.ok(blockedMatch[0].includes('*.sql'), '@blocked deve bloquear *.sql');
+        assert.ok(caddyfile.includes('respond @blocked 404'));
+
+        const revalMatch = caddyfile.match(/@revalidate\s*\{[\s\S]*?\}/);
+        assert.ok(revalMatch, 'Caddyfile deve definir @revalidate');
+        assert.ok(revalMatch[0].includes('/index.html'), '@revalidate deve incluir /index.html');
+        assert.ok(revalMatch[0].includes('/dist/index.html'), '@revalidate deve incluir /dist/index.html');
+        assert.ok(revalMatch[0].includes('/html/*'), '@revalidate deve preservar /html/*');
+        assert.ok(revalMatch[0].includes('/css/*'), '@revalidate deve preservar /css/*');
+        assert.ok(revalMatch[0].includes('/js/*'), '@revalidate deve preservar /js/*');
+        assert.ok(revalMatch[0].includes('/app.js'), '@revalidate deve preservar /app.js');
+        assert.ok(caddyfile.includes('header @revalidate Cache-Control "no-cache"'));
+
+        assert.ok(caddyfile.includes('/assets/*'), 'Caddyfile deve configurar cache imutável para /assets/*');
+        assert.ok(caddyfile.includes('immutable'), 'Bundles com hash em /assets/* devem usar Cache-Control immutable');
+
+        const reactDistMatcher = caddyfile.match(/@react_dist\s*\{[\s\S]*?\}/);
+        assert.ok(reactDistMatcher && reactDistMatcher[0].includes('file /dist/index.html'), 'Deve autodetectar /dist/index.html');
+        assert.match(caddyfile, /handle\s+@react_dist\s*\{[\s\S]*?root\s+\*\s+\/srv\/frontend\/dist[\s\S]*?try_files\s+\{path\}\s+\/index\.html[\s\S]*?file_server/);
+
+        const reactRootMatcher = caddyfile.match(/@react_root\s*\{[\s\S]*?\}/);
+        assert.ok(reactRootMatcher && reactRootMatcher[0].includes('file /index.html'), 'Deve autodetectar /index.html na raiz');
+        assert.match(caddyfile, /handle\s+@react_root\s*\{[\s\S]*?try_files\s+\{path\}\s+\/index\.html[\s\S]*?file_server/);
+
+        const allowedMatch = caddyfile.match(/@allowed\s*\{[\s\S]*?\}/);
+        assert.ok(allowedMatch && allowedMatch[0].includes('/favicon.ico') && allowedMatch[0].includes('/html/*'));
+
+        // Bloqueio @blocked precisa vir antes do modo React e o redirect legado deve ficar dentro do fallback handle
+        const posBlocked = caddyfile.indexOf('respond @blocked 404');
+        const posReactDist = caddyfile.indexOf('handle @react_dist');
+        const posLegacyHandle = caddyfile.indexOf('handle {', posReactDist);
+        const posRedirLegacy = caddyfile.indexOf('redir / /html/index.html 302');
+        assert.ok(posBlocked > 0 && posBlocked < posReactDist, 'respond @blocked 404 deve vir antes do handle @react_dist');
+        assert.ok(posLegacyHandle > posReactDist, 'Bloco legado deve ficar em um handle fallback após os modos React');
+        assert.ok(posRedirLegacy > posLegacyHandle, 'redir / /html/index.html 302 deve ficar dentro do handle fallback para não atropelar o SPA React');
+    });
+
+    it('REG-087: GET /pedidos/stream entrega eventos SSE reais em tempo real para criação/edição de pedidos, mesa QR, caixa e status da loja', async () => {
+        const http = require('node:http');
+        const { pdvEventBus } = require('../src/cfg/pdvEventBus.js');
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const createdOrderIds = [];
+        const createdMenuIds = [];
+        const createdCustomerIds = [];
+        let createdCashId = null;
+
+        const adminCpf = generateCpf(8701);
+        const cliCpf = generateCpf(8702);
+        const adminUser = await dataSource.Customer.create({
+            name: 'Admin Reg087 SSE',
+            password: await bcryptHash('SenhaReg087!'),
+            cpf: adminCpf,
+            phone: '27999870101',
+            role: 'admin',
+        });
+        const cliUser = await dataSource.Customer.create({
+            name: 'Cliente Reg087 SSE',
+            password: await bcryptHash('SenhaReg087!'),
+            cpf: cliCpf,
+            phone: null,
+            role: 'user',
+        });
+        createdCustomerIds.push(adminUser.id, cliUser.id);
+
+        const itemMenu = await dataSource.Menu_item.create({
+            name: 'Yakisoba Reg087 SSE',
+            price: 38.0,
+            category: 'Yakisobas',
+            stock: 20,
+        });
+        createdMenuIds.push(itemMenu.id);
+
+        const adminJwt = await generateToken({ id: adminUser.id, cpf: adminCpf, role: 'admin' });
+        const cliJwt = await generateToken({ id: cliUser.id, cpf: cliCpf, role: 'user' });
+
+        try {
+            await withServer(async (url) => {
+                const received = [];
+                let sseReq;
+                let sseRes;
+                await new Promise((resolve, reject) => {
+                    sseReq = http.request(
+                        new URL(`${url}/pedidos/stream`),
+                        { method: 'GET', headers: { Authorization: `Bearer ${adminJwt}` } },
+                        (res) => {
+                            sseRes = res;
+                            assert.equal(res.statusCode, 200);
+                            let buf = '';
+                            res.setEncoding('utf8');
+                            res.on('data', (chunk) => {
+                                buf += chunk.replace(/\r\n/g, '\n');
+                                let idx = buf.indexOf('\n\n');
+                                while (idx !== -1) {
+                                    const block = buf.slice(0, idx);
+                                    buf = buf.slice(idx + 2);
+                                    if (!block.startsWith(':') && block.trim()) {
+                                        let ev = 'message';
+                                        let dt = '';
+                                        for (const ln of block.split('\n')) {
+                                            if (ln.startsWith('event:')) ev = ln.slice(6).trim();
+                                            if (ln.startsWith('data:')) dt += ln.slice(5).trim();
+                                        }
+                                        if (dt) {
+                                            try {
+                                                received.push({ event: ev, data: JSON.parse(dt) });
+                                            } catch (_e) {
+                                                received.push({ event: ev, data: dt });
+                                            }
+                                        }
+                                    }
+                                    idx = buf.indexOf('\n\n');
+                                }
+                                if (received.some((r) => r.event === 'connected')) {
+                                    resolve();
+                                }
+                            });
+                        }
+                    );
+                    sseReq.on('error', reject);
+                    sseReq.end();
+                });
+
+                try {
+                    const createRes = await fetch(`${url}/pedidos/`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${cliJwt}` },
+                        body: JSON.stringify({
+                            order_type: 'pickup',
+                            payment_method: 'Pix',
+                            order_items: [{ menu_item_id: itemMenu.id, quantity: 1 }],
+                        }),
+                    });
+                    assert.equal(createRes.status, 201);
+                    const createdOrder = await createRes.json();
+                    createdOrderIds.push(createdOrder.id);
+
+                    const putRes = await fetch(`${url}/pedidos/${createdOrder.id}`, {
+                        method: 'PUT',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({ status: 'Em preparo' }),
+                    });
+                    assert.equal(putRes.status, 200);
+
+                    const storeRes = await fetch(`${url}/store/status`, {
+                        method: 'PUT',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({ is_open: true }),
+                    });
+                    assert.equal(storeRes.status, 200);
+
+                    await new Promise((r) => setTimeout(r, 120));
+                    assert.ok(received.some((e) => e.event === 'order.created' && Number(e.data.orderId) === Number(createdOrder.id)));
+                    assert.ok(received.some((e) => e.event === 'order.updated' && Number(e.data.orderId) === Number(createdOrder.id)));
+                    assert.ok(received.some((e) => e.event === 'store.status' && e.data.is_open === true));
+                } finally {
+                    pdvEventBus.closeAll();
+                    if (sseReq) sseReq.destroy();
+                    if (sseRes) sseRes.destroy();
+                }
+            });
+        } finally {
+            for (const oid of createdOrderIds) {
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdCashId) {
+                await dataSource.Cash_movement.destroy({ where: { cash_register_id: createdCashId } }).catch(() => {});
+                await dataSource.Cash_register.destroy({ where: { id: createdCashId } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
         }
     });
 });

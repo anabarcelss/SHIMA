@@ -39,7 +39,20 @@ function initPrintSocket(httpServer, options = {}) {
             : () => String(process.env.PRINT_AGENT_TOKEN || '').trim();
     const onPrintAck = typeof options.onPrintAck === 'function' ? options.onPrintAck : null;
     const onPrintError = typeof options.onPrintError === 'function' ? options.onPrintError : null;
+    const onAgentStatusChange =
+        typeof options.onAgentStatusChange === 'function' ? options.onAgentStatusChange : null;
     const logger = options.logger || console;
+
+    const notifyAgentStatusChange = () => {
+        if (!onAgentStatusChange) return;
+        try {
+            onAgentStatusChange(getPrintAgentStatus());
+        } catch (err) {
+            if (logger && typeof logger.error === 'function') {
+                logger.error(`[PrintSocket] Erro ao notificar status do agente: ${err.message}`);
+            }
+        }
+    };
 
     ioInstance = new Server(httpServer, {
         cors: { origin: false },
@@ -70,6 +83,7 @@ function initPrintSocket(httpServer, options = {}) {
             connectedAt,
             lastSeenAt: connectedAt,
         });
+        notifyAgentStatusChange();
 
         socket.on('agent:hello', (helloPayload = {}) => {
             const current = connectedAgents.get(socket.id) || { socketId: socket.id, connectedAt };
@@ -84,6 +98,7 @@ function initPrintSocket(httpServer, options = {}) {
                 version: helloPayload.version ? String(helloPayload.version) : current.version,
                 lastSeenAt: new Date().toISOString(),
             });
+            notifyAgentStatusChange();
         });
 
         socket.on('print:ack', async (ackPayload = {}) => {
@@ -132,6 +147,7 @@ function initPrintSocket(httpServer, options = {}) {
 
         socket.on('disconnect', () => {
             connectedAgents.delete(socket.id);
+            notifyAgentStatusChange();
         });
     });
 

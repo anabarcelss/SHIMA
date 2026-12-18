@@ -3462,4 +3462,136 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         });
         assert.equal(badPreview.err?.status, 400);
     });
+
+    it('REG-086 (offline): Caddyfile dual-mode (React SPA + Legado) preserva REG-040, REG-047 e bloqueia /src/* com 404', () => {
+        const caddyfile = fs.readFileSync(path.join(rootDir, 'Caddyfile'), 'utf8');
+
+        const blockedMatch = caddyfile.match(/@blocked\s*\{[\s\S]*?\}/);
+        assert.ok(blockedMatch, 'Caddyfile deve definir @blocked');
+        assert.ok(blockedMatch[0].includes('/src/*'), '@blocked deve bloquear /src/*');
+        assert.ok(blockedMatch[0].includes('/tests/*'), '@blocked deve bloquear /tests/*');
+        assert.ok(blockedMatch[0].includes('/deploy/*'), '@blocked deve bloquear /deploy/*');
+        assert.ok(blockedMatch[0].includes('*.sql'), '@blocked deve bloquear *.sql');
+        assert.ok(caddyfile.includes('respond @blocked 404'));
+
+        const revalMatch = caddyfile.match(/@revalidate\s*\{[\s\S]*?\}/);
+        assert.ok(revalMatch, 'Caddyfile deve definir @revalidate');
+        assert.ok(revalMatch[0].includes('/index.html'));
+        assert.ok(revalMatch[0].includes('/dist/index.html'));
+        assert.ok(revalMatch[0].includes('/html/*'));
+        assert.ok(revalMatch[0].includes('/css/*'));
+        assert.ok(revalMatch[0].includes('/js/*'));
+        assert.ok(revalMatch[0].includes('/app.js'));
+        assert.ok(caddyfile.includes('header @revalidate Cache-Control "no-cache"'));
+        assert.ok(caddyfile.includes('/assets/*'));
+        assert.ok(caddyfile.includes('immutable'));
+
+        const allowedMatch = caddyfile.match(/@allowed\s*\{[\s\S]*?\}/);
+        assert.ok(allowedMatch && allowedMatch[0].includes('/favicon.ico'));
+
+        assert.match(caddyfile, /@react_dist\s*\{[\s\S]*?file\s+\/dist\/index\.html/);
+        assert.match(caddyfile, /handle\s+@react_dist\s*\{[\s\S]*?root\s+\*\s+\/srv\/frontend\/dist[\s\S]*?try_files\s+\{path\}\s+\/index\.html[\s\S]*?file_server/);
+        assert.match(caddyfile, /@react_root\s*\{[\s\S]*?file\s+\/index\.html/);
+        assert.match(caddyfile, /handle\s+@react_root\s*\{[\s\S]*?try_files\s+\{path\}\s+\/index\.html[\s\S]*?file_server/);
+
+        const posBlocked = caddyfile.indexOf('respond @blocked 404');
+        const posReactDist = caddyfile.indexOf('handle @react_dist');
+        const posLegacyHandle = caddyfile.indexOf('handle {', posReactDist);
+        const posRedirLegacy = caddyfile.indexOf('redir / /html/index.html 302');
+        assert.ok(posBlocked > 0 && posBlocked < posReactDist);
+        assert.ok(posLegacyHandle > posReactDist);
+        assert.ok(posRedirLegacy > posLegacyHandle);
+    });
+
+    it('REG-087 (offline): controllers e printSocket emitem eventos SSE no pdvEventBus apenas após sucesso, mantêm printSocket isolado e documentam GET /pedidos/stream no OpenAPI', async () => {
+        const http = require('node:http');
+        const { io: ioClient } = require('socket.io-client');
+        const CashRegisterController = require('../src/controller/CashRegisterController.js');
+        const StoreSettingController = require('../src/controller/StoreSettingController.js');
+        const printSocket = require('../src/cfg/printSocket.js');
+        const swaggerSpec = require('../src/docs/swaggerSpec.js');
+
+        // 1) OpenAPI documenta GET /pedidos/stream com bearerAuth
+        const streamDoc = swaggerSpec.paths['/pedidos/stream'] && swaggerSpec.paths['/pedidos/stream'].get;
+        assert.ok(streamDoc, 'OpenAPI deve documentar GET /pedidos/stream');
+        assert.ok(
+            Array.isArray(streamDoc.security) &&
+                streamDoc.security.some((s) => Object.prototype.hasOwnProperty.call(s, 'bearerAuth')),
+            'GET /pedidos/stream deve exigir bearerAuth no OpenAPI'
+        );
+
+        // 2) CashRegisterController emite cash_register.updated em sucesso e NÃO emite em erro
+        const events = [];
+        const spyBus = {
+            broadcast(type, payload) {
+                events.push({ type, payload });
+            },
+        };
+        const makeRes = () => ({
+            statusCode: null,
+            body: null,
+            set() {},
+            status(c) { this.statusCode = c; return this; },
+            json(b) { this.body = b; return this; },
+        });
+
+        const cashCtrl = new CashRegisterController(
+            {
+                async openCashRegister() { return { id: 10 }; },
+                async getCurrentState() { return { isOpen: true, cashRegister: { id: 10 }, summary: {} }; },
+                async closeCashRegister() { throw new Error('Caixa já fechado'); },
+            },
+            { pdvEventBus: spyBus }
+        );
+        const rOpen = makeRes();
+        await cashCtrl.open({ body: { initial_balance: 100 }, user: { id: 1, name: 'Admin' } }, rOpen, () => {});
+        assert.equal(rOpen.statusCode, 201);
+        assert.equal(events.filter((e) => e.type === 'cash_register.updated' && e.payload.action === 'open').length, 1);
+
+        let closeErr = null;
+        await cashCtrl.close({ body: {} }, makeRes(), (err) => { closeErr = err; });
+        assert.ok(closeErr);
+        assert.equal(events.filter((e) => e.type === 'cash_register.updated' && e.payload.action === 'close').length, 0, 'Erro não deve emitir evento SSE');
+
+        // 3) StoreSettingController emite store.status e table.updated em sucesso
+        const storeCtrl = new StoreSettingController({ pdvEventBus: spyBus });
+        storeCtrl.entityService = {
+            async updateStoreStatus() { return { is_open: false, closed_message: 'Fechado' }; },
+            async updateTablesConfig() { return { table_count: 12, tables: [] }; },
+        };
+        await storeCtrl.updateStatus({ body: { is_open: false } }, makeRes(), () => {});
+        await storeCtrl.updateTables({ body: { table_count: 12 } }, makeRes(), () => {});
+        assert.ok(events.some((e) => e.type === 'store.status' && e.payload.is_open === false));
+        assert.ok(events.some((e) => e.type === 'table.updated' && e.payload.action === 'config_updated'));
+
+        // 4) printSocket permanece isolado (cors: origin false) e notifica onAgentStatusChange na conexão/desconexão
+        const printSocketSrc = fs.readFileSync(path.join(rootDir, 'src/cfg/printSocket.js'), 'utf8');
+        assert.ok(printSocketSrc.includes('cors: { origin: false }'), 'printSocket.js deve manter cors: { origin: false }');
+
+        const statusChanges = [];
+        await printSocket.closePrintSocket();
+        const srv = http.createServer((_req, res) => { res.writeHead(200); res.end('ok'); });
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        let agent;
+        try {
+            printSocket.initPrintSocket(srv, {
+                tokenResolver: () => 'tok_sse_reg087',
+                onAgentStatusChange: (status) => statusChanges.push(status),
+            });
+            agent = ioClient(`http://127.0.0.1:${srv.address().port}`, {
+                auth: { token: 'tok_sse_reg087' },
+                reconnection: false,
+                transports: ['websocket'],
+            });
+            await new Promise((resolve) => agent.on('connect', () => setTimeout(resolve, 40)));
+            assert.ok(statusChanges.some((s) => s.online === true), 'Conexão do agente deve notificar online: true');
+            agent.disconnect();
+            await new Promise((r) => setTimeout(r, 60));
+            assert.ok(statusChanges.some((s) => s.online === false), 'Desconexão do agente deve notificar online: false');
+        } finally {
+            if (agent) agent.disconnect();
+            await printSocket.closePrintSocket();
+            await new Promise((resolve) => srv.close(resolve));
+        }
+    });
 });

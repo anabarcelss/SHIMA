@@ -23,6 +23,7 @@ API REST em Node.js (CommonJS, Express 5, Sequelize 6 e MySQL) para gestão de c
 - **Controle Completo de Caixa do PDV (`/cash-register/*`):** rotas exclusivas `admin` para abrir caixa com saldo inicial (`POST /cash-register/open`), consultar saldo separado (`Somente Dinheiro` vs `TUDO`) em `GET /cash-register/current`, lançar suprimentos e sangrias (`POST /cash-register/movements`), excluir lançamentos não-iniciais (`DELETE /cash-register/movements/:id`), estornar automaticamente movimentações ao cancelar pedidos e encerrar o turno (`POST /cash-register/close` + `GET /cash-register/history`), bloqueando recebimentos em caixa fechado (`409`).
 - **Recuperação de Senha via OTP no WhatsApp e Normalização de Telefone:** rotas públicas `POST /auth/forgot-password` e `POST /auth/reset-password` geram código de 6 dígitos (armazenado como hash SHA-256 com validade de 10 minutos, limite de 5 tentativas e cooldown de 60 segundos) enviando via WhatsApp com normalização unificada (`+55`/`0055`/`055`/`550` sem cortar DDD `55`).
 - **Perfil do Cliente e Dashboard Admin:** `GET /users/:id/profile-summary` retorna dados públicos do cliente, endereços, pedidos realizados e combos mais pedidos (excluindo cancelados); `GET /pedidos/dashboard` consolida indicadores do dia e do período no Horário de Brasília (`America/Sao_Paulo`), resumo por origem (`site`, `pdv`, `whatsapp`), formas de pagamento e combos populares.
+- **Tempo Real no PDV via SSE (`GET /pedidos/stream` e `src/cfg/pdvEventBus.js`):** o PDV recebe atualizações em tempo real sobre HTTP (`text/event-stream`) sem precisar abrir WebSocket público no navegador. A rota é exclusiva para administradores autenticados via cookie `HttpOnly` (`shima_access_token`) ou `Authorization: Bearer`, ignora o rate limit geral, usa `flush_interval -1` sem compressão no `Caddyfile` e emite sinais leves de invalidação sem dados pessoais sensíveis (`connected`, `order.created`, `order.updated`, `order.deleted`, `table.updated`, `cash_register.updated`, `store.status` e `printer.status`). Para proteger o container de `256M`, o barramento envia heartbeat `: ping` a cada `25s`, limita conexões simultâneas em **10 por admin** e **30 globais** (encerrando a mais antiga) e fecha todos os streams de forma limpa no `gracefulShutdown`.
 - **Servir `/favicon.ico`, Revalidação `no-cache` e Backups Seguros:** `Caddyfile` libera `/favicon.ico` na whitelist pública, envia `Cache-Control: no-cache` para `/html/*`, `/css/*`, `/js/*` e `/app.js` (evitando scripts antigos presos no cache após deploys) e `scripts/backup-mysql.sh` evita falso positivo de `SIGPIPE` ao validar o cabeçalho do dump comprimido.
 
 ## Início rápido
@@ -48,6 +49,9 @@ npm run test:security
 
 # 5.2. Rodar apenas a suíte da esteira CI/CD (sem dependência de MySQL)
 npm run test:cicd
+
+# 5.3. Rodar apenas a suíte de SSE em tempo real no PDV (sem dependência de MySQL)
+npm run test:sse
 
 # 6. Gerar backup consistente do MySQL e validar restauração ponta a ponta
 npm run db:backup

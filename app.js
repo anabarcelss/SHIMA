@@ -19,6 +19,10 @@ const TELEFONE = document.querySelector('#telefone')
 const CPF = document.querySelector('#cpf')
 const SENHA = document.querySelector('#senha')
 const REPETIR_SENHA = document.querySelector('#crie__senha') || document.querySelector('#repetirSenha')
+const BTN_TOGGLE_SENHA_CADASTRO = document.querySelector('#btnToggleSenhaCadastro')
+const BTN_TOGGLE_CONFIRMAR_SENHA_CADASTRO = document.querySelector('#btnToggleConfirmarSenhaCadastro')
+const IND_SENHA_TAMANHO = document.querySelector('#indSenhaTamanho')
+const IND_SENHA_IGUAL = document.querySelector('#indSenhaIgual')
 const CEP = document.querySelector('#cep')
 const ESTADO = document.querySelector('#es')
 const RUA = document.querySelector('#rua')
@@ -374,6 +378,34 @@ async function cadastroCliente(evento) {
         if (BTN_SUBMIT) BTN_SUBMIT.disabled = false
     }
 }
+
+function vincularToggleSenhaCadastro(botao, campo) {
+    if (!botao || !campo) return
+    botao.addEventListener('click', () => {
+        const mostrar = campo.type === 'password'
+        const proximoTipo = mostrar ? 'text' : 'password'
+        campo.type = proximoTipo
+        campo.setAttribute('type', proximoTipo)
+        botao.setAttribute('aria-pressed', mostrar ? 'true' : 'false')
+        botao.textContent = mostrar ? 'Ocultar' : 'Mostrar'
+    })
+}
+
+function atualizarIndicadorSenhaCadastro() {
+    const valSenha = SENHA ? String(SENHA.value || '') : ''
+    const valConfirmacao = REPETIR_SENHA ? String(REPETIR_SENHA.value || '') : ''
+    if (IND_SENHA_TAMANHO) {
+        IND_SENHA_TAMANHO.classList.toggle('is-ok', valSenha.length >= 8)
+    }
+    if (IND_SENHA_IGUAL) {
+        IND_SENHA_IGUAL.classList.toggle('is-ok', valSenha.length > 0 && valSenha === valConfirmacao)
+    }
+}
+
+vincularToggleSenhaCadastro(BTN_TOGGLE_SENHA_CADASTRO, SENHA)
+vincularToggleSenhaCadastro(BTN_TOGGLE_CONFIRMAR_SENHA_CADASTRO, REPETIR_SENHA)
+if (SENHA) SENHA.addEventListener('input', atualizarIndicadorSenhaCadastro)
+if (REPETIR_SENHA) REPETIR_SENHA.addEventListener('input', atualizarIndicadorSenhaCadastro)
 
 if (FORM_CADASTRO) {
     FORM_CADASTRO.addEventListener('submit', cadastroCliente)

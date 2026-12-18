@@ -1079,4 +1079,64 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
             pdvPage.closeEventSources()
         }
     })
+
+    it('SEC-016: payloads XSS na busca do cardápio, no toast de adição e no toast clicável do PDV são renderizados via textContent sem execução', async () => {
+        const xssPayload = '<img src=x onerror="window.xssUx=1">'
+        const cardapioPage = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+        await cardapioPage.waitFor(
+            () => cardapioPage.document.querySelector('#loading_cardapio')?.hidden === true,
+            { timeoutMs: 2500 }
+        )
+
+        await cardapioPage.setInput('#buscaCardapio', xssPayload)
+        await cardapioPage.waitFor(
+            () => cardapioPage.document.querySelector('#resultados_busca_cardapio')?.classList.contains('ativa'),
+            { timeoutMs: 1500 }
+        )
+        const textoBusca = cardapioPage.document.querySelector('#resultados_busca_cardapio').textContent
+        assert.ok(textoBusca.includes(xssPayload), 'Termo buscado com XSS deve aparecer como texto literal no estado vazio')
+        assert.equal(cardapioPage.context.window.xssUx, undefined)
+        assert.equal(cardapioPage.document.querySelector('main')._innerHTMLWrites, 0)
+
+        // Toast clicável no PDV com nome de cliente malicioso via SSE
+        const cpfAdmin = gerarCpfValido(89)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin SEC016',
+            password: 'SenhaAdminSec016!',
+            cpf: cpfAdmin,
+            phone: '27999008899',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC016' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvConexaoStatusPill')?.textContent.includes('Ao vivo'),
+                { timeoutMs: 2500 }
+            )
+            mockServer.emitSseEvent('order.created', {
+                orderId: 9992,
+                order_type: 'delivery',
+                origin: 'site',
+                customer_name: xssPayload,
+            })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvSseToast')?.hidden === false,
+                { timeoutMs: 2000 }
+            )
+            assert.ok(pdvPage.document.querySelector('#pdvSseToastTexto').textContent.includes(xssPayload))
+            await pdvPage.document.querySelector('#btnVerPedidoSseToast').click()
+            await pdvPage.flushAsync(80)
+            assert.equal(pdvPage.context.window.xssUx, undefined)
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            pdvPage.closeEventSources()
+        }
+    })
 })

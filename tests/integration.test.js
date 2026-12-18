@@ -5988,4 +5988,287 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             pdvPage.closeEventSources()
         }
     })
+
+    it('T-FE-32: UX da jornada do cliente — busca no cardápio, toast de adição, confirmação em 2 cliques no carrinho, total no botão de pagamento e senha visível com indicadores', async () => {
+        // 1) Cardápio: busca rápida sem duplicar Destaques, estado vazio, limpar busca e toast de adição
+        const cardapioPage = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+        await cardapioPage.waitFor(
+            () => cardapioPage.document.querySelector('#loading_cardapio')?.hidden === true,
+            { timeoutMs: 2500 }
+        )
+
+        const inputBusca = cardapioPage.document.querySelector('#buscaCardapio')
+        const btnLimparBusca = cardapioPage.document.querySelector('#btnLimparBuscaCardapio')
+        const secaoBusca = cardapioPage.document.querySelector('#resultados_busca_cardapio')
+        assert.ok(inputBusca, 'Cardápio deve possuir campo #buscaCardapio')
+        assert.ok(btnLimparBusca, 'Cardápio deve possuir #btnLimparBuscaCardapio')
+        assert.ok(secaoBusca, 'Cardápio deve possuir #resultados_busca_cardapio')
+
+        await cardapioPage.setInput('#buscaCardapio', 'salmão')
+        await cardapioPage.waitFor(() => secaoBusca.classList.contains('ativa'), { timeoutMs: 1500 })
+        const cardsBusca = secaoBusca.querySelectorAll('article')
+        assert.ok(cardsBusca.length >= 1, 'Busca por "salmão" deve retornar itens correspondentes')
+        const idsUnicos = new Set(Array.from(cardsBusca).map((el) => el.dataset.itemId || el.querySelector('h3')?.textContent))
+        assert.equal(idsUnicos.size, cardsBusca.length, 'Resultados da busca não devem duplicar itens repetidos em Destaques')
+        assert.ok(cardsBusca[0].querySelector('.card__categoria__selo'), 'Card nos resultados deve exibir selo da categoria')
+
+        await cardapioPage.setInput('#buscaCardapio', 'inexistente_xyz_999')
+        await cardapioPage.waitFor(
+            () => secaoBusca.textContent.includes('Nenhum item encontrado'),
+            { timeoutMs: 1500 }
+        )
+
+        await btnLimparBusca.click()
+        await cardapioPage.flushAsync(60)
+        assert.equal(inputBusca.value, '')
+        assert.equal(secaoBusca.classList.contains('ativa'), false)
+
+        // Adiciona bebida (Coca-Cola) e verifica toast discreto
+        await cardapioPage.document.querySelector('.categorias a[href="#bebidas"]').click()
+        await cardapioPage.flushAsync(40)
+        const btnAddBebida = cardapioPage.document.querySelector('#bebidas article button')
+        assert.ok(btnAddBebida, 'Deve existir botão Adicionar em Bebidas')
+        await btnAddBebida.click()
+        await cardapioPage.flushAsync(40)
+        const toastCardapio = cardapioPage.document.querySelector('#toastCardapio')
+        assert.ok(toastCardapio && toastCardapio.hidden === false, 'Adicionar item deve exibir #toastCardapio')
+        assert.ok(cardapioPage.document.querySelector('#toastCardapioTexto').textContent.includes('Coca-Cola'))
+        assert.equal(cardapioPage.document.querySelector('main')._innerHTMLWrites, 0)
+
+        // 2) Carrinho: stepper + confirmação em 2 cliques em "Limpar carrinho"
+        const carrinhoInicial = JSON.stringify([
+            {
+                id: 1,
+                menu_item_id: 2,
+                nome: 'Yakisoba Clássico',
+                quantidade: 1,
+                precoUnitario: 38.0,
+                precoTotal: 38.0,
+                adicionais: [],
+                observacao: '',
+            },
+        ])
+        const carrinhoPage = loadHtmlPage('html/carrinho.html', {
+            apiUrl: mockServer.url,
+            initialStorage: { shima_carrinho: carrinhoInicial },
+        })
+        await carrinhoPage.flushAsync(60)
+        assert.ok(carrinhoPage.document.querySelector('#stepperPedido'), 'Carrinho deve exibir #stepperPedido')
+
+        const btnLimpar = carrinhoPage.document.querySelector('#btn_limpar_carrinho')
+        await btnLimpar.click()
+        await carrinhoPage.flushAsync(30)
+        assert.equal(JSON.parse(carrinhoPage.localStorage.getItem('shima_carrinho') || '[]').length, 1, '1º clique não deve apagar carrinho imediatamente')
+        assert.ok(btnLimpar.textContent.toLowerCase().includes('confirmar'), '1º clique deve pedir confirmação inline no botão')
+
+        await btnLimpar.click()
+        await carrinhoPage.flushAsync(30)
+        assert.equal(JSON.parse(carrinhoPage.localStorage.getItem('shima_carrinho') || '[]').length, 0, '2º clique deve limpar o carrinho')
+        assert.equal(carrinhoPage.document.querySelector('#carrinho_vazio').hidden, false)
+        assert.equal(carrinhoPage.document.querySelector('#lista_carrinho')._innerHTMLWrites, 0)
+
+        // 3) Pagamento: stepper + total dinâmico no botão #btn_finalizar_pedido ao alternar Delivery -> Retirada
+        const cliId = mockServer.state.nextId++
+        const cpfCli = gerarCpfValido(32)
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente UX TFE32',
+            cpf: cpfCli,
+            phone: '27999323232',
+            role: 'user',
+        })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: cliId,
+            name: 'Casa',
+            CEP: '29055200',
+            estado: 'ES',
+            rua: 'Rua Aleixo Netto',
+            numero_casa: '100',
+            bairro: 'Praia do Canto',
+            cidade: 'Vitória',
+            referencia: 'Portão preto',
+        })
+        const tokenCli = mockServer.signJwt({ id: cliId, cpf: cpfCli, role: 'user' })
+        const pagPage = loadHtmlPage('html/pagamento.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCli },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: cliId, name: 'Cliente UX TFE32' }),
+                shima_carrinho: carrinhoInicial,
+            },
+        })
+        await pagPage.waitFor(
+            () => pagPage.document.querySelector('#btn_finalizar_pedido')?.textContent.includes('48,00'),
+            { timeoutMs: 2500 }
+        )
+        assert.ok(pagPage.document.querySelector('#stepperPedido'), 'Pagamento deve exibir #stepperPedido')
+        assert.ok(
+            pagPage.document.querySelector('#btn_finalizar_pedido').textContent.includes('48,00'),
+            'Botão de finalizar deve exibir total com frete (R$ 48,00)'
+        )
+
+        const radiosTipo = Array.from(pagPage.document.querySelectorAll('input[name="tipo_pedido"]'))
+        const radioPickup = radiosTipo.find((r) => r.value === 'pickup')
+        assert.ok(radioPickup, 'Radio pickup deve existir em pagamento.html')
+        for (const r of radiosTipo) r.checked = r === radioPickup
+        await radioPickup.dispatchEvent({ type: 'change', target: radioPickup })
+        await pagPage.flushAsync(40)
+        assert.ok(
+            pagPage.document.querySelector('#btn_finalizar_pedido').textContent.includes('38,00'),
+            'Ao trocar para Retirada, botão de finalizar deve atualizar total sem frete (R$ 38,00)'
+        )
+
+        // 4) Login e Cadastro: toggle Mostrar/Ocultar senha e indicador de requisitos no cadastro
+        const loginPage = loadHtmlPage('html/login.html', { apiUrl: mockServer.url })
+        await loginPage.flushAsync(40)
+        const btnToggleLogin = loginPage.document.querySelector('#btnToggleSenhaLogin')
+        const inputSenhaLogin = loginPage.document.querySelector('#senha')
+        assert.ok(btnToggleLogin, 'login.html deve possuir #btnToggleSenhaLogin')
+        assert.equal(inputSenhaLogin.type, 'password')
+        await btnToggleLogin.click()
+        assert.equal(inputSenhaLogin.type, 'text')
+        assert.equal(btnToggleLogin.getAttribute('aria-pressed'), 'true')
+        await btnToggleLogin.click()
+        assert.equal(inputSenhaLogin.type, 'password')
+        assert.equal(btnToggleLogin.getAttribute('aria-pressed'), 'false')
+
+        const cadPage = loadHtmlPage('html/cadastro.html', { apiUrl: mockServer.url })
+        await cadPage.flushAsync(40)
+        const btnToggleCad1 = cadPage.document.querySelector('#btnToggleSenhaCadastro')
+        const btnToggleCad2 = cadPage.document.querySelector('#btnToggleConfirmarSenhaCadastro')
+        assert.ok(btnToggleCad1 && btnToggleCad2, 'cadastro.html deve possuir toggles de senha')
+        await btnToggleCad1.click()
+        assert.equal(cadPage.document.querySelector('#senha').type, 'text')
+        await btnToggleCad2.click()
+        assert.equal(cadPage.document.querySelector('#crie__senha').type, 'text')
+
+        await cadPage.setInput('#senha', '123')
+        assert.equal(cadPage.document.querySelector('#indSenhaTamanho').classList.contains('is-ok'), false)
+        await cadPage.setInput('#senha', 'SenhaForte1!')
+        assert.equal(cadPage.document.querySelector('#indSenhaTamanho').classList.contains('is-ok'), true)
+        assert.equal(cadPage.document.querySelector('#indSenhaIgual').classList.contains('is-ok'), false)
+        await cadPage.setInput('#crie__senha', 'SenhaForte1!')
+        assert.equal(cadPage.document.querySelector('#indSenhaIgual').classList.contains('is-ok'), true)
+    })
+
+    it('T-FE-33: UX operacional do PDV — pílula de impressora em tempo real via SSE, limpar busca, modal de atalhos com ?/ESC e toast SSE clicável destacando o pedido', async () => {
+        mockServer.state.orders.length = 0
+        mockServer.state.printerOnline = false
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(33)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin UX TFE33',
+            cpf: cpfAdmin,
+            phone: '5527999993333',
+            role: 'admin',
+        })
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente Destaque SSE',
+            cpf: null,
+            phone: '27999331122',
+            role: 'user',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin UX TFE33' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvConexaoStatusPill')?.textContent.includes('Ao vivo'),
+                { timeoutMs: 2500 }
+            )
+
+            // 1) Pílula de impressora inicia Offline e atualiza para Online ao receber printer.status
+            const printerPill = pdvPage.document.querySelector('#pdvImpressoraStatusPill')
+            assert.ok(printerPill, 'PDV deve exibir #pdvImpressoraStatusPill na barra superior')
+            assert.ok(printerPill.textContent.includes('Offline'))
+
+            mockServer.state.printerOnline = true
+            mockServer.emitSseEvent('printer.status', { printerOnline: true, connectedCount: 1 })
+            await pdvPage.waitFor(() => printerPill.textContent.includes('Online'), { timeoutMs: 2000 })
+            assert.equal(printerPill.classList.contains('is-online'), true)
+
+            // 2) Botão limpar busca no topo
+            const btnLimparBusca = pdvPage.document.querySelector('#btnLimparBuscaPdv')
+            assert.ok(btnLimparBusca, 'Barra de busca do PDV deve possuir #btnLimparBuscaPdv')
+            await pdvPage.setInput('#pdvPedidosBusca', 'Maria')
+            assert.equal(btnLimparBusca.hidden, false)
+            await btnLimparBusca.click()
+            await pdvPage.flushAsync(60)
+            assert.equal(pdvPage.document.querySelector('#pdvPedidosBusca').value, '')
+            assert.equal(btnLimparBusca.hidden, true)
+
+            // 3) Guia de atalhos via tecla ? e fechamento via ESC sem sair do PDV
+            const modalAtalhos = pdvPage.document.querySelector('#modalPdvAtalhos')
+            assert.ok(modalAtalhos, 'PDV deve possuir #modalPdvAtalhos')
+            await pdvPage.document.dispatchEvent({ type: 'keydown', key: '?', target: pdvPage.document.body })
+            assert.equal(modalAtalhos.open, true, 'Tecla ? deve abrir #modalPdvAtalhos')
+            await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape', target: pdvPage.document.body })
+            assert.equal(modalAtalhos.open, false, 'ESC deve fechar #modalPdvAtalhos')
+            assert.equal(pdvPage.redirects.length, 0, 'Fechar modal de atalhos com ESC não deve sair do PDV')
+
+            // 4) Estando em Mesas, novo pedido chega via SSE -> clicar em "Ver pedido" navega para Pedidos e destaca a linha
+            await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+            await pdvPage.flushAsync(60)
+            assert.equal(pdvPage.document.querySelector('#pdvViewMesas').hidden, false)
+
+            const novoId = mockServer.state.nextOrderId++
+            mockServer.state.orders.push({
+                id: novoId,
+                customer_id: cliId,
+                order_items_id: 2,
+                total_amount: 38.0,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'pickup',
+                status: 'Confirmado',
+                origin: 'site',
+                payment_method: 'Pix',
+                paid: true,
+                order_date: new Date().toISOString(),
+                order_items: [
+                    {
+                        id: 1,
+                        menu_item_id: 2,
+                        quantity: 1,
+                        unit_price: 38.0,
+                        subtotal: 38.0,
+                        menuItem: { id: 2, name: 'Yakisoba Clássico', price: 38.0, category: 'Yakisoba' },
+                    },
+                ],
+                unit_items: [],
+            })
+            mockServer.emitSseEvent('order.created', {
+                orderId: novoId,
+                order_type: 'pickup',
+                origin: 'site',
+                customer_name: 'Cliente Destaque SSE',
+            })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvSseToast')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+            const btnVerPedido = pdvPage.document.querySelector('#btnVerPedidoSseToast')
+            assert.ok(btnVerPedido && btnVerPedido.hidden === false, 'Toast SSE deve exibir botão #btnVerPedidoSseToast')
+            await btnVerPedido.click()
+            await pdvPage.waitFor(
+                () =>
+                    pdvPage.document.querySelector('#pdvViewPedidos').hidden === false &&
+                    Boolean(pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${novoId}"].is-highlight-sse`)),
+                { timeoutMs: 2500 }
+            )
+            assert.equal(pdvPage.document.querySelector('#pdvSseToast').hidden, true)
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            pdvPage.closeEventSources()
+        }
+    })
 })

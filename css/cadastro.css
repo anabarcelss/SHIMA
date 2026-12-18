@@ -207,3 +207,29 @@ h3 {
         flex-basis: 100%;
     }
 }
+
+.cadastro__indicador__senha {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 6px 0 12px;
+    padding: 0;
+}
+
+.cadastro__indicador__senha li {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(244, 223, 131, 0.35);
+    background-color: var(--cor-de-fundo);
+    color: rgba(247, 245, 236, 0.85);
+    font-family: Montserrat, sans-serif;
+    font-size: 12px;
+}
+
+.cadastro__indicador__senha li.is-ok {
+    background-color: #14532d;
+    border-color: #22c55e;
+    color: #ffffff;
+    font-weight: 600;
+}

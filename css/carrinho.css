@@ -181,3 +181,10 @@
     font-size: 0.9rem;
     cursor: pointer;
 }
+
+.btn__secundario.is-confirming {
+    background-color: #991b1b;
+    border-color: #ef4444;
+    color: #ffffff;
+    font-weight: 700;
+}

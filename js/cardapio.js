@@ -85,6 +85,14 @@ const BARRA_CARRINHO_QTD = document.querySelector('#barra_carrinho_qtd')
 const BARRA_CARRINHO_TOTAL = document.querySelector('#barra_carrinho_total')
 const LOADING_CARDAPIO = document.querySelector('#loading_cardapio')
 const MENSAGEM_CARDAPIO = document.querySelector('#mensagemCardapio')
+const BUSCA_CARDAPIO = document.querySelector('#buscaCardapio')
+const BTN_LIMPAR_BUSCA_CARDAPIO = document.querySelector('#btnLimparBuscaCardapio')
+const SECAO_RESULTADOS_BUSCA = document.querySelector('#resultados_busca_cardapio')
+const TITULO_RESULTADOS_BUSCA = document.querySelector('#tituloResultadosBusca')
+const LISTA_RESULTADOS_BUSCA = document.querySelector('#listaResultadosBusca')
+const TOAST_CARDAPIO = document.querySelector('#toastCardapio')
+const TOAST_CARDAPIO_TEXTO = document.querySelector('#toastCardapioTexto')
+const BTN_VOLTAR_TOPO_CARDAPIO = document.querySelector('#btnVoltarTopoCardapio')
 
 const MODAL_ADICIONAIS = document.querySelector('#modal_adicionais')
 const MODAL_TITULO = document.querySelector('#modal_adicionais_titulo')
@@ -122,6 +130,24 @@ const carrinho = carregarCarrinhoSalvo()
 const itensMonteCombo = []
 let catalogOptions = OPCOES_CATALOGO_FALLBACK.slice()
 let itemEmSelecao = null
+let todosItensMenuCache = []
+let secaoAnteriorBusca = 'destaques'
+let timerBuscaCardapio = null
+let timerToastCardapio = null
+
+function mostrarToastCardapio(nomeItem) {
+    if (!TOAST_CARDAPIO || !TOAST_CARDAPIO_TEXTO) return
+    const rotulo = String(nomeItem || 'Item').trim() || 'Item'
+    TOAST_CARDAPIO_TEXTO.textContent = `${rotulo} adicionado ao carrinho`
+    TOAST_CARDAPIO.hidden = false
+    if (timerToastCardapio !== null) {
+        clearTimeout(timerToastCardapio)
+    }
+    timerToastCardapio = setTimeout(() => {
+        timerToastCardapio = null
+        if (TOAST_CARDAPIO) TOAST_CARDAPIO.hidden = true
+    }, 3200)
+}
 
 function mostrarAvisoCardapio(elemento, texto) {
     if (!elemento) return
@@ -950,6 +976,7 @@ if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
 
         carrinho.push(pedidoFinal)
         salvarCarrinho()
+        mostrarToastCardapio(pedidoFinal.nome)
 
         if (typeof itemEmSelecao.aoConfirmar === 'function') {
             itemEmSelecao.aoConfirmar()
@@ -1003,6 +1030,7 @@ function adicionarBebidaDireto(item) {
     }
 
     salvarCarrinho()
+    mostrarToastCardapio(nomeBebida)
 }
 
 function adicionarAdicionalAvulsoDireto(opt) {
@@ -1054,6 +1082,7 @@ function adicionarAdicionalAvulsoDireto(opt) {
     }
 
     salvarCarrinho()
+    mostrarToastCardapio(nomeOpt)
 }
 
 function criarCardItem(item, idSecao, opcoesCard = {}) {
@@ -1176,6 +1205,13 @@ function criarCardItem(item, idSecao, opcoesCard = {}) {
     rodape.appendChild(preco)
     rodape.appendChild(btnAdicionar)
 
+    card.dataset.itemId = String(item.id || '')
+    if (opcoesCard && opcoesCard.mostrarCategoria && item.category) {
+        const seloCat = document.createElement('span')
+        seloCat.className = 'card__categoria__selo'
+        seloCat.textContent = String(item.category)
+        card.appendChild(seloCat)
+    }
     card.appendChild(titulo)
     card.appendChild(descricao)
     card.appendChild(rodape)
@@ -1289,6 +1325,7 @@ async function carregarCardapio() {
     }
 
     const itens = extrairListaDados(res.dados)
+    todosItensMenuCache = itens.slice()
     for (const item of itens) {
         const idSecao = MAPA_CATEGORIAS[normalizarTexto(item.category)]
         if (!idSecao) continue
@@ -1479,6 +1516,7 @@ function obterSecaoDaUrl() {
 
 function abrirSecao(idSecao) {
     const secaoValida = normalizarIdSecao(idSecao)
+    secaoAnteriorBusca = secaoValida
 
     for (const secao of SECOES_CARDAPIO) {
         secao.classList.toggle('ativa', secao.id === secaoValida)
@@ -1489,9 +1527,120 @@ function abrirSecao(idSecao) {
     }
 }
 
+function aplicarBuscaCardapio(termoBruto) {
+    if (!SECAO_RESULTADOS_BUSCA || !LISTA_RESULTADOS_BUSCA) return
+    const termoLimpo = String(termoBruto || '').trim()
+    if (BTN_LIMPAR_BUSCA_CARDAPIO) {
+        BTN_LIMPAR_BUSCA_CARDAPIO.hidden = !termoLimpo
+    }
+    if (!termoLimpo) {
+        SECAO_RESULTADOS_BUSCA.classList.remove('ativa')
+        LISTA_RESULTADOS_BUSCA.replaceChildren()
+        abrirSecao(secaoAnteriorBusca)
+        return
+    }
+
+    const alvoNorm = normalizarTexto(termoLimpo)
+    const vistos = new Set()
+    const encontrados = []
+    for (const item of todosItensMenuCache) {
+        if (!item) continue
+        const chave = item.id ? `id:${item.id}` : `nome:${normalizarTexto(item.name)}`
+        if (vistos.has(chave)) continue
+        const textoAlvo = normalizarTexto(
+            `${item.name || ''} ${item.ingredients || ''} ${item.description || ''} ${item.category || ''}`
+        )
+        if (textoAlvo.includes(alvoNorm)) {
+            vistos.add(chave)
+            encontrados.push(item)
+        }
+    }
+
+    for (const secao of SECOES_CARDAPIO) {
+        secao.classList.toggle('ativa', secao.id === 'resultados_busca_cardapio')
+    }
+    for (const link of LINKS_CATEGORIAS) {
+        link.classList.remove('ativo')
+    }
+
+    LISTA_RESULTADOS_BUSCA.replaceChildren()
+    if (TITULO_RESULTADOS_BUSCA) {
+        TITULO_RESULTADOS_BUSCA.textContent =
+            encontrados.length > 0
+                ? `Resultados da busca (${encontrados.length})`
+                : 'Resultados da busca'
+    }
+
+    if (encontrados.length === 0) {
+        const vazio = document.createElement('p')
+        vazio.className = 'cardapio__busca__vazio'
+        vazio.textContent = `Nenhum item encontrado para "${termoLimpo}".`
+        LISTA_RESULTADOS_BUSCA.appendChild(vazio)
+        return
+    }
+
+    for (const item of encontrados) {
+        const idSecaoOriginal = MAPA_CATEGORIAS[normalizarTexto(item.category)] || 'combos_individuais'
+        LISTA_RESULTADOS_BUSCA.appendChild(
+            criarCardItem(item, idSecaoOriginal, { mostrarCategoria: true })
+        )
+    }
+}
+
+if (BUSCA_CARDAPIO) {
+    BUSCA_CARDAPIO.addEventListener('input', () => {
+        if (timerBuscaCardapio !== null) {
+            clearTimeout(timerBuscaCardapio)
+        }
+        const valor = BUSCA_CARDAPIO.value
+        if (!String(valor || '').trim()) {
+            aplicarBuscaCardapio('')
+            return
+        }
+        timerBuscaCardapio = setTimeout(() => {
+            timerBuscaCardapio = null
+            aplicarBuscaCardapio(BUSCA_CARDAPIO.value)
+        }, 100)
+    })
+}
+
+if (BTN_LIMPAR_BUSCA_CARDAPIO) {
+    BTN_LIMPAR_BUSCA_CARDAPIO.addEventListener('click', () => {
+        if (timerBuscaCardapio !== null) {
+            clearTimeout(timerBuscaCardapio)
+            timerBuscaCardapio = null
+        }
+        if (BUSCA_CARDAPIO) {
+            BUSCA_CARDAPIO.value = ''
+            if (typeof BUSCA_CARDAPIO.focus === 'function') {
+                BUSCA_CARDAPIO.focus()
+            }
+        }
+        aplicarBuscaCardapio('')
+    })
+}
+
+if (BTN_VOLTAR_TOPO_CARDAPIO) {
+    BTN_VOLTAR_TOPO_CARDAPIO.addEventListener('click', () => {
+        if (typeof window.scrollTo === 'function') {
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+        }
+    })
+    if (typeof window.addEventListener === 'function') {
+        window.addEventListener('scroll', () => {
+            const y = Number(window.scrollY || 0)
+            BTN_VOLTAR_TOPO_CARDAPIO.hidden = y <= 360
+        })
+    }
+}
+
 for (const link of LINKS_CATEGORIAS) {
     link.addEventListener('click', (evento) => {
         evento.preventDefault()
+        if (BUSCA_CARDAPIO && BUSCA_CARDAPIO.value) {
+            BUSCA_CARDAPIO.value = ''
+            if (BTN_LIMPAR_BUSCA_CARDAPIO) BTN_LIMPAR_BUSCA_CARDAPIO.hidden = true
+        }
         const href = link.getAttribute('href') || ''
         const idAlvo = href.replace(/^#/, '')
         abrirSecao(idAlvo)

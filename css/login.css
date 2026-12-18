@@ -275,3 +275,31 @@ section:first-of-type h2 {
     font-size: 13px;
     cursor: pointer;
 }
+
+.campo__senha__grupo {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+}
+
+.campo__senha__grupo input {
+    flex: 1;
+    min-width: 0;
+}
+
+.btn__toggle__senha {
+    padding: 0 12px;
+    border-radius: 6px;
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    font-family: Poppins, sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.btn__toggle__senha:hover {
+    border-color: var(--dourado-texto);
+}

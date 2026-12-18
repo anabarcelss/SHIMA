@@ -17,6 +17,7 @@ const BTN_TIPO_CPF = document.querySelector('#btnTipoCpf')
 const LABEL_IDENTIFICADOR = document.querySelector('#labelIdentificador')
 const IDENTIFICADOR = document.querySelector('#identificador')
 const SENHA = document.querySelector('#senha')
+const BTN_TOGGLE_SENHA_LOGIN = document.querySelector('#btnToggleSenhaLogin')
 const MANTER = document.querySelector('#manter')
 const BTN_SUBMIT = FORM_LOGIN ? FORM_LOGIN.querySelector('button[type="submit"]') : null
 const MENSAGEM = document.querySelector('#mensagemLogin')
@@ -108,6 +109,17 @@ if (BTN_TIPO_CPF) {
 
 if (IDENTIFICADOR) {
     IDENTIFICADOR.addEventListener('input', aplicarMascaraAtual)
+}
+
+if (BTN_TOGGLE_SENHA_LOGIN && SENHA) {
+    BTN_TOGGLE_SENHA_LOGIN.addEventListener('click', () => {
+        const mostrar = SENHA.type === 'password'
+        const proximoTipo = mostrar ? 'text' : 'password'
+        SENHA.type = proximoTipo
+        SENHA.setAttribute('type', proximoTipo)
+        BTN_TOGGLE_SENHA_LOGIN.setAttribute('aria-pressed', mostrar ? 'true' : 'false')
+        BTN_TOGGLE_SENHA_LOGIN.textContent = mostrar ? 'Ocultar' : 'Mostrar'
+    })
 }
 
 async function fazerLogin(evento) {

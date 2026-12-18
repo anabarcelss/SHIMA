@@ -52,10 +52,13 @@
                         <path d="M21 21l-4.35-4.35" />
                     </svg>
                     <input type="text" id="pdvPedidosBusca" maxlength="120" placeholder="Pesquisar nº do pedido, cliente, telefone ou bairro..." aria-label="Pesquisar pedidos do dia">
+                    <button type="button" id="btnLimparBuscaPdv" class="pdv-search-clear" aria-label="Limpar pesquisa" hidden>&times;</button>
                 </div>
 
                 <div class="pdv-ribbon-top__right">
                     <span id="pdvConexaoStatusPill" class="live-pill is-connecting" aria-live="polite">Conectando...</span>
+
+                    <span id="pdvImpressoraStatusPill" class="printer-pill is-offline" aria-live="polite">Impressora: Offline</span>
 
                     <button type="button" id="btnPdvAlternarSom" class="btn-sound-toggle" aria-pressed="true" title="Ativar ou silenciar alerta sonoro de novos pedidos">
                         Som: Ligado
@@ -84,6 +87,7 @@
                             <button type="button" id="btnDropPdvBalcao" class="pdv-dropdown__item">Caixa Livre (Balcão)</button>
                             <button type="button" id="btnDropPdvHistoricoCaixa" class="pdv-dropdown__item">Histórico de Caixas</button>
                             <button type="button" id="btnDropPdvTema" class="pdv-dropdown__item">Alternar Tema Claro / Escuro</button>
+                            <button type="button" id="btnDropPdvAtalhos" class="pdv-dropdown__item">Guia de Atalhos (?)</button>
                             <button type="button" id="btnDropPdvAdmin" class="pdv-dropdown__item pdv-dropdown__item--danger">&larr; Painel Admin (ESC)</button>
                         </div>
                     </div>
@@ -173,6 +177,7 @@
 
         <div id="pdvSseToast" class="pdv-sse-toast" role="status" aria-live="polite" hidden>
             <span id="pdvSseToastTexto"></span>
+            <button type="button" id="btnVerPedidoSseToast" class="btn-mini btn-mini--cta" hidden>Ver pedido</button>
             <button type="button" id="btnFecharPdvSseToast" class="btn-mini" aria-label="Fechar aviso">&times;</button>
         </div>
 
@@ -1205,6 +1210,25 @@
                         </div>
                     </div>
                 </section>
+            </div>
+        </dialog>
+
+        <dialog id="modalPdvAtalhos" class="pdv-modal pdv-modal--atalhos" aria-labelledby="tituloModalPdvAtalhos">
+            <div class="pdv-modal__header">
+                <h2 id="tituloModalPdvAtalhos">Guia de Atalhos do PDV</h2>
+                <button type="button" id="btnFecharModalPdvAtalhos" class="dialog-close" aria-label="Fechar guia de atalhos">&times;</button>
+            </div>
+            <div class="atalhos-grid">
+                <div class="atalho-row"><kbd>F2</kbd><span>Novo Pedido / Abrir Caixa</span></div>
+                <div class="atalho-row"><kbd>F3</kbd><span>Catálogo de Produtos / Fechar Caixa</span></div>
+                <div class="atalho-row"><kbd>F5</kbd><span>Abrir Tela de Pagamento</span></div>
+                <div class="atalho-row"><kbd>F6</kbd><span>Editar Pedido / Pré-conta</span></div>
+                <div class="atalho-row"><kbd>F8</kbd><span>Bloquear / Desbloquear Comanda</span></div>
+                <div class="atalho-row"><kbd>F9</kbd><span>Imprimir / Finalizar e Imprimir</span></div>
+                <div class="atalho-row"><kbd>F11</kbd><span>Focar Busca de Cliente</span></div>
+                <div class="atalho-row"><kbd>F12</kbd><span>Mais Opções (Frete, Troco, Excluir)</span></div>
+                <div class="atalho-row"><kbd>?</kbd><span>Abrir este Guia de Atalhos</span></div>
+                <div class="atalho-row"><kbd>ESC</kbd><span>Fechar Modal / Voltar / Painel Admin</span></div>
             </div>
         </dialog>
 

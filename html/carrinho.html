@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 
 <head>
     <title>Meu Carrinho — Shima Culinária Oriental</title>
@@ -25,6 +25,12 @@
     </header>
 
     <main class="carrinho__main">
+        <ol id="stepperPedido" class="stepper__pedido" aria-label="Etapas do pedido">
+            <li class="stepper__etapa is-done"><span>1</span> Cardápio</li>
+            <li class="stepper__etapa is-current" aria-current="step"><span>2</span> Carrinho</li>
+            <li class="stepper__etapa"><span>3</span> Pagamento</li>
+        </ol>
+
         <div class="carrinho__topo">
             <p class="subtitulo"><span>&bull;</span>SEU PEDIDO</p>
             <h1>Meu Carrinho</h1>

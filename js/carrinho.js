@@ -20,6 +20,20 @@ const BTN_LIMPAR_CARRINHO = document.querySelector('#btn_limpar_carrinho')
 const BTN_IR_PAGAMENTO = document.querySelector('#btn_ir_pagamento')
 
 let verificandoPagamento = false
+let confirmandoLimpeza = false
+let timerConfirmacaoLimpeza = null
+
+function resetarConfirmacaoLimpeza() {
+    confirmandoLimpeza = false
+    if (timerConfirmacaoLimpeza !== null) {
+        clearTimeout(timerConfirmacaoLimpeza)
+        timerConfirmacaoLimpeza = null
+    }
+    if (BTN_LIMPAR_CARRINHO) {
+        BTN_LIMPAR_CARRINHO.textContent = 'Limpar carrinho'
+        BTN_LIMPAR_CARRINHO.classList.remove('is-confirming')
+    }
+}
 
 function carregarCarrinho() {
     try {
@@ -55,6 +69,7 @@ function criarLinhaDetalhe(rotulo, conteudo) {
 }
 
 function salvarERenderizar() {
+    resetarConfirmacaoLimpeza()
     localStorage.setItem(CHAVE_CARRINHO, JSON.stringify(carrinho))
     renderizarCarrinho()
 }
@@ -192,6 +207,17 @@ function renderizarCarrinho() {
 
 if (BTN_LIMPAR_CARRINHO) {
     BTN_LIMPAR_CARRINHO.addEventListener('click', () => {
+        if (carrinho.length === 0) return
+        if (!confirmandoLimpeza) {
+            confirmandoLimpeza = true
+            BTN_LIMPAR_CARRINHO.textContent = 'Confirmar limpeza?'
+            BTN_LIMPAR_CARRINHO.classList.add('is-confirming')
+            if (timerConfirmacaoLimpeza !== null) clearTimeout(timerConfirmacaoLimpeza)
+            timerConfirmacaoLimpeza = setTimeout(() => {
+                resetarConfirmacaoLimpeza()
+            }, 5000)
+            return
+        }
         carrinho = []
         salvarERenderizar()
     })

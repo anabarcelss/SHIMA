@@ -629,3 +629,154 @@ dialog .contador button {
     text-align: center;
     letter-spacing: 0.04em;
 }
+
+.cardapio__busca {
+    position: relative;
+    display: flex;
+    align-items: center;
+    margin: 0 auto 16px;
+    max-width: 100%;
+}
+
+.cardapio__busca input {
+    width: 100%;
+    padding: 11px 42px 11px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
+    background-color: var(--cor-de-fundo-baloes);
+    color: var(--branco-destaque);
+    font-family: Poppins, sans-serif;
+    font-size: 0.9rem;
+    box-sizing: border-box;
+}
+
+.cardapio__busca input::placeholder {
+    color: rgba(247, 245, 236, 0.72);
+}
+
+.cardapio__busca__limpar {
+    position: absolute;
+    right: 8px;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: 1px solid rgba(244, 223, 131, 0.45);
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.cardapio__busca__limpar[hidden] {
+    display: none;
+}
+
+.cardapio__resultados__grid {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+    gap: 14px;
+}
+
+.cardapio__busca__vazio {
+    grid-column: 1 / -1;
+    margin: 8px 0;
+    padding: 18px 16px;
+    border-radius: 8px;
+    background-color: var(--cor-de-fundo-baloes);
+    border: 1px solid rgba(244, 223, 131, 0.25);
+    color: var(--branco-destaque);
+    text-align: center;
+}
+
+.card__categoria__selo {
+    align-self: flex-start;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: rgba(244, 223, 131, 0.16);
+    border: 1px solid rgba(244, 223, 131, 0.45);
+    color: var(--dourado-texto);
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+.cardapio__skeleton__grid {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+    gap: 14px;
+    margin-top: 16px;
+}
+
+.cardapio__skeleton {
+    height: 180px;
+    border-radius: 8px;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.06) 25%, rgba(244, 223, 131, 0.12) 50%, rgba(255, 255, 255, 0.06) 75%);
+    background-size: 200% 100%;
+    animation: cardapioSkeletonPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes cardapioSkeletonPulse {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cardapio__skeleton {
+        animation: none;
+    }
+}
+
+.cardapio__toast {
+    position: fixed;
+    left: 50%;
+    bottom: 78px;
+    transform: translateX(-50%);
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: calc(100vw - 32px);
+    padding: 10px 16px;
+    border-radius: 10px;
+    background-color: #14532d;
+    color: #ffffff;
+    border: 1px solid #22c55e;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    font-family: Poppins, sans-serif;
+    font-size: 0.85rem;
+    font-weight: 500;
+}
+
+.cardapio__toast[hidden] {
+    display: none;
+}
+
+.cardapio__toast__link {
+    color: #f4df83;
+    font-weight: 700;
+    text-decoration: underline;
+    white-space: nowrap;
+}
+
+.btn__voltar__topo {
+    position: fixed;
+    right: 16px;
+    bottom: 84px;
+    z-index: 25;
+    padding: 8px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--dourado-texto);
+    background-color: var(--cor-de-fundo-baloes);
+    color: var(--branco-destaque);
+    font-family: Poppins, sans-serif;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+.btn__voltar__topo[hidden] {
+    display: none;
+}

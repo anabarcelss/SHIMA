@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 
 <head>
     <title>Pagamento — Shima Culinária Oriental</title>
@@ -25,6 +25,12 @@
     </header>
 
     <main class="pagamento__main">
+        <ol id="stepperPedido" class="stepper__pedido" aria-label="Etapas do pedido">
+            <li class="stepper__etapa is-done"><span>1</span> Cardápio</li>
+            <li class="stepper__etapa is-done"><span>2</span> Carrinho</li>
+            <li class="stepper__etapa is-current" aria-current="step"><span>3</span> Pagamento</li>
+        </ol>
+
         <div class="pagamento__topo">
             <p class="subtitulo"><span>&bull;</span>FINALIZAR PEDIDO</p>
             <h1>Forma de Pagamento</h1>
@@ -174,7 +180,7 @@
             </div>
 
             <button type="submit" id="btn_finalizar_pedido" class="container__botao_cardapio">
-                Confirmar e Enviar Pedido<span>&rarr;</span>
+                <span id="btn_finalizar_texto">Confirmar e Enviar Pedido</span><span>&rarr;</span>
             </button>
             </div>
         </form>

@@ -37,15 +37,21 @@ const BTN_NAV_PDV_QR = document.querySelector('#btnNavPdvQr')
 const BTN_NAV_PDV_ADMIN = document.querySelector('#btnNavPdvAdmin')
 
 const PDV_PEDIDOS_BUSCA = document.querySelector('#pdvPedidosBusca')
+const BTN_LIMPAR_BUSCA_PDV = document.querySelector('#btnLimparBuscaPdv')
 const PDV_CONEXAO_STATUS_PILL = document.querySelector('#pdvConexaoStatusPill')
+const PDV_IMPRESSORA_STATUS_PILL = document.querySelector('#pdvImpressoraStatusPill')
 const BTN_PDV_ALTERNAR_SOM = document.querySelector('#btnPdvAlternarSom')
 const PDV_SSE_TOAST = document.querySelector('#pdvSseToast')
 const PDV_SSE_TOAST_TEXTO = document.querySelector('#pdvSseToastTexto')
+const BTN_VER_PEDIDO_SSE_TOAST = document.querySelector('#btnVerPedidoSseToast')
 const BTN_FECHAR_PDV_SSE_TOAST = document.querySelector('#btnFecharPdvSseToast')
 const PDV_BANNER_COMANDA_ATUALIZADA = document.querySelector('#pdvBannerComandaAtualizada')
 const PDV_BANNER_COMANDA_TEXTO = document.querySelector('#pdvBannerComandaTexto')
 const BTN_PDV_RECARREGAR_COMANDA = document.querySelector('#btnPdvRecarregarComanda')
 const BTN_PDV_CAIXA_STATUS_PILL = document.querySelector('#btnPdvCaixaStatusPill')
+const BTN_DROP_PDV_ATALHOS = document.querySelector('#btnDropPdvAtalhos')
+const MODAL_PDV_ATALHOS = document.querySelector('#modalPdvAtalhos')
+const BTN_FECHAR_MODAL_PDV_ATALHOS = document.querySelector('#btnFecharModalPdvAtalhos')
 const BTN_PDV_ALTERNAR_TEMA = document.querySelector('#btnPdvAlternarTema')
 const PDV_TEMA_LABEL = document.querySelector('#pdvTemaLabel')
 const BTN_DROP_PDV_BALCAO = document.querySelector('#btnDropPdvBalcao')
@@ -4074,6 +4080,9 @@ function renderizarTabelaPedidosDoDia() {
         if (String(pedidoSelecionadoListaId) === oid) {
             tr.classList.add('is-selected')
         }
+        if (!ehRascunho && pedidoDestaqueSseId !== null && Number(order.id) === Number(pedidoDestaqueSseId)) {
+            tr.classList.add('is-highlight-sse')
+        }
 
         const tdCheck = document.createElement('td')
         tdCheck.className = 'col-check'
@@ -5404,6 +5413,9 @@ if (BTN_PDV_EDITAR_PEDIDO_F6) {
 }
 if (PDV_PEDIDOS_BUSCA) {
     PDV_PEDIDOS_BUSCA.addEventListener('input', () => {
+        if (BTN_LIMPAR_BUSCA_PDV) {
+            BTN_LIMPAR_BUSCA_PDV.hidden = !lerTexto(PDV_PEDIDOS_BUSCA)
+        }
         paginaPedidosAtual = 1
         renderizarTabelaPedidosDoDia()
         if (timerBuscaPedidosLista) clearTimeout(timerBuscaPedidosLista)
@@ -5411,6 +5423,23 @@ if (PDV_PEDIDOS_BUSCA) {
             paginaPedidosAtual = 1
             carregarPedidosDoDia()
         }, 180)
+    })
+}
+if (BTN_LIMPAR_BUSCA_PDV) {
+    BTN_LIMPAR_BUSCA_PDV.addEventListener('click', () => {
+        if (timerBuscaPedidosLista) {
+            clearTimeout(timerBuscaPedidosLista)
+            timerBuscaPedidosLista = null
+        }
+        if (PDV_PEDIDOS_BUSCA) {
+            PDV_PEDIDOS_BUSCA.value = ''
+            if (typeof PDV_PEDIDOS_BUSCA.focus === 'function') {
+                PDV_PEDIDOS_BUSCA.focus()
+            }
+        }
+        BTN_LIMPAR_BUSCA_PDV.hidden = true
+        paginaPedidosAtual = 1
+        carregarPedidosDoDia()
     })
 }
 if (PDV_PERIODO_SELECT) {
@@ -5608,6 +5637,11 @@ document.addEventListener('keydown', (evento) => {
     const submodalAberto = Boolean(PDV_SUBMODAL_PAGAMENTO && PDV_SUBMODAL_PAGAMENTO.classList.contains('is-open'))
 
     if (key === 'Escape') {
+        if (MODAL_PDV_ATALHOS && MODAL_PDV_ATALHOS.open) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharModalPdv(MODAL_PDV_ATALHOS)
+            return
+        }
         if (MODAL_PDV_NOVO_CLIENTE && MODAL_PDV_NOVO_CLIENTE.open) {
             if (typeof evento.preventDefault === 'function') evento.preventDefault()
             fecharModalPdv(MODAL_PDV_NOVO_CLIENTE)
@@ -5660,6 +5694,12 @@ document.addEventListener('keydown', (evento) => {
             return
         }
         irParaAdmin()
+        return
+    }
+
+    if (key === '?' && !emCampoTexto && MODAL_PDV_ATALHOS && !MODAL_PDV_ATALHOS.open) {
+        if (typeof evento.preventDefault === 'function') evento.preventDefault()
+        abrirModalPdv(MODAL_PDV_ATALHOS)
         return
     }
 
@@ -5827,6 +5867,19 @@ let sseTimerDebounceMesas = null
 let sseTimerDebounceCaixa = null
 let sseTimerDebounceLoja = null
 let impressoraOnlinePdv = false
+let ultimoPedidoSseToastId = null
+let pedidoDestaqueSseId = null
+let timerDestaqueSse = null
+
+function atualizarBadgeImpressoraPdv(online) {
+    impressoraOnlinePdv = Boolean(online)
+    if (!PDV_IMPRESSORA_STATUS_PILL) return
+    PDV_IMPRESSORA_STATUS_PILL.classList.toggle('is-online', impressoraOnlinePdv)
+    PDV_IMPRESSORA_STATUS_PILL.classList.toggle('is-offline', !impressoraOnlinePdv)
+    PDV_IMPRESSORA_STATUS_PILL.textContent = impressoraOnlinePdv
+        ? 'Impressora: Online'
+        : 'Impressora: Offline'
+}
 
 function somPdvHabilitado() {
     try {
@@ -5880,9 +5933,13 @@ function tocarAlertaNovoPedidoPdv() {
     }
 }
 
-function mostrarToastSsePdv(texto) {
+function mostrarToastSsePdv(texto, orderId = null) {
     if (!PDV_SSE_TOAST || !PDV_SSE_TOAST_TEXTO) return
     PDV_SSE_TOAST_TEXTO.textContent = String(texto || '')
+    ultimoPedidoSseToastId = Number.isInteger(Number(orderId)) && Number(orderId) > 0 ? Number(orderId) : null
+    if (BTN_VER_PEDIDO_SSE_TOAST) {
+        BTN_VER_PEDIDO_SSE_TOAST.hidden = ultimoPedidoSseToastId === null
+    }
     PDV_SSE_TOAST.hidden = false
     if (sseTimerToast !== null) {
         clearTimeout(sseTimerToast)
@@ -6035,13 +6092,13 @@ function tratarEventoSsePdv(tipo, eventoBruto) {
         pararFallbackPollingPdv()
         atualizarStatusConexaoSsePdv('live')
         if (typeof payload.printerOnline === 'boolean') {
-            impressoraOnlinePdv = payload.printerOnline
+            atualizarBadgeImpressoraPdv(payload.printerOnline)
         }
         return
     }
 
     if (tipo === 'printer.status') {
-        impressoraOnlinePdv = Boolean(payload.printerOnline)
+        atualizarBadgeImpressoraPdv(Boolean(payload.printerOnline))
         return
     }
 
@@ -6073,7 +6130,7 @@ function tratarEventoSsePdv(tipo, eventoBruto) {
                 payload.order_type === 'dine_in' && payload.table_number
                     ? `Mesa ${payload.table_number}`
                     : 'Site'
-            mostrarToastSsePdv(`Novo pedido ${idTxt} (${origemTxt})${nomeTxt}`)
+            mostrarToastSsePdv(`Novo pedido ${idTxt} (${origemTxt})${nomeTxt}`, payload.orderId)
             tocarAlertaNovoPedidoPdv()
         }
         agendarSincronizacaoSsePdv({
@@ -6232,6 +6289,41 @@ if (BTN_PDV_ALTERNAR_SOM) {
 }
 if (BTN_FECHAR_PDV_SSE_TOAST) {
     BTN_FECHAR_PDV_SSE_TOAST.addEventListener('click', ocultarToastSsePdv)
+}
+if (BTN_VER_PEDIDO_SSE_TOAST) {
+    BTN_VER_PEDIDO_SSE_TOAST.addEventListener('click', async () => {
+        const alvoId = ultimoPedidoSseToastId
+        ocultarToastSsePdv()
+        if (PDV_PEDIDOS_BUSCA && PDV_PEDIDOS_BUSCA.value) {
+            PDV_PEDIDOS_BUSCA.value = ''
+            if (BTN_LIMPAR_BUSCA_PDV) BTN_LIMPAR_BUSCA_PDV.hidden = true
+        }
+        if (alvoId) {
+            pedidoDestaqueSseId = alvoId
+            if (timerDestaqueSse !== null) clearTimeout(timerDestaqueSse)
+            timerDestaqueSse = setTimeout(() => {
+                timerDestaqueSse = null
+                pedidoDestaqueSseId = null
+                if (vistaAtualPdv === 'pedidos') {
+                    renderizarTabelaPedidosDoDia()
+                }
+            }, 4500)
+        }
+        alternarVistaPdv('pedidos')
+        paginaPedidosAtual = 1
+        await carregarPedidosDoDia()
+    })
+}
+if (BTN_DROP_PDV_ATALHOS && MODAL_PDV_ATALHOS) {
+    BTN_DROP_PDV_ATALHOS.addEventListener('click', () => {
+        if (PDV_MENU_DROPDOWN) PDV_MENU_DROPDOWN.hidden = true
+        abrirModalPdv(MODAL_PDV_ATALHOS)
+    })
+}
+if (BTN_FECHAR_MODAL_PDV_ATALHOS && MODAL_PDV_ATALHOS) {
+    BTN_FECHAR_MODAL_PDV_ATALHOS.addEventListener('click', () => {
+        fecharModalPdv(MODAL_PDV_ATALHOS)
+    })
 }
 if (BTN_PDV_RECARREGAR_COMANDA) {
     BTN_PDV_RECARREGAR_COMANDA.addEventListener('click', () => {

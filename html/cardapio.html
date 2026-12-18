@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 
 <head>
     <title>Shima Culinaria Oriental</title>
@@ -57,15 +57,31 @@
     </nav>
 
     <main>
+        <div class="cardapio__busca" role="search">
+            <input type="text" id="buscaCardapio" maxlength="100" placeholder="Buscar no cardápio (ex: salmão, hot, yakisoba, coca)..." aria-label="Buscar itens no cardápio">
+            <button type="button" id="btnLimparBuscaCardapio" class="cardapio__busca__limpar" aria-label="Limpar busca" hidden>&times;</button>
+        </div>
+
         <div id="bannerMesaQr" class="mesa__banner__qr" role="status" aria-live="polite" hidden></div>
         <p id="erroMesaQr" class="usuario__aviso" role="alert" aria-live="polite" hidden></p>
 
-        <div id="loading_cardapio" class="loading__container">
+        <div id="loading_cardapio" class="loading__container" aria-busy="true">
             <div class="loading__spinner"></div>
             <p>Carregando cardápio...</p>
+            <div class="cardapio__skeleton__grid" aria-hidden="true">
+                <div class="cardapio__skeleton"></div>
+                <div class="cardapio__skeleton"></div>
+                <div class="cardapio__skeleton"></div>
+                <div class="cardapio__skeleton"></div>
+            </div>
         </div>
 
         <p id="mensagemCardapio" class="usuario__aviso" role="status" aria-live="polite" hidden></p>
+
+        <section id="resultados_busca_cardapio" aria-live="polite">
+            <h2 id="tituloResultadosBusca">Resultados da busca</h2>
+            <div id="listaResultadosBusca" class="cardapio__resultados__grid"></div>
+        </section>
 
         <section id="destaques" class="ativa">
             <h2>⭐ Destaques — Mais Vendidos</h2>
@@ -117,6 +133,13 @@
             <h2>Molhos e Adicionais</h2>
         </section>
     </main>
+
+    <div id="toastCardapio" class="cardapio__toast" role="status" aria-live="polite" hidden>
+        <span id="toastCardapioTexto"></span>
+        <a href="carrinho.html" class="cardapio__toast__link">Ver carrinho</a>
+    </div>
+
+    <button type="button" id="btnVoltarTopoCardapio" class="btn__voltar__topo" aria-label="Voltar ao topo" hidden>&uarr; Topo</button>
 
     <a href="carrinho.html" id="barra_carrinho" class="barra__carrinho" hidden>
         <span id="barra_carrinho_qtd">0 itens no carrinho</span>

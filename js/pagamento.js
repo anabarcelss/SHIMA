@@ -51,6 +51,7 @@ const BLOCO_ENCOMENDA_FECHADO = document.querySelector('#blocoEncomendaFechado')
 const INPUT_HORARIO_ENCOMENDA = document.querySelector('#inputHorarioEncomenda')
 const BTN_CONFIRMAR_ENCOMENDA = document.querySelector('#btnConfirmarEncomenda')
 const BTN_FINALIZAR = document.querySelector('#btn_finalizar_pedido')
+const BTN_FINALIZAR_TEXTO = document.querySelector('#btn_finalizar_texto')
 
 const MODAL_CARREGAMENTO = document.querySelector('#modal_carregamento')
 const ESTADO_CARREGANDO = document.querySelector('#estado_carregando')
@@ -781,6 +782,9 @@ function renderizarResumo() {
     const total = Number((subtotal + taxaEntrega).toFixed(2))
     if (SPAN_VALOR_TOTAL) {
         SPAN_VALOR_TOTAL.textContent = formatarMoeda(total)
+    }
+    if (BTN_FINALIZAR_TEXTO) {
+        BTN_FINALIZAR_TEXTO.textContent = `Confirmar e Enviar Pedido • ${formatarMoeda(total)}`
     }
     return total
 }

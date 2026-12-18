@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 
 <head>
     <title>Shima Culinaria Oriental</title>
@@ -50,9 +50,19 @@
                 <p id="mensagemSoftCadastro" class="mensagem__form" role="alert" aria-live="polite"></p>
             </div>
             <label for="senha">Crie sua Senha *</label>
-            <input type="password" id="senha" placeholder="Mínimo de 8 caracteres" maxlength="72" autocomplete="new-password" required>
+            <div class="campo__senha__grupo">
+                <input type="password" id="senha" placeholder="Mínimo de 8 caracteres" maxlength="72" autocomplete="new-password" required>
+                <button type="button" id="btnToggleSenhaCadastro" class="btn__toggle__senha" aria-pressed="false" aria-label="Mostrar ou ocultar senha">Mostrar</button>
+            </div>
             <label for="crie__senha">Confirme sua senha *</label>
-            <input type="password" id="crie__senha" placeholder="Repita sua senha" maxlength="72" autocomplete="new-password" required>
+            <div class="campo__senha__grupo">
+                <input type="password" id="crie__senha" placeholder="Repita sua senha" maxlength="72" autocomplete="new-password" required>
+                <button type="button" id="btnToggleConfirmarSenhaCadastro" class="btn__toggle__senha" aria-pressed="false" aria-label="Mostrar ou ocultar confirmação de senha">Mostrar</button>
+            </div>
+            <ul id="cadastroIndicadorSenha" class="cadastro__indicador__senha" aria-live="polite">
+                <li id="indSenhaTamanho">Mínimo de 8 caracteres</li>
+                <li id="indSenhaIgual">As senhas coincidem</li>
+            </ul>
         </div>
         <div class="bloco__dois">
             <p>2º ENDEREÇO DE ENTREGA</p>

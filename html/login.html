@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 
 <head>
     <title>Shima Culinaria Oriental</title>
@@ -36,7 +36,10 @@
         <label for="identificador" id="labelIdentificador">WhatsApp *</label>
         <input type="text" id="identificador" inputmode="numeric" placeholder="(00) 00000-0000" maxlength="20" autocomplete="username" required>
         <label for="senha">Senha *</label>
-        <input type="password" id="senha" placeholder="Digite sua senha" maxlength="72" autocomplete="current-password" required>
+        <div class="campo__senha__grupo">
+            <input type="password" id="senha" placeholder="Digite sua senha" maxlength="72" autocomplete="current-password" required>
+            <button type="button" id="btnToggleSenhaLogin" class="btn__toggle__senha" aria-pressed="false" aria-label="Mostrar ou ocultar senha">Mostrar</button>
+        </div>
         <div class="login__form__opcoes">
             <input type="checkbox" id="manter">
             <label for="manter">Manter conectado</label>

@@ -4190,4 +4190,72 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             pdvPage.closeEventSources()
         }
     })
+
+    it('REG-075: melhorias de UX garantem lang="pt-BR" em todas as páginas HTML, elementos/estilos acessíveis e zero style=/innerHTML/window.confirm', () => {
+        const htmlFiles = [
+            'html/index.html',
+            'html/cardapio.html',
+            'html/carrinho.html',
+            'html/pagamento.html',
+            'html/login.html',
+            'html/cadastro.html',
+            'html/perfil.html',
+            'html/admin.html',
+            'html/pdv.html',
+            'html/relatar-erro.html',
+        ]
+        for (const rel of htmlFiles) {
+            const src = fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8')
+            assert.ok(src.includes('<html lang="pt-BR">'), `${rel} deve declarar <html lang="pt-BR">`)
+            assert.equal(/\sstyle\s*=/i.test(src), false, `${rel} não pode conter atributos style= inline`)
+        }
+
+        const jsFiles = ['js/cardapio.js', 'js/carrinho.js', 'js/pagamento.js', 'js/login.js', 'app.js', 'js/pdv.js']
+        for (const rel of jsFiles) {
+            const src = fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8')
+            assert.equal(/\.innerHTML\b/.test(src), false, `${rel} não pode usar innerHTML`)
+            assert.equal(/\bwindow\.confirm\s*\(/.test(src), false, `${rel} não pode usar window.confirm`)
+        }
+
+        const cardapioHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/cardapio.html'), 'utf8')
+        const carrinhoHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/carrinho.html'), 'utf8')
+        const pagamentoHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pagamento.html'), 'utf8')
+        const loginHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/login.html'), 'utf8')
+        const cadastroHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/cadastro.html'), 'utf8')
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+
+        for (const id of [
+            'id="buscaCardapio"',
+            'id="btnLimparBuscaCardapio"',
+            'id="resultados_busca_cardapio"',
+            'id="toastCardapio"',
+            'id="btnVoltarTopoCardapio"',
+        ]) {
+            assert.ok(cardapioHtml.includes(id), `html/cardapio.html deve conter ${id}`)
+        }
+        assert.ok(carrinhoHtml.includes('id="stepperPedido"'), 'html/carrinho.html deve conter #stepperPedido')
+        assert.ok(pagamentoHtml.includes('id="stepperPedido"'), 'html/pagamento.html deve conter #stepperPedido')
+        assert.ok(loginHtml.includes('id="btnToggleSenhaLogin"'), 'html/login.html deve conter #btnToggleSenhaLogin')
+        assert.ok(cadastroHtml.includes('id="btnToggleSenhaCadastro"'), 'html/cadastro.html deve conter #btnToggleSenhaCadastro')
+        assert.ok(cadastroHtml.includes('id="cadastroIndicadorSenha"'), 'html/cadastro.html deve conter #cadastroIndicadorSenha')
+        for (const id of [
+            'id="pdvImpressoraStatusPill"',
+            'id="btnLimparBuscaPdv"',
+            'id="btnVerPedidoSseToast"',
+            'id="modalPdvAtalhos"',
+        ]) {
+            assert.ok(pdvHtml.includes(id), `html/pdv.html deve conter ${id}`)
+        }
+
+        const cardapioCss = fs.readFileSync(path.join(ROOT_DIR, 'css/cardapio.css'), 'utf8')
+        const styleCss = fs.readFileSync(path.join(ROOT_DIR, 'css/style.css'), 'utf8')
+        const loginCss = fs.readFileSync(path.join(ROOT_DIR, 'css/login.css'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        assert.ok(cardapioCss.includes('.cardapio__busca'), 'css/cardapio.css deve estilizar .cardapio__busca')
+        assert.ok(cardapioCss.includes('.cardapio__skeleton'), 'css/cardapio.css deve estilizar .cardapio__skeleton')
+        assert.ok(styleCss.includes('.stepper__pedido'), 'css/style.css deve estilizar .stepper__pedido')
+        assert.ok(loginCss.includes('.campo__senha__grupo'), 'css/login.css deve estilizar .campo__senha__grupo')
+        assert.ok(pdvCss.includes('.printer-pill'), 'css/pdv.css deve estilizar .printer-pill')
+        assert.ok(pdvCss.includes('.is-highlight-sse'), 'css/pdv.css deve estilizar .is-highlight-sse')
+    })
 })

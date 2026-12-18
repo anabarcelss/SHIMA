@@ -658,3 +658,62 @@ textarea:focus-visible {
     align-items: center;
     gap: 6px;
 }
+
+.stepper__pedido {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin: 0 0 20px;
+    padding: 0;
+}
+
+.stepper__etapa {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(244, 223, 131, 0.35);
+    background-color: var(--cor-de-fundo-baloes);
+    color: rgba(247, 245, 236, 0.82);
+    font-family: Poppins, sans-serif;
+    font-size: 0.8rem;
+    font-weight: 500;
+}
+
+.stepper__etapa span {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background-color: rgba(244, 223, 131, 0.16);
+    color: var(--dourado-texto);
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.stepper__etapa.is-done {
+    border-color: #22c55e;
+    color: var(--branco-destaque);
+}
+
+.stepper__etapa.is-done span {
+    background-color: #166534;
+    color: #ffffff;
+}
+
+.stepper__etapa.is-current {
+    border-color: var(--dourado-texto);
+    background-color: rgba(244, 223, 131, 0.14);
+    color: var(--branco-destaque);
+    font-weight: 700;
+}
+
+.stepper__etapa.is-current span {
+    background-color: var(--dourado-texto);
+    color: #18181f;
+}

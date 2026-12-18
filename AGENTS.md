@@ -157,7 +157,7 @@ SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-074 / SEC-001..SEC-015
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-075 / SEC-001..SEC-016
 ├── .github/
 │   └── workflows/
 │       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)
@@ -204,9 +204,9 @@ SHIMA/
 │   ├── api.js                # Config da API, máscaras, normalização +55/0055/055 (DDD 55), sessão 15 min + /refresh (com gancho aoRenovarSessao para reconectar SSE) + /logout, anti-Open Redirect, erros seguros (incluindo mapeamento específico de HTTP 409 como Caixa fechado sem mascarar como erro FK)
 │   ├── login.js              # Alternância WhatsApp/CPF, rememberMe, envio do POST /login e fluxo OTP em 2 etapas (#modalRecuperarSenha)
 │   ├── sessao.js             # Sessão no topo, Painel Admin condicional, links para perfil.html e logout
-│   ├── cardapio.js           # Consumo seguro de /menu e /units, Promoções, bloqueio stock <= 0, modo Mesa QR preservando order_id/customer_name em shima_mesa_qr, ativação por #hash e adicionais
-│   ├── carrinho.js           # Renderização segura do carrinho via createElement/textContent
-│   ├── pagamento.js          # Envio autenticado POST /pedidos, fluxo Dinheiro/Cartão vs Pix, encomenda (403 RESTAURANT_CLOSED) e checkout público de Mesa enviando append_to_open_order/order_id para anexar novos itens na mesma comanda aberta
+│   ├── cardapio.js           # Consumo seguro de /menu e /units, Promoções, busca instantânea sem duplicar Destaques (#buscaCardapio), toast discreto de adição (#toastCardapio), botão Voltar ao topo, bloqueio stock <= 0, modo Mesa QR preservando order_id/customer_name em shima_mesa_qr, ativação por #hash e adicionais
+│   ├── carrinho.js           # Renderização segura do carrinho via createElement/textContent, stepper de etapas e confirmação em 2 cliques no "Limpar carrinho" (sem window.confirm)
+│   ├── pagamento.js          # Envio autenticado POST /pedidos, stepper de etapas, total dinâmico no botão de finalizar (#btn_finalizar_texto), fluxo Dinheiro/Cartão vs Pix, encomenda (403 RESTAURANT_CLOSED) e checkout público de Mesa enviando append_to_open_order/order_id para anexar novos itens na mesma comanda aberta
 │   ├── perfil.js             # Perfil do cliente em leitura/edição, modal de endereços ViaCEP, favoritos (Pedir novamente) e pedidos (incluindo order_items[].notes)
 │   ├── relatar-erro.js       # Envio e edição de relatos de erro e perfil de aparelho em modo desenvolvimento
 │   ├── pdv.js                # Guard admin + fluxo completo da rota dedicada PDV v2 (/html/pdv.html: cliente SSE em tempo real via GET /pedidos/stream com withCredentials: true e zero JWT na URL, pílula Ao vivo/Reconectando/Offline, alerta sonoro Web Audio com toggle em localStorage['shima_pdv_som'], toast seguro via textContent para pedidos do site/mesa, banner não destrutivo #pdvBannerComandaAtualizada protegendo comandas em edição, reconexão exponencial com renovação automática via POST /refresh em falhas consecutivas por cookie de 15 min expirado, sincronização via aoRenovarSessao e fallback leve de 30s somente quando desconectado/aba visível; Pedidos / Delivery com salvamento automático de comandas não fechadas em localStorage['shima_pdv_rascunhos'] como "Não Confirmado" sem PII, coluna Pago? usando paid === true, badge Pago: Não/Sim na comanda com descarte de pagamentos não concluídos no ESC, barra lateral com Modalidade dropdown -> Busca inline de Cliente com pré-preenchimento de telefone/nome e botão Trocar -> Dropdown de Endereços listando todos os endereços do cliente + modal Novo Endereço ViaCEP via POST /addresses/, Mais Opções F12 com Excluir Pedido em 2 passos via DELETE /pedidos/:id ou remoção de rascunho, pagamento selecionado exclusivamente em PAGAMENTO F5, F9 antes do pagamento salvando como paid:false / "Não confirmada" sem exigir caixa aberto, skip_auto_print: true quando imprime na finalização/edição para evitar comanda duplicada, trava anti-duplo-clique em .btn-imprimir-mesa, Caixa MySQL, Mapa de Mesas, QR Codes, Comanda F3/F5/F6/F9 com reprint: true na edição, preservação de endereço/frete e pré-carregamento de pagamentos anteriores/parciais na reabertura e desconto R$/% no modal de pagamento individual/agrupado) com retorno via ESC para admin.html
@@ -214,9 +214,9 @@ SHIMA/
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
-    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (incluindo T-FE-01..T-FE-31)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-074
-    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-015)
+    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (incluindo T-FE-01..T-FE-33)
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-075
+    ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-016)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (5 testes, incluindo T-LIVE-05 e fluxo T-LIVE-06)
     └── helpers/

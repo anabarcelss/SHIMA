@@ -12,7 +12,11 @@ const dataSource = require('../src/models');
 const { generateToken, tokenValidate } = require('../src/middlewares/jwToken.js');
 const { requireRole } = require('../src/middlewares/authorize.js');
 const { validateIdParam } = require('../src/middlewares/inputValidator.js');
-const { createLimiter } = require('../src/middlewares/security.js');
+const {
+    createLimiter,
+    createCorsMiddleware,
+    createHelmetMiddleware,
+} = require('../src/middlewares/security.js');
 const errorHandler = require('../src/middlewares/errorHandler.js');
 const handler404 = require('../src/middlewares/handler404.js');
 const OrderController = require('../src/controller/OrderController.js');
@@ -310,5 +314,56 @@ describe('SSE em Tempo Real no PDV (sem dependência de MySQL) — SHIMA', () =>
             }
             await new Promise((resolve) => server.close(resolve));
         }
+    });
+
+    it('REG-088: GET /pedidos/stream preserva CORS/Helmet cross-origin com cookie HttpOnly e REG-087 usa helpers válidos de tests/regression.test.js', async () => {
+        const { PdvEventBus } = require('../src/cfg/pdvEventBus.js');
+        const localBus = new PdvEventBus({ maxPerAdmin: 10, maxTotal: 30, heartbeatMs: 60000 });
+        const orderCtrl = new OrderController({
+            pdvEventBus: localBus,
+            printSocket: { getPrintAgentStatus: () => ({ online: true, connectedCount: 1 }) },
+        });
+
+        const app = express();
+        app.use(createHelmetMiddleware());
+        app.use(createCorsMiddleware());
+        app.get('/pedidos/stream', tokenValidate, requireRole('admin'), (req, res, next) =>
+            orderCtrl.streamPdvEvents(req, res, next)
+        );
+        app.use(handler404);
+        app.use(errorHandler);
+
+        const server = http.createServer(app);
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const baseUrl = `http://127.0.0.1:${server.address().port}`;
+        let client;
+        try {
+            client = await openSseConnection(`${baseUrl}/pedidos/stream`, {
+                Origin: 'http://127.0.0.1:5500',
+                Cookie: `shima_access_token=${adminToken}`,
+            });
+            assert.equal(client.statusCode, 200);
+            assert.equal(client.headers['access-control-allow-origin'], 'http://127.0.0.1:5500');
+            assert.equal(client.headers['access-control-allow-credentials'], 'true');
+            assert.equal(client.headers['cross-origin-resource-policy'], 'cross-origin');
+            assert.ok(String(client.headers['content-type'] || '').includes('text/event-stream'));
+            await client.waitFor(() => client.frames.some((f) => f.event === 'connected'));
+        } finally {
+            localBus.closeAll();
+            if (client) client.close();
+            await new Promise((resolve) => server.close(resolve));
+        }
+
+        // Guarda estática contra símbolos inexistentes que quebraram a CI do backend em REG-087
+        const regSrc = fs.readFileSync(path.join(rootDir, 'tests/regression.test.js'), 'utf8');
+        const reg087Idx = regSrc.indexOf("it('REG-087:");
+        assert.ok(reg087Idx > 0, 'REG-087 deve existir em tests/regression.test.js');
+        const reg087Slice = regSrc.slice(reg087Idx);
+        assert.equal(reg087Slice.includes('generateCpf('), false, 'REG-087 não pode chamar generateCpf inexistente');
+        assert.equal(reg087Slice.includes('bcryptHash('), false, 'REG-087 não pode chamar bcryptHash inexistente');
+        assert.equal(reg087Slice.includes('withServer('), false, 'REG-087 não pode chamar withServer inexistente');
+        assert.ok(reg087Slice.includes('buildValidCpf('), 'REG-087 deve usar buildValidCpf');
+        assert.ok(reg087Slice.includes('EncryptPassword('), 'REG-087 deve usar EncryptPassword');
+        assert.ok(reg087Slice.includes('withEphemeralServer('), 'REG-087 deve usar withEphemeralServer');
     });
 });

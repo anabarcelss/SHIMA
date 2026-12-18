@@ -95,12 +95,12 @@ tests/
   runTests.js             # Orquestrador da bateria executado por `npm run test`
   api.test.js             # Bateria dos endpoints HTTP da API
   whatsappBot.test.js     # Bateria funcional do bot de WhatsApp
-  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-087)
+  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-088)
   inputValidation.test.js # Suíte de sanitização e validação de input
   securityHardening.test.js # Suíte de hardening de segurança, taxas de entrega, ViaCEP, Promoções, Desconto, OTP, storeStatus e SSE offline sem dependência de MySQL
   cicd.test.js            # Suíte da esteira CI/CD (scripts/deploy-backend-vps.sh, workflow e CICD.md) sem dependência de MySQL
   printerIntegration.test.js # Suíte offline de impressão térmica ESC/POS, adições na comanda, desconto, pagamento não confirmado e anti-duplicação (PRINT-01..07, REG-065, REG-073)
-  pdvSse.test.js          # Suíte offline de SSE em tempo real no PDV (SSE-01: autenticação cookie/Bearer, anti-PII, heartbeat, limites 10/30, rate limit skip e Caddyfile)
+  pdvSse.test.js          # Suíte offline de SSE em tempo real no PDV (SSE-01 e REG-088: autenticação cookie/Bearer, CORS/Helmet cross-origin, anti-PII, heartbeat, limites 10/30, rate limit skip e Caddyfile)
   sendRandomOrder.js      # CLI executável (dev local) para sortear e enviar pedido real do DB no WhatsApp
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp
 src/

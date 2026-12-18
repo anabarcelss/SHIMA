@@ -10574,44 +10574,53 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
 
     it('REG-087: GET /pedidos/stream entrega eventos SSE reais em tempo real para criação/edição de pedidos, mesa QR, caixa e status da loja', async () => {
         const http = require('node:http');
+        const StoreSettingServices = require('../src/services/StoreSettingServices.js');
         const { pdvEventBus } = require('../src/cfg/pdvEventBus.js');
         const { generateToken } = require('../src/middlewares/jwToken.js');
+        const storeSvc = new StoreSettingServices();
+        const prevStoreStatus = await storeSvc.getStoreStatus();
         const createdOrderIds = [];
         const createdMenuIds = [];
         const createdCustomerIds = [];
         let createdCashId = null;
 
-        const adminCpf = generateCpf(8701);
-        const cliCpf = generateCpf(8702);
+        const adminCpf = buildValidCpf(8701);
+        const cliCpf = buildValidCpf(8702);
+        const hashedPw = await EncryptPassword('SenhaReg087!');
+        const phoneSuffix = String(Date.now()).slice(-6);
         const adminUser = await dataSource.Customer.create({
             name: 'Admin Reg087 SSE',
-            password: await bcryptHash('SenhaReg087!'),
+            password: hashedPw,
             cpf: adminCpf,
-            phone: '27999870101',
+            address: 'Rua SSE 87',
+            phone: `27987${phoneSuffix}`,
             role: 'admin',
         });
         const cliUser = await dataSource.Customer.create({
             name: 'Cliente Reg087 SSE',
-            password: await bcryptHash('SenhaReg087!'),
+            password: hashedPw,
             cpf: cliCpf,
+            address: 'Rua Cliente SSE 87',
             phone: null,
             role: 'user',
         });
         createdCustomerIds.push(adminUser.id, cliUser.id);
 
         const itemMenu = await dataSource.Menu_item.create({
-            name: 'Yakisoba Reg087 SSE',
+            name: `Combo Reg087 SSE ${phoneSuffix}`,
             price: 38.0,
-            category: 'Yakisobas',
+            category: 'Combos Classic',
+            ingredients: 'Salmão fresco',
             stock: 20,
         });
         createdMenuIds.push(itemMenu.id);
 
-        const adminJwt = await generateToken({ id: adminUser.id, cpf: adminCpf, role: 'admin' });
-        const cliJwt = await generateToken({ id: cliUser.id, cpf: cliCpf, role: 'user' });
+        const adminJwt = await generateToken({ id: adminUser.id, cpf: adminCpf, role: 'admin', name: adminUser.name });
+        const cliJwt = await generateToken({ id: cliUser.id, cpf: cliCpf, role: 'user', name: cliUser.name });
 
         try {
-            await withServer(async (url) => {
+            await storeSvc.updateStoreStatus({ is_open: true });
+            await withEphemeralServer(async (url) => {
                 const received = [];
                 let sseReq;
                 let sseRes;
@@ -10696,6 +10705,12 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                 }
             });
         } finally {
+            await storeSvc
+                .updateStoreStatus({
+                    is_open: Boolean(prevStoreStatus && prevStoreStatus.is_open),
+                    closed_message: prevStoreStatus ? prevStoreStatus.closed_message : undefined,
+                })
+                .catch(() => {});
             for (const oid of createdOrderIds) {
                 await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
                 await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});

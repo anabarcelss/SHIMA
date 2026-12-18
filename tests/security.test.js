@@ -1031,4 +1031,52 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
         assert.equal(pdvPage.context.window.xssDraft, undefined)
         assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
     })
+
+    it('SEC-015: payloads XSS recebidos via eventos SSE no PDV são renderizados via textContent sem execução e sem JWT na query string', async () => {
+        const cpfAdmin = gerarCpfValido(88)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin SEC015',
+            password: 'SenhaAdminSec015!',
+            cpf: cpfAdmin,
+            phone: '27999008888',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC015' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvConexaoStatusPill')?.textContent.includes('Ao vivo'),
+                { timeoutMs: 2500 }
+            )
+
+            for (const es of pdvPage.eventSources) {
+                assert.equal(es.url.includes(tokenAdmin), false, 'JWT nunca pode ser exposto na URL do EventSource')
+                assert.equal(es.url.includes('token='), false, 'Query string ?token= é proibida em /pedidos/stream')
+            }
+
+            mockServer.emitSseEvent('order.created', {
+                orderId: 9991,
+                order_type: 'delivery',
+                origin: 'site',
+                customer_name: '<img src=x onerror="window.xssSse=1"><script>window.xssSse=2</script>',
+            })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvSseToast')?.hidden === false,
+                { timeoutMs: 2000 }
+            )
+
+            const toastTxt = pdvPage.document.querySelector('#pdvSseToastTexto').textContent
+            assert.ok(toastTxt.includes('<img src=x onerror="window.xssSse=1">'))
+            assert.equal(pdvPage.context.window.xssSse, undefined)
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            pdvPage.closeEventSources()
+        }
+    })
 })

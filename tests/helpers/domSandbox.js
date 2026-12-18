@@ -651,6 +651,7 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
                 children: [],
             }
         },
+        visibilityState: 'visible',
         addEventListener(type, fn) {
             if (typeof fn !== 'function') {
                 throw new TypeError(`Listener inválido para evento '${type}'`)
@@ -701,6 +702,7 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
     const windowObj = {
         SHIMA_API_URL: options.apiUrl !== undefined ? options.apiUrl : 'http://localhost:3000',
         location: locationObj,
+        visibilityState: 'visible',
         addEventListener(type, fn) {
             if (typeof fn !== 'function') return
             if (!windowListeners.has(type)) {
@@ -754,12 +756,176 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
         return timer
     }
 
+    const safeSetInterval = (fn, ms, ...args) => {
+        const timer = setInterval(fn, ms, ...args)
+        if (timer && typeof timer.unref === 'function') {
+            timer.unref()
+        }
+        return timer
+    }
+
+    const eventSources = []
+    class MockEventSource {
+        constructor(url, init = {}) {
+            this.url = String(url)
+            this.withCredentials = Boolean(init && init.withCredentials)
+            this.readyState = 0
+            this.onopen = null
+            this.onmessage = null
+            this.onerror = null
+            this._listeners = new Map()
+            this._req = null
+            this._res = null
+            this._closed = false
+            eventSources.push(this)
+            this._connect()
+        }
+
+        addEventListener(type, fn) {
+            if (typeof fn !== 'function') return
+            if (!this._listeners.has(type)) this._listeners.set(type, [])
+            this._listeners.get(type).push(fn)
+        }
+
+        removeEventListener(type, fn) {
+            const list = this._listeners.get(type)
+            if (!list) return
+            const idx = list.indexOf(fn)
+            if (idx !== -1) list.splice(idx, 1)
+        }
+
+        _emit(type, ev) {
+            if (this._closed && type !== 'error') return
+            if (type === 'open' && typeof this.onopen === 'function') this.onopen(ev)
+            if (type === 'message' && typeof this.onmessage === 'function') this.onmessage(ev)
+            if (type === 'error' && typeof this.onerror === 'function') this.onerror(ev)
+            const list = this._listeners.get(type)
+            if (list) {
+                for (const fn of list.slice()) {
+                    try {
+                        fn(ev)
+                    } catch (_e) {
+                        // noop
+                    }
+                }
+            }
+        }
+
+        _connect() {
+            let parsedUrl
+            try {
+                parsedUrl = new URL(this.url)
+            } catch (_err) {
+                this.readyState = 2
+                safeSetTimeout(() => this._emit('error', { type: 'error', target: this }), 5)
+                return
+            }
+            const headers = { Accept: 'text/event-stream' }
+            if (this.withCredentials && cookieJar.size > 0) {
+                headers.Cookie = Array.from(cookieJar.entries())
+                    .map(([k, v]) => `${k}=${v}`)
+                    .join('; ')
+            }
+            const req = http.request(parsedUrl, { method: 'GET', headers }, (res) => {
+                this._res = res
+                if (this._closed) {
+                    res.destroy()
+                    return
+                }
+                if (res.statusCode !== 200) {
+                    this.readyState = 2
+                    res.resume()
+                    this._emit('error', { type: 'error', status: res.statusCode, target: this })
+                    return
+                }
+                this.readyState = 1
+                this._emit('open', { type: 'open', target: this })
+
+                let buffer = ''
+                res.setEncoding('utf8')
+                res.on('data', (chunk) => {
+                    if (this._closed) return
+                    buffer += chunk.replace(/\r\n/g, '\n')
+                    let idx = buffer.indexOf('\n\n')
+                    while (idx !== -1) {
+                        const raw = buffer.slice(0, idx)
+                        buffer = buffer.slice(idx + 2)
+                        if (raw.trim() && !raw.startsWith(':')) {
+                            let evType = 'message'
+                            let lastEventId = ''
+                            const dataLines = []
+                            for (const line of raw.split('\n')) {
+                                if (line.startsWith('event:')) evType = line.slice(6).trim()
+                                else if (line.startsWith('id:')) lastEventId = line.slice(3).trim()
+                                else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+                            }
+                            if (dataLines.length > 0) {
+                                this._emit(evType, {
+                                    type: evType,
+                                    data: dataLines.join('\n'),
+                                    lastEventId,
+                                    target: this,
+                                })
+                            }
+                        }
+                        idx = buffer.indexOf('\n\n')
+                    }
+                })
+                res.on('end', () => {
+                    if (!this._closed) {
+                        this.readyState = 0
+                        this._emit('error', { type: 'error', target: this })
+                    }
+                })
+                res.on('close', () => {
+                    if (!this._closed) {
+                        this.readyState = 0
+                        this._emit('error', { type: 'error', target: this })
+                    }
+                })
+                res.on('error', () => {
+                    if (!this._closed) {
+                        this.readyState = 0
+                        this._emit('error', { type: 'error', target: this })
+                    }
+                })
+            })
+            req.on('socket', (sock) => {
+                if (sock && typeof sock.unref === 'function') sock.unref()
+            })
+            req.on('error', () => {
+                if (!this._closed) {
+                    this.readyState = 0
+                    this._emit('error', { type: 'error', target: this })
+                }
+            })
+            req.end()
+            this._req = req
+        }
+
+        close() {
+            this._closed = true
+            this.readyState = 2
+            if (this._req) {
+                try { this._req.destroy() } catch (_e) { /* noop */ }
+            }
+            if (this._res) {
+                try { this._res.destroy() } catch (_e) { /* noop */ }
+            }
+        }
+    }
+    MockEventSource.CONNECTING = 0
+    MockEventSource.OPEN = 1
+    MockEventSource.CLOSED = 2
+    windowObj.EventSource = MockEventSource
+
     const context = vm.createContext({
         window: windowObj,
         document,
         localStorage,
         sessionStorage,
         fetch: wrappedFetch,
+        EventSource: MockEventSource,
         alert: (msg) => alerts.push(String(msg)),
         console: options.console || { log() {}, warn() {}, error() {} },
         TextEncoder,
@@ -771,6 +937,8 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
         URLSearchParams,
         setTimeout: safeSetTimeout,
         clearTimeout,
+        setInterval: safeSetInterval,
+        clearInterval,
         Promise,
         Number,
         String,
@@ -820,6 +988,12 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
         cookieJar,
         redirects,
         fetchCalls,
+        eventSources,
+        closeEventSources() {
+            for (const es of eventSources) {
+                es.close()
+            }
+        },
         alerts,
         context,
         flushAsync,

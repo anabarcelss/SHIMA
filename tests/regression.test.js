@@ -4089,4 +4089,32 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             'Payload XSS no nome do combo deve ser renderizado como texto literal via textContent'
         )
     })
+
+    it('REG-073: estrutura SSE em pdv.html/pdv.css/pdv.js/api.js mantém pílula Ao vivo, banner de comanda atualizada, fallback 30s, aoRenovarSessao e zero style/innerHTML/wss', () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+        const apiJs = fs.readFileSync(path.join(ROOT_DIR, 'js/api.js'), 'utf8')
+
+        for (const id of [
+            'id="pdvConexaoStatusPill"',
+            'id="btnPdvAlternarSom"',
+            'id="pdvSseToast"',
+            'id="pdvSseToastTexto"',
+            'id="pdvBannerComandaAtualizada"',
+            'id="btnPdvRecarregarComanda"',
+        ]) {
+            assert.ok(pdvHtml.includes(id), `html/pdv.html deve conter ${id}`)
+        }
+        assert.equal(pdvHtml.includes('wss:'), false, 'SSE não precisa abrir wss: na CSP de html/pdv.html')
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false, 'html/pdv.html não pode conter style= inline')
+        assert.equal(/\.innerHTML\b/.test(pdvJs), false, 'js/pdv.js não pode usar innerHTML')
+        assert.ok(pdvCss.includes('.live-pill'), 'css/pdv.css deve estilizar .live-pill')
+        assert.ok(pdvCss.includes('.pdv-comanda-alert'), 'css/pdv.css deve estilizar .pdv-comanda-alert')
+        assert.ok(pdvCss.includes('.pdv-sse-toast'), 'css/pdv.css deve estilizar .pdv-sse-toast')
+        assert.ok(apiJs.includes('aoRenovarSessao'), 'js/api.js deve expor aoRenovarSessao para sincronizar SSE com JWT de 15 min')
+        assert.ok(pdvJs.includes('/pedidos/stream'), 'js/pdv.js deve conectar em /pedidos/stream')
+        assert.ok(pdvJs.includes('withCredentials: true'), 'EventSource deve usar withCredentials: true')
+        assert.ok(pdvJs.includes('30000'), 'js/pdv.js deve manter fallback leve de 30s quando SSE estiver offline')
+    })
 })

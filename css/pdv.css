@@ -3148,6 +3148,128 @@ dialog.payment-modal[open] {
     }
 }
 
+/* TEMPO REAL SSE (PÍLULA AO VIVO, SOM, TOAST E BANNER DE COMANDA ATUALIZADA) */
+.live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-weight: 700;
+    font-size: 12px;
+    white-space: nowrap;
+    border: 1px solid transparent;
+    color: #ffffff;
+}
+
+.live-pill.is-live {
+    background-color: #166534;
+    border-color: #22c55e;
+    color: #ffffff;
+}
+
+.live-pill.is-connecting,
+.live-pill.is-reconnecting {
+    background-color: #854d0e;
+    border-color: #eab308;
+    color: #ffffff;
+}
+
+.live-pill.is-offline {
+    background-color: #991b1b;
+    border-color: #ef4444;
+    color: #ffffff;
+}
+
+.btn-sound-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    background-color: #22222b;
+    color: #f7f5ec;
+    border: 1px solid rgba(201, 164, 99, 0.42);
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.btn-sound-toggle:hover {
+    border-color: var(--shima-gold);
+    background-color: #2b2b36;
+}
+
+.btn-sound-toggle.is-muted {
+    background-color: #3f2020;
+    border-color: #cf2a2a;
+    color: #ffffff;
+}
+
+.pdv-sse-toast {
+    position: fixed;
+    top: 112px;
+    right: 20px;
+    z-index: 90;
+    max-width: 420px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: var(--radius-md);
+    background-color: #14532d;
+    color: #ffffff;
+    border: 1px solid #22c55e;
+    box-shadow: var(--shadow-window);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.pdv-sse-toast[hidden] {
+    display: none;
+}
+
+.pdv-sse-toast .btn-mini {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: var(--radius-sm);
+    padding: 2px 8px;
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.pdv-comanda-alert {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 16px;
+    background-color: #78350f;
+    color: #ffffff;
+    border-bottom: 1px solid #f59e0b;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.pdv-comanda-alert[hidden] {
+    display: none;
+}
+
+html[data-theme="light"] .pdv-comanda-alert,
+body[data-theme="light"] .pdv-comanda-alert {
+    background-color: #fef3c7;
+    color: #78350f;
+    border-bottom-color: #d97706;
+}
+
+html[data-theme="light"] .pdv-sse-toast,
+body[data-theme="light"] .pdv-sse-toast {
+    background-color: #166534;
+    color: #ffffff;
+}
+
 /* PRINT (PLACAS QR E COMPROVANTE / MOVIMENTAÇÃO DO CAIXA) */
 @media print {
     html,

@@ -55,6 +55,12 @@
                 </div>
 
                 <div class="pdv-ribbon-top__right">
+                    <span id="pdvConexaoStatusPill" class="live-pill is-connecting" aria-live="polite">Conectando...</span>
+
+                    <button type="button" id="btnPdvAlternarSom" class="btn-sound-toggle" aria-pressed="true" title="Ativar ou silenciar alerta sonoro de novos pedidos">
+                        Som: Ligado
+                    </button>
+
                     <button type="button" id="btnPdvCaixaStatusPill" class="cash-pill is-closed">
                         Caixa Fechado
                     </button>
@@ -164,6 +170,11 @@
                 </div>
             </nav>
         </header>
+
+        <div id="pdvSseToast" class="pdv-sse-toast" role="status" aria-live="polite" hidden>
+            <span id="pdvSseToastTexto"></span>
+            <button type="button" id="btnFecharPdvSseToast" class="btn-mini" aria-label="Fechar aviso">&times;</button>
+        </div>
 
         <!-- TELA INICIAL CENTRALIZADA: PEDIDOS / DELIVERY -->
         <section id="pdvViewPedidos" class="pdv-view" aria-label="Pedidos / Delivery">
@@ -527,6 +538,11 @@
             <div class="order-titlebar__right">
                 <button type="button" id="btnVoltarComandaTopo" class="btn-titlebar-back">&larr; Pedidos do Dia (ESC)</button>
             </div>
+        </div>
+
+        <div id="pdvBannerComandaAtualizada" class="pdv-comanda-alert" role="alert" hidden>
+            <span id="pdvBannerComandaTexto">Este pedido foi atualizado no servidor. Clique para recarregar.</span>
+            <button type="button" id="btnPdvRecarregarComanda" class="btn-secondary-solid">Recarregar comanda</button>
         </div>
 
         <header class="order-header">

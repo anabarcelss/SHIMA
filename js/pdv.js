@@ -17,6 +17,7 @@ const {
     tokenExpirado,
     lerPayloadToken,
     renovarToken,
+    aoRenovarSessao,
     montarHeaders,
     requisicaoApi,
 } = window.SHIMA_API
@@ -36,6 +37,14 @@ const BTN_NAV_PDV_QR = document.querySelector('#btnNavPdvQr')
 const BTN_NAV_PDV_ADMIN = document.querySelector('#btnNavPdvAdmin')
 
 const PDV_PEDIDOS_BUSCA = document.querySelector('#pdvPedidosBusca')
+const PDV_CONEXAO_STATUS_PILL = document.querySelector('#pdvConexaoStatusPill')
+const BTN_PDV_ALTERNAR_SOM = document.querySelector('#btnPdvAlternarSom')
+const PDV_SSE_TOAST = document.querySelector('#pdvSseToast')
+const PDV_SSE_TOAST_TEXTO = document.querySelector('#pdvSseToastTexto')
+const BTN_FECHAR_PDV_SSE_TOAST = document.querySelector('#btnFecharPdvSseToast')
+const PDV_BANNER_COMANDA_ATUALIZADA = document.querySelector('#pdvBannerComandaAtualizada')
+const PDV_BANNER_COMANDA_TEXTO = document.querySelector('#pdvBannerComandaTexto')
+const BTN_PDV_RECARREGAR_COMANDA = document.querySelector('#btnPdvRecarregarComanda')
 const BTN_PDV_CAIXA_STATUS_PILL = document.querySelector('#btnPdvCaixaStatusPill')
 const BTN_PDV_ALTERNAR_TEMA = document.querySelector('#btnPdvAlternarTema')
 const PDV_TEMA_LABEL = document.querySelector('#pdvTemaLabel')
@@ -2782,6 +2791,7 @@ function resetarComandaPdv() {
         pedidoEmEdicaoPagamentosPreCarregadosPdv = false
         rascunhoAtivoIdPdv = null
         rascunhoAtivoSeqPdv = null
+        ocultarBannerComandaAtualizadaPdv()
         if (BTN_PDV_CANCELAR_RASCUNHO_COMANDA) BTN_PDV_CANCELAR_RASCUNHO_COMANDA.hidden = true
         sincronizarCamposDescontoPdv()
         fecharSubmodalPagamentoPdv()
@@ -3246,6 +3256,8 @@ async function verificarAcessoAdmin() {
         carregarEstadoCaixaPdv(),
         carregarPedidosDoDia(),
     ])
+    atualizarBotaoSomPdv()
+    iniciarSsePdv()
 }
 
 function voltarDaComandaPdv() {
@@ -5795,6 +5807,431 @@ document.addEventListener('keydown', (evento) => {
         BTN_PDV_MAIS_OPCOES_F12.click()
     }
 })
+
+// TEMPO REAL NO PDV VIA SSE (Server-Sent Events) + FALLBACK LEVE DE 30s
+const CHAVE_SOM_PDV = 'shima_pdv_som'
+const SSE_FALLBACK_INTERVALO_MS = 30000
+const SSE_DEBOUNCE_MS = 180
+const SSE_BACKOFF_INICIAL_MS = 600
+const SSE_BACKOFF_MAX_MS = 15000
+
+let ssePdvFonte = null
+let ssePdvAtivo = false
+let sseTentativasReconexao = 0
+let sseTimerReconexao = null
+let sseTimerFallback = null
+let sseTimerToast = null
+let sseTimerDebouncePedidos = null
+let sseTimerDebounceMesas = null
+let sseTimerDebounceCaixa = null
+let sseTimerDebounceLoja = null
+let impressoraOnlinePdv = false
+
+function somPdvHabilitado() {
+    try {
+        return localStorage.getItem(CHAVE_SOM_PDV) !== 'off'
+    } catch (_erro) {
+        return true
+    }
+}
+
+function atualizarBotaoSomPdv() {
+    if (!BTN_PDV_ALTERNAR_SOM) return
+    const ligado = somPdvHabilitado()
+    BTN_PDV_ALTERNAR_SOM.textContent = ligado ? 'Som: Ligado' : 'Som: Mudo'
+    BTN_PDV_ALTERNAR_SOM.setAttribute('aria-pressed', ligado ? 'true' : 'false')
+    BTN_PDV_ALTERNAR_SOM.classList.toggle('is-muted', !ligado)
+}
+
+function alternarSomPdv() {
+    const proximo = somPdvHabilitado() ? 'off' : 'on'
+    try {
+        localStorage.setItem(CHAVE_SOM_PDV, proximo)
+    } catch (_erro) {
+        // noop
+    }
+    atualizarBotaoSomPdv()
+}
+
+function tocarAlertaNovoPedidoPdv() {
+    if (!somPdvHabilitado()) return
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext
+        if (typeof AudioCtx !== 'function') return
+        const ctx = new AudioCtx()
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.type = 'sine'
+        osc.frequency.setValueAtTime(880, ctx.currentTime)
+        gain.gain.setValueAtTime(0.08, ctx.currentTime)
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22)
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.start()
+        osc.stop(ctx.currentTime + 0.24)
+        setTimeout(() => {
+            if (typeof ctx.close === 'function') {
+                ctx.close().catch(() => {})
+            }
+        }, 300)
+    } catch (_erro) {
+        // Navegador sem Web Audio ou autoplay bloqueado: ignora silenciosamente
+    }
+}
+
+function mostrarToastSsePdv(texto) {
+    if (!PDV_SSE_TOAST || !PDV_SSE_TOAST_TEXTO) return
+    PDV_SSE_TOAST_TEXTO.textContent = String(texto || '')
+    PDV_SSE_TOAST.hidden = false
+    if (sseTimerToast !== null) {
+        clearTimeout(sseTimerToast)
+    }
+    sseTimerToast = setTimeout(() => {
+        sseTimerToast = null
+        if (PDV_SSE_TOAST) PDV_SSE_TOAST.hidden = true
+    }, 8000)
+}
+
+function ocultarToastSsePdv() {
+    if (sseTimerToast !== null) {
+        clearTimeout(sseTimerToast)
+        sseTimerToast = null
+    }
+    if (PDV_SSE_TOAST) PDV_SSE_TOAST.hidden = true
+}
+
+function ocultarBannerComandaAtualizadaPdv() {
+    if (PDV_BANNER_COMANDA_ATUALIZADA) {
+        PDV_BANNER_COMANDA_ATUALIZADA.hidden = true
+    }
+}
+
+function mostrarBannerComandaAtualizadaPdv(texto) {
+    if (!PDV_BANNER_COMANDA_ATUALIZADA || !PDV_BANNER_COMANDA_TEXTO) return
+    PDV_BANNER_COMANDA_TEXTO.textContent =
+        String(texto || 'Este pedido foi atualizado no servidor. Clique para recarregar.')
+    PDV_BANNER_COMANDA_ATUALIZADA.hidden = false
+}
+
+function atualizarBadgeStatusLojaPdv(aberta) {
+    if (!PDV_STATUS_LOJA_BADGE) return
+    const lojaAberta = Boolean(aberta)
+    PDV_STATUS_LOJA_BADGE.textContent = lojaAberta ? 'Restaurante Aberto' : 'Restaurante Fechado'
+    PDV_STATUS_LOJA_BADGE.classList.toggle('status-store-pill--closed', !lojaAberta)
+}
+
+function atualizarStatusConexaoSsePdv(estado) {
+    if (!PDV_CONEXAO_STATUS_PILL) return
+    PDV_CONEXAO_STATUS_PILL.classList.remove('is-live', 'is-connecting', 'is-reconnecting', 'is-offline')
+    if (estado === 'live') {
+        PDV_CONEXAO_STATUS_PILL.classList.add('is-live')
+        PDV_CONEXAO_STATUS_PILL.textContent = 'Ao vivo'
+    } else if (estado === 'reconnecting') {
+        PDV_CONEXAO_STATUS_PILL.classList.add('is-reconnecting')
+        PDV_CONEXAO_STATUS_PILL.textContent = 'Reconectando...'
+    } else if (estado === 'offline') {
+        PDV_CONEXAO_STATUS_PILL.classList.add('is-offline')
+        PDV_CONEXAO_STATUS_PILL.textContent = 'Offline'
+    } else {
+        PDV_CONEXAO_STATUS_PILL.classList.add('is-connecting')
+        PDV_CONEXAO_STATUS_PILL.textContent = 'Conectando...'
+    }
+}
+
+async function sincronizarStatusLojaSsePdv() {
+    try {
+        const res = await requisicaoApi('/store/status', { method: 'GET' })
+        if (res && res.ok && res.dados) {
+            atualizarBadgeStatusLojaPdv(res.dados.is_open !== false)
+        }
+    } catch (_erro) {
+        // noop
+    }
+}
+
+function agendarSincronizacaoSsePdv({ pedidos = false, mesas = false, caixa = false, loja = false } = {}) {
+    if (pedidos && vistaAtualPdv === 'pedidos') {
+        if (sseTimerDebouncePedidos !== null) clearTimeout(sseTimerDebouncePedidos)
+        sseTimerDebouncePedidos = setTimeout(() => {
+            sseTimerDebouncePedidos = null
+            if (vistaAtualPdv === 'pedidos') {
+                carregarPedidosDoDia()
+            }
+        }, SSE_DEBOUNCE_MS)
+    }
+
+    if (mesas && vistaAtualPdv === 'mesas') {
+        if (sseTimerDebounceMesas !== null) clearTimeout(sseTimerDebounceMesas)
+        sseTimerDebounceMesas = setTimeout(() => {
+            sseTimerDebounceMesas = null
+            if (vistaAtualPdv === 'mesas') {
+                carregarMapaMesasPdv()
+            }
+        }, SSE_DEBOUNCE_MS)
+    }
+
+    if (caixa) {
+        if (sseTimerDebounceCaixa !== null) clearTimeout(sseTimerDebounceCaixa)
+        sseTimerDebounceCaixa = setTimeout(() => {
+            sseTimerDebounceCaixa = null
+            carregarEstadoCaixaPdv()
+        }, SSE_DEBOUNCE_MS)
+    }
+
+    if (loja) {
+        if (sseTimerDebounceLoja !== null) clearTimeout(sseTimerDebounceLoja)
+        sseTimerDebounceLoja = setTimeout(() => {
+            sseTimerDebounceLoja = null
+            sincronizarStatusLojaSsePdv()
+        }, SSE_DEBOUNCE_MS)
+    }
+}
+
+function pararFallbackPollingPdv() {
+    if (sseTimerFallback !== null) {
+        clearInterval(sseTimerFallback)
+        sseTimerFallback = null
+    }
+}
+
+function iniciarFallbackPollingPdv() {
+    if (sseTimerFallback !== null) return
+    sseTimerFallback = setInterval(() => {
+        if (document.visibilityState === 'hidden') return
+        if (vistaAtualPdv === 'pedidos') {
+            carregarPedidosDoDia()
+        } else if (vistaAtualPdv === 'mesas') {
+            carregarMapaMesasPdv()
+        } else if (vistaAtualPdv === 'caixa') {
+            carregarEstadoCaixaPdv()
+        }
+        sincronizarStatusLojaSsePdv()
+    }, SSE_FALLBACK_INTERVALO_MS)
+}
+
+function eventoAfetaComandaEmEdicao(payload) {
+    if (vistaAtualPdv !== 'comanda' || !pedidoEmEdicaoId || !payload) return false
+    const alvo = Number(pedidoEmEdicaoId)
+    if (Number(payload.orderId) === alvo) return true
+    if (Array.isArray(payload.order_ids) && payload.order_ids.some((id) => Number(id) === alvo)) {
+        return true
+    }
+    return false
+}
+
+function tratarEventoSsePdv(tipo, eventoBruto) {
+    let payload = {}
+    if (eventoBruto && typeof eventoBruto.data === 'string' && eventoBruto.data.trim()) {
+        try {
+            payload = JSON.parse(eventoBruto.data)
+        } catch (_erro) {
+            payload = {}
+        }
+    }
+
+    if (tipo === 'connected') {
+        sseTentativasReconexao = 0
+        pararFallbackPollingPdv()
+        atualizarStatusConexaoSsePdv('live')
+        if (typeof payload.printerOnline === 'boolean') {
+            impressoraOnlinePdv = payload.printerOnline
+        }
+        return
+    }
+
+    if (tipo === 'printer.status') {
+        impressoraOnlinePdv = Boolean(payload.printerOnline)
+        return
+    }
+
+    if (tipo === 'store.status') {
+        if (typeof payload.is_open === 'boolean') {
+            atualizarBadgeStatusLojaPdv(payload.is_open)
+        }
+        agendarSincronizacaoSsePdv({ loja: true })
+        return
+    }
+
+    if (tipo === 'cash_register.updated') {
+        agendarSincronizacaoSsePdv({ caixa: true })
+        return
+    }
+
+    if (tipo === 'order.created') {
+        const veioExterno =
+            payload.origin === 'site' ||
+            payload.origin === 'table_qr' ||
+            payload.order_type === 'dine_in'
+        if (veioExterno) {
+            const idTxt = payload.orderId ? `#${payload.orderId}` : 'novo'
+            const nomeTxt =
+                typeof payload.customer_name === 'string' && payload.customer_name.trim()
+                    ? ` — ${payload.customer_name.trim()}`
+                    : ''
+            const origemTxt =
+                payload.order_type === 'dine_in' && payload.table_number
+                    ? `Mesa ${payload.table_number}`
+                    : 'Site'
+            mostrarToastSsePdv(`Novo pedido ${idTxt} (${origemTxt})${nomeTxt}`)
+            tocarAlertaNovoPedidoPdv()
+        }
+        agendarSincronizacaoSsePdv({
+            pedidos: true,
+            mesas: payload.order_type === 'dine_in' || Boolean(payload.table_number),
+            caixa: Boolean(payload.paid),
+        })
+        return
+    }
+
+    if (tipo === 'order.updated' || tipo === 'order.deleted' || tipo === 'table.updated') {
+        if (eventoAfetaComandaEmEdicao(payload)) {
+            const msgBanner =
+                tipo === 'order.deleted'
+                    ? 'Este pedido foi removido no servidor.'
+                    : 'Este pedido foi atualizado no servidor. Clique para recarregar.'
+            mostrarBannerComandaAtualizadaPdv(msgBanner)
+        }
+        agendarSincronizacaoSsePdv({
+            pedidos: tipo !== 'table.updated' || vistaAtualPdv === 'pedidos',
+            mesas:
+                tipo === 'table.updated' ||
+                payload.order_type === 'dine_in' ||
+                Boolean(payload.table_number),
+        })
+    }
+}
+
+function fecharFonteSseAtual() {
+    if (ssePdvFonte) {
+        try {
+            ssePdvFonte.close()
+        } catch (_erro) {
+            // noop
+        }
+        ssePdvFonte = null
+    }
+}
+
+function agendarReconexaoSsePdv() {
+    if (!ssePdvAtivo) return
+    if (sseTimerReconexao !== null) return
+    const atraso = Math.min(
+        SSE_BACKOFF_MAX_MS,
+        SSE_BACKOFF_INICIAL_MS * Math.pow(2, Math.min(sseTentativasReconexao, 5))
+    )
+    sseTentativasReconexao += 1
+    sseTimerReconexao = setTimeout(() => {
+        sseTimerReconexao = null
+        if (!ssePdvAtivo) return
+        conectarFonteSsePdv()
+    }, atraso)
+}
+
+function conectarFonteSsePdv() {
+    fecharFonteSseAtual()
+    if (typeof EventSource !== 'function') {
+        atualizarStatusConexaoSsePdv('offline')
+        iniciarFallbackPollingPdv()
+        return
+    }
+
+    const fonte = new EventSource(`${API_URL}/pedidos/stream`, { withCredentials: true })
+    ssePdvFonte = fonte
+
+    fonte.onopen = () => {
+        if (ssePdvFonte !== fonte) return
+        sseTentativasReconexao = 0
+        pararFallbackPollingPdv()
+        atualizarStatusConexaoSsePdv('live')
+    }
+
+    const tiposEvento = [
+        'connected',
+        'order.created',
+        'order.updated',
+        'order.deleted',
+        'table.updated',
+        'cash_register.updated',
+        'store.status',
+        'printer.status',
+    ]
+    for (const tipo of tiposEvento) {
+        fonte.addEventListener(tipo, (ev) => {
+            if (ssePdvFonte !== fonte) return
+            tratarEventoSsePdv(tipo, ev)
+        })
+    }
+
+    fonte.onerror = () => {
+        if (ssePdvFonte !== fonte) return
+        fecharFonteSseAtual()
+        atualizarStatusConexaoSsePdv('reconnecting')
+        iniciarFallbackPollingPdv()
+        agendarReconexaoSsePdv()
+    }
+}
+
+function iniciarSsePdv() {
+    ssePdvAtivo = true
+    if (sseTimerReconexao !== null) {
+        clearTimeout(sseTimerReconexao)
+        sseTimerReconexao = null
+    }
+    sseTentativasReconexao = 0
+    atualizarStatusConexaoSsePdv('connecting')
+    conectarFonteSsePdv()
+}
+
+function encerrarSsePdv() {
+    ssePdvAtivo = false
+    if (sseTimerReconexao !== null) {
+        clearTimeout(sseTimerReconexao)
+        sseTimerReconexao = null
+    }
+    if (sseTimerDebouncePedidos !== null) {
+        clearTimeout(sseTimerDebouncePedidos)
+        sseTimerDebouncePedidos = null
+    }
+    if (sseTimerDebounceMesas !== null) {
+        clearTimeout(sseTimerDebounceMesas)
+        sseTimerDebounceMesas = null
+    }
+    if (sseTimerDebounceCaixa !== null) {
+        clearTimeout(sseTimerDebounceCaixa)
+        sseTimerDebounceCaixa = null
+    }
+    if (sseTimerDebounceLoja !== null) {
+        clearTimeout(sseTimerDebounceLoja)
+        sseTimerDebounceLoja = null
+    }
+    pararFallbackPollingPdv()
+    fecharFonteSseAtual()
+}
+
+if (BTN_PDV_ALTERNAR_SOM) {
+    BTN_PDV_ALTERNAR_SOM.addEventListener('click', alternarSomPdv)
+}
+if (BTN_FECHAR_PDV_SSE_TOAST) {
+    BTN_FECHAR_PDV_SSE_TOAST.addEventListener('click', ocultarToastSsePdv)
+}
+if (BTN_PDV_RECARREGAR_COMANDA) {
+    BTN_PDV_RECARREGAR_COMANDA.addEventListener('click', () => {
+        ocultarBannerComandaAtualizadaPdv()
+        if (pedidoEmEdicaoId) {
+            abrirEditarPedidoPorId(pedidoEmEdicaoId, vistaRetornoComandaPdv)
+        }
+    })
+}
+if (typeof aoRenovarSessao === 'function') {
+    aoRenovarSessao(() => {
+        if (ssePdvAtivo) {
+            iniciarSsePdv()
+        }
+    })
+}
+if (typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', encerrarSsePdv)
+}
 
 verificarAcessoAdmin()
 })();

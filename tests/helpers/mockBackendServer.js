@@ -405,6 +405,8 @@ async function createMockBackendServer(initialOptions = {}) {
         sentWhatsApp: [],
         sentDispatches: [],
         sentTexts: [],
+        sseClients: new Set(),
+        sseSeq: 0,
         otpCooldowns: new Map(),
         lastOtpByPhone: {},
         deviceProfiles: [],
@@ -2458,6 +2460,34 @@ async function createMockBackendServer(initialOptions = {}) {
                     }
                 }
                 sendJson(res, 201, enriquecerPedido(novoPedido))
+                return
+            }
+
+            if (req.method === 'GET' && cleanPath === '/pedidos/stream') {
+                const authUser = requireAdmin()
+                if (!authUser) return
+                res.writeHead(200, {
+                    'Content-Type': 'text/event-stream; charset=utf-8',
+                    'Cache-Control': 'no-cache, no-transform',
+                    Connection: 'keep-alive',
+                    'X-Accel-Buffering': 'no',
+                })
+                if (typeof res.flushHeaders === 'function') res.flushHeaders()
+                const clientObj = { adminId: authUser.id, res }
+                state.sseClients.add(clientObj)
+                state.sseSeq += 1
+                res.write(`retry: 3000\n\n`)
+                res.write(
+                    `id: ${state.sseSeq}\nevent: connected\ndata: ${JSON.stringify({
+                        type: 'connected',
+                        printerOnline: Boolean(state.printerOnline),
+                        connectedCount: state.sseClients.size,
+                        timestamp: new Date().toISOString(),
+                    })}\n\n`
+                )
+                res.on('close', () => {
+                    state.sseClients.delete(clientObj)
+                })
                 return
             }
 
@@ -4923,12 +4953,47 @@ async function createMockBackendServer(initialOptions = {}) {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
     const { port } = server.address()
 
+    const emitSseEvent = (eventType, payload = {}) => {
+        state.sseSeq += 1
+        const safeData = {
+            type: eventType,
+            ...payload,
+            timestamp: payload.timestamp || new Date().toISOString(),
+        }
+        const frame = `id: ${state.sseSeq}\nevent: ${eventType}\ndata: ${JSON.stringify(safeData)}\n\n`
+        for (const client of Array.from(state.sseClients)) {
+            if (client.res.writableEnded) {
+                state.sseClients.delete(client)
+                continue
+            }
+            try {
+                client.res.write(frame)
+            } catch (_e) {
+                state.sseClients.delete(client)
+            }
+        }
+    }
+
+    const dropSseClients = () => {
+        for (const client of Array.from(state.sseClients)) {
+            try {
+                client.res.end()
+            } catch (_e) {
+                // noop
+            }
+            state.sseClients.delete(client)
+        }
+    }
+
     return {
         url: `http://127.0.0.1:${port}`,
         state,
         signJwt,
+        emitSseEvent,
+        dropSseClients,
         close: () =>
             new Promise((resolve) => {
+                dropSseClients()
                 if (typeof server.closeAllConnections === 'function') {
                     server.closeAllConnections()
                 }

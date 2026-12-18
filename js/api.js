@@ -367,6 +367,27 @@
     let expEmMemoria = null
     let timerRenovacao = null
     let promessaRenovacao = null
+    const ouvintesRenovacaoSessao = new Set()
+
+    function aoRenovarSessao(callback) {
+        if (typeof callback !== 'function') {
+            return () => {}
+        }
+        ouvintesRenovacaoSessao.add(callback)
+        return () => {
+            ouvintesRenovacaoSessao.delete(callback)
+        }
+    }
+
+    function notificarRenovacaoSessao(detalhes) {
+        for (const ouvinte of Array.from(ouvintesRenovacaoSessao)) {
+            try {
+                ouvinte(detalhes)
+            } catch (_erro) {
+                // Falha em ouvinte externo não deve afetar o fluxo de autenticação
+            }
+        }
+    }
 
     function limparChavesLegadasToken() {
         localStorage.removeItem(CHAVE_TOKEN)
@@ -742,6 +763,7 @@
                         usuario = dados.user
                     }
                     salvarSessao(novoToken, usuario)
+                    notificarRenovacaoSessao({ token: novoToken, usuario })
                     return {
                         ok: true,
                         status: response.status,
@@ -1216,6 +1238,7 @@
         tokenPertoDeExpirar,
         agendarRenovacaoAutomatica,
         cancelarRenovacaoAutomatica,
+        aoRenovarSessao,
         renovarToken,
         fazerLogout,
         montarHeaders,

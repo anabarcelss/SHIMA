@@ -5774,4 +5774,218 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.ok(cardsDestaques.length <= 6, `Aba Destaques deveria respeitar o limite salvo (6), obteve ${cardsDestaques.length}`)
         assert.ok(cardsDestaques[0].textContent.includes('Combo Frequente TFE30'), 'Combo Frequente TFE30 deveria liderar a aba Destaques')
     })
+
+    it('T-FE-31: SSE em tempo real no PDV atualiza Pedidos, Mesas, Caixa e status da loja sem clicar em Atualizar, protege comanda em edição e reconecta após queda', async () => {
+        mockServer.state.orders.length = 0
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.storeOpen = true
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(79)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin SSE TFE31',
+            cpf: cpfAdmin,
+            phone: '5527999997931',
+            role: 'admin',
+        })
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente Site SSE',
+            cpf: null,
+            phone: '27999113131',
+            role: 'user',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SSE TFE31' }) },
+        })
+        try {
+            // 1) Conecta automaticamente via SSE (cookie HttpOnly, sem token na URL) -> pílula "Ao vivo"
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvConexaoStatusPill')?.textContent.includes('Ao vivo'),
+                { timeoutMs: 2500 }
+            )
+            assert.equal(pdvPage.eventSources.length >= 1, true, 'PDV deve abrir EventSource em /pedidos/stream')
+            const esInicial = pdvPage.eventSources[0]
+            assert.equal(esInicial.withCredentials, true, 'EventSource deve enviar cookies HttpOnly via withCredentials: true')
+            assert.equal(esInicial.url.includes('token='), false, 'JWT nunca deve ir na query string da URL SSE')
+
+            // 2) Toggle de som persiste em localStorage['shima_pdv_som']
+            const btnSom = pdvPage.document.querySelector('#btnPdvAlternarSom')
+            assert.ok(btnSom, 'Barra superior do PDV deve conter #btnPdvAlternarSom')
+            await btnSom.click()
+            assert.equal(pdvPage.localStorage.getItem('shima_pdv_som'), 'off')
+            await btnSom.click()
+            assert.equal(pdvPage.localStorage.getItem('shima_pdv_som'), 'on')
+
+            // 3) Novo pedido chega pelo site -> emitSseEvent('order.created') atualiza tabela Pedidos automaticamente e mostra toast
+            const novoPedSiteId = mockServer.state.nextOrderId++
+            mockServer.state.orders.push({
+                id: novoPedSiteId,
+                customer_id: cliId,
+                order_items_id: 2,
+                total_amount: 38.0,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'pickup',
+                status: 'Confirmado',
+                origin: 'site',
+                payment_method: 'Dinheiro',
+                paid: true,
+                order_date: new Date().toISOString(),
+                order_items: [
+                    {
+                        id: 1,
+                        menu_item_id: 2,
+                        quantity: 1,
+                        unit_price: 38.0,
+                        subtotal: 38.0,
+                        menuItem: { id: 2, name: 'Yakisoba Clássico', price: 38.0, category: 'Yakisoba' },
+                    },
+                ],
+                unit_items: [],
+            })
+            mockServer.emitSseEvent('order.created', {
+                orderId: novoPedSiteId,
+                order_type: 'pickup',
+                origin: 'site',
+                customer_name: 'Cliente Site SSE',
+            })
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${novoPedSiteId}"]`)),
+                { timeoutMs: 2500 }
+            )
+            assert.equal(pdvPage.document.querySelector('#pdvSseToast').hidden, false, 'Chegada de pedido do site deve exibir #pdvSseToast')
+            assert.ok(pdvPage.document.querySelector('#pdvSseToastTexto').textContent.includes(`#${novoPedSiteId}`))
+
+            // 4) Na aba Mesas, cliente faz pedido na Mesa 03 via QR -> table.updated atualiza card automaticamente
+            await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+            await pdvPage.flushAsync(80)
+            const mesaPedId = mockServer.state.nextOrderId++
+            mockServer.state.orders.push({
+                id: mesaPedId,
+                customer_id: cliId,
+                order_items_id: 2,
+                total_amount: 38.0,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'dine_in',
+                table_number: '3',
+                status: 'Em preparo',
+                origin: 'site',
+                payment_method: 'Não confirmada',
+                paid: false,
+                order_date: new Date().toISOString(),
+                order_items: [
+                    {
+                        id: 1,
+                        menu_item_id: 2,
+                        quantity: 1,
+                        unit_price: 38.0,
+                        subtotal: 38.0,
+                        menuItem: { id: 2, name: 'Yakisoba Clássico', price: 38.0, category: 'Yakisoba' },
+                    },
+                ],
+                unit_items: [],
+            })
+            mockServer.emitSseEvent('table.updated', {
+                orderId: mesaPedId,
+                table_number: '3',
+                action: 'opened',
+            })
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="3"].is-occupied')),
+                { timeoutMs: 2500 }
+            )
+
+            // 5) Mudança externa de Caixa e status da loja atualiza badges automaticamente
+            const regId = mockServer.state.nextCashRegisterId++
+            mockServer.state.cashRegisters.push({
+                id: regId,
+                opened_by_id: adminId,
+                opened_by_name: 'Admin SSE TFE31',
+                status: 'open',
+                initial_balance: 150.0,
+                opened_at: new Date().toISOString(),
+            })
+            mockServer.state.cashMovements.push({
+                id: mockServer.state.nextCashMovementId++,
+                cash_register_id: regId,
+                type: 'initial',
+                direction: 'in',
+                amount: 150.0,
+                payment_method: 'Dinheiro',
+                description: 'SALDO INICIAL',
+                is_reversed: false,
+            })
+            mockServer.state.storeOpen = false
+            mockServer.emitSseEvent('cash_register.updated', { cashRegisterId: regId, action: 'open' })
+            mockServer.emitSseEvent('store.status', { is_open: false })
+            await pdvPage.waitFor(
+                () =>
+                    pdvPage.document.querySelector('#btnPdvCaixaStatusPill').textContent.includes('Caixa Aberto') &&
+                    pdvPage.document.querySelector('#pdvStatusLojaBadge').textContent.includes('Fechado'),
+                { timeoutMs: 2500 }
+            )
+
+            // 6) Proteção em edição: abrir Mesa 03 em #pdvViewComanda, servidor adiciona item em mesaPedId -> NÃO sobrescreve, exibe banner com botão Recarregar
+            await pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="3"] .btn-novo-pedido-mesa').click()
+            await pdvPage.flushAsync(100)
+            assert.equal(pdvPage.document.querySelector('#pdvViewComanda').hidden, false)
+            assert.equal(pdvPage.document.querySelector('#pdvBannerComandaAtualizada').hidden, true)
+
+            const pedMesaRef = mockServer.state.orders.find((o) => o.id === mesaPedId)
+            pedMesaRef.total_amount = 67.5
+            pedMesaRef.order_items.push({
+                id: 2,
+                menu_item_id: 3,
+                quantity: 1,
+                unit_price: 29.5,
+                subtotal: 29.5,
+                menuItem: { id: 3, name: 'Temaki Salmão', price: 29.5, category: 'Temaki' },
+            })
+            mockServer.emitSseEvent('order.updated', {
+                orderId: mesaPedId,
+                order_type: 'dine_in',
+                table_number: '3',
+                action: 'updated',
+            })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvBannerComandaAtualizada').hidden === false,
+                { timeoutMs: 2500 }
+            )
+            // Total na tela ainda deve ser R$ 38,00 (não sobrescreveu o que o operador estava vendo!)
+            assert.ok(pdvPage.document.querySelector('#pdvTotalPreview').textContent.includes('38,00'))
+
+            // Clicar em "Recarregar comanda" busca os dados atualizados (R$ 67,50) e oculta o banner
+            await pdvPage.document.querySelector('#btnPdvRecarregarComanda').click()
+            await pdvPage.waitFor(
+                () =>
+                    pdvPage.document.querySelector('#pdvTotalPreview').textContent.includes('67,50') &&
+                    pdvPage.document.querySelector('#pdvBannerComandaAtualizada').hidden === true,
+                { timeoutMs: 2500 }
+            )
+
+            // 7) Queda simulada do SSE muda pílula para Reconectando... e volta para Ao vivo após reconectar
+            mockServer.dropSseClients()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvConexaoStatusPill').textContent.includes('Reconectando'),
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvConexaoStatusPill').textContent.includes('Ao vivo'),
+                { timeoutMs: 3500 }
+            )
+
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            pdvPage.closeEventSources()
+        }
+    })
 })

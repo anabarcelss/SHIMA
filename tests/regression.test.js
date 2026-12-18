@@ -4117,4 +4117,77 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(pdvJs.includes('withCredentials: true'), 'EventSource deve usar withCredentials: true')
         assert.ok(pdvJs.includes('30000'), 'js/pdv.js deve manter fallback leve de 30s quando SSE estiver offline')
     })
+
+    it('REG-074: quando o cookie HttpOnly de 15 min expira no PDV (401 em /pedidos/stream), reconexão SSE aciona POST /refresh automaticamente e volta para Ao vivo', async () => {
+        const cpfAdmin = gerarCpfValido(74)
+        const adminId = mockServer.state.nextId++
+        const phoneAdmin = '27999007474'
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG074 SSE Refresh',
+            password: 'SenhaAdminReg074!',
+            cpf: cpfAdmin,
+            phone: phoneAdmin,
+            role: 'admin',
+        })
+
+        // Login real no mockServer para obter cookies HttpOnly válidos (access + refresh)
+        const loginRes = await fetch(`${mockServer.url}/login`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ cpf: cpfAdmin, password: 'SenhaAdminReg074!' }),
+        })
+        assert.equal(loginRes.status, 200)
+        const cookieJar = new Map()
+        const setCookies = typeof loginRes.headers.getSetCookie === 'function'
+            ? loginRes.headers.getSetCookie()
+            : []
+        for (const rawCookie of setCookies) {
+            const firstPair = String(rawCookie || '').split(';')[0]
+            const eqIdx = firstPair.indexOf('=')
+            if (eqIdx > 0) {
+                cookieJar.set(firstPair.slice(0, eqIdx).trim(), firstPair.slice(eqIdx + 1).trim())
+            }
+        }
+        assert.ok(cookieJar.get('shima_access_token'), 'Login deve emitir cookie shima_access_token')
+        assert.ok(cookieJar.get('shima_refresh_token'), 'Login deve emitir cookie shima_refresh_token')
+
+        // Abre pdv.html como navegação direta a partir de admin.html (somente cookie HttpOnly, sem JWT em memória)
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            cookieJar,
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG074 SSE Refresh' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvConexaoStatusPill')?.textContent.includes('Ao vivo'),
+                { timeoutMs: 2500 }
+            )
+
+            // Simula expiração do access token de 15 min mantendo o refresh token válido
+            cookieJar.set('shima_access_token', 'expired.invalid.jwt')
+            mockServer.dropSseClients()
+
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvConexaoStatusPill')?.textContent.includes('Reconectando'),
+                { timeoutMs: 2500 }
+            )
+
+            // Deve acionar POST /refresh automaticamente na reconexão e voltar para Ao vivo
+            const voltouAoVivo = await pdvPage.waitFor(
+                () =>
+                    pdvPage.document.querySelector('#pdvConexaoStatusPill')?.textContent.includes('Ao vivo') &&
+                    cookieJar.get('shima_access_token') !== 'expired.invalid.jwt',
+                { timeoutMs: 4500 }
+            )
+            assert.equal(voltouAoVivo, true, 'PDV deve renovar o cookie via POST /refresh e retornar para Ao vivo após 401 no SSE')
+            assert.ok(
+                pdvPage.fetchCalls.some((c) => c.init && c.init.method === 'POST' && String(c.url || '').includes('/refresh')),
+                'Reconexão SSE após falha consecutiva deve acionar POST /refresh'
+            )
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            pdvPage.closeEventSources()
+        }
+    })
 })

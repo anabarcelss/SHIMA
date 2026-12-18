@@ -5817,6 +5817,7 @@ const SSE_BACKOFF_MAX_MS = 15000
 
 let ssePdvFonte = null
 let ssePdvAtivo = false
+let sseRenovacaoEmAndamento = false
 let sseTentativasReconexao = 0
 let sseTimerReconexao = null
 let sseTimerFallback = null
@@ -6115,13 +6116,31 @@ function fecharFonteSseAtual() {
 function agendarReconexaoSsePdv() {
     if (!ssePdvAtivo) return
     if (sseTimerReconexao !== null) return
+    const tentativaAtual = sseTentativasReconexao
     const atraso = Math.min(
         SSE_BACKOFF_MAX_MS,
-        SSE_BACKOFF_INICIAL_MS * Math.pow(2, Math.min(sseTentativasReconexao, 5))
+        SSE_BACKOFF_INICIAL_MS * Math.pow(2, Math.min(tentativaAtual, 5))
     )
     sseTentativasReconexao += 1
-    sseTimerReconexao = setTimeout(() => {
+    sseTimerReconexao = setTimeout(async () => {
         sseTimerReconexao = null
+        if (!ssePdvAtivo) return
+        // Em falhas consecutivas (ex.: cookie HttpOnly de 15 min expirado gerando 401 no stream), renova a sessão antes de reconectar
+        const deveTentarRefresh = tentativaAtual === 1 || (tentativaAtual > 1 && tentativaAtual % 4 === 0)
+        if (deveTentarRefresh && !sseRenovacaoEmAndamento && typeof renovarToken === 'function') {
+            sseRenovacaoEmAndamento = true
+            try {
+                const renovado = await renovarToken()
+                if (renovado && renovado.ok) {
+                    // aoRenovarSessao já aciona iniciarSsePdv() com o cookie renovado
+                    return
+                }
+            } catch (_erro) {
+                // noop
+            } finally {
+                sseRenovacaoEmAndamento = false
+            }
+        }
         if (!ssePdvAtivo) return
         conectarFonteSsePdv()
     }, atraso)

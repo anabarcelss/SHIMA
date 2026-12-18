@@ -4258,4 +4258,46 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(pdvCss.includes('.printer-pill'), 'css/pdv.css deve estilizar .printer-pill')
         assert.ok(pdvCss.includes('.is-highlight-sse'), 'css/pdv.css deve estilizar .is-highlight-sse')
     })
+
+    it('REG-076: estrutura e estilos de UX/UI avançada do PDV mantêm cluster de status, KPIs, badges vivos, estados vazios acionáveis, prefers-reduced-motion e zero style=/innerHTML/window.confirm', () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false, 'html/pdv.html não pode conter atributos style= inline')
+        for (const token of [
+            'class="pdv-status-cluster"',
+            'id="pdvPedidosKpiStrip"',
+            'id="pdvKpiEmAndamento"',
+            'id="pdvKpiAPagar"',
+            'id="pdvKpiEmRota"',
+            'id="pdvKpiFaturamento"',
+            'id="btnPdvFiltroNaoPagos"',
+            'id="pdvNavBadgePedidos"',
+            'id="pdvNavBadgeMesas"',
+            'id="btnLimparBuscaItemPdv"',
+        ]) {
+            assert.ok(pdvHtml.includes(token), `html/pdv.html deve conter ${token}`)
+        }
+
+        for (const cssToken of [
+            '.pdv-status-cluster',
+            '.pdv-kpi-strip',
+            '.pdv-kpi-card',
+            '.ribbon-btn__badge',
+            '.filter-pill__count',
+            '.pdv-empty-state',
+            '.btn-abrir-catalogo-vazio',
+            '@media (prefers-reduced-motion: reduce)',
+        ]) {
+            assert.ok(pdvCss.includes(cssToken), `css/pdv.css deve conter ${cssToken}`)
+        }
+
+        assert.ok(pdvJs.includes("'dblclick'"), 'js/pdv.js deve suportar duplo clique na linha da tabela de pedidos')
+        assert.ok(pdvJs.includes('btnPdvLimparFiltrosTabela'), 'js/pdv.js deve renderizar botão #btnPdvLimparFiltrosTabela no estado vazio filtrado')
+        assert.ok(pdvJs.includes('btn-abrir-catalogo-vazio'), 'js/pdv.js deve renderizar botão acionável .btn-abrir-catalogo-vazio na comanda vazia')
+        assert.equal(/\.innerHTML\b/.test(pdvJs), false, 'js/pdv.js não pode usar innerHTML')
+        assert.equal(/\bcreateElementNS\s*\(/.test(pdvJs), false, 'js/pdv.js não pode usar createElementNS')
+        assert.equal(/\bwindow\.confirm\s*\(/.test(pdvJs), false, 'js/pdv.js não pode usar window.confirm')
+    })
 })

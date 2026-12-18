@@ -6271,4 +6271,216 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             pdvPage.closeEventSources()
         }
     })
+
+    it('T-FE-34: UX e UI avançadas do PDV — cluster de status, faixa de KPIs com filtro A pagar, contadores vivos, duplo clique na linha, estados vazios acionáveis e limpeza de busca na comanda', async () => {
+        mockServer.state.orders.length = 0
+
+        const cpfAdmin = gerarCpfValido(91)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin UX PDV 34',
+            password: 'SenhaAdminUx34!',
+            cpf: cpfAdmin,
+            phone: '27999110034',
+            role: 'admin',
+        })
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente KPI PDV',
+            password: null,
+            cpf: null,
+            phone: '27998880034',
+            role: 'user',
+        })
+
+        const agoraIso = new Date().toISOString()
+        const orderAId = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: orderAId,
+            customer_id: cliId,
+            order_items_id: 2,
+            total_amount: 48.0,
+            delivery_fee: 10.0,
+            discount_amount: 0,
+            order_type: 'delivery',
+            status: 'Em preparo',
+            origin: 'site',
+            payment_method: 'Pix',
+            paid: false,
+            order_date: agoraIso,
+            order_items: [
+                {
+                    id: 1,
+                    menu_item_id: 2,
+                    quantity: 1,
+                    unit_price: 38.0,
+                    subtotal: 38.0,
+                    menuItem: { id: 2, name: 'Yakisoba Clássico', price: 38.0, category: 'Yakisoba' },
+                },
+            ],
+            unit_items: [],
+        })
+        const orderBId = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: orderBId,
+            customer_id: cliId,
+            order_items_id: 2,
+            total_amount: 76.0,
+            delivery_fee: 0,
+            discount_amount: 0,
+            order_type: 'delivery',
+            status: 'Saiu para entrega',
+            origin: 'pdv',
+            payment_method: 'Pix',
+            paid: true,
+            order_date: agoraIso,
+            order_items: [
+                {
+                    id: 2,
+                    menu_item_id: 2,
+                    quantity: 2,
+                    unit_price: 38.0,
+                    subtotal: 76.0,
+                    menuItem: { id: 2, name: 'Yakisoba Clássico', price: 38.0, category: 'Yakisoba' },
+                },
+            ],
+            unit_items: [],
+        })
+        const orderMesaId = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: orderMesaId,
+            customer_id: cliId,
+            order_items_id: 2,
+            total_amount: 38.0,
+            delivery_fee: 0,
+            discount_amount: 0,
+            order_type: 'dine_in',
+            table_number: '2',
+            status: 'Em preparo',
+            origin: 'pdv',
+            payment_method: 'Não confirmada',
+            paid: false,
+            order_date: agoraIso,
+            order_items: [
+                {
+                    id: 3,
+                    menu_item_id: 2,
+                    quantity: 1,
+                    unit_price: 38.0,
+                    subtotal: 38.0,
+                    menuItem: { id: 2, name: 'Yakisoba Clássico', price: 38.0, category: 'Yakisoba' },
+                },
+            ],
+            unit_items: [],
+        })
+
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin UX PDV 34' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelectorAll('#pdvPedidosTabelaBody tr[data-order-id]').length === 3,
+                { timeoutMs: 3000 }
+            )
+
+            // 1) Cluster de status na topbar agrupa Conexão, Impressora e Som
+            const cluster = pdvPage.document.querySelector('.pdv-status-cluster')
+            assert.ok(cluster, 'Topbar do PDV deve agrupar indicadores em .pdv-status-cluster')
+            assert.ok(cluster.querySelector('#pdvConexaoStatusPill'), '.pdv-status-cluster deve conter #pdvConexaoStatusPill')
+            assert.ok(cluster.querySelector('#pdvImpressoraStatusPill'), '.pdv-status-cluster deve conter #pdvImpressoraStatusPill')
+            assert.ok(cluster.querySelector('#btnPdvAlternarSom'), '.pdv-status-cluster deve conter #btnPdvAlternarSom')
+
+            // 2) Faixa de KPIs, contadores nas pílulas e badges vivos nas abas da Ribbon
+            assert.ok(pdvPage.document.querySelector('#pdvPedidosKpiStrip'), 'PDV deve exibir #pdvPedidosKpiStrip')
+            assert.equal(pdvPage.document.querySelector('#pdvKpiEmAndamento').textContent.trim(), '3')
+            assert.equal(pdvPage.document.querySelector('#pdvKpiAPagar').textContent.trim(), '2')
+            assert.equal(pdvPage.document.querySelector('#pdvKpiEmRota').textContent.trim(), '1')
+            assert.ok(pdvPage.document.querySelector('#pdvKpiFaturamento').textContent.includes('162,00'))
+
+            const pillsStatus = pdvPage.document.querySelectorAll('#pdvFiltrosStatus .filter-pill')
+            const pillPreparo = pillsStatus.find((b) => b.getAttribute('data-status') === 'Em preparo')
+            const pillRota = pillsStatus.find((b) => b.getAttribute('data-status') === 'Saiu para entrega')
+            assert.ok(pillPreparo && pillPreparo.textContent.includes('2'), 'Pílula Em preparo deve exibir contador 2')
+            assert.ok(pillRota && pillRota.textContent.includes('1'), 'Pílula Em Rota deve exibir contador 1')
+
+            const badgePedidos = pdvPage.document.querySelector('#pdvNavBadgePedidos')
+            const badgeMesas = pdvPage.document.querySelector('#pdvNavBadgeMesas')
+            assert.ok(badgePedidos && badgePedidos.hidden === false && badgePedidos.textContent.trim() === '3')
+            assert.ok(badgeMesas && badgeMesas.hidden === false && badgeMesas.textContent.trim() === '1')
+
+            // 3) Filtro 1-clique "A pagar" e estado vazio acionável com "Limpar filtros"
+            const btnFiltroNaoPagos = pdvPage.document.querySelector('#btnPdvFiltroNaoPagos')
+            assert.ok(btnFiltroNaoPagos, 'KPI A pagar deve ser um botão clicável #btnPdvFiltroNaoPagos')
+            await btnFiltroNaoPagos.click()
+            assert.equal(btnFiltroNaoPagos.getAttribute('aria-pressed'), 'true')
+            assert.equal(btnFiltroNaoPagos.classList.contains('is-active'), true)
+            const linhasNaoPagas = pdvPage.document.querySelectorAll('#pdvPedidosTabelaBody tr[data-order-id]')
+            assert.equal(linhasNaoPagas.length, 2, 'Filtro A pagar deve isolar apenas os 2 pedidos não pagos')
+
+            await pdvPage.setInput('#pdvPedidosBusca', 'busca_inexistente_pdv_999')
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector('#btnPdvLimparFiltrosTabela')),
+                { timeoutMs: 2500 }
+            )
+            const btnLimparFiltros = pdvPage.document.querySelector('#btnPdvLimparFiltrosTabela')
+            assert.ok(btnLimparFiltros && btnLimparFiltros.textContent.includes('Limpar filtros'))
+            await btnLimparFiltros.click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelectorAll('#pdvPedidosTabelaBody tr[data-order-id]').length === 3,
+                { timeoutMs: 2500 }
+            )
+            assert.equal(pdvPage.document.querySelector('#pdvPedidosBusca').value, '')
+            assert.equal(pdvPage.document.querySelector('#btnLimparBuscaPdv').hidden, true)
+            assert.equal(btnFiltroNaoPagos.getAttribute('aria-pressed'), 'false')
+
+            // 4) Duplo clique na linha da tabela abre diretamente a edição da comanda
+            const rowA = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${orderAId}"]`)
+            assert.ok(rowA)
+            await rowA.dispatchEvent({ type: 'dblclick', target: rowA })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvViewComanda')?.hidden === false,
+                { timeoutMs: 2000 }
+            )
+            assert.ok(pdvPage.document.querySelector('#pdvNumeroPedidoHeader').textContent.includes(`#${orderAId}`))
+
+            // 5) Estado vazio acionável na Comanda + botão limpar busca de produto (#btnLimparBuscaItemPdv)
+            await pdvPage.document.querySelector('#btnVoltarComandaTopo').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(40)
+
+            assert.ok(pdvPage.document.querySelector('#pdvListaComanda .pdv-empty-text'))
+            const btnAbrirCatVazio = pdvPage.document.querySelector('#pdvListaComanda .btn-abrir-catalogo-vazio')
+            assert.ok(btnAbrirCatVazio, 'Comanda vazia deve exibir botão acionável .btn-abrir-catalogo-vazio')
+            await btnAbrirCatVazio.click()
+            assert.equal(pdvPage.document.querySelector('#pdvPopoverProdutos').hidden, false)
+
+            const btnLimparItem = pdvPage.document.querySelector('#btnLimparBuscaItemPdv')
+            assert.ok(btnLimparItem, 'Busca de produto na comanda deve possuir #btnLimparBuscaItemPdv')
+            assert.equal(btnLimparItem.hidden, true)
+            await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+            assert.equal(btnLimparItem.hidden, false)
+            await btnLimparItem.click()
+            assert.equal(pdvPage.document.querySelector('#pdvBuscaItem').value, '')
+            assert.equal(btnLimparItem.hidden, true)
+
+            // 6) Aba Mesas preserva badge vivo de mesas ocupadas e zero innerHTML
+            await pdvPage.document.querySelector('#btnVoltarComandaTopo').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector('#pdvMesasGrid [data-mesa="2"]')),
+                { timeoutMs: 2500 }
+            )
+            assert.equal(pdvPage.document.querySelector('#pdvNavBadgeMesas').textContent.trim(), '1')
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            pdvPage.closeEventSources()
+        }
+    })
 })

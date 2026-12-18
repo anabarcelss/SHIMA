@@ -60,8 +60,15 @@ const BTN_DROP_PDV_TEMA = document.querySelector('#btnDropPdvTema')
 const BTN_DROP_PDV_ADMIN = document.querySelector('#btnDropPdvAdmin')
 const BTN_PDV_EDITAR_PEDIDO_F6 = document.querySelector('#btnPdvEditarPedidoF6')
 const BTN_PDV_NOVO_PEDIDO_F2 = document.querySelector('#btnPdvNovoPedidoF2')
+const PDV_NAV_BADGE_PEDIDOS = document.querySelector('#pdvNavBadgePedidos')
+const PDV_NAV_BADGE_MESAS = document.querySelector('#pdvNavBadgeMesas')
 
 const PDV_VIEW_PEDIDOS = document.querySelector('#pdvViewPedidos')
+const PDV_KPI_EM_ANDAMENTO = document.querySelector('#pdvKpiEmAndamento')
+const PDV_KPI_A_PAGAR = document.querySelector('#pdvKpiAPagar')
+const PDV_KPI_EM_ROTA = document.querySelector('#pdvKpiEmRota')
+const PDV_KPI_FATURAMENTO = document.querySelector('#pdvKpiFaturamento')
+const BTN_PDV_FILTRO_NAO_PAGOS = document.querySelector('#btnPdvFiltroNaoPagos')
 const PDV_PEDIDOS_PERIODO_BADGE = document.querySelector('#pdvPedidosPeriodoBadge')
 const PDV_PERIODO_SELECT = document.querySelector('#pdvPeriodoSelect')
 const PDV_HORAS_INPUT = document.querySelector('#pdvHorasInput')
@@ -166,6 +173,7 @@ const PDV_NUMERO_PEDIDO_HEADER = document.querySelector('#pdvNumeroPedidoHeader'
 const PDV_BADGE_PAGO_HEADER = document.querySelector('#pdvBadgePagoHeader')
 const PDV_HORA_INICIO_COMANDA = document.querySelector('#pdvHoraInicioComanda')
 const PDV_BUSCA_ITEM = document.querySelector('#pdvBuscaItem')
+const BTN_LIMPAR_BUSCA_ITEM_PDV = document.querySelector('#btnLimparBuscaItemPdv')
 const BTN_PDV_PRODUTOS_F3 = document.querySelector('#btnPdvProdutosF3')
 const PDV_POPOVER_PRODUTOS = document.querySelector('#pdvPopoverProdutos')
 const BTN_FECHAR_POPOVER_PRODUTOS = document.querySelector('#btnFecharPopoverProdutos')
@@ -422,6 +430,7 @@ const LIMITE_PEDIDOS_POR_PAGINA = 12
 let timerBuscaPedidosLista = null
 let filtroTipoPedidoPdv = ''
 let filtroStatusPedidoPdv = ''
+let filtroApenasNaoPagosPdv = false
 const pedidosSelecionadosLote = new Set()
 let acaoListaEmAndamento = false
 const imprimindoMesaIdsPdv = new Set()
@@ -1017,9 +1026,23 @@ function renderizarComandaPdv() {
     }
 
     if (comandaPdvItens.length === 0) {
-        PDV_LISTA_COMANDA.appendChild(
+        const emptyBox = document.createElement('div')
+        emptyBox.className = 'pdv-empty-state pdv-empty-state--comanda'
+        emptyBox.appendChild(
             criarTexto('p', 'Nenhum item adicionado à comanda. Clique em Produtos (F3) ou digite na busca.', 'pdv-empty-text')
         )
+        const btnAbrirCatalogo = criarTexto('button', 'Abrir Catálogo (F3)', 'btn-secondary-solid btn-abrir-catalogo-vazio')
+        btnAbrirCatalogo.type = 'button'
+        btnAbrirCatalogo.disabled = pedidoPdvBloqueado
+        btnAbrirCatalogo.addEventListener('click', () => {
+            if (pedidoPdvBloqueado) return
+            abrirPopoverProdutosPdv()
+            if (PDV_BUSCA_ITEM && typeof PDV_BUSCA_ITEM.focus === 'function') {
+                PDV_BUSCA_ITEM.focus()
+            }
+        })
+        emptyBox.appendChild(btnAbrirCatalogo)
+        PDV_LISTA_COMANDA.appendChild(emptyBox)
         atualizarPreviewTotalPdv()
         sincronizarRascunhoComandaAtualPdv()
         return
@@ -2809,6 +2832,7 @@ function resetarComandaPdv() {
         if (PDV_EXIBICAO_COMPLETA) PDV_EXIBICAO_COMPLETA.checked = true
         if (PDV_DIVIDIR_PESSOAS) PDV_DIVIDIR_PESSOAS.value = '1'
         if (PDV_BUSCA_ITEM) PDV_BUSCA_ITEM.value = ''
+        atualizarBotaoLimparBuscaItemPdv()
         if (PDV_BUSCA_CLIENTE) PDV_BUSCA_CLIENTE.value = ''
         if (PDV_RESULTADOS_CLIENTE) {
             PDV_RESULTADOS_CLIENTE.replaceChildren()
@@ -3303,8 +3327,26 @@ if (BTN_PDV_PRODUTOS_F3) {
 if (BTN_FECHAR_POPOVER_PRODUTOS) {
     BTN_FECHAR_POPOVER_PRODUTOS.addEventListener('click', fecharPopoverProdutosPdv)
 }
+function atualizarBotaoLimparBuscaItemPdv() {
+    if (!BTN_LIMPAR_BUSCA_ITEM_PDV) return
+    BTN_LIMPAR_BUSCA_ITEM_PDV.hidden = !lerTexto(PDV_BUSCA_ITEM)
+}
+
 if (PDV_BUSCA_ITEM) {
     PDV_BUSCA_ITEM.addEventListener('input', () => {
+        atualizarBotaoLimparBuscaItemPdv()
+        abrirPopoverProdutosPdv()
+    })
+}
+if (BTN_LIMPAR_BUSCA_ITEM_PDV) {
+    BTN_LIMPAR_BUSCA_ITEM_PDV.addEventListener('click', () => {
+        if (PDV_BUSCA_ITEM) {
+            PDV_BUSCA_ITEM.value = ''
+            if (typeof PDV_BUSCA_ITEM.focus === 'function') {
+                PDV_BUSCA_ITEM.focus()
+            }
+        }
+        atualizarBotaoLimparBuscaItemPdv()
         abrirPopoverProdutosPdv()
     })
 }
@@ -3971,6 +4013,105 @@ function calcularSlaPedido(order) {
     return { texto: formatarDuracaoCurta(minutos), classe: 'sla-badge sla-badge--ok' }
 }
 
+function atualizarEstadoBotaoFiltroNaoPagosPdv() {
+    if (!BTN_PDV_FILTRO_NAO_PAGOS) return
+    BTN_PDV_FILTRO_NAO_PAGOS.classList.toggle('is-active', filtroApenasNaoPagosPdv)
+    BTN_PDV_FILTRO_NAO_PAGOS.setAttribute('aria-pressed', filtroApenasNaoPagosPdv ? 'true' : 'false')
+}
+
+function temFiltroAtivoPedidosPdv() {
+    return Boolean(lerTexto(PDV_PEDIDOS_BUSCA) || filtroTipoPedidoPdv || filtroStatusPedidoPdv || filtroApenasNaoPagosPdv)
+}
+
+function limparTodosFiltrosPedidosPdv() {
+    if (timerBuscaPedidosLista) {
+        clearTimeout(timerBuscaPedidosLista)
+        timerBuscaPedidosLista = null
+    }
+    if (PDV_PEDIDOS_BUSCA) {
+        PDV_PEDIDOS_BUSCA.value = ''
+    }
+    if (BTN_LIMPAR_BUSCA_PDV) {
+        BTN_LIMPAR_BUSCA_PDV.hidden = true
+    }
+    filtroTipoPedidoPdv = ''
+    filtroStatusPedidoPdv = ''
+    filtroApenasNaoPagosPdv = false
+    paginaPedidosAtual = 1
+    atualizarEstadoBotaoFiltroNaoPagosPdv()
+
+    if (PDV_FILTROS_TIPO) {
+        for (const btn of PDV_FILTROS_TIPO.querySelectorAll('.filter-pill')) {
+            btn.classList.toggle('is-active', (btn.getAttribute('data-tipo') || '') === '')
+        }
+    }
+    if (PDV_FILTROS_STATUS) {
+        for (const btn of PDV_FILTROS_STATUS.querySelectorAll('.filter-pill')) {
+            btn.classList.toggle('is-active', (btn.getAttribute('data-status') || '') === '')
+        }
+    }
+    carregarPedidosDoDia()
+}
+
+function atualizarIndicadoresOperacionaisPedidosPdv() {
+    const rascunhos = lerRascunhosPdv()
+    const pedidosReais = Array.isArray(pedidosListaCache) ? pedidosListaCache : []
+    let emAndamento = 0
+    let aPagar = 0
+    let emRota = 0
+    let faturamentoAtivo = 0
+    const contagemPorStatus = { 'Não Confirmado': rascunhos.length }
+    const mesasOcupadasSet = new Set()
+
+    for (const o of pedidosReais) {
+        const st = String(o.status || 'Em preparo')
+        contagemPorStatus[st] = (contagemPorStatus[st] || 0) + 1
+        if (st !== 'Entregue' && st !== 'Cancelado') {
+            emAndamento += 1
+        }
+        if (st !== 'Cancelado') {
+            faturamentoAtivo += Number(o.total_amount || 0)
+            if (o.paid !== true) {
+                aPagar += 1
+            }
+            if (o.order_type === 'dine_in' && o.paid !== true && Number(o.table_number || 0) > 0) {
+                mesasOcupadasSet.add(String(Number(o.table_number)))
+            }
+        }
+        if (st === 'Saiu para entrega') {
+            emRota += 1
+        }
+    }
+
+    if (PDV_KPI_EM_ANDAMENTO) PDV_KPI_EM_ANDAMENTO.textContent = String(emAndamento)
+    if (PDV_KPI_A_PAGAR) PDV_KPI_A_PAGAR.textContent = String(aPagar)
+    if (PDV_KPI_EM_ROTA) PDV_KPI_EM_ROTA.textContent = String(emRota)
+    if (PDV_KPI_FATURAMENTO) PDV_KPI_FATURAMENTO.textContent = formatarMoeda(faturamentoAtivo)
+
+    if (PDV_NAV_BADGE_PEDIDOS) {
+        PDV_NAV_BADGE_PEDIDOS.textContent = String(emAndamento)
+        PDV_NAV_BADGE_PEDIDOS.hidden = emAndamento <= 0
+    }
+    if (PDV_NAV_BADGE_MESAS && mesasCachePdv.length === 0) {
+        PDV_NAV_BADGE_MESAS.textContent = String(mesasOcupadasSet.size)
+        PDV_NAV_BADGE_MESAS.hidden = mesasOcupadasSet.size <= 0
+    }
+
+    if (PDV_FILTROS_STATUS) {
+        const totalTodos = rascunhos.length + pedidosReais.length
+        for (const btn of PDV_FILTROS_STATUS.querySelectorAll('.filter-pill')) {
+            if (!btn.dataset.baseLabel) {
+                btn.dataset.baseLabel = btn.textContent.trim()
+            }
+            const st = btn.getAttribute('data-status') || ''
+            const qtd = st === '' ? totalTodos : Number(contagemPorStatus[st] || 0)
+            const badge = criarTexto('span', String(qtd), 'filter-pill__count order-money')
+            btn.textContent = ''
+            btn.replaceChildren(document.createTextNode(`${btn.dataset.baseLabel} `), badge)
+        }
+    }
+}
+
 function obterPedidosFiltradosPdv() {
     const termoBusca = lerTexto(PDV_PEDIDOS_BUSCA).toLowerCase()
     const rascunhosMapeados = lerRascunhosPdv()
@@ -3981,6 +4122,11 @@ function obterPedidosFiltradosPdv() {
     return combinados.filter((order) => {
         if (order.is_draft && termoBusca) {
             if (!String(order._draftSearchText || '').includes(termoBusca)) return false
+        }
+        if (filtroApenasNaoPagosPdv) {
+            if (order.is_draft || order.paid === true || String(order.status || '') === 'Cancelado') {
+                return false
+            }
         }
         if (filtroTipoPedidoPdv) {
             const tipo = order.order_type || 'delivery'
@@ -4013,6 +4159,7 @@ function atualizarBotoesAcaoPedidoLista() {
 function renderizarTabelaPedidosDoDia() {
     if (!PDV_PEDIDOS_TABELA_BODY) return
     PDV_PEDIDOS_TABELA_BODY.replaceChildren()
+    atualizarIndicadoresOperacionaisPedidosPdv()
 
     const idsAtivos = new Set(pedidosListaCache.map((o) => Number(o.id)))
     for (const idLote of Array.from(pedidosSelecionadosLote)) {
@@ -4057,7 +4204,19 @@ function renderizarTabelaPedidosDoDia() {
         const trVazio = document.createElement('tr')
         const tdVazio = document.createElement('td')
         tdVazio.setAttribute('colspan', '10')
-        tdVazio.textContent = 'Nenhum pedido encontrado para os filtros selecionados.'
+        const boxVazio = document.createElement('div')
+        boxVazio.className = 'pdv-empty-state'
+        boxVazio.appendChild(
+            criarTexto('p', 'Nenhum pedido encontrado para os filtros selecionados.', 'pdv-empty-state__text')
+        )
+        if (temFiltroAtivoPedidosPdv()) {
+            const btnLimpar = criarTexto('button', 'Limpar filtros', 'btn-secondary-solid btn-limpar-filtros-pdv')
+            btnLimpar.type = 'button'
+            btnLimpar.setAttribute('id', 'btnPdvLimparFiltrosTabela')
+            btnLimpar.addEventListener('click', limparTodosFiltrosPedidosPdv)
+            boxVazio.appendChild(btnLimpar)
+        }
+        tdVazio.appendChild(boxVazio)
         trVazio.appendChild(tdVazio)
         PDV_PEDIDOS_TABELA_BODY.appendChild(trVazio)
         pedidoSelecionadoListaId = null
@@ -4154,6 +4313,11 @@ function renderizarTabelaPedidosDoDia() {
             pedidoSelecionadoListaId = ehRascunho ? oid : orderIdNum
             renderizarTabelaPedidosDoDia()
             atualizarBotoesAcaoPedidoLista()
+        })
+        tr.addEventListener('dblclick', () => {
+            pedidoSelecionadoListaId = ehRascunho ? oid : orderIdNum
+            atualizarBotoesAcaoPedidoLista()
+            abrirEditarPedidoSelecionado()
         })
         PDV_PEDIDOS_TABELA_BODY.appendChild(tr)
     }
@@ -5000,6 +5164,10 @@ async function fecharCaixaPdv() {
 }
 
 function atualizarContadoresMesasPdv(qtdOcupadas, qtdLivres) {
+    if (PDV_NAV_BADGE_MESAS) {
+        PDV_NAV_BADGE_MESAS.textContent = String(qtdOcupadas)
+        PDV_NAV_BADGE_MESAS.hidden = qtdOcupadas <= 0
+    }
     if (!PDV_MESAS_FILTROS) return
     const botoes = PDV_MESAS_FILTROS.querySelectorAll('.filter-pill')
     const total = qtdOcupadas + qtdLivres
@@ -5453,6 +5621,14 @@ if (PDV_PERIODO_SELECT) {
 }
 if (BTN_PDV_ATUALIZAR_PEDIDOS) {
     BTN_PDV_ATUALIZAR_PEDIDOS.addEventListener('click', carregarPedidosDoDia)
+}
+if (BTN_PDV_FILTRO_NAO_PAGOS) {
+    BTN_PDV_FILTRO_NAO_PAGOS.addEventListener('click', () => {
+        filtroApenasNaoPagosPdv = !filtroApenasNaoPagosPdv
+        atualizarEstadoBotaoFiltroNaoPagosPdv()
+        paginaPedidosAtual = 1
+        renderizarTabelaPedidosDoDia()
+    })
 }
 if (PDV_FILTROS_TIPO) {
     const botoesTipo = PDV_FILTROS_TIPO.querySelectorAll('.filter-pill')

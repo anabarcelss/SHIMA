@@ -56,13 +56,15 @@
                 </div>
 
                 <div class="pdv-ribbon-top__right">
-                    <span id="pdvConexaoStatusPill" class="live-pill is-connecting" aria-live="polite">Conectando...</span>
+                    <div class="pdv-status-cluster" role="group" aria-label="Status em tempo real e áudio">
+                        <span id="pdvConexaoStatusPill" class="live-pill is-connecting" aria-live="polite">Conectando...</span>
 
-                    <span id="pdvImpressoraStatusPill" class="printer-pill is-offline" aria-live="polite">Impressora: Offline</span>
+                        <span id="pdvImpressoraStatusPill" class="printer-pill is-offline" aria-live="polite">Impressora: Offline</span>
 
-                    <button type="button" id="btnPdvAlternarSom" class="btn-sound-toggle" aria-pressed="true" title="Ativar ou silenciar alerta sonoro de novos pedidos">
-                        Som: Ligado
-                    </button>
+                        <button type="button" id="btnPdvAlternarSom" class="btn-sound-toggle" aria-pressed="true" title="Ativar ou silenciar alerta sonoro de novos pedidos">
+                            Som: Ligado
+                        </button>
+                    </div>
 
                     <button type="button" id="btnPdvCaixaStatusPill" class="cash-pill is-closed">
                         Caixa Fechado
@@ -103,6 +105,7 @@
                                 <path d="M7 9h10M7 13h10M7 17h6" />
                             </svg>
                             <span>Pedidos / Delivery</span>
+                            <span id="pdvNavBadgePedidos" class="ribbon-btn__badge order-money" hidden>0</span>
                         </button>
                         <button type="button" id="btnNavPdvCaixa" class="ribbon-btn">
                             <svg class="icon-22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -120,6 +123,7 @@
                                 <rect x="13" y="13" width="8" height="8" rx="1.5" />
                             </svg>
                             <span>Mesas / Comandas</span>
+                            <span id="pdvNavBadgeMesas" class="ribbon-btn__badge order-money" hidden>0</span>
                         </button>
                     </div>
                     <span class="ribbon-group__label">Operação</span>
@@ -201,6 +205,25 @@
                         <input type="number" id="pdvHorasInput" min="1" max="72" value="6" class="pdv-input-compact" aria-label="Quantidade de horas" hidden>
                         <input type="date" id="pdvDataInput" class="pdv-input-compact" aria-label="Data dos pedidos" hidden>
                         <button type="button" id="btnPdvAtualizarPedidos" class="btn-secondary-solid">Atualizar</button>
+                    </div>
+                </div>
+
+                <div id="pdvPedidosKpiStrip" class="pdv-kpi-strip" aria-label="Resumo operacional do período">
+                    <div class="pdv-kpi-card">
+                        <span class="pdv-kpi-card__label">Em andamento</span>
+                        <strong id="pdvKpiEmAndamento" class="pdv-kpi-card__value order-money">0</strong>
+                    </div>
+                    <button type="button" id="btnPdvFiltroNaoPagos" class="pdv-kpi-card pdv-kpi-card--action" aria-pressed="false" title="Filtrar apenas pedidos com pagamento pendente">
+                        <span class="pdv-kpi-card__label">A pagar &middot; filtrar</span>
+                        <strong id="pdvKpiAPagar" class="pdv-kpi-card__value order-money">0</strong>
+                    </button>
+                    <div class="pdv-kpi-card">
+                        <span class="pdv-kpi-card__label">Em rota</span>
+                        <strong id="pdvKpiEmRota" class="pdv-kpi-card__value order-money">0</strong>
+                    </div>
+                    <div class="pdv-kpi-card pdv-kpi-card--highlight">
+                        <span class="pdv-kpi-card__label">Faturamento ativo</span>
+                        <strong id="pdvKpiFaturamento" class="pdv-kpi-card__value order-money">R$ 0,00</strong>
                     </div>
                 </div>
 
@@ -570,6 +593,7 @@
                         <path d="M21 21l-4.35-4.35" />
                     </svg>
                     <input type="text" id="pdvBuscaItem" maxlength="100" placeholder="Buscar Produto..." aria-label="Buscar Produto no PDV">
+                    <button type="button" id="btnLimparBuscaItemPdv" class="pdv-search-clear pdv-search-clear--light" aria-label="Limpar busca de produto" hidden>&times;</button>
                 </div>
                 <button type="button" id="btnPdvProdutosF3" class="btn-products">
                     <svg class="icon-22 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">

@@ -515,6 +515,7 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
 }
 
 .ribbon-btn {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -764,6 +765,7 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
     z-index: 2;
     background-color: var(--bg-subtle);
     border-bottom: 1px solid var(--border-input);
+    box-shadow: 0 1px 0 var(--border-input);
     text-align: left;
     padding: 9px 10px;
     font-weight: 700;
@@ -793,7 +795,7 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
 
 .pdv-table tbody tr.is-selected {
     background-color: var(--row-selected-bg);
-    box-shadow: inset 3px 0 0 var(--shima-gold);
+    box-shadow: inset 4px 0 0 var(--shima-gold);
 }
 
 .pdv-table tbody tr.is-draft {
@@ -2172,8 +2174,15 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
 }
 
 .order-total-row--final {
-    font-size: 15px;
-    color: var(--color-primary);
+    font-size: 16.5px;
+    background-color: var(--row-selected-bg);
+    border-top: 1px solid var(--border-input);
+    color: var(--shima-gold-soft);
+}
+
+html[data-theme="light"] .order-total-row--final,
+body[data-theme="light"] .order-total-row--final {
+    color: #6b4e1b;
 }
 
 .order-footer {
@@ -3389,6 +3398,226 @@ body[data-theme="light"] .pdv-table tbody tr.is-highlight-sse {
     font-family: var(--font-mono);
     font-size: 12px;
     font-weight: 700;
+}
+
+/* UX/UI AVANÇADA DO PDV — CLUSTER DE STATUS, KPIS, BADGES E ESTADOS VAZIOS */
+.pdv-status-cluster {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(201, 164, 99, 0.28);
+}
+
+.live-pill.is-live::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: #86efac;
+    animation: pdvLivePulse 2.2s ease-in-out infinite;
+}
+
+@keyframes pdvLivePulse {
+    0%, 100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 0.45;
+        transform: scale(0.85);
+    }
+}
+
+.ribbon-btn__badge {
+    position: absolute;
+    top: 4px;
+    right: 6px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: #f3e2be;
+    color: #141418;
+    border: 1px solid #c9a463;
+}
+
+.ribbon-btn__badge[hidden] {
+    display: none;
+}
+
+html[data-theme="light"] .ribbon-btn__badge,
+body[data-theme="light"] .ribbon-btn__badge {
+    background-color: #6b4e1b;
+    color: #ffffff;
+    border-color: #523b13;
+}
+
+.pdv-kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    padding: 9px 16px;
+    background-color: var(--bg-surface-elevated);
+    border-bottom: 1px solid var(--border-light);
+}
+
+.pdv-kpi-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-light);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    text-align: left;
+}
+
+.pdv-kpi-card__label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.pdv-kpi-card__value {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.pdv-kpi-card--action {
+    cursor: pointer;
+    border-color: var(--border-input);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.pdv-kpi-card--action:hover {
+    border-color: var(--shima-gold);
+    background-color: var(--row-hover-bg);
+}
+
+.pdv-kpi-card--action.is-active {
+    background-color: rgba(245, 158, 11, 0.2);
+    border-color: #f59e0b;
+}
+
+.pdv-kpi-card--action.is-active .pdv-kpi-card__label {
+    color: #f7f5ec;
+}
+
+.pdv-kpi-card--action.is-active .pdv-kpi-card__value {
+    color: #fde68a;
+}
+
+html[data-theme="light"] .pdv-kpi-card--action.is-active,
+body[data-theme="light"] .pdv-kpi-card--action.is-active {
+    background-color: #fef3c7;
+    border-color: #b45309;
+}
+
+html[data-theme="light"] .pdv-kpi-card--action.is-active .pdv-kpi-card__label,
+body[data-theme="light"] .pdv-kpi-card--action.is-active .pdv-kpi-card__label,
+html[data-theme="light"] .pdv-kpi-card--action.is-active .pdv-kpi-card__value,
+body[data-theme="light"] .pdv-kpi-card--action.is-active .pdv-kpi-card__value {
+    color: #78350f;
+}
+
+.pdv-kpi-card--highlight {
+    border-color: rgba(201, 164, 99, 0.48);
+}
+
+.pdv-kpi-card--highlight .pdv-kpi-card__value {
+    color: var(--shima-gold-soft);
+}
+
+html[data-theme="light"] .pdv-kpi-card--highlight .pdv-kpi-card__value,
+body[data-theme="light"] .pdv-kpi-card--highlight .pdv-kpi-card__value {
+    color: #6b4e1b;
+}
+
+.filter-pill__count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    padding: 0 6px;
+    margin-left: 4px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background-color: rgba(243, 226, 190, 0.14);
+    color: #f3e2be;
+}
+
+html[data-theme="light"] .filter-pill__count,
+body[data-theme="light"] .filter-pill__count {
+    background-color: #e8e0ce;
+    color: #1b1b20;
+}
+
+.filter-pill.is-active .filter-pill__count {
+    background-color: rgba(20, 20, 24, 0.16);
+    color: #141418;
+}
+
+.pdv-empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 24px 16px;
+    text-align: center;
+}
+
+.pdv-empty-state__text {
+    color: var(--text-muted);
+    font-size: 13px;
+}
+
+.pdv-empty-state--comanda {
+    margin: 14px;
+    border: 1px dashed var(--border-input);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-subtle);
+}
+
+.btn-abrir-catalogo-vazio,
+.btn-limpar-filtros-pdv {
+    font-size: 12.5px;
+    padding: 6px 14px;
+}
+
+.pdv-search-clear--light {
+    border-color: var(--border-input);
+    color: var(--text-primary);
+}
+
+@media (max-width: 900px) {
+    .pdv-kpi-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
 }
 
 /* PRINT (PLACAS QR E COMPROVANTE / MOVIMENTAÇÃO DO CAIXA) */

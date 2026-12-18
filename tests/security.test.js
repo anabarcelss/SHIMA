@@ -1139,4 +1139,52 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
             pdvPage.closeEventSources()
         }
     })
+
+    it('SEC-017: estados vazios acionáveis, contadores dinâmicos e limpeza de busca na comanda do PDV bloqueiam payloads XSS sem uso de innerHTML', async () => {
+        const cpfAdmin = gerarCpfValido(92)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin SEC017',
+            password: 'SenhaAdminSec017!',
+            cpf: cpfAdmin,
+            phone: '27999008917',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC017' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvConexaoStatusPill')?.textContent.includes('Ao vivo'),
+                { timeoutMs: 2500 }
+            )
+
+            await pdvPage.setInput('#pdvPedidosBusca', '<img src=x onerror="window.xssPdvUi=1">')
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector('#btnPdvLimparFiltrosTabela')),
+                { timeoutMs: 2500 }
+            )
+            assert.equal(pdvPage.context.window.xssPdvUi, undefined)
+            await pdvPage.document.querySelector('#btnPdvLimparFiltrosTabela').click()
+            await pdvPage.flushAsync(60)
+
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(40)
+            const btnAbrirCat = pdvPage.document.querySelector('#pdvListaComanda .btn-abrir-catalogo-vazio')
+            assert.ok(btnAbrirCat)
+            await btnAbrirCat.click()
+            await pdvPage.setInput('#pdvBuscaItem', '<script>window.xssPdvUi=2</script>')
+            await pdvPage.document.querySelector('#btnLimparBuscaItemPdv').click()
+            await pdvPage.flushAsync(40)
+
+            assert.equal(pdvPage.context.window.xssPdvUi, undefined)
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            pdvPage.closeEventSources()
+        }
+    })
 })

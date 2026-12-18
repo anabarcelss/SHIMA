@@ -4300,4 +4300,126 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.equal(/\bcreateElementNS\s*\(/.test(pdvJs), false, 'js/pdv.js não pode usar createElementNS')
         assert.equal(/\bwindow\.confirm\s*\(/.test(pdvJs), false, 'js/pdv.js não pode usar window.confirm')
     })
+
+    it('REG-077: skill executável .agents/skills/anti-ai-slop/SKILL.md e gatilho em AGENTS.md impõem protocolo anti-AI Slop nas 3 passadas e blindam HTMLs/proxies VPS', () => {
+        const skillPath = path.join(ROOT_DIR, '.agents/skills/anti-ai-slop/SKILL.md')
+        assert.equal(fs.existsSync(skillPath), true, '.agents/skills/anti-ai-slop/SKILL.md deve existir')
+
+        const skillSrc = fs.readFileSync(skillPath, 'utf8')
+        const skillBytes = Buffer.byteLength(skillSrc, 'utf8')
+        assert.ok(
+            skillBytes >= 2500 && skillBytes <= 23500,
+            `SKILL.md deve ter entre 2.5 KB e 23.5 KB (atual: ${skillBytes} bytes)`
+        )
+        assert.ok(
+            /^---\r?\n[\s\S]*?name:\s*anti-ai-slop\b[\s\S]*?description:\s*[\s\S]*?\r?\n---/.test(skillSrc),
+            'SKILL.md deve declarar frontmatter YAML válido com name: anti-ai-slop e description'
+        )
+
+        for (const termo of [
+            'Passada 1',
+            'Jornada Mobile do Cliente',
+            'Operação de Balcão do PDV',
+            '#950606',
+            'Montserrat',
+            'Poppins',
+            'Passada 2',
+            '#6366f1',
+            '#8b5cf6',
+            'Eyebrows',
+            'Telemetria Falsa',
+            'Card Inception',
+            'Context Leakage',
+            'Tasteful AI',
+            'Passada 3',
+            'Estados Vazios',
+            'Progressive Disclosure',
+            'WCAG 2.1',
+            'prefers-reduced-motion',
+            '390px',
+            'Regra de Chanel',
+        ]) {
+            assert.ok(skillSrc.includes(termo), `SKILL.md deve cobrir o requisito obrigatório "${termo}"`)
+        }
+        assert.ok(
+            skillSrc.includes('#C9A463') || skillSrc.includes('#c9a463'),
+            'SKILL.md deve referenciar o dourado institucional #C9A463'
+        )
+
+        const agentsSrc = fs.readFileSync(path.join(ROOT_DIR, 'AGENTS.md'), 'utf8')
+        const idxSkill = agentsSrc.indexOf('.agents/skills/anti-ai-slop/SKILL.md')
+        assert.ok(
+            idxSkill >= 0 && idxSkill < 8000,
+            'AGENTS.md deve exigir a leitura de .agents/skills/anti-ai-slop/SKILL.md logo no topo (< 8 KB)'
+        )
+
+        const htmlDir = path.join(ROOT_DIR, 'html')
+        const htmlFiles = fs.readdirSync(htmlDir).filter((f) => f.endsWith('.html'))
+        assert.ok(htmlFiles.length >= 10, 'Deve auditar todas as páginas HTML do frontend')
+        for (const file of htmlFiles) {
+            const htmlSrc = fs.readFileSync(path.join(htmlDir, file), 'utf8')
+            assert.equal(
+                /family=Inter\b/i.test(htmlSrc),
+                false,
+                `html/${file} não pode importar a fonte padrão genérica Inter`
+            )
+            assert.equal(
+                /<(?:button|h[1-3])\b[^>]*>[\s\S]*?(?:✨|🚀|🔥)[\s\S]*?<\/(?:button|h[1-3])>/iu.test(htmlSrc),
+                false,
+                `html/${file} não pode usar emojis decorativos de AI Slop em botões ou títulos h1-h3`
+            )
+        }
+
+        const caddyFront = fs.readFileSync(path.join(ROOT_DIR, 'deploy/Caddyfile.frontend'), 'utf8')
+        const nginxFront = fs.readFileSync(path.join(ROOT_DIR, 'deploy/nginx-frontend.conf'), 'utf8')
+        const gitignoreSrc = fs.readFileSync(path.join(ROOT_DIR, '.gitignore'), 'utf8')
+        assert.ok(caddyFront.includes('*/.*') && caddyFront.includes('*.md'), 'Caddyfile deve bloquear dotfiles (.agents) e *.md')
+        assert.ok(nginxFront.includes('location ~* (^|/)\\.'), 'nginx-frontend.conf deve bloquear dotfiles (.agents)')
+        assert.ok(
+            gitignoreSrc.includes('!.agents/skills/anti-ai-slop/SKILL.md'),
+            '.gitignore deve liberar !.agents/skills/anti-ai-slop/SKILL.md para versionamento da skill no CI'
+        )
+    })
+
+    it('REG-078: auditoria anti-AI Slop garante contraste >= 4.5:1 em --dourado-texto, fim de #1d4ed8/pulse-glow/9px/justify/emojis decorativos, reduced-motion e gavetas no admin', () => {
+        const styleCss = fs.readFileSync(path.join(ROOT_DIR, 'css/style.css'), 'utf8')
+        const loginCss = fs.readFileSync(path.join(ROOT_DIR, 'css/login.css'), 'utf8')
+        const cadastroCss = fs.readFileSync(path.join(ROOT_DIR, 'css/cadastro.css'), 'utf8')
+        const pagamentoCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pagamento.css'), 'utf8')
+        const adminCss = fs.readFileSync(path.join(ROOT_DIR, 'css/admin.css'), 'utf8')
+        const cardapioHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/cardapio.html'), 'utf8')
+        const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+
+        assert.equal(styleCss.includes('#1d4ed8'), false, 'css/style.css não pode conter azul genérico #1d4ed8')
+        assert.equal(styleCss.includes('pulse-glow'), false, 'css/style.css não pode manter brilho infinito pulse-glow')
+        assert.equal(styleCss.includes('font-size: 9px'), false, 'css/style.css não pode usar fonte ilegível de 9px')
+        assert.ok(styleCss.includes('@media (prefers-reduced-motion: reduce)'), 'css/style.css deve respeitar prefers-reduced-motion')
+        assert.match(styleCss, /--dourado-texto\s*:\s*#C9A463/i, 'css/style.css deve elevar --dourado-texto para #C9A463 (>= 4.5:1)')
+
+        assert.match(loginCss, /--dourado-texto\s*:\s*#C9A463/i, 'css/login.css deve manter --dourado-texto em #C9A463')
+        assert.match(cadastroCss, /--dourado-texto\s*:\s*#C9A463/i, 'css/cadastro.css deve manter --dourado-texto em #C9A463')
+        assert.equal(cadastroCss.includes('text-align: justify'), false, 'css/cadastro.css não deve usar text-align: justify no mobile')
+
+        assert.ok(pagamentoCss.includes('@media (prefers-reduced-motion: reduce)'), 'css/pagamento.css deve respeitar prefers-reduced-motion')
+        assert.equal(adminCss.includes('#1e88e5'), false, 'css/admin.css não deve manter azul legado #1e88e5')
+        assert.ok(adminCss.includes('.admin__gaveta'), 'css/admin.css deve estilizar .admin__gaveta')
+
+        assert.equal(cardapioHtml.includes('⭐'), false, 'html/cardapio.html não deve usar emoji decorativo ⭐')
+        assert.equal(cardapioHtml.includes('AMBIENTE SEGURO'), false, 'html/cardapio.html não deve exibir selo estático AMBIENTE SEGURO')
+        assert.equal(adminHtml.includes('⭐'), false, 'html/admin.html não deve usar emoji decorativo ⭐')
+
+        for (const token of [
+            'class="admin__gaveta"',
+            'id="selectPratoImagemAdmin"',
+            'id="selectClienteEnderecoAdmin"',
+            'id="selectClienteModalPedidoAdmin"',
+        ]) {
+            assert.ok(adminHtml.includes(token), `html/admin.html deve conter ${token}`)
+        }
+
+        assert.ok(pdvHtml.includes('id="pdvStatusPedidoHeader"'), 'html/pdv.html deve conter #pdvStatusPedidoHeader')
+        assert.equal(pdvJs.includes('🖨'), false, 'js/pdv.js não deve usar emoji fixo 🖨 na linha da comanda')
+    })
 })

@@ -562,3 +562,9 @@ main section.pagamento__bloco:nth-of-type(n) {
     align-items: center;
     text-align: center;
 }
+
+@media (prefers-reduced-motion: reduce) {
+    .loading__spinner {
+        animation: none;
+    }
+}

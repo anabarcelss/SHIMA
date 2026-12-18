@@ -170,6 +170,7 @@ const BTN_PDV_CANCELAR_RASCUNHO_COMANDA = document.querySelector('#btnPdvCancela
 
 const PDV_NUMERO_MESA_HEADER = document.querySelector('#pdvNumeroMesaHeader')
 const PDV_NUMERO_PEDIDO_HEADER = document.querySelector('#pdvNumeroPedidoHeader')
+const PDV_STATUS_PEDIDO_HEADER = document.querySelector('#pdvStatusPedidoHeader')
 const PDV_BADGE_PAGO_HEADER = document.querySelector('#pdvBadgePagoHeader')
 const PDV_HORA_INICIO_COMANDA = document.querySelector('#pdvHoraInicioComanda')
 const PDV_BUSCA_ITEM = document.querySelector('#pdvBuscaItem')
@@ -968,6 +969,13 @@ function atualizarBadgePagoComandaPdv(pago) {
     PDV_BADGE_PAGO_HEADER.classList.toggle('is-nao', !estaPago)
 }
 
+function atualizarBadgeStatusComandaPdv(statusTexto) {
+    if (!PDV_STATUS_PEDIDO_HEADER) return
+    const texto = String(statusTexto || 'Novo')
+    PDV_STATUS_PEDIDO_HEADER.textContent = texto
+    PDV_STATUS_PEDIDO_HEADER.className = texto === 'Novo' ? 'badge-open' : obterClasseStatusPedido(texto)
+}
+
 function atualizarResumoEntregaSidebarPdv() {
     const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
     const taxa = calcularTaxaEntregaComandaPdv()
@@ -1082,9 +1090,15 @@ function renderizarComandaPdv() {
             criarTexto('span', formatarMoeda(calcularTotalLinhaPdv(item)), 'order-item-price order-money')
         )
 
-        const iconeImpresso = criarTexto('span', '🖨', 'order-item-printer')
-        iconeImpresso.setAttribute('aria-hidden', 'true')
-        linha.appendChild(iconeImpresso)
+        const seloImpresso = criarTexto(
+            'span',
+            item.impressoNoServidor ? 'Impresso' : '',
+            item.impressoNoServidor ? 'order-item-printer' : 'order-item-printer order-item-printer--pending'
+        )
+        if (!item.impressoNoServidor) {
+            seloImpresso.setAttribute('aria-hidden', 'true')
+        }
+        linha.appendChild(seloImpresso)
 
         const controles = document.createElement('div')
         controles.className = 'pdv__comanda__controles'
@@ -2826,6 +2840,7 @@ function resetarComandaPdv() {
         fecharSubmodalPagamentoPdv()
         fecharPopoverProdutosPdv()
         resetarConfirmacaoExcluirPdv()
+        atualizarBadgeStatusComandaPdv('Novo')
         atualizarBadgePagoComandaPdv(false)
         if (MODAL_PDV_PAGAMENTO) MODAL_PDV_PAGAMENTO.classList.remove('is-paid')
         if (PDV_BLOQUEAR_PEDIDO) PDV_BLOQUEAR_PEDIDO.checked = false
@@ -4562,6 +4577,7 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
         pedidoEmEdicaoTotalOriginalPdv = Number(order.total_amount || 0)
         pedidoEmEdicaoMetodoOriginalPdv = String(order.payment_method || 'Pix')
         pedidoEmEdicaoPagamentosPreCarregadosPdv = false
+        atualizarBadgeStatusComandaPdv(String(order.status || 'Em preparo'))
         atualizarBadgePagoComandaPdv(order.paid === true)
         if (BTN_PDV_CANCELAR_RASCUNHO_COMANDA) {
             BTN_PDV_CANCELAR_RASCUNHO_COMANDA.hidden = true
@@ -4630,6 +4646,7 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
         descontoPagamentoPdv = { tipo: 'amount', valor: descontoEditadoOriginalPdv }
         sincronizarCamposDescontoPdv()
 
+        const jaImpresso = Boolean(order.printed_at)
         const itens = Array.isArray(order.order_items) ? order.order_items : []
         for (const row of itens) {
             const menu = row.menuItem || menuItemsEmCache.find((m) => Number(m.id) === Number(row.menu_item_id))
@@ -4665,6 +4682,7 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
                     ...(c.quantity ? { quantity: Number(c.quantity) } : {}),
                 })),
                 customizationsResumo: custResumo,
+                impressoNoServidor: jaImpresso,
             })
         }
 
@@ -4684,6 +4702,7 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
                 addons: [],
                 customizations: [],
                 customizationsResumo: [],
+                impressoNoServidor: jaImpresso,
             })
         }
 
@@ -4708,6 +4727,7 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
                 addons: [],
                 customizations: [],
                 customizationsResumo: [],
+                impressoNoServidor: jaImpresso,
             })
         }
 
@@ -4752,6 +4772,7 @@ function abrirRascunhoPorId(draftId) {
                 { preservarEntrega: true, addressIdSelecionar: rasc.address_id }
             )
         }
+        atualizarBadgeStatusComandaPdv('Não Confirmado')
         atualizarBadgePagoComandaPdv(false)
         const mod = rasc.order_type || 'delivery'
         if (PDV_MODALIDADE) PDV_MODALIDADE.value = mod

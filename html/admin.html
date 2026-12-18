@@ -58,7 +58,6 @@
 
         <section id="adminConteudo" class="admin__conteudo" hidden>
             <div class="admin__topo">
-                <p class="subtitulo"><span>&bull;</span>GERENCIAMENTO DO RESTAURANTE</p>
                 <h1>Painel Administrativo</h1>
                 <h2>Controle pedidos, cardápio, imagens, peças unitárias, clientes e endereços em um só lugar.</h2>
             </div>
@@ -182,7 +181,7 @@
                 <div id="painelConfigDestaques" class="dashboard__painel__lista dashboard__painel__bloco dashboard__destaques__painel">
                     <div class="dashboard__destaques__topo">
                         <div>
-                            <h4 class="admin__subsecao">⭐ Base e Prévia da Aba Destaques (Cardápio)</h4>
+                            <h4 class="admin__subsecao">Base e Prévia da Aba Destaques (Cardápio)</h4>
                             <p id="badgeStatusDestaques" class="dashboard__destaques__status">Carregando configuração ativa...</p>
                             <p class="dashboard__painel__subtitulo">Explorar datas acima no Dashboard não altera o cardápio; a base dos Destaques só muda ao clicar em Salvar.</p>
                         </div>
@@ -321,6 +320,12 @@
                         </div>
                         <div class="admin__grid">
                             <label>
+                                Cliente (selecionar pelo nome)
+                                <select id="selectClienteModalPedidoAdmin">
+                                    <option value="">Escolha um cliente...</option>
+                                </select>
+                            </label>
+                            <label>
                                 ID do Cliente
                                 <input type="text" id="pedidoCustomerId" inputmode="numeric" placeholder="Ex: 1">
                             </label>
@@ -458,6 +463,8 @@
                     <button type="button" id="btnRecarregarCardapio" class="container__botao container__botao--secundario">Atualizar</button>
                 </div>
 
+                <details id="gavetaFormMenuItem" class="admin__gaveta">
+                    <summary class="admin__gaveta__resumo">+ Cadastrar novo prato</summary>
                 <form id="formMenuItem" class="admin__form">
                     <h4>Cadastrar novo prato</h4>
                     <div class="admin__grid">
@@ -517,6 +524,7 @@
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparMenuItem">Limpar formulário</button>
                     </div>
                 </form>
+                </details>
 
                 <dialog id="modalEditarMenuItem" class="admin__modal" aria-labelledby="tituloModalEditarMenuItem">
                     <form id="formEditarMenuItem" class="admin__form">
@@ -586,10 +594,18 @@
                     <button type="button" id="btnRecarregarImagens" class="container__botao container__botao--secundario">Atualizar imagens</button>
                 </div>
 
+                <details id="gavetaFormMenuImage" class="admin__gaveta">
+                    <summary class="admin__gaveta__resumo">+ Enviar ou vincular imagem</summary>
                 <form id="formMenuImage" class="admin__form">
                     <h4>Adicionar ou alterar imagem</h4>
                     <input type="hidden" id="menuImageId">
                     <div class="admin__grid">
+                        <label>
+                            Prato (selecionar pelo nome)
+                            <select id="selectPratoImagemAdmin">
+                                <option value="">Escolha um prato...</option>
+                            </select>
+                        </label>
                         <label>
                             ID do Prato
                             <input type="text" id="menuImageItemId" inputmode="numeric" placeholder="Ex: 1">
@@ -612,6 +628,7 @@
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparMenuImage">Limpar formulário</button>
                     </div>
                 </form>
+                </details>
 
                 <div id="listaMenuImages" class="admin__lista"></div>
             </section>
@@ -623,6 +640,8 @@
                     <button type="button" id="btnRecarregarUnidades" class="container__botao container__botao--secundario">Atualizar</button>
                 </div>
 
+                <details id="gavetaFormUnidade" class="admin__gaveta">
+                    <summary class="admin__gaveta__resumo">+ Cadastrar ou editar peça unitária</summary>
                 <form id="formUnidade" class="admin__form">
                     <h4>Cadastrar ou editar peça</h4>
                     <input type="hidden" id="unidadeId">
@@ -645,6 +664,7 @@
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparUnidade">Limpar formulário</button>
                     </div>
                 </form>
+                </details>
 
                 <div id="listaUnidades" class="admin__lista"></div>
             </section>
@@ -656,6 +676,8 @@
                     <button type="button" id="btnRecarregarComplementos" class="container__botao container__botao--secundario">Atualizar</button>
                 </div>
 
+                <details id="gavetaFormCatalogOption" class="admin__gaveta">
+                    <summary class="admin__gaveta__resumo">+ Cadastrar ou editar complemento / ingrediente</summary>
                 <form id="formCatalogOption" class="admin__form">
                     <h4>Cadastrar ou editar opção</h4>
                     <input type="hidden" id="catalogOptionId">
@@ -687,6 +709,7 @@
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparCatalogOption">Limpar</button>
                     </div>
                 </form>
+                </details>
 
                 <div id="avisoConflitoExclusaoOption" class="admin__card" hidden>
                     <p id="textoConflitoExclusaoOption" class="mensagem__form erro"></p>
@@ -713,6 +736,8 @@
                     <button type="button" id="btnRecarregarClientes" class="container__botao container__botao--secundario">Atualizar</button>
                 </div>
 
+                <details id="gavetaFormCliente" class="admin__gaveta">
+                    <summary class="admin__gaveta__resumo">+ Cadastrar novo cliente</summary>
                 <form id="formCliente" class="admin__form">
                     <h4>Cadastrar novo cliente</h4>
                     <div class="admin__grid">
@@ -770,6 +795,7 @@
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparCliente">Limpar formulário</button>
                     </div>
                 </form>
+                </details>
 
                 <dialog id="modalEditarCliente" class="admin__modal" aria-labelledby="tituloModalEditarCliente">
                     <form id="formEditarCliente" class="admin__form">
@@ -855,9 +881,17 @@
                     <button type="button" id="btnRecarregarEnderecos" class="container__botao container__botao--secundario">Atualizar</button>
                 </div>
 
+                <details id="gavetaFormEndereco" class="admin__gaveta">
+                    <summary class="admin__gaveta__resumo">+ Cadastrar novo endereço</summary>
                 <form id="formEndereco" class="admin__form">
                     <h4>Cadastrar novo endereço</h4>
                     <div class="admin__grid">
+                        <label>
+                            Cliente (selecionar pelo nome)
+                            <select id="selectClienteEnderecoAdmin">
+                                <option value="">Escolha um cliente...</option>
+                            </select>
+                        </label>
                         <label>
                             ID do Cliente
                             <input type="text" id="enderecoCustomerId" inputmode="numeric" placeholder="Ex: 1">
@@ -896,6 +930,7 @@
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparEndereco">Limpar formulário</button>
                     </div>
                 </form>
+                </details>
 
                 <div id="listaEnderecos" class="admin__lista"></div>
             </section>

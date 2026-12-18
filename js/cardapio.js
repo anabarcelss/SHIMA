@@ -1572,10 +1572,30 @@ function aplicarBuscaCardapio(termoBruto) {
     }
 
     if (encontrados.length === 0) {
-        const vazio = document.createElement('p')
-        vazio.className = 'cardapio__busca__vazio'
-        vazio.textContent = `Nenhum item encontrado para "${termoLimpo}".`
-        LISTA_RESULTADOS_BUSCA.appendChild(vazio)
+        const vazioBox = document.createElement('div')
+        vazioBox.className = 'cardapio__busca__vazio'
+        const vazioTexto = document.createElement('p')
+        vazioTexto.textContent = `Nenhum item encontrado para "${termoLimpo}".`
+        const btnLimparVazio = document.createElement('button')
+        btnLimparVazio.type = 'button'
+        btnLimparVazio.className = 'btn__limpar__busca__vazia'
+        btnLimparVazio.setAttribute('id', 'btnLimparBuscaVaziaCardapio')
+        btnLimparVazio.textContent = 'Limpar busca'
+        btnLimparVazio.addEventListener('click', () => {
+            if (timerBuscaCardapio !== null) {
+                clearTimeout(timerBuscaCardapio)
+                timerBuscaCardapio = null
+            }
+            if (BUSCA_CARDAPIO) {
+                BUSCA_CARDAPIO.value = ''
+                if (typeof BUSCA_CARDAPIO.focus === 'function') {
+                    BUSCA_CARDAPIO.focus()
+                }
+            }
+            aplicarBuscaCardapio('')
+        })
+        vazioBox.append(vazioTexto, btnLimparVazio)
+        LISTA_RESULTADOS_BUSCA.appendChild(vazioBox)
         return
     }
 

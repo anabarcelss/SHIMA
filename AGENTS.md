@@ -26,6 +26,13 @@ Frontend estático do restaurante **Shima Culinária Oriental**, construído par
 - **Regra inegociável de fluxo de trabalho:** a skill **`grill-me`** DEVE ser acionada em **TODOS os prompts** antes de começar qualquer implementação neste projeto (ou na integração frontend/backend).
 - Antes de escrever código, o agente deve discutir com o usuário cada decisão de arquitetura, regra de negócio, fluxo de tela, contrato de API, exceções e impactos em testes até que todas as ambiguidades sejam alinhadas em conjunto.
 
+## Execução Obrigatória da Skill `anti-ai-slop` em TODAS as Alterações de Front-end
+
+- **Regra inegociável de interface:** antes, durante e depois de qualquer criação ou alteração em `html/`, `css/` ou renderização/texto DOM em `js/` (e `app.js`), o agente **DEVE ler e executar** as 3 passadas de [`.agents/skills/anti-ai-slop/SKILL.md`](.agents/skills/anti-ai-slop/SKILL.md):
+  1. **Passada 1 (Pré-Código):** ancorar na superfície correta do Shima (Jornada Mobile do Cliente vs Operação de Balcão do PDV), tokens reais da marca e hierarquia assimétrica motivada.
+  2. **Passada 2 (Durante o Código):** bloquear integralmente os 8 *UI Smells* de *AI Slop* (gradientes roxo/aurora, *monospace eyebrows*, telemetria falsa, *card inception*, emojis em controles/títulos, *context leakage*, *copy* promocional vazia e armadilha *Tasteful AI* de 2ª ordem).
+  3. **Passada 3 (Pós-Código):** validar *unhappy paths* (estados vazios acionáveis, carregamento, erro humano), *progressive disclosure*, WCAG 2.1 AA (`>= 4,5:1`), `prefers-reduced-motion`, responsividade `390px`/`1280px` e aplicar a pausa de auto-crítica (Regra de Chanel).
+
 ## Validações Sempre no Backend (Proibido Validar Regras de Negócio no Frontend)
 
 - **Regra inegociável:** **validações de campos e regras de negócio NÃO são feitas pelo frontend**. Toda validação (campos obrigatórios, tamanho/força de senha, senhas coincidentes, dígito verificador de CPF, formato de telefone/CEP, formas de pagamento, estoque, status de pedido e permissões) deve residir exclusivamente no **backend (`shima`)** e ser integrada ao frontend via resposta HTTP (`obterMensagemErroSegura` em `js/api.js`).
@@ -154,10 +161,14 @@ Toda interface CSS/HTML deste projeto deve cumprir rigorosamente os critérios d
 
 ```text
 SHIMA/
-├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend e /grill-me obrigatório
+├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend, anti-AI Slop e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-076 / SEC-001..SEC-017
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-078 / SEC-001..SEC-017
+├── .agents/
+│   └── skills/
+│       └── anti-ai-slop/
+│           └── SKILL.md      # Protocolo executável anti-AI Slop em 3 passadas para todas as alterações de front-end
 ├── .github/
 │   └── workflows/
 │       └── deploy-frontend.yml # Pipeline GitHub Actions (node --check + npm test -> deploy SSH na VPS)

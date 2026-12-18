@@ -255,9 +255,17 @@ function renderizarFavoritos(favoritos) {
     LISTA_FAVORITOS.replaceChildren()
 
     if (!Array.isArray(favoritos) || favoritos.length === 0) {
-        LISTA_FAVORITOS.appendChild(
+        const boxVazio = document.createElement('div')
+        boxVazio.className = 'perfil__vazio__box'
+        boxVazio.appendChild(
             criarTexto('p', 'Você ainda não possui combos pedidos. Faça seu primeiro pedido pelo cardápio!', 'perfil__vazio')
         )
+        const linkCardapio = document.createElement('a')
+        linkCardapio.setAttribute('href', 'cardapio.html')
+        linkCardapio.className = 'perfil__btn perfil__btn--destaque perfil__vazio__cta'
+        linkCardapio.textContent = 'Ver cardápio'
+        boxVazio.appendChild(linkCardapio)
+        LISTA_FAVORITOS.appendChild(boxVazio)
         return
     }
 
@@ -543,7 +551,15 @@ function renderizarPedidos(pedidos) {
     LISTA_PEDIDOS.replaceChildren()
 
     if (!Array.isArray(pedidos) || pedidos.length === 0) {
-        LISTA_PEDIDOS.appendChild(criarTexto('p', 'Você ainda não realizou nenhum pedido.', 'perfil__vazio'))
+        const boxVazio = document.createElement('div')
+        boxVazio.className = 'perfil__vazio__box'
+        boxVazio.appendChild(criarTexto('p', 'Você ainda não realizou nenhum pedido.', 'perfil__vazio'))
+        const linkCardapio = document.createElement('a')
+        linkCardapio.setAttribute('href', 'cardapio.html')
+        linkCardapio.className = 'perfil__btn perfil__btn--destaque perfil__vazio__cta'
+        linkCardapio.textContent = 'Ver cardápio'
+        boxVazio.appendChild(linkCardapio)
+        LISTA_PEDIDOS.appendChild(boxVazio)
         return
     }
 

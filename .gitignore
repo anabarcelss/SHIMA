@@ -11,5 +11,6 @@ node_modules
 !AGENTS.md
 !tests.md
 !CICD.md
+!.agents/skills/anti-ai-slop/SKILL.md
 docs
 /docs

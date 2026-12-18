@@ -6483,4 +6483,168 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             pdvPage.closeEventSources()
         }
     })
+
+    it('T-FE-35: correções anti-AI Slop — estados vazios acionáveis no cardápio e perfil, gavetas e seleção por nome no admin e telemetria real de status/impressão na comanda do PDV', async () => {
+        // 1) Cardápio: estado vazio de busca oferece botão inline Limpar busca (#btnLimparBuscaVaziaCardapio)
+        const cardapioPage = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+        await cardapioPage.waitFor(
+            () => cardapioPage.document.querySelector('#loading_cardapio')?.hidden === true,
+            { timeoutMs: 2500 }
+        )
+        await cardapioPage.setInput('#buscaCardapio', 'prato_inexistente_slop_999')
+        await cardapioPage.waitFor(
+            () => Boolean(cardapioPage.document.querySelector('#btnLimparBuscaVaziaCardapio')),
+            { timeoutMs: 2000 }
+        )
+        const btnLimparVazio = cardapioPage.document.querySelector('#btnLimparBuscaVaziaCardapio')
+        assert.ok(btnLimparVazio && btnLimparVazio.textContent.includes('Limpar busca'))
+        await btnLimparVazio.click()
+        await cardapioPage.flushAsync(40)
+        assert.equal(cardapioPage.document.querySelector('#buscaCardapio').value, '')
+        assert.equal(cardapioPage.document.querySelector('#resultados_busca_cardapio').classList.contains('ativa'), false)
+
+        // 2) Perfil sem pedidos/favoritos: estados vazios oferecem CTA "Ver cardápio"
+        const cpfCli = gerarCpfValido(93)
+        const cliNovoId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliNovoId,
+            name: 'Cliente Vazio Slop',
+            password: 'SenhaClienteSlop1!',
+            cpf: cpfCli,
+            phone: '27998110093',
+            role: 'user',
+            addresses: [],
+        })
+        const tokenCli = mockServer.signJwt({ id: cliNovoId, cpf: cpfCli, role: 'user' })
+        const perfilPage = loadHtmlPage('html/perfil.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenCli },
+            initialStorage: { shima_usuario: JSON.stringify({ id: cliNovoId, name: 'Cliente Vazio Slop' }) },
+        })
+        await perfilPage.waitFor(
+            () => perfilPage.document.querySelector('#perfilConteudo')?.hidden === false,
+            { timeoutMs: 2500 }
+        )
+        const ctaPedidosVazio = perfilPage.document.querySelector('#listaPedidosPerfil a[href="cardapio.html"]')
+        const ctaFavVazio = perfilPage.document.querySelector('#listaFavoritosPerfil a[href="cardapio.html"]')
+        assert.ok(ctaPedidosVazio && ctaPedidosVazio.textContent.includes('Ver cardápio'))
+        assert.ok(ctaFavVazio && ctaFavVazio.textContent.includes('Ver cardápio'))
+
+        // 3) Admin: gavetas fechadas por padrão e seletores por nome sincronizando campos de ID
+        const cpfAdmin = gerarCpfValido(94)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Anti Slop 35',
+            password: 'SenhaAdminSlop35!',
+            cpf: cpfAdmin,
+            phone: '27999110094',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const adminPage = loadHtmlPage('html/admin.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Anti Slop 35' }) },
+        })
+        await adminPage.waitFor(
+            () => adminPage.document.querySelector('#adminConteudo')?.hidden === false,
+            { timeoutMs: 2500 }
+        )
+
+        for (const gavetaId of [
+            '#gavetaFormMenuItem',
+            '#gavetaFormMenuImage',
+            '#gavetaFormUnidade',
+            '#gavetaFormCliente',
+            '#gavetaFormEndereco',
+        ]) {
+            const gaveta = adminPage.document.querySelector(gavetaId)
+            assert.ok(gaveta, `Admin deve possuir gaveta ${gavetaId}`)
+            assert.ok(!gaveta.open && !gaveta.hasAttribute('open'), `${gavetaId} deve iniciar fechada por padrão`)
+        }
+
+        const primeiroPratoId = mockServer.state.menuItems[0].id
+        await adminPage.waitFor(
+            () => adminPage.document.querySelectorAll('#selectPratoImagemAdmin option').length > 1,
+            { timeoutMs: 2500 }
+        )
+        await adminPage.setInput('#selectPratoImagemAdmin', String(primeiroPratoId), 'change')
+        assert.equal(adminPage.document.querySelector('#menuImageItemId').value, String(primeiroPratoId))
+
+        await adminPage.waitFor(
+            () => adminPage.document.querySelectorAll('#selectClienteEnderecoAdmin option').length > 1,
+            { timeoutMs: 2500 }
+        )
+        await adminPage.setInput('#selectClienteEnderecoAdmin', String(cliNovoId), 'change')
+        assert.equal(adminPage.document.querySelector('#enderecoCustomerId').value, String(cliNovoId))
+
+        await adminPage.setInput('#selectClienteModalPedidoAdmin', String(cliNovoId), 'change')
+        assert.equal(adminPage.document.querySelector('#pedidoCustomerId').value, String(cliNovoId))
+
+        // 4) PDV: status real no cabeçalho da comanda (#pdvStatusPedidoHeader) e ausência de ícone falso de impressão
+        mockServer.state.orders.length = 0
+        const orderEntregueId = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: orderEntregueId,
+            customer_id: cliNovoId,
+            order_items_id: 2,
+            total_amount: 38.0,
+            delivery_fee: 0,
+            discount_amount: 0,
+            order_type: 'delivery',
+            status: 'Entregue',
+            origin: 'pdv',
+            payment_method: 'Pix',
+            paid: true,
+            printed_at: null,
+            order_date: new Date().toISOString(),
+            order_items: [
+                {
+                    id: 1,
+                    menu_item_id: 2,
+                    quantity: 1,
+                    unit_price: 38.0,
+                    subtotal: 38.0,
+                    menuItem: { id: 2, name: 'Yakisoba Clássico', price: 38.0, category: 'Yakisoba' },
+                },
+            ],
+            unit_items: [],
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Anti Slop 35' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${orderEntregueId}"]`)),
+                { timeoutMs: 3000 }
+            )
+            const rowEntregue = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${orderEntregueId}"]`)
+            await rowEntregue.dispatchEvent({ type: 'dblclick', target: rowEntregue })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvViewComanda')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+
+            const statusBadge = pdvPage.document.querySelector('#pdvStatusPedidoHeader')
+            assert.ok(statusBadge, 'Comanda do PDV deve exibir #pdvStatusPedidoHeader dinâmico')
+            assert.equal(statusBadge.textContent.trim(), 'Entregue')
+
+            const listaComandaTexto = pdvPage.document.querySelector('#pdvListaComanda').textContent
+            assert.equal(listaComandaTexto.includes('🖨'), false, 'Comanda não deve exibir emoji fixo de impressora')
+            assert.equal(listaComandaTexto.includes('Impresso'), false, 'Pedido com printed_at null não deve marcar item como Impresso')
+
+            await pdvPage.document.querySelector('#btnVoltarComandaTopo').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(40)
+            assert.equal(pdvPage.document.querySelector('#pdvStatusPedidoHeader').textContent.trim(), 'Novo')
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            pdvPage.closeEventSources()
+        }
+    })
 })

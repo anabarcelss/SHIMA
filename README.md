@@ -74,6 +74,7 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
 - **Validações exclusivamente no backend:** o frontend realiza apenas máscaras/normalização, travas de interface (`enviando`), limite de `16kb` e sanitização anti-XSS/Open Redirect, exibindo mensagens seguras da API sem validar regras de negócio no navegador.
 - **Acessibilidade WCAG 2.1 Nível AA:** textos normais mantêm contraste mínimo de `4,5:1`, textos grandes `3:1` e elementos não textuais (bordas de inputs/botões, ícones e indicador `:focus-visible`) mínimo de `3:1`.
 - **Lint de importações (`npm run lint`):** scripts Node.js usam `require()` direto sem `path.resolve()` nem `path.join(__dirname, literal)` dentro de `require()`.
+- **Protocolo anti-AI Slop obrigatório ([.agents/skills/anti-ai-slop/SKILL.md](.agents/skills/anti-ai-slop/SKILL.md)):** toda criação ou alteração em `html/`, `css/` ou renderização DOM em `js/` deve executar a skill em 3 passadas (ancoragem no domínio Shima, bloqueio dos 8 *UI Smells* de interfaces genéricas de IA e revisão de *unhappy paths*, *progressive disclosure*, WCAG 2.1 AA e Regra de Chanel).
 - **Uso obrigatório de `/grill-me`:** em todos os prompts, decisões técnicas e de fluxo devem ser discutidas via `/grill-me` antes da implementação.
 
 ## Sessão de 15 Minutos + Cookies `HttpOnly` (Access + Refresh)
@@ -124,8 +125,8 @@ Requer apenas **Node.js** nativo:
 ```bash
 npm test                  # Roda integração + não-regressão + segurança/XSS + CI/CD + lint
 npm run lint              # Valida regra de require() sem path.resolve desnecessário
-npm run test:integration  # Roda apenas testes de integração (inclui T-FE-01..T-FE-34)
-npm run test:regression   # Roda apenas casos REG-001..REG-076
+npm run test:integration  # Roda apenas testes de integração (inclui T-FE-01..T-FE-35)
+npm run test:regression   # Roda apenas casos REG-001..REG-078
 npm run test:security     # Roda auditoria e testes SEC-001..SEC-017
 npm run test:cicd         # Roda testes da esteira CI/CD e tutorial de troca dev -> prod (7 testes)
 npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (5 testes, inclui T-LIVE-05/06)

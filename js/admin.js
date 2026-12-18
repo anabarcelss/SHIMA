@@ -229,6 +229,7 @@ const ITEM_PEDIDO_SELECIONADO = document.querySelector('#itemPedidoSelecionado')
 const LISTA_SUGESTOES_CARDAPIO = document.querySelector('#listaSugestoesCardapio')
 const FORM_PEDIDO = document.querySelector('#formPedido')
 const INPUT_PEDIDO_ID = document.querySelector('#pedidoId')
+const SELECT_CLIENTE_MODAL_PEDIDO_ADMIN = document.querySelector('#selectClienteModalPedidoAdmin')
 const INPUT_PEDIDO_CUSTOMER_ID = document.querySelector('#pedidoCustomerId')
 const INPUT_PEDIDO_MENU_ID = document.querySelector('#pedidoMenuItemId')
 const INPUT_PEDIDO_QUANTITY = document.querySelector('#pedidoQuantity')
@@ -293,6 +294,7 @@ const BTN_ADICIONAR_GRUPO_COMPLEMENTO_MODAL = document.querySelector('#btnAdicio
 const BTN_FECHAR_MODAL_EDITAR_MENU_ITEM = document.querySelector('#btnFecharModalEditarMenuItem')
 
 const BTN_RECARREGAR_COMPLEMENTOS = document.querySelector('#btnRecarregarComplementos')
+const GAVETA_FORM_CATALOG_OPTION = document.querySelector('#gavetaFormCatalogOption')
 const FORM_CATALOG_OPTION = document.querySelector('#formCatalogOption')
 const INPUT_CATALOG_OPTION_ID = document.querySelector('#catalogOptionId')
 const INPUT_CATALOG_OPTION_NAME = document.querySelector('#catalogOptionName')
@@ -309,7 +311,9 @@ const LISTA_OPCOES_ADICIONAIS_AVULSOS = document.querySelector('#listaOpcoesAdic
 const LISTA_OPCOES_YAKISOBA = document.querySelector('#listaOpcoesYakisoba')
 
 const BTN_RECARREGAR_IMAGENS = document.querySelector('#btnRecarregarImagens')
+const GAVETA_FORM_MENU_IMAGE = document.querySelector('#gavetaFormMenuImage')
 const FORM_MENU_IMAGE = document.querySelector('#formMenuImage')
+const SELECT_PRATO_IMAGEM_ADMIN = document.querySelector('#selectPratoImagemAdmin')
 const INPUT_IMAGE_ID = document.querySelector('#menuImageId')
 const INPUT_IMAGE_ITEM_ID = document.querySelector('#menuImageItemId')
 const INPUT_IMAGE_URL = document.querySelector('#menuImageUrlInput')
@@ -319,6 +323,7 @@ const BTN_LIMPAR_IMAGE = document.querySelector('#btnLimparMenuImage')
 const LISTA_MENU_IMAGES = document.querySelector('#listaMenuImages')
 
 const BTN_RECARREGAR_UNIDADES = document.querySelector('#btnRecarregarUnidades')
+const GAVETA_FORM_UNIDADE = document.querySelector('#gavetaFormUnidade')
 const FORM_UNIDADE = document.querySelector('#formUnidade')
 const INPUT_UNIDADE_ID = document.querySelector('#unidadeId')
 const INPUT_UNIDADE_NAME = document.querySelector('#unidadeName')
@@ -367,6 +372,7 @@ const BTN_FECHAR_MODAL_EDITAR_CLIENTE = document.querySelector('#btnFecharModalE
 
 const BTN_RECARREGAR_ENDERECOS = document.querySelector('#btnRecarregarEnderecos')
 const FORM_ENDERECO = document.querySelector('#formEndereco')
+const SELECT_CLIENTE_ENDERECO_ADMIN = document.querySelector('#selectClienteEnderecoAdmin')
 const INPUT_ENDERECO_CUSTOMER_ID = document.querySelector('#enderecoCustomerId')
 const INPUT_ENDERECO_CEP = document.querySelector('#enderecoCep')
 const INPUT_ENDERECO_ESTADO = document.querySelector('#enderecoEstado')
@@ -2296,6 +2302,8 @@ function renderizarMenuItems(itens) {
             criarBotaoAcao('Ver Imagens', '', () => {
                 filtroImagemPorPrato = item.id
                 if (INPUT_IMAGE_ITEM_ID) INPUT_IMAGE_ITEM_ID.value = String(item.id)
+                if (SELECT_PRATO_IMAGEM_ADMIN) SELECT_PRATO_IMAGEM_ADMIN.value = String(item.id)
+                if (GAVETA_FORM_MENU_IMAGE) GAVETA_FORM_MENU_IMAGE.open = true
                 carregarMenuImages()
             })
         )
@@ -2314,6 +2322,25 @@ function renderizarMenuItems(itens) {
     }
 }
 
+function atualizarSelectPratosImagemAdmin(itens) {
+    if (!SELECT_PRATO_IMAGEM_ADMIN) return
+    const valorAtual = SELECT_PRATO_IMAGEM_ADMIN.value || (INPUT_IMAGE_ITEM_ID ? INPUT_IMAGE_ITEM_ID.value : '')
+    SELECT_PRATO_IMAGEM_ADMIN.replaceChildren()
+    const optVazio = document.createElement('option')
+    optVazio.value = ''
+    optVazio.textContent = 'Escolha um prato...'
+    SELECT_PRATO_IMAGEM_ADMIN.appendChild(optVazio)
+    for (const item of Array.isArray(itens) ? itens : []) {
+        const opt = document.createElement('option')
+        opt.value = String(item.id)
+        opt.textContent = `${item.name || 'Prato'} (#${item.id})`
+        SELECT_PRATO_IMAGEM_ADMIN.appendChild(opt)
+    }
+    if (valorAtual) {
+        SELECT_PRATO_IMAGEM_ADMIN.value = String(valorAtual)
+    }
+}
+
 async function carregarMenuItems() {
     const res = await requisicaoApi('/menu', { method: 'GET' })
     if (!res.ok) {
@@ -2322,6 +2349,7 @@ async function carregarMenuItems() {
     }
     menuItemsEmCache = extrairLista(res.dados)
     renderizarMenuItems(menuItemsEmCache)
+    atualizarSelectPratosImagemAdmin(menuItemsEmCache)
     renderizarCategoriasPdv()
     renderizarCatalogoPdv()
 }
@@ -2353,8 +2381,10 @@ function renderizarMenuImages(imagens) {
             criarBotaoAcao('Editar', '', () => {
                 if (INPUT_IMAGE_ID) INPUT_IMAGE_ID.value = String(img.id)
                 if (INPUT_IMAGE_ITEM_ID) INPUT_IMAGE_ITEM_ID.value = String(img.menu_item_id || '')
+                if (SELECT_PRATO_IMAGEM_ADMIN) SELECT_PRATO_IMAGEM_ADMIN.value = String(img.menu_item_id || '')
                 if (INPUT_IMAGE_URL) INPUT_IMAGE_URL.value = img.url || ''
                 if (CHECK_IMAGE_PRIMARY) CHECK_IMAGE_PRIMARY.checked = Boolean(img.is_primary)
+                if (GAVETA_FORM_MENU_IMAGE) GAVETA_FORM_MENU_IMAGE.open = true
             })
         )
         if (!img.is_primary) {
@@ -2438,6 +2468,7 @@ function renderizarUnidades(unidades) {
                 if (INPUT_UNIDADE_NAME) INPUT_UNIDADE_NAME.value = unit.name || ''
                 if (INPUT_UNIDADE_CATEGORY) INPUT_UNIDADE_CATEGORY.value = unit.category || ''
                 if (INPUT_UNIDADE_PRICE) INPUT_UNIDADE_PRICE.value = unit.price != null ? String(unit.price) : ''
+                if (GAVETA_FORM_UNIDADE) GAVETA_FORM_UNIDADE.open = true
             })
         )
         acoes.appendChild(
@@ -2537,6 +2568,7 @@ function renderizarGrupoCatalogOptions(container, opcoes, mostrarSubtipoYakisoba
                 if (SELECT_CATALOG_OPTION_TYPE) SELECT_CATALOG_OPTION_TYPE.value = opt.type || 'piece_complement'
                 if (INPUT_CATALOG_OPTION_PRICE) INPUT_CATALOG_OPTION_PRICE.value = opt.price != null ? String(opt.price) : '0'
                 if (INPUT_CATALOG_OPTION_SORT) INPUT_CATALOG_OPTION_SORT.value = opt.sort_order != null ? String(opt.sort_order) : '0'
+                if (GAVETA_FORM_CATALOG_OPTION) GAVETA_FORM_CATALOG_OPTION.open = true
             })
         )
         acoes.appendChild(
@@ -2711,6 +2743,53 @@ function renderizarClientes(clientes) {
     }
 }
 
+function atualizarSelectsClientesAdmin(clientes) {
+    const alvos = [
+        { select: SELECT_CLIENTE_ENDERECO_ADMIN, input: INPUT_ENDERECO_CUSTOMER_ID },
+        { select: SELECT_CLIENTE_MODAL_PEDIDO_ADMIN, input: INPUT_PEDIDO_CUSTOMER_ID },
+    ]
+    for (const par of alvos) {
+        if (!par.select) continue
+        const valorAtual = par.select.value || (par.input ? par.input.value : '')
+        par.select.replaceChildren()
+        const optVazio = document.createElement('option')
+        optVazio.value = ''
+        optVazio.textContent = 'Escolha um cliente...'
+        par.select.appendChild(optVazio)
+        for (const c of Array.isArray(clientes) ? clientes : []) {
+            const opt = document.createElement('option')
+            opt.value = String(c.id)
+            opt.textContent = `${c.name || 'Cliente'} (#${c.id})`
+            par.select.appendChild(opt)
+        }
+        if (valorAtual) {
+            par.select.value = String(valorAtual)
+        }
+    }
+}
+
+if (SELECT_PRATO_IMAGEM_ADMIN) {
+    SELECT_PRATO_IMAGEM_ADMIN.addEventListener('change', () => {
+        if (INPUT_IMAGE_ITEM_ID && SELECT_PRATO_IMAGEM_ADMIN.value) {
+            INPUT_IMAGE_ITEM_ID.value = SELECT_PRATO_IMAGEM_ADMIN.value
+        }
+    })
+}
+if (SELECT_CLIENTE_ENDERECO_ADMIN) {
+    SELECT_CLIENTE_ENDERECO_ADMIN.addEventListener('change', () => {
+        if (INPUT_ENDERECO_CUSTOMER_ID && SELECT_CLIENTE_ENDERECO_ADMIN.value) {
+            INPUT_ENDERECO_CUSTOMER_ID.value = SELECT_CLIENTE_ENDERECO_ADMIN.value
+        }
+    })
+}
+if (SELECT_CLIENTE_MODAL_PEDIDO_ADMIN) {
+    SELECT_CLIENTE_MODAL_PEDIDO_ADMIN.addEventListener('change', () => {
+        if (INPUT_PEDIDO_CUSTOMER_ID && SELECT_CLIENTE_MODAL_PEDIDO_ADMIN.value) {
+            INPUT_PEDIDO_CUSTOMER_ID.value = SELECT_CLIENTE_MODAL_PEDIDO_ADMIN.value
+        }
+    })
+}
+
 async function carregarClientes() {
     const seqAtual = ++sequenciaBuscaClientes
     const termo = lerTexto(INPUT_BUSCA_CLIENTES)
@@ -2732,6 +2811,9 @@ async function carregarClientes() {
             : `Exibindo ${lista.length} cliente(s)`
     }
     renderizarClientes(lista)
+    if (!termo || lista.length > 0) {
+        atualizarSelectsClientesAdmin(lista)
+    }
 }
 
 function abrirModalEditarEndereco(end) {

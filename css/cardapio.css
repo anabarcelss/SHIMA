@@ -688,6 +688,32 @@ dialog .contador button {
     border: 1px solid rgba(244, 223, 131, 0.25);
     color: var(--branco-destaque);
     text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.cardapio__busca__vazio p {
+    margin: 0;
+    opacity: 0.9;
+}
+
+.btn__limpar__busca__vazia {
+    background: transparent;
+    color: var(--dourado-texto);
+    border: 1px solid var(--borda-controle, rgba(244, 223, 131, 0.45));
+    border-radius: 6px;
+    padding: 7px 14px;
+    font-family: Poppins, sans-serif;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn__limpar__busca__vazia:hover {
+    border-color: var(--dourado-texto);
+    background-color: rgba(201, 164, 99, 0.14);
 }
 
 .card__categoria__selo {

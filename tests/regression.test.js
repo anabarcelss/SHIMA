@@ -10733,7 +10733,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         const StoreSettingServices = require('../src/services/StoreSettingServices.js');
         const { generateToken } = require('../src/middlewares/jwToken.js');
         const storeSvc = new StoreSettingServices();
-        const prevTables = await storeSvc.getTableConfig();
+        const prevTables = await storeSvc.getTablesConfig();
         const createdOrderIds = [];
         const createdMenuIds = [];
         const createdCustomerIds = [];
@@ -10772,7 +10772,15 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
 
         try {
             await storeSvc.updateTablesConfig({ table_count: 10 });
-            await dataSource.Order.destroy({ where: { order_type: 'dine_in', table_number: ['2', '4', '5'], paid: false } });
+            const existingOpen = await dataSource.Order.findAll({
+                where: { order_type: 'dine_in', table_number: ['2', '4', '5'], paid: false },
+                attributes: ['id'],
+            });
+            for (const oldOrd of existingOpen) {
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oldOrd.id } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oldOrd.id } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oldOrd.id } }).catch(() => {});
+            }
 
             await withEphemeralServer(async (url) => {
                 // Criar 2 pedidos abertos na Mesa 2 e 1 pedido aberto na Mesa 5
@@ -10781,6 +10789,8 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
                         method: 'POST',
                         headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
                         body: JSON.stringify({
+                            origin: 'pdv',
+                            customer_id: cliUser.id,
                             order_type: 'dine_in',
                             table_number: tbl,
                             paid: false,

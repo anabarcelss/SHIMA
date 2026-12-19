@@ -2983,7 +2983,7 @@ class OrderController extends Controller {
                 return next(new RequisicaoIncorreta('A mesa de destino deve ser diferente da mesa de origem'));
             }
 
-            const tableConfig = await storeSettingServices.getTableConfig();
+            const tableConfig = await this.storeSettingServices.getTablesConfig();
             const maxTables = Number((tableConfig && tableConfig.table_count) || 10);
             if (targetNum < 1 || targetNum > maxTables) {
                 return next(

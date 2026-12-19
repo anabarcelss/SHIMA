@@ -3624,7 +3624,12 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         const ctrl = new OrderController({ pdvEventBus: spyBus });
         ctrl._ensureAdmin = async () => ({ id: 1, role: 'admin', name: 'Admin' });
 
-        const origGetTableConfig = StoreSettingServices.prototype.getTableConfig;
+        assert.equal(
+            typeof StoreSettingServices.prototype.getTablesConfig,
+            'function',
+            'StoreSettingServices deve expor getTablesConfig'
+        );
+        const origGetTablesConfig = StoreSettingServices.prototype.getTablesConfig;
         const origTx = dataSource.sequelize.transaction;
         const origFindAll = dataSource.Order.findAll;
         const fakeOrders = [
@@ -3633,7 +3638,7 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             { id: 503, order_type: 'dine_in', table_number: '5', paid: false, status: 'Em preparo', async update(patch) { Object.assign(this, patch); } },
         ];
         try {
-            StoreSettingServices.prototype.getTableConfig = async () => ({ table_count: 10 });
+            StoreSettingServices.prototype.getTablesConfig = async () => ({ table_count: 10 });
             dataSource.sequelize.transaction = async (fn) => fn({ LOCK: { UPDATE: 'UPDATE' } });
             dataSource.Order.findAll = async ({ where }) =>
                 fakeOrders.filter(
@@ -3702,7 +3707,7 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             assert.equal(fakeOrders[0].table_number, '5');
             assert.equal(fakeOrders[1].table_number, '5');
         } finally {
-            StoreSettingServices.prototype.getTableConfig = origGetTableConfig;
+            StoreSettingServices.prototype.getTablesConfig = origGetTablesConfig;
             dataSource.sequelize.transaction = origTx;
             dataSource.Order.findAll = origFindAll;
         }

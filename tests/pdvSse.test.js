@@ -434,4 +434,84 @@ describe('SSE em Tempo Real no PDV (sem dependência de MySQL) — SHIMA', () =>
             await new Promise((resolve) => server.close(resolve));
         }
     });
+
+    it('REG-092: transição automática de horário emite evento SSE store.status em tempo real sem PII e server.js inicializa/encerra storeScheduleWatcher', async () => {
+        const fs = require('node:fs');
+        const path = require('node:path');
+        const { PdvEventBus } = require('../src/cfg/pdvEventBus.js');
+        const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+        const { cloneDefaultBusinessHours } = require('../src/cfg/storeSchedule.js');
+        const { createStoreScheduleWatcher } = require('../src/cfg/storeScheduleWatcher.js');
+
+        const serverSrc = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
+        assert.ok(
+            serverSrc.includes('initStoreScheduleWatcher'),
+            'server.js deve inicializar o storeScheduleWatcher no boot'
+        );
+        assert.ok(
+            serverSrc.includes('storeScheduleWatcher.stop()'),
+            'server.js deve encerrar storeScheduleWatcher no shutdown'
+        );
+
+        const localBus = new PdvEventBus({ maxPerAdmin: 10, maxTotal: 30, heartbeatMs: 60000 });
+        const orderCtrl = new OrderController({
+            pdvEventBus: localBus,
+            printSocket: { getPrintAgentStatus: () => ({ online: true, connectedCount: 1 }) },
+        });
+        const app = express();
+        app.get('/pedidos/stream', tokenValidate, requireRole('admin'), (req, res, next) =>
+            orderCtrl.streamPdvEvents(req, res, next)
+        );
+        app.use(handler404);
+        app.use(errorHandler);
+        const server = http.createServer(app);
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const baseUrl = `http://127.0.0.1:${server.address().port}`;
+        let client;
+        let watcher;
+        try {
+            client = await openSseConnection(`${baseUrl}/pedidos/stream`, {
+                Authorization: `Bearer ${adminToken}`,
+            });
+            await client.waitFor(() => client.frames.some((f) => f.event === 'connected'));
+
+            const fakeRecord = {
+                id: 1,
+                is_open: true,
+                closed_message: null,
+                default_delivery_minutes: 50,
+                printer_paper_size_mm: '80',
+                printer_columns: 48,
+                auto_schedule_enabled: true,
+                business_hours: cloneDefaultBusinessHours(),
+                manual_override_until: null,
+                updatedAt: new Date('2026-12-18T21:30:00.000Z'),
+                async update(patch) {
+                    Object.assign(this, patch);
+                    return this;
+                },
+            };
+            const svc = new StoreSettingServices({ pdvEventBus: localBus });
+            svc._findOrCreateRecord = async () => fakeRecord;
+            watcher = createStoreScheduleWatcher({
+                storeSettingServices: svc,
+                pdvEventBus: localBus,
+                nowProvider: () => new Date('2026-12-18T22:30:05.000-03:00'),
+            });
+
+            await watcher.runCheck();
+            await client.waitFor(() => client.frames.some((f) => f.event === 'store.status'));
+
+            const statusEv = client.frames.find((f) => f.event === 'store.status');
+            assert.equal(statusEv.data.is_open, false);
+            assert.equal(statusEv.data.action, 'schedule_transition');
+            assert.equal(statusEv.data.cpf, undefined);
+            assert.equal(statusEv.data.phone, undefined);
+        } finally {
+            if (watcher) watcher.stop();
+            localBus.closeAll();
+            if (client) client.close();
+            await new Promise((resolve) => server.close(resolve));
+        }
+    });
 });

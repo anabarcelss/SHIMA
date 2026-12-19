@@ -3,6 +3,7 @@ const Services = require('./Services.js');
 const dataSource = require('../models');
 const BaseError = require('../errors/BaseError.js');
 const NotFound = require('../errors/NotFound.js');
+const { pdvEventBus: defaultPdvEventBus } = require('../cfg/pdvEventBus.js');
 const {
   generateTableToken,
   buildTableQrSvg,
@@ -153,7 +154,7 @@ const PAPER_SIZE_TO_COLUMNS = {
 };
 
 class StoreSettingServices extends Services {
-  constructor() {
+  constructor(options = {}) {
     super('Store_setting', {
       createFields: [
         'id',
@@ -183,6 +184,24 @@ class StoreSettingServices extends Services {
         'highlights_config',
       ],
     });
+    this.pdvEventBus =
+      options && options.pdvEventBus !== undefined
+        ? options.pdvEventBus
+        : defaultPdvEventBus;
+  }
+
+  _emitScheduleStatusEvent(isOpen) {
+    if (!this.pdvEventBus || typeof this.pdvEventBus.broadcast !== 'function') {
+      return;
+    }
+    try {
+      this.pdvEventBus.broadcast('store.status', {
+        is_open: Boolean(isOpen),
+        action: 'schedule_transition',
+      });
+    } catch (_err) {
+      // Falha no barramento SSE nunca deve interromper a consulta de status
+    }
   }
 
   async _findOrCreateRecord() {
@@ -263,10 +282,14 @@ class StoreSettingServices extends Services {
         manualOverrideActive = true;
         nextTransitionAt = overrideUntil;
       } else {
+        const previousIsOpen = record ? Boolean(record.is_open) : null;
         effectiveIsOpen = isOpenBySchedule(businessHours, effectiveNow);
         manualOverrideActive = false;
         if (record && (Boolean(record.is_open) !== effectiveIsOpen || record.manual_override_until !== null)) {
           await record.update({ is_open: effectiveIsOpen, manual_override_until: null });
+          if (previousIsOpen !== null && previousIsOpen !== effectiveIsOpen) {
+            this._emitScheduleStatusEvent(effectiveIsOpen);
+          }
         }
       }
     }
@@ -292,7 +315,12 @@ class StoreSettingServices extends Services {
 
     let manualOverrideUntil = null;
     if (shouldUseOverride) {
-      manualOverrideUntil = computeNextTransition(businessHours, effectiveNow, !Boolean(is_open));
+      const scheduledStateNow = isOpenBySchedule(businessHours, effectiveNow);
+      if (Boolean(is_open) === scheduledStateNow) {
+        manualOverrideUntil = null;
+      } else {
+        manualOverrideUntil = computeNextTransition(businessHours, effectiveNow, !Boolean(is_open));
+      }
       payload.manual_override_until = manualOverrideUntil;
     } else {
       payload.manual_override_until = null;

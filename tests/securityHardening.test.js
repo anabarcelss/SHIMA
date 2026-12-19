@@ -3838,4 +3838,94 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             'MenuItemController.updateData deve emitir evento SSE menu.updated com menuItemId e stock'
         );
     });
+
+    it('REG-092 (offline): storeScheduleWatcher fecha/abre loja automaticamente na virada de horário emitindo SSE store.status sem PII e updateStoreStatus limpa override quando já coincide com a grade', async () => {
+        const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+        const { cloneDefaultBusinessHours } = require('../src/cfg/storeSchedule.js');
+        const { createStoreScheduleWatcher } = require('../src/cfg/storeScheduleWatcher.js');
+
+        const emitted = [];
+        const spyBus = {
+            broadcast(type, payload) {
+                emitted.push({ type, payload });
+            },
+        };
+
+        const fakeRecord = {
+            id: 1,
+            is_open: true,
+            closed_message: null,
+            default_delivery_minutes: 50,
+            printer_paper_size_mm: '80',
+            printer_columns: 48,
+            auto_schedule_enabled: true,
+            business_hours: cloneDefaultBusinessHours(),
+            manual_override_until: null,
+            updatedAt: new Date('2026-12-18T21:30:00.000Z'),
+            async update(patch) {
+                Object.assign(this, patch);
+                this.updatedAt = new Date();
+                return this;
+            },
+        };
+
+        const svc = new StoreSettingServices({ pdvEventBus: spyBus });
+        svc._findOrCreateRecord = async () => fakeRecord;
+
+        let fakeNow = new Date('2026-12-18T22:29:59.000-03:00');
+        const watcher = createStoreScheduleWatcher({
+            storeSettingServices: svc,
+            pdvEventBus: spyBus,
+            checkIntervalMs: 60000,
+            nowProvider: () => fakeNow,
+        });
+
+        try {
+            // 1) Às 22:29:59 BRT continua aberta e não dispara broadcast duplicado
+            const beforeClose = await watcher.runCheck();
+            assert.equal(beforeClose.is_open, true);
+            assert.equal(emitted.length, 0);
+
+            // 2) Ao cruzar para 22:30:01 BRT, fecha automaticamente, limpa override e emite 1 evento SSE store.status sem PII
+            fakeNow = new Date('2026-12-18T22:30:01.000-03:00');
+            const afterClose = await watcher.runCheck();
+            assert.equal(afterClose.is_open, false);
+            assert.equal(fakeRecord.is_open, false);
+            assert.equal(fakeRecord.manual_override_until, null);
+            assert.equal(emitted.length, 1);
+            assert.equal(emitted[0].type, 'store.status');
+            assert.equal(emitted[0].payload.is_open, false);
+            assert.equal(emitted[0].payload.action, 'schedule_transition');
+            assert.equal(emitted[0].payload.cpf, undefined);
+
+            // 3) Novo tick às 22:31:00 BRT não repete o broadcast
+            fakeNow = new Date('2026-12-18T22:31:00.000-03:00');
+            await watcher.runCheck();
+            assert.equal(emitted.length, 1);
+
+            // 4) Fechar manualmente às 22:43 BRT (já fechado pela grade) limpa manual_override_until em vez de travar override
+            const sameAsSchedule = await svc.updateStoreStatus(
+                { is_open: false },
+                { now: new Date('2026-12-18T22:43:58.000-03:00') }
+            );
+            assert.equal(sameAsSchedule.is_open, false);
+            assert.equal(sameAsSchedule.manual_override_active, false);
+            assert.equal(fakeRecord.manual_override_until, null);
+
+            // 5) Fechar manualmente às 19:00 BRT (divergente da grade) ativa manual_override_active até 18:30 seguinte
+            const overrideClose = await svc.updateStoreStatus(
+                { is_open: false },
+                { now: new Date('2026-12-18T19:00:00.000-03:00') }
+            );
+            assert.equal(overrideClose.is_open, false);
+            assert.equal(overrideClose.manual_override_active, true);
+            assert.equal(overrideClose.next_transition_at, '2026-12-19T21:30:00.000Z');
+
+            // 6) start() e stop() iniciam e encerram timers limpo sem vazar handles
+            watcher.start();
+            watcher.stop();
+        } finally {
+            watcher.stop();
+        }
+    });
 });

@@ -100,7 +100,7 @@ tests/
   securityHardening.test.js # Suíte de hardening de segurança, taxas de entrega, ViaCEP, Promoções, Desconto, OTP, storeStatus e SSE offline sem dependência de MySQL
   cicd.test.js            # Suíte da esteira CI/CD (scripts/deploy-backend-vps.sh, workflow e CICD.md) sem dependência de MySQL
   printerIntegration.test.js # Suíte offline de impressão térmica ESC/POS, adições na comanda, desconto, pagamento não confirmado e anti-duplicação (PRINT-01..07, REG-065, REG-073)
-  pdvSse.test.js          # Suíte offline de SSE em tempo real no PDV (SSE-01, REG-088 e REG-091: autenticação cookie/Bearer, CORS/Helmet cross-origin, anti-PII, menu.updated, heartbeat, limites 10/30, rate limit skip e Caddyfile)
+  pdvSse.test.js          # Suíte offline de SSE em tempo real no PDV (SSE-01, REG-088, REG-091 e REG-092: autenticação cookie/Bearer, CORS/Helmet cross-origin, anti-PII, menu.updated, store.status automático, heartbeat, limites 10/30, rate limit skip e Caddyfile)
   sendRandomOrder.js      # CLI executável (dev local) para sortear e enviar pedido real do DB no WhatsApp
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp
 src/
@@ -113,7 +113,7 @@ src/
   seeders/                # Dados demo (customers, menu_items com 46 itens em 8 categorias, units, orders)
   errors/                 # BaseError, NotFound (404), RequisicaoIncorreta (400), StoreClosedError (403)
   middlewares/            # errorHandler, handler404, jwToken, refreshToken, authorize (RBAC/IDOR), storeStatus (checkStoreOpenForOrder exclusivo para POST /pedidos/), inputValidator, security (inclui createOtpLimiter e resolveOtpRateLimit)
-  cfg/                    # bcryptHash.js, secretValidation.js, addonCatalog.js, unitRules.js, discountRules.js, deliveryFeeCatalog.js, viaCep.js, otpCooldown.js, storeSchedule.js, validateEnv.js, dbAppAuth.js, botInternalAuth.js, botClient.js, printSocket.js, pdvEventBus.js, gracefulShutdown.js, whatsappWeb.js
+  cfg/                    # bcryptHash.js, secretValidation.js, addonCatalog.js, unitRules.js, discountRules.js, deliveryFeeCatalog.js, viaCep.js, otpCooldown.js, storeSchedule.js, storeScheduleWatcher.js, validateEnv.js, dbAppAuth.js, botInternalAuth.js, botClient.js, printSocket.js, pdvEventBus.js, gracefulShutdown.js, whatsappWeb.js
   botApp.js               # Servidor Express interno do container Bot (/internal/*)
   botServer.js            # Bootstrap HTTP + limpeza de locks Chromium do container Bot
   config/config.js        # Config do Sequelize lendo variáveis de ambiente (.env)

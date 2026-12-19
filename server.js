@@ -9,6 +9,7 @@ const dataSource = require("./src/models");
 const { setupGracefulShutdown } = require("./src/cfg/gracefulShutdown.js");
 const { initPrintSocket, closePrintSocket } = require("./src/cfg/printSocket.js");
 const { pdvEventBus } = require("./src/cfg/pdvEventBus.js");
+const { initStoreScheduleWatcher } = require("./src/cfg/storeScheduleWatcher.js");
 const { PrintServices } = require("./src/services/PrintServices.js");
 
 const PORT = resolveServerPort();
@@ -41,8 +42,11 @@ server.on("error", (err) => {
   process.exit(1);
 });
 
+let storeScheduleWatcher = null;
+
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`Servidor rodando na porta ${PORT}`);
+  storeScheduleWatcher = initStoreScheduleWatcher({ pdvEventBus });
 });
 
 const shutdown = setupGracefulShutdown({
@@ -50,6 +54,9 @@ const shutdown = setupGracefulShutdown({
   app,
   db: dataSource,
   onBeforeClose: async () => {
+    if (storeScheduleWatcher) {
+      storeScheduleWatcher.stop();
+    }
     pdvEventBus.closeAll();
     await closePrintSocket();
   },

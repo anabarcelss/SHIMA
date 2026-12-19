@@ -2573,6 +2573,11 @@ async function createMockBackendServer(initialOptions = {}) {
                     confirmed_orders: 0,
                     total_revenue: 0,
                     confirmed_revenue: 0,
+                    ifood_revenue: 0,
+                    ifood_entries_count: 0,
+                    ifood_registers_count: 0,
+                    consolidated_revenue: 0,
+                    consolidated_confirmed_revenue: 0,
                     total_delivery_fees: 0,
                     total_discounts: 0,
                     confirmed_discounts: 0,
@@ -2721,12 +2726,88 @@ async function createMockBackendServer(initialOptions = {}) {
                 const finAvg = (b) => {
                     b.average_ticket = b.valid_orders > 0 ? roundMoneyMock(b.total_revenue / b.valid_orders) : 0
                     b.confirmed_average_ticket = b.confirmed_orders > 0 ? roundMoneyMock(b.confirmed_revenue / b.confirmed_orders) : 0
+                    b.consolidated_revenue = roundMoneyMock(Number(b.total_revenue || 0) + Number(b.ifood_revenue || 0))
+                    b.consolidated_confirmed_revenue = roundMoneyMock(Number(b.confirmed_revenue || 0) + Number(b.ifood_revenue || 0))
                 }
+
+                // Consolida entradas iFood exclusivamente de caixas já fechados
+                const todayIfoodRegs = new Set()
+                const periodIfoodRegs = new Set()
+                const dailyIfoodRegs = new Map()
+                const closedIfoodMap = new Map()
+                for (const mov of state.cashMovements) {
+                    if (!mov || mov.is_reversed || mov.direction !== 'in') continue
+                    if (String(mov.payment_method || '').trim().toLowerCase() !== 'ifood') continue
+                    const reg = state.cashRegisters.find((r) => Number(r.id) === Number(mov.cash_register_id))
+                    if (!reg || reg.status !== 'closed') continue
+                    const amt = roundMoneyMock(Number(mov.amount || 0))
+                    if (amt <= 0) continue
+                    const closedAtIso = reg.closed_at || mov.createdAt || new Date().toISOString()
+                    const closedDateStr = toBrtDateStr(closedAtIso)
+                    if (closedDateStr === todayStr) {
+                        todaySum.ifood_revenue = roundMoneyMock(todaySum.ifood_revenue + amt)
+                        todaySum.ifood_entries_count += 1
+                        todayIfoodRegs.add(Number(reg.id))
+                    }
+                    const inPeriod = !startStr || !endStr || (closedDateStr >= startStr && closedDateStr <= endStr)
+                    if (!inPeriod) continue
+                    periodSum.ifood_revenue = roundMoneyMock(periodSum.ifood_revenue + amt)
+                    periodSum.ifood_entries_count += 1
+                    periodIfoodRegs.add(Number(reg.id))
+
+                    let dBucket = dailyMap.get(closedDateStr)
+                    if (!dBucket) {
+                        dBucket = { date_brt: closedDateStr, ...mkBucket() }
+                        dailyMap.set(closedDateStr, dBucket)
+                    }
+                    dBucket.ifood_revenue = roundMoneyMock(dBucket.ifood_revenue + amt)
+                    dBucket.ifood_entries_count += 1
+                    if (!dailyIfoodRegs.has(closedDateStr)) dailyIfoodRegs.set(closedDateStr, new Set())
+                    dailyIfoodRegs.get(closedDateStr).add(Number(reg.id))
+                    dBucket.ifood_registers_count = dailyIfoodRegs.get(closedDateStr).size
+
+                    let regEntry = closedIfoodMap.get(Number(reg.id))
+                    if (!regEntry) {
+                        regEntry = {
+                            cash_register_id: Number(reg.id),
+                            closed_at: closedAtIso,
+                            closed_date_brt: closedDateStr,
+                            opened_by_name: String(reg.opened_by_name || 'Admin'),
+                            entries_count: 0,
+                            total: 0,
+                            entries: [],
+                        }
+                        closedIfoodMap.set(Number(reg.id), regEntry)
+                    }
+                    regEntry.entries_count += 1
+                    regEntry.total = roundMoneyMock(regEntry.total + amt)
+                    regEntry.entries.push({
+                        id: Number(mov.id),
+                        description: String(mov.description || 'Repasse iFood'),
+                        amount: amt,
+                        created_at: mov.createdAt || closedAtIso,
+                    })
+                }
+                todaySum.ifood_registers_count = todayIfoodRegs.size
+                periodSum.ifood_registers_count = periodIfoodRegs.size
                 finAvg(todaySum)
                 finAvg(periodSum)
 
+                const closedIfoodRegisters = Array.from(closedIfoodMap.values()).sort((a, b) =>
+                    b.closed_at > a.closed_at ? 1 : b.closed_at < a.closed_at ? -1 : b.cash_register_id - a.cash_register_id
+                )
+
                 for (const k of Object.keys(originSummary)) {
                     originSummary[k].percentage = periodSum.valid_orders > 0 ? Number(((originSummary[k].count / periodSum.valid_orders) * 100).toFixed(1)) : 0
+                }
+                originSummary.ifood = {
+                    count: periodSum.ifood_entries_count,
+                    total: periodSum.ifood_revenue,
+                    confirmed_count: periodSum.ifood_entries_count,
+                    confirmed_total: periodSum.ifood_revenue,
+                    registers_count: periodSum.ifood_registers_count,
+                    percentage: 0,
+                    revenue_share: periodSum.consolidated_revenue > 0 ? Number(((periodSum.ifood_revenue / periodSum.consolidated_revenue) * 100).toFixed(1)) : 0,
                 }
                 for (const k of Object.keys(orderTypeSummary)) {
                     orderTypeSummary[k].percentage = periodSum.valid_orders > 0 ? Number(((orderTypeSummary[k].count / periodSum.valid_orders) * 100).toFixed(1)) : 0
@@ -2776,6 +2857,15 @@ async function createMockBackendServer(initialOptions = {}) {
                     origins: originSummary,
                     order_types: orderTypeSummary,
                     daily_sales: dailySales,
+                    ifood: {
+                        today_total: todaySum.ifood_revenue,
+                        today_entries_count: todaySum.ifood_entries_count,
+                        today_registers_count: todaySum.ifood_registers_count,
+                        period_total: periodSum.ifood_revenue,
+                        period_entries_count: periodSum.ifood_entries_count,
+                        period_registers_count: periodSum.ifood_registers_count,
+                        closed_registers: closedIfoodRegisters,
+                    },
                 })
                 return
             }
@@ -4185,12 +4275,15 @@ async function createMockBackendServer(initialOptions = {}) {
                 let cashOut = 0
                 let allIn = 0
                 let allOut = 0
+                const entriesByMethod = {}
                 for (const m of movs) {
                     if (m.is_reversed || m.type === 'initial') continue
                     const amt = Number(m.amount || 0)
-                    const isCash = String(m.payment_method || 'Dinheiro').toLowerCase() === 'dinheiro'
+                    const mtd = String(m.payment_method || 'Dinheiro').trim() || 'Dinheiro'
+                    const isCash = mtd.toLowerCase() === 'dinheiro'
                     if (m.direction === 'in') {
                         allIn = Number((allIn + amt).toFixed(2))
+                        entriesByMethod[mtd] = Number((Number(entriesByMethod[mtd] || 0) + amt).toFixed(2))
                         if (isCash) cashIn = Number((cashIn + amt).toFixed(2))
                     } else if (m.direction === 'out') {
                         allOut = Number((allOut + amt).toFixed(2))
@@ -4203,6 +4296,8 @@ async function createMockBackendServer(initialOptions = {}) {
                     total_cash_out: cashOut,
                     total_all_in: allIn,
                     total_all_out: allOut,
+                    entries_by_method: entriesByMethod,
+                    ifood_total: Number(Number(entriesByMethod.iFood || 0).toFixed(2)),
                     cash_balance: Number((initBal + cashIn - cashOut).toFixed(2)),
                     total_balance: Number((initBal + allIn - allOut).toFixed(2)),
                 }
@@ -4225,6 +4320,8 @@ async function createMockBackendServer(initialOptions = {}) {
                             total_cash_out: 0,
                             total_all_in: 0,
                             total_all_out: 0,
+                            entries_by_method: {},
+                            ifood_total: 0,
                             cash_balance: 0,
                             total_balance: 0,
                         },
@@ -4356,6 +4453,12 @@ async function createMockBackendServer(initialOptions = {}) {
                     sendJson(res, 400, { msg: 'Valor da movimentação inválido', status: 400 })
                     return
                 }
+                const rawMtd = String(body.payment_method || 'Dinheiro').trim() || 'Dinheiro'
+                const isIfoodMtd = rawMtd.toLowerCase() === 'ifood'
+                if (isIfoodMtd && dir === 'out') {
+                    sendJson(res, 400, { msg: 'Valores do iFood só podem ser lançados como entrada no caixa.', status: 400 })
+                    return
+                }
                 const mov = {
                     id: state.nextCashMovementId++,
                     cash_register_id: openReg.id,
@@ -4363,8 +4466,8 @@ async function createMockBackendServer(initialOptions = {}) {
                     type: dir === 'out' ? 'withdrawal' : 'supply',
                     direction: dir,
                     amount: amt,
-                    payment_method: body.payment_method || 'Dinheiro',
-                    description: String(body.description || '').trim() || (dir === 'out' ? 'Sangria' : 'Suprimento'),
+                    payment_method: isIfoodMtd ? 'iFood' : rawMtd,
+                    description: String(body.description || '').trim() || (dir === 'out' ? 'Sangria' : isIfoodMtd ? 'Repasse iFood' : 'Suprimento'),
                     is_reversed: false,
                     created_by_name: authUser.name || 'Admin',
                     createdAt: new Date().toISOString(),

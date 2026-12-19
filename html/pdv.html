@@ -369,6 +369,7 @@
                             </div>
                             <div class="caixa-sidebar-actions">
                                 <button type="button" id="btnPdvSuprimentoRapido" class="btn-suprimento-subtle">+ Lançar Suprimento</button>
+                                <button type="button" id="btnPdvIfoodRapido" class="btn-ifood-subtle">+ Lançar iFood</button>
                                 <button type="button" id="btnPdvSangriaRapida" class="btn-sangria-subtle">- Lançar Sangria</button>
                             </div>
                         </aside>
@@ -384,6 +385,7 @@
                                         <option value="Cartão Crédito">Cartão Crédito</option>
                                         <option value="Cartão Débito">Cartão Débito</option>
                                         <option value="Voucher">Voucher</option>
+                                        <option value="iFood">iFood</option>
                                     </select>
                                     <label class="order-check-inline">
                                         <input type="checkbox" id="pdvCaixaMostrarEstornados">
@@ -408,6 +410,7 @@
                                     <option value="Cartão Crédito">Cartão Crédito</option>
                                     <option value="Cartão Débito">Cartão Débito</option>
                                     <option value="Voucher">Voucher</option>
+                                    <option value="iFood">iFood</option>
                                 </select>
                                 <button type="button" id="btnPdvSalvarMovimento" class="btn-primary-solid">Salvar</button>
                             </form>
@@ -1387,6 +1390,11 @@
                         <span>Total Geral (Todas Formas)</span>
                         <strong id="pdvFecharCaixaTotal" class="order-money">R$ 0,00</strong>
                     </div>
+                </div>
+
+                <div id="pdvFecharCaixaIfoodBox" class="cash-close-ifood-notice" hidden>
+                    <span>Entradas iFood neste turno (enviadas ao Dashboard ao fechar):</span>
+                    <strong id="pdvFecharCaixaIfood" class="order-money">R$ 0,00</strong>
                 </div>
 
                 <div class="cash-bills-counter">

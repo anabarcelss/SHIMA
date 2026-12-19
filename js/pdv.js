@@ -134,6 +134,7 @@ const PDV_CAIXA_INFO_INICIAL = document.querySelector('#pdvCaixaInfoInicial')
 const PDV_CAIXA_INFO_OBS = document.querySelector('#pdvCaixaInfoObs')
 const PDV_CAIXA_INFO_ABERTURA = document.querySelector('#pdvCaixaInfoAbertura')
 const BTN_PDV_SUPRIMENTO_RAPIDO = document.querySelector('#btnPdvSuprimentoRapido')
+const BTN_PDV_IFOOD_RAPIDO = document.querySelector('#btnPdvIfoodRapido')
 const BTN_PDV_SANGRIA_RAPIDA = document.querySelector('#btnPdvSangriaRapida')
 const PDV_CAIXA_BUSCA_MOV = document.querySelector('#pdvCaixaBuscaMov')
 const PDV_CAIXA_FILTRO_METODO = document.querySelector('#pdvCaixaFiltroMetodo')
@@ -331,6 +332,8 @@ const BTN_FECHAR_MODAL_PDV_FECHAR_CAIXA = document.querySelector('#btnFecharModa
 const MENSAGEM_MODAL_PDV_FECHAR_CAIXA = document.querySelector('#mensagemModalPdvFecharCaixa')
 const PDV_FECHAR_CAIXA_ESPERADO = document.querySelector('#pdvFecharCaixaEsperado')
 const PDV_FECHAR_CAIXA_TOTAL = document.querySelector('#pdvFecharCaixaTotal')
+const PDV_FECHAR_CAIXA_IFOOD_BOX = document.querySelector('#pdvFecharCaixaIfoodBox')
+const PDV_FECHAR_CAIXA_IFOOD = document.querySelector('#pdvFecharCaixaIfood')
 const PDV_FECHAR_CAIXA_MOEDAS = document.querySelector('#pdvFecharCaixaMoedas')
 const PDV_FECHAR_CAIXA_CONTADO = document.querySelector('#pdvFecharCaixaContado')
 const PDV_FECHAR_CAIXA_DIFERENCA = document.querySelector('#pdvFecharCaixaDiferenca')
@@ -5469,7 +5472,11 @@ function atualizarPainelCaixaPdv() {
             const descLabel = mov.is_reversed ? `${mov.description} (ESTORNADO)` : String(mov.description || '')
             const tdDesc = criarTexto('td', descLabel)
             const tdMtd = document.createElement('td')
-            tdMtd.appendChild(criarTexto('span', String(mov.payment_method || 'Dinheiro'), 'origin-badge'))
+            const metodoMovTexto = String(mov.payment_method || 'Dinheiro')
+            const ehIfoodMov = metodoMovTexto.trim().toLowerCase() === 'ifood'
+            tdMtd.appendChild(
+                criarTexto('span', metodoMovTexto, ehIfoodMov ? 'origin-badge origin-badge--ifood' : 'origin-badge')
+            )
 
             const tdEnt = criarTexto(
                 'td',
@@ -5504,9 +5511,43 @@ function atualizarPainelCaixaPdv() {
     }
 }
 
-function abrirLancamentoRapidoCaixa(direcao) {
+function sincronizarOpcaoIfoodMovimento() {
+    if (!PDV_MOV_METODO) return
+    const ehSaida = Boolean(PDV_MOV_TIPO && PDV_MOV_TIPO.value === 'out')
+    const optIfood = PDV_MOV_METODO.querySelector('option[value="iFood"]')
+    if (optIfood) {
+        optIfood.disabled = ehSaida
+    }
+    if (ehSaida && PDV_MOV_METODO.value === 'iFood') {
+        PDV_MOV_METODO.value = 'Dinheiro'
+    }
+}
+
+function abrirLancamentoRapidoCaixa(direcao, metodoPreferido = null) {
     if (FORM_PDV_MOVIMENTO) FORM_PDV_MOVIMENTO.hidden = false
-    if (PDV_MOV_TIPO) PDV_MOV_TIPO.value = direcao === 'out' ? 'out' : 'in'
+    const dirFinal = direcao === 'out' ? 'out' : 'in'
+    if (PDV_MOV_TIPO) PDV_MOV_TIPO.value = dirFinal
+    sincronizarOpcaoIfoodMovimento()
+    if (PDV_MOV_METODO) {
+        if (metodoPreferido === 'iFood' && dirFinal === 'in') {
+            PDV_MOV_METODO.value = 'iFood'
+        } else if (metodoPreferido) {
+            PDV_MOV_METODO.value = metodoPreferido
+        }
+    }
+    if (PDV_MOV_DESC) {
+        if (metodoPreferido === 'iFood' && dirFinal === 'in') {
+            PDV_MOV_DESC.setAttribute('placeholder', 'Ex: Fechamento iFood turno noite')
+            if (!lerTexto(PDV_MOV_DESC)) {
+                PDV_MOV_DESC.value = 'Fechamento iFood'
+            }
+        } else {
+            PDV_MOV_DESC.setAttribute('placeholder', 'Descrição (ex: Troco extra)')
+            if (lerTexto(PDV_MOV_DESC) === 'Fechamento iFood') {
+                PDV_MOV_DESC.value = ''
+            }
+        }
+    }
     if (PDV_MOV_VALOR && typeof PDV_MOV_VALOR.focus === 'function') PDV_MOV_VALOR.focus()
 }
 
@@ -5616,6 +5657,10 @@ async function salvarMovimentoCaixaPdv() {
         mostrarMensagemElemento(MENSAGEM_PDV_CAIXA, 'Informe valor maior que zero e descrição do lançamento.', 'erro')
         return
     }
+    if (dir === 'out' && mtd === 'iFood') {
+        mostrarMensagemElemento(MENSAGEM_PDV_CAIXA, 'Valores do iFood só podem ser lançados como entrada no caixa.', 'erro')
+        return
+    }
     const res = await requisicaoApi('/cash-register/movements', {
         method: 'POST',
         comAuth: true,
@@ -5629,7 +5674,13 @@ async function salvarMovimentoCaixaPdv() {
     if (PDV_MOV_DESC) PDV_MOV_DESC.value = ''
     if (FORM_PDV_MOVIMENTO) FORM_PDV_MOVIMENTO.hidden = true
     await carregarEstadoCaixaPdv()
-    mostrarMensagemElemento(MENSAGEM_PDV_CAIXA, 'Movimentação registrada com sucesso.', 'sucesso')
+    mostrarMensagemElemento(
+        MENSAGEM_PDV_CAIXA,
+        mtd === 'iFood'
+            ? 'Entrada iFood registrada! O valor será consolidado no Dashboard do Admin ao fechar o caixa.'
+            : 'Movimentação registrada com sucesso.',
+        'sucesso'
+    )
 }
 
 async function fecharCaixaPdv() {
@@ -6233,14 +6284,21 @@ if (PDV_CAIXA_FILTRO_METODO) {
     PDV_CAIXA_FILTRO_METODO.addEventListener('change', atualizarPainelCaixaPdv)
 }
 if (BTN_PDV_SUPRIMENTO_RAPIDO) {
-    BTN_PDV_SUPRIMENTO_RAPIDO.addEventListener('click', () => abrirLancamentoRapidoCaixa('in'))
+    BTN_PDV_SUPRIMENTO_RAPIDO.addEventListener('click', () => abrirLancamentoRapidoCaixa('in', 'Dinheiro'))
+}
+if (BTN_PDV_IFOOD_RAPIDO) {
+    BTN_PDV_IFOOD_RAPIDO.addEventListener('click', () => abrirLancamentoRapidoCaixa('in', 'iFood'))
 }
 if (BTN_PDV_SANGRIA_RAPIDA) {
-    BTN_PDV_SANGRIA_RAPIDA.addEventListener('click', () => abrirLancamentoRapidoCaixa('out'))
+    BTN_PDV_SANGRIA_RAPIDA.addEventListener('click', () => abrirLancamentoRapidoCaixa('out', 'Dinheiro'))
+}
+if (PDV_MOV_TIPO) {
+    PDV_MOV_TIPO.addEventListener('change', sincronizarOpcaoIfoodMovimento)
 }
 if (BTN_PDV_NOVO_LANCAMENTO && FORM_PDV_MOVIMENTO) {
     BTN_PDV_NOVO_LANCAMENTO.addEventListener('click', () => {
         FORM_PDV_MOVIMENTO.hidden = !FORM_PDV_MOVIMENTO.hidden
+        sincronizarOpcaoIfoodMovimento()
     })
 }
 if (BTN_PDV_SALVAR_MOVIMENTO) BTN_PDV_SALVAR_MOVIMENTO.addEventListener('click', salvarMovimentoCaixaPdv)
@@ -7856,6 +7914,17 @@ function abrirModalFecharCaixaPdv() {
     const sum = (caixaAtualEstado && caixaAtualEstado.summary) || {}
     if (PDV_FECHAR_CAIXA_ESPERADO) PDV_FECHAR_CAIXA_ESPERADO.textContent = formatarMoeda(sum.cash_balance || 0)
     if (PDV_FECHAR_CAIXA_TOTAL) PDV_FECHAR_CAIXA_TOTAL.textContent = formatarMoeda(sum.total_balance || 0)
+    const ifoodTotalTurno = Number(
+        sum.ifood_total !== undefined
+            ? sum.ifood_total
+            : (sum.entries_by_method && sum.entries_by_method.iFood) || 0
+    )
+    if (PDV_FECHAR_CAIXA_IFOOD_BOX) {
+        PDV_FECHAR_CAIXA_IFOOD_BOX.hidden = !(ifoodTotalTurno > 0)
+    }
+    if (PDV_FECHAR_CAIXA_IFOOD) {
+        PDV_FECHAR_CAIXA_IFOOD.textContent = formatarMoeda(ifoodTotalTurno)
+    }
     for (const inp of MODAL_PDV_FECHAR_CAIXA.querySelectorAll('input[data-cedula]')) {
         inp.value = ''
     }

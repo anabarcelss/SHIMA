@@ -89,19 +89,25 @@
             </nav>
 
             <!-- ABA DASHBOARD -->
-            <section id="aba_dashboard" class="admin__painel">
-                <div class="admin__barra">
-                    <h3>Dashboard do Restaurante</h3>
+            <section id="aba_dashboard" class="admin__painel dashboard__root">
+                <div class="admin__barra dashboard__toolbar">
+                    <div class="dashboard__toolbar__titulo">
+                        <h3>Dashboard do Restaurante</h3>
+                        <p class="dashboard__toolbar__sub">Acompanhamento financeiro, pedidos do sistema e repasses iFood consolidados ao fechar o caixa.</p>
+                    </div>
                     <div class="admin__barra__acoes dashboard__filtros">
-                        <select id="filtroPeriodoDashboard" aria-label="Filtrar período do dashboard">
-                            <option value="today">Hoje</option>
-                            <option value="7d">Últimos 7 dias</option>
-                            <option value="30d">Últimos 30 dias</option>
-                            <option value="this_month">Este mês</option>
-                            <option value="last_month">Mês anterior</option>
-                            <option value="all">Todo o período</option>
-                            <option value="custom">Personalizado</option>
-                        </select>
+                        <label class="dashboard__campo__select" for="filtroPeriodoDashboard">
+                            <span>Período</span>
+                            <select id="filtroPeriodoDashboard" aria-label="Filtrar período do dashboard">
+                                <option value="today">Hoje</option>
+                                <option value="7d">Últimos 7 dias</option>
+                                <option value="30d">Últimos 30 dias</option>
+                                <option value="this_month">Este mês</option>
+                                <option value="last_month">Mês anterior</option>
+                                <option value="all">Todo o período</option>
+                                <option value="custom">Personalizado</option>
+                            </select>
+                        </label>
                         <label class="dashboard__campo__data" for="filtroDataInicioDashboard">
                             <span>De</span>
                             <input type="date" id="filtroDataInicioDashboard" aria-label="Data inicial do dashboard">
@@ -115,14 +121,20 @@
                 </div>
                 <p id="msgErroFiltroDashboard" class="mensagem__form erro" hidden></p>
 
-                <h4 class="admin__subsecao">Resumo de Hoje (Horário de Brasília)</h4>
-                <div id="dashboardCardsHoje" class="dashboard__cards"></div>
-
-                <div class="dashboard__periodo__cabecalho">
-                    <h4 id="tituloPeriodoDashboard" class="admin__subsecao">Resumo do Período</h4>
-                    <span id="badgeDiasPeriodoDashboard" class="dashboard__badge__dias" hidden></span>
+                <div class="dashboard__secao">
+                    <div class="dashboard__secao__topo">
+                        <h4 class="admin__subsecao">Resumo de Hoje (Horário de Brasília)</h4>
+                    </div>
+                    <div id="dashboardCardsHoje" class="dashboard__cards"></div>
                 </div>
-                <div id="dashboardCardsPeriodo" class="dashboard__cards"></div>
+
+                <div class="dashboard__secao">
+                    <div class="dashboard__periodo__cabecalho dashboard__secao__topo">
+                        <h4 id="tituloPeriodoDashboard" class="admin__subsecao">Resumo do Período</h4>
+                        <span id="badgeDiasPeriodoDashboard" class="dashboard__badge__dias" hidden></span>
+                    </div>
+                    <div id="dashboardCardsPeriodo" class="dashboard__cards"></div>
+                </div>
 
                 <div class="dashboard__colunas dashboard__colunas--tres">
                     <div class="dashboard__painel__lista">
@@ -137,6 +149,17 @@
                         <h4 class="admin__subsecao">Vendas por Modalidade</h4>
                         <div id="dashboardModalidades" class="dashboard__lista"></div>
                     </div>
+                </div>
+
+                <div id="secaoIfoodDashboard" class="dashboard__painel__lista dashboard__painel__bloco dashboard__ifood__painel">
+                    <div class="dashboard__painel__cabecalho">
+                        <div>
+                            <h4 class="admin__subsecao">Entradas iFood — Caixas Fechados</h4>
+                            <p class="dashboard__painel__subtitulo">Lançamentos iFood entram no painel somente após o fechamento do turno no Caixa do PDV.</p>
+                        </div>
+                        <span id="badgeIfoodDashboard" class="dashboard__badge__dias dashboard__badge__ifood">Nenhum caixa fechado com iFood</span>
+                    </div>
+                    <div id="dashboardIfoodCaixas" class="dashboard__lista"></div>
                 </div>
 
                 <div class="dashboard__painel__lista dashboard__painel__bloco">
@@ -170,6 +193,8 @@
                                     <th>Pendentes</th>
                                     <th>Cancelados</th>
                                     <th>Faturamento Conf.</th>
+                                    <th>iFood (Caixa)</th>
+                                    <th>Total c/ iFood</th>
                                     <th>Ticket Médio</th>
                                 </tr>
                             </thead>

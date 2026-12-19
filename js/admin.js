@@ -185,6 +185,9 @@ const DASHBOARD_CARDS_PERIODO = document.querySelector('#dashboardCardsPeriodo')
 const DASHBOARD_PAGAMENTOS = document.querySelector('#dashboardPagamentos')
 const DASHBOARD_ORIGENS = document.querySelector('#dashboardOrigens')
 const DASHBOARD_MODALIDADES = document.querySelector('#dashboardModalidades')
+const SECAO_IFOOD_DASHBOARD = document.querySelector('#secaoIfoodDashboard')
+const BADGE_IFOOD_DASHBOARD = document.querySelector('#badgeIfoodDashboard')
+const DASHBOARD_IFOOD_CAIXAS = document.querySelector('#dashboardIfoodCaixas')
 const FILTRO_CATEGORIA_POPULARES_DASHBOARD = document.querySelector('#filtroCategoriaPopularesDashboard')
 const DASHBOARD_COMBOS_POPULARES = document.querySelector('#dashboardCombosPopulares')
 const SECAO_RESUMO_DIARIO_DASHBOARD = document.querySelector('#secaoResumoDiarioDashboard')
@@ -855,15 +858,44 @@ function descreverConfigDestaques(cfg) {
     return `${mapa[modo] || 'Automático · Últimos 30 dias'} · Top ${limite}`
 }
 
-function criarCardMetricaDashboard(titulo, valor, detalhe) {
+function criarCardMetricaDashboard(titulo, valor, detalhe, variante = '') {
     const card = document.createElement('article')
-    card.className = 'admin__card dashboard__card'
-    card.appendChild(criarTexto('h4', titulo, 'admin__card__titulo'))
+    card.className = variante ? `admin__card dashboard__card dashboard__card--${variante}` : 'admin__card dashboard__card'
+    card.appendChild(criarTexto('h4', titulo, 'admin__card__titulo dashboard__card__label'))
     card.appendChild(criarTexto('p', valor, 'dashboard__valor'))
     if (detalhe) {
-        card.appendChild(criarTexto('p', detalhe, 'admin__card__texto'))
+        card.appendChild(criarTexto('p', detalhe, 'admin__card__texto dashboard__card__detalhe'))
     }
     return card
+}
+
+function criarBarraProporcaoDashboard(percentual, variante = '') {
+    const num = Number(percentual || 0)
+    const clamped = Number.isFinite(num) ? Math.max(0, Math.min(100, num)) : 0
+    const barra = document.createElement('progress')
+    barra.className = variante ? `dashboard__meter dashboard__meter--${variante}` : 'dashboard__meter'
+    barra.setAttribute('max', '100')
+    barra.setAttribute('value', String(Number(clamped.toFixed(1))))
+    barra.setAttribute('aria-hidden', 'true')
+    return barra
+}
+
+function formatarDataHoraCurtaBrt(iso) {
+    if (!iso) return ''
+    const dt = new Date(iso)
+    if (Number.isNaN(dt.getTime())) return ''
+    try {
+        return new Intl.DateTimeFormat('pt-BR', {
+            timeZone: 'America/Sao_Paulo',
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+        }).format(dt)
+    } catch (_err) {
+        return String(iso).slice(0, 16)
+    }
 }
 
 function atualizarOpcoesCategoriaPopulares(dados) {
@@ -938,18 +970,22 @@ function renderizarPopularesDashboard() {
 
     lista.forEach((item, idx) => {
         const linha = document.createElement('div')
-        linha.className = 'dashboard__linha'
+        linha.className = 'dashboard__linha dashboard__linha--barra'
+
+        const topo = document.createElement('div')
+        topo.className = 'dashboard__linha__topo'
 
         const blocoTitulo = document.createElement('div')
         blocoTitulo.className = 'dashboard__linha__titulo'
-        blocoTitulo.appendChild(criarTexto('strong', `${idx + 1}º ${item.name || 'Combo'}`))
+        blocoTitulo.appendChild(criarTexto('span', `${idx + 1}º`, 'dashboard__rank'))
+        blocoTitulo.appendChild(criarTexto('strong', String(item.name || 'Combo')))
         if (item.category) {
             blocoTitulo.appendChild(criarTexto('span', String(item.category), 'dashboard__tag__categoria'))
         }
         if (item.in_stock === false) {
-            blocoTitulo.appendChild(criarTexto('span', 'Sem estoque', 'dashboard__tag__categoria'))
+            blocoTitulo.appendChild(criarTexto('span', 'Sem estoque', 'dashboard__tag__categoria dashboard__tag__alerta'))
         }
-        linha.appendChild(blocoTitulo)
+        topo.appendChild(blocoTitulo)
 
         const temScore = item.popularity_score !== undefined && item.popularity_score !== null
         const qtdConfirmada = item.confirmed_quantity !== undefined ? Number(item.confirmed_quantity) : Number(item.total_quantity || 0)
@@ -975,7 +1011,9 @@ function renderizarPopularesDashboard() {
             resumoTexto = partes.join(' · ')
         }
 
-        linha.appendChild(criarTexto('span', resumoTexto))
+        topo.appendChild(criarTexto('span', resumoTexto, 'dashboard__metrica__num'))
+        linha.appendChild(topo)
+        linha.appendChild(criarBarraProporcaoDashboard(item.share_percent || 0))
         DASHBOARD_COMBOS_POPULARES.appendChild(linha)
     })
 }
@@ -989,15 +1027,37 @@ function renderizarDashboard(dados) {
 
     const hoje = dados.today || {}
     const periodo = dados.period || {}
+    const ifoodDados = dados.ifood || {}
 
     if (DASHBOARD_CARDS_HOJE) {
         DASHBOARD_CARDS_HOJE.replaceChildren()
         const hojeConf = hoje.confirmed_orders !== undefined ? hoje.confirmed_orders : (hoje.valid_orders || 0)
         const hojeConfRev = hoje.confirmed_revenue !== undefined ? hoje.confirmed_revenue : (hoje.total_revenue || 0)
+        const hojeIfood = Number(hoje.ifood_revenue !== undefined ? hoje.ifood_revenue : (ifoodDados.today_total || 0))
+        const hojeTotalConsolidado =
+            hoje.consolidated_revenue !== undefined
+                ? Number(hoje.consolidated_revenue)
+                : Number((Number(hoje.total_revenue || 0) + hojeIfood).toFixed(2))
+        const hojeConfConsolidado =
+            hoje.consolidated_confirmed_revenue !== undefined
+                ? Number(hoje.consolidated_confirmed_revenue)
+                : Number((Number(hojeConfRev || 0) + hojeIfood).toFixed(2))
         const hojeTicket = hoje.confirmed_orders > 0 && hoje.confirmed_average_ticket !== undefined
             ? hoje.confirmed_average_ticket
             : (hoje.average_ticket || 0)
+        const hojeIfoodCaixas = Number(hoje.ifood_registers_count || ifoodDados.today_registers_count || 0)
+        const hojeIfoodLancs = Number(hoje.ifood_entries_count || ifoodDados.today_entries_count || 0)
 
+        DASHBOARD_CARDS_HOJE.appendChild(
+            criarCardMetricaDashboard(
+                'Faturamento hoje',
+                formatarMoeda(hojeTotalConsolidado),
+                hojeIfood > 0
+                    ? `Pedidos: ${formatarMoeda(hoje.total_revenue || 0)} · iFood: ${formatarMoeda(hojeIfood)} · Confirmado: ${formatarMoeda(hojeConfConsolidado)}`
+                    : `Confirmado: ${formatarMoeda(hojeConfRev)} · Entregas: ${formatarMoeda(hoje.total_delivery_fees || 0)}`,
+                'hero'
+            )
+        )
         DASHBOARD_CARDS_HOJE.appendChild(
             criarCardMetricaDashboard(
                 'Pedidos hoje',
@@ -1007,9 +1067,12 @@ function renderizarDashboard(dados) {
         )
         DASHBOARD_CARDS_HOJE.appendChild(
             criarCardMetricaDashboard(
-                'Faturamento hoje',
-                formatarMoeda(hoje.total_revenue || 0),
-                `Confirmado: ${formatarMoeda(hojeConfRev)} · Entregas: ${formatarMoeda(hoje.total_delivery_fees || 0)}`
+                'iFood hoje (Caixas fechados)',
+                formatarMoeda(hojeIfood),
+                hojeIfood > 0
+                    ? `${hojeIfoodCaixas} caixa(s) fechado(s) · ${hojeIfoodLancs} lançamento(s)`
+                    : 'Atualizado ao fechar o caixa no PDV',
+                'ifood'
             )
         )
         DASHBOARD_CARDS_HOJE.appendChild(
@@ -1023,7 +1086,8 @@ function renderizarDashboard(dados) {
             criarCardMetricaDashboard(
                 'Pendentes hoje',
                 `${hoje.pending_orders || 0} (${formatarMoeda(hoje.pending_revenue || 0)})`,
-                'Aguardando confirmação (fora do score)'
+                'Aguardando confirmação (fora do score)',
+                Number(hoje.pending_orders || 0) > 0 ? 'warn' : ''
             )
         )
     }
@@ -1050,10 +1114,27 @@ function renderizarDashboard(dados) {
         DASHBOARD_CARDS_PERIODO.replaceChildren()
         const perConf = periodo.confirmed_orders !== undefined ? periodo.confirmed_orders : (periodo.valid_orders || 0)
         const perConfRev = periodo.confirmed_revenue !== undefined ? periodo.confirmed_revenue : (periodo.total_revenue || 0)
+        const perIfood = Number(periodo.ifood_revenue !== undefined ? periodo.ifood_revenue : (ifoodDados.period_total || 0))
+        const perConfConsolidado =
+            periodo.consolidated_confirmed_revenue !== undefined
+                ? Number(periodo.consolidated_confirmed_revenue)
+                : Number((Number(perConfRev || 0) + perIfood).toFixed(2))
         const perTicket = periodo.confirmed_orders > 0 && periodo.confirmed_average_ticket !== undefined
             ? periodo.confirmed_average_ticket
             : (periodo.average_ticket || 0)
+        const perIfoodCaixas = Number(periodo.ifood_registers_count || ifoodDados.period_registers_count || 0)
+        const perIfoodLancs = Number(periodo.ifood_entries_count || ifoodDados.period_entries_count || 0)
 
+        DASHBOARD_CARDS_PERIODO.appendChild(
+            criarCardMetricaDashboard(
+                'Faturamento confirmado',
+                formatarMoeda(perConfConsolidado),
+                perIfood > 0
+                    ? `Pedidos: ${formatarMoeda(perConfRev)} · iFood: ${formatarMoeda(perIfood)} · Entregas: ${formatarMoeda(periodo.total_delivery_fees || 0)}`
+                    : `Bruto c/ pendentes: ${formatarMoeda(periodo.total_revenue || 0)} · Entregas: ${formatarMoeda(periodo.total_delivery_fees || 0)}`,
+                'hero'
+            )
+        )
         DASHBOARD_CARDS_PERIODO.appendChild(
             criarCardMetricaDashboard(
                 'Pedidos no período',
@@ -1063,9 +1144,12 @@ function renderizarDashboard(dados) {
         )
         DASHBOARD_CARDS_PERIODO.appendChild(
             criarCardMetricaDashboard(
-                'Faturamento confirmado',
-                formatarMoeda(perConfRev),
-                `Bruto c/ pendentes: ${formatarMoeda(periodo.total_revenue || 0)} · Entregas: ${formatarMoeda(periodo.total_delivery_fees || 0)}`
+                'iFood no período (Caixas fechados)',
+                formatarMoeda(perIfood),
+                perIfood > 0
+                    ? `${perIfoodCaixas} caixa(s) fechado(s) · ${perIfoodLancs} lançamento(s)`
+                    : 'Sem entradas iFood fechadas no período',
+                'ifood'
             )
         )
         DASHBOARD_CARDS_PERIODO.appendChild(
@@ -1079,7 +1163,8 @@ function renderizarDashboard(dados) {
             criarCardMetricaDashboard(
                 'Pendentes no período',
                 `${periodo.pending_orders || 0} (${formatarMoeda(periodo.pending_revenue || 0)})`,
-                'Pix aguardando confirmação'
+                'Pix aguardando confirmação',
+                Number(periodo.pending_orders || 0) > 0 ? 'warn' : ''
             )
         )
     }
@@ -1092,14 +1177,19 @@ function renderizarDashboard(dados) {
         } else {
             for (const metodo of metodos) {
                 const linha = document.createElement('div')
-                linha.className = 'dashboard__linha'
-                linha.appendChild(criarTexto('strong', String(metodo.method || 'Outro')))
-                linha.appendChild(
+                linha.className = 'dashboard__linha dashboard__linha--barra'
+                const topo = document.createElement('div')
+                topo.className = 'dashboard__linha__topo'
+                topo.appendChild(criarTexto('strong', String(metodo.method || 'Outro')))
+                topo.appendChild(
                     criarTexto(
                         'span',
-                        `${metodo.count || 0} pedido(s) (${metodo.percentage || 0}%) — ${formatarMoeda(metodo.total || 0)}`
+                        `${metodo.count || 0} pedido(s) (${metodo.percentage || 0}%) — ${formatarMoeda(metodo.total || 0)}`,
+                        'dashboard__metrica__num'
                     )
                 )
+                linha.appendChild(topo)
+                linha.appendChild(criarBarraProporcaoDashboard(metodo.percentage || 0))
                 DASHBOARD_PAGAMENTOS.appendChild(linha)
             }
         }
@@ -1114,21 +1204,54 @@ function renderizarDashboard(dados) {
             { chave: 'whatsapp', rotulo: 'WhatsApp' },
         ]
         const totalOrigens = entradasOrigens.reduce((acc, item) => acc + Number((origens[item.chave] && origens[item.chave].count) || 0), 0)
-        if (totalOrigens === 0) {
+        const ifoodOrig = origens.ifood || {
+            count: Number(ifoodDados.period_entries_count || 0),
+            total: Number(ifoodDados.period_total || 0),
+            registers_count: Number(ifoodDados.period_registers_count || 0),
+            revenue_share: 0,
+        }
+        const temIfoodOrigem = Number(ifoodOrig.total || 0) > 0
+
+        if (totalOrigens === 0 && !temIfoodOrigem) {
             DASHBOARD_ORIGENS.appendChild(criarTexto('p', 'Nenhum pedido válido no período.', 'admin__vazio'))
         } else {
             for (const item of entradasOrigens) {
                 const info = origens[item.chave] || { count: 0, total: 0, percentage: 0 }
                 const pct = info.percentage !== undefined
                     ? info.percentage
-                    : Number(((Number(info.count || 0) / totalOrigens) * 100).toFixed(1))
+                    : (totalOrigens > 0 ? Number(((Number(info.count || 0) / totalOrigens) * 100).toFixed(1)) : 0)
                 const linha = document.createElement('div')
-                linha.className = 'dashboard__linha'
-                linha.appendChild(criarTexto('strong', item.rotulo))
-                linha.appendChild(
-                    criarTexto('span', `${info.count || 0} ped. (${pct}%) — ${formatarMoeda(info.total || 0)}`)
+                linha.className = 'dashboard__linha dashboard__linha--barra'
+                const topo = document.createElement('div')
+                topo.className = 'dashboard__linha__topo'
+                topo.appendChild(criarTexto('strong', item.rotulo))
+                topo.appendChild(
+                    criarTexto('span', `${info.count || 0} ped. (${pct}%) — ${formatarMoeda(info.total || 0)}`, 'dashboard__metrica__num')
                 )
+                linha.appendChild(topo)
+                linha.appendChild(criarBarraProporcaoDashboard(pct))
                 DASHBOARD_ORIGENS.appendChild(linha)
+            }
+            if (temIfoodOrigem) {
+                const totalConsol = Number(periodo.consolidated_revenue || (Number(periodo.total_revenue || 0) + Number(ifoodOrig.total || 0)))
+                const pctIfood = ifoodOrig.revenue_share !== undefined && ifoodOrig.revenue_share > 0
+                    ? ifoodOrig.revenue_share
+                    : (totalConsol > 0 ? Number(((Number(ifoodOrig.total || 0) / totalConsol) * 100).toFixed(1)) : 100)
+                const linhaIfood = document.createElement('div')
+                linhaIfood.className = 'dashboard__linha dashboard__linha--barra dashboard__linha--ifood'
+                const topoIfood = document.createElement('div')
+                topoIfood.className = 'dashboard__linha__topo'
+                topoIfood.appendChild(criarTexto('strong', 'iFood (Caixa Fechado)'))
+                topoIfood.appendChild(
+                    criarTexto(
+                        'span',
+                        `${ifoodOrig.registers_count || 1} caixa(s) · ${ifoodOrig.count || 0} lanç. (${pctIfood}% rec.) — ${formatarMoeda(ifoodOrig.total || 0)}`,
+                        'dashboard__metrica__num'
+                    )
+                )
+                linhaIfood.appendChild(topoIfood)
+                linhaIfood.appendChild(criarBarraProporcaoDashboard(pctIfood, 'ifood'))
+                DASHBOARD_ORIGENS.appendChild(linhaIfood)
             }
         }
     }
@@ -1151,12 +1274,82 @@ function renderizarDashboard(dados) {
                     ? info.percentage
                     : Number(((Number(info.count || 0) / totalTipos) * 100).toFixed(1))
                 const linha = document.createElement('div')
-                linha.className = 'dashboard__linha'
-                linha.appendChild(criarTexto('strong', item.rotulo))
-                linha.appendChild(
-                    criarTexto('span', `${info.count || 0} ped. (${pct}%) — ${formatarMoeda(info.total || 0)}`)
+                linha.className = 'dashboard__linha dashboard__linha--barra'
+                const topo = document.createElement('div')
+                topo.className = 'dashboard__linha__topo'
+                topo.appendChild(criarTexto('strong', item.rotulo))
+                topo.appendChild(
+                    criarTexto('span', `${info.count || 0} ped. (${pct}%) — ${formatarMoeda(info.total || 0)}`, 'dashboard__metrica__num')
                 )
+                linha.appendChild(topo)
+                linha.appendChild(criarBarraProporcaoDashboard(pct))
                 DASHBOARD_MODALIDADES.appendChild(linha)
+            }
+        }
+    }
+
+    if (DASHBOARD_IFOOD_CAIXAS) {
+        DASHBOARD_IFOOD_CAIXAS.replaceChildren()
+        const caixasFechadosIfood = Array.isArray(ifoodDados.closed_registers) ? ifoodDados.closed_registers : []
+        const totalIfoodPer = Number(ifoodDados.period_total || periodo.ifood_revenue || 0)
+        if (BADGE_IFOOD_DASHBOARD) {
+            BADGE_IFOOD_DASHBOARD.textContent = caixasFechadosIfood.length > 0
+                ? `Total: ${formatarMoeda(totalIfoodPer)} · ${caixasFechadosIfood.length} caixa(s) fechado(s)`
+                : 'Nenhum caixa fechado com iFood'
+        }
+        if (caixasFechadosIfood.length === 0) {
+            const boxVazio = document.createElement('div')
+            boxVazio.className = 'dashboard__vazio__box'
+            boxVazio.appendChild(
+                criarTexto(
+                    'p',
+                    'Nenhuma entrada iFood em caixas fechados neste período. Lance no Caixa do PDV e feche o turno para contabilizar aqui.',
+                    'admin__vazio'
+                )
+            )
+            const linkCaixa = document.createElement('a')
+            linkCaixa.setAttribute('href', 'pdv.html')
+            linkCaixa.className = 'container__botao container__botao--secundario'
+            linkCaixa.textContent = 'Abrir Caixa no PDV'
+            boxVazio.appendChild(linkCaixa)
+            DASHBOARD_IFOOD_CAIXAS.appendChild(boxVazio)
+        } else {
+            for (const reg of caixasFechadosIfood) {
+                const itemEl = document.createElement('article')
+                itemEl.className = 'dashboard__ifood__item'
+
+                const cab = document.createElement('div')
+                cab.className = 'dashboard__ifood__item__topo'
+
+                const infoWrap = document.createElement('div')
+                infoWrap.className = 'dashboard__linha__titulo'
+                infoWrap.appendChild(criarTexto('strong', `Caixa #${Number(reg.cash_register_id || 0)}`))
+                const fechadoFmt = formatarDataHoraCurtaBrt(reg.closed_at) || formatarDataBrCurta(reg.closed_date_brt)
+                infoWrap.appendChild(
+                    criarTexto(
+                        'span',
+                        `Fechado em ${fechadoFmt || '—'} · Operador: ${String(reg.opened_by_name || 'Admin')}`,
+                        'dashboard__ifood__meta'
+                    )
+                )
+                cab.appendChild(infoWrap)
+                cab.appendChild(criarTexto('span', formatarMoeda(reg.total || 0), 'dashboard__ifood__valor'))
+                itemEl.appendChild(cab)
+
+                const lancs = Array.isArray(reg.entries) ? reg.entries : []
+                if (lancs.length > 0) {
+                    const ul = document.createElement('ul')
+                    ul.className = 'dashboard__ifood__entradas'
+                    for (const ent of lancs) {
+                        const li = document.createElement('li')
+                        li.appendChild(criarTexto('span', String(ent.description || 'Repasse iFood')))
+                        li.appendChild(criarTexto('strong', formatarMoeda(ent.amount || 0), 'dashboard__metrica__num'))
+                        ul.appendChild(li)
+                    }
+                    itemEl.appendChild(ul)
+                }
+
+                DASHBOARD_IFOOD_CAIXAS.appendChild(itemEl)
             }
         }
     }
@@ -1166,7 +1359,8 @@ function renderizarDashboard(dados) {
 
     if (SECAO_RESUMO_DIARIO_DASHBOARD && DASHBOARD_TABELA_DIARIA) {
         const diarias = Array.isArray(dados.daily_sales) ? dados.daily_sales : []
-        const mostrarDiario = diarias.length > 1 || (Number(periodo.days_count || 0) > 1 && diarias.length > 0)
+        const temIfoodDiario = diarias.some((d) => Number(d.ifood_revenue || 0) > 0)
+        const mostrarDiario = diarias.length > 1 || (Number(periodo.days_count || 0) > 1 && diarias.length > 0) || temIfoodDiario
         SECAO_RESUMO_DIARIO_DASHBOARD.hidden = !mostrarDiario
         DASHBOARD_TABELA_DIARIA.replaceChildren()
         if (mostrarDiario) {
@@ -1174,6 +1368,11 @@ function renderizarDashboard(dados) {
                 const tr = document.createElement('tr')
                 const confQtd = dia.confirmed_orders !== undefined ? dia.confirmed_orders : (dia.valid_orders || 0)
                 const confRev = dia.confirmed_revenue !== undefined ? dia.confirmed_revenue : (dia.total_revenue || 0)
+                const ifoodDia = Number(dia.ifood_revenue || 0)
+                const totalComIfoodDia =
+                    dia.consolidated_confirmed_revenue !== undefined
+                        ? Number(dia.consolidated_confirmed_revenue)
+                        : Number((Number(confRev || 0) + ifoodDia).toFixed(2))
                 const ticketDia = dia.confirmed_orders > 0 && dia.confirmed_average_ticket !== undefined
                     ? dia.confirmed_average_ticket
                     : (dia.average_ticket || 0)
@@ -1183,6 +1382,8 @@ function renderizarDashboard(dados) {
                     String(dia.pending_orders || 0),
                     String(dia.canceled_orders || 0),
                     formatarMoeda(confRev),
+                    formatarMoeda(ifoodDia),
+                    formatarMoeda(totalComIfoodDia),
                     formatarMoeda(ticketDia),
                 ]
                 for (const valorCol of colunas) {

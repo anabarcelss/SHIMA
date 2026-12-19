@@ -7455,4 +7455,149 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             pdvPage.closeEventSources()
         }
     })
+
+    it('T-FE-39: lançamento de entrada iFood no Caixa do PDV (+ Lançar iFood, bloqueio em saída, isolamento de Dinheiro) reflete no Dashboard Admin somente após fechar o caixa', async () => {
+        const cpfAdmin = gerarCpfValido(139)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin iFood TFE39',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999390001',
+            address: 'Rua Teste, 39',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        // Limpa caixas/movimentos anteriores para cenário isolado e cria 1 pedido de R$ 100 hoje
+        const prevCashRegs = mockServer.state.cashRegisters.slice()
+        const prevCashMovs = mockServer.state.cashMovements.slice()
+        const prevOrders = mockServer.state.orders.slice()
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.orders.length = 0
+        mockServer.state.orders.push({
+            id: mockServer.state.nextOrderId++,
+            customer_id: adminId,
+            order_items_id: 1,
+            total_amount: 100.0,
+            delivery_fee: 10.0,
+            status: 'Confirmado',
+            origin: 'site',
+            order_type: 'delivery',
+            payment_method: 'Pix',
+            order_date: new Date().toISOString(),
+            order_items: [{ menu_item_id: 1, quantity: 1, unit_price: 90.0, subtotal: 90.0 }],
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin iFood TFE39' }) },
+        })
+
+        try {
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvApp') && pdvPage.document.querySelector('#pdvApp').hidden === false,
+                { timeoutMs: 2500 }
+            )
+
+            // 1) Abrir caixa com R$ 100,00 em dinheiro na aba Caixa Atual
+            await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.setInput('#pdvCaixaSaldoInicial', '100,00')
+            await pdvPage.document.querySelector('#btnPdvAbrirCaixaF2').click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvCaixaAbertoPanel').hidden === false,
+                { timeoutMs: 2500 }
+            )
+
+            // 2) Clicar em + Lançar iFood pré-seleciona Entrada + iFood
+            const btnIfood = pdvPage.document.querySelector('#btnPdvIfoodRapido')
+            assert.ok(btnIfood, 'Botão #btnPdvIfoodRapido deve existir na lateral do Caixa')
+            await btnIfood.click()
+            await pdvPage.flushAsync(20)
+            assert.equal(pdvPage.document.querySelector('#formPdvMovimento').hidden, false)
+            assert.equal(pdvPage.document.querySelector('#pdvMovTipo').value, 'in')
+            assert.equal(pdvPage.document.querySelector('#pdvMovMetodo').value, 'iFood')
+
+            // Alternar para Saída (Sangria) desabilita iFood e volta para Dinheiro
+            await pdvPage.setInput('#pdvMovTipo', 'out')
+            await pdvPage.flushAsync(20)
+            assert.notEqual(pdvPage.document.querySelector('#pdvMovMetodo').value, 'iFood')
+            const optIfood = pdvPage.document.querySelector('#pdvMovMetodo option[value="iFood"]')
+            assert.ok(optIfood && optIfood.disabled === true, 'Opção iFood deve ficar desabilitada em Saída (Sangria)')
+
+            // Voltar para Entrada reabilita iFood e lança R$ 240,00
+            await pdvPage.setInput('#pdvMovTipo', 'in')
+            await pdvPage.setInput('#pdvMovMetodo', 'iFood')
+            await pdvPage.setInput('#pdvMovValor', '240,00')
+            await pdvPage.setInput('#pdvMovDesc', 'Fechamento iFood turno noite')
+            await pdvPage.document.querySelector('#btnPdvSalvarMovimento').click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('340,00'),
+                { timeoutMs: 2500 }
+            )
+
+            assert.ok(
+                pdvPage.document.querySelector('#pdvCaixaResumoDinheiro').textContent.includes('100,00'),
+                'Entrada iFood não pode inflar Somente Dinheiro'
+            )
+            assert.ok(pdvPage.document.querySelector('#pdvCaixaResumoTudo').textContent.includes('340,00'))
+            const resumoMetodos = pdvPage.document.querySelector('#pdvCaixaResumoMetodos').textContent
+            assert.ok(resumoMetodos.includes('iFood') && resumoMetodos.includes('240,00'))
+
+            // 3) Enquanto o caixa ainda está ABERTO, Dashboard do Admin NÃO contabiliza os R$ 240,00 do iFood
+            const adminAntes = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin iFood TFE39' }) },
+            })
+            await adminAntes.waitFor(
+                () => adminAntes.document.querySelector('#dashboardCardsHoje').textContent.includes('Pedidos hoje'),
+                { timeoutMs: 2500 }
+            )
+            const ifoodAntesText = adminAntes.document.querySelector('#dashboardIfoodCaixas').textContent
+            assert.equal(ifoodAntesText.includes('240,00'), false, 'iFood de caixa aberto não pode aparecer no Dashboard antes de fechar')
+            assert.ok(ifoodAntesText.includes('Nenhuma entrada iFood'), 'Dashboard deve exibir estado vazio acionável antes do fechamento')
+
+            // 4) Abrir modal de fechamento de caixa confirma aviso iFood e fecha o turno
+            await pdvPage.document.querySelector('#btnPdvFecharCaixaF3').click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvFecharCaixaIfoodBox').hidden, false)
+            assert.ok(pdvPage.document.querySelector('#pdvFecharCaixaIfood').textContent.includes('240,00'))
+            await pdvPage.document.querySelector('#btnPdvFecharCaixaConfirmar').click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvCaixaFechadoPanel').hidden === false,
+                { timeoutMs: 2500 }
+            )
+
+            // 5) Após fechar o caixa, Dashboard do Admin exibe iFood R$ 240,00, consolidado R$ 340,00 e turno fechado
+            await adminAntes.document.querySelector('#btnRecarregarDashboard').click()
+            await adminAntes.waitFor(
+                () => adminAntes.document.querySelector('#dashboardIfoodCaixas').textContent.includes('240,00'),
+                { timeoutMs: 2500 }
+            )
+
+            const cardsHojeText = adminAntes.document.querySelector('#dashboardCardsHoje').textContent
+            assert.ok(cardsHojeText.includes('340,00'), `Faturamento hoje consolidado deve incluir 340,00: ${cardsHojeText}`)
+            assert.ok(cardsHojeText.includes('240,00'), `Card iFood hoje deve exibir 240,00: ${cardsHojeText}`)
+            assert.ok(cardsHojeText.includes('100,00'), `Ticket médio/Pedidos deve preservar 100,00: ${cardsHojeText}`)
+            assert.ok(adminAntes.document.querySelector('#dashboardOrigens').textContent.includes('iFood'))
+            const ifoodDepoisText = adminAntes.document.querySelector('#dashboardIfoodCaixas').textContent
+            assert.ok(ifoodDepoisText.includes('Fechamento iFood turno noite'))
+            assert.ok(ifoodDepoisText.includes('240,00'))
+            assert.equal(adminAntes.document.querySelector('#dashboardIfoodCaixas')._innerHTMLWrites, 0)
+            assert.equal(adminAntes.document.querySelector('#dashboardCardsHoje')._innerHTMLWrites, 0)
+        } finally {
+            pdvPage.closeEventSources()
+            mockServer.state.cashRegisters.length = 0
+            mockServer.state.cashRegisters.push(...prevCashRegs)
+            mockServer.state.cashMovements.length = 0
+            mockServer.state.cashMovements.push(...prevCashMovs)
+            mockServer.state.orders.length = 0
+            mockServer.state.orders.push(...prevOrders)
+        }
+    })
 })

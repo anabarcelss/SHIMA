@@ -92,6 +92,10 @@
             'Não foi possível atualizar a configuração da taxa de entrega.',
         'Forma de pagamento inválida. Opções permitidas: Cartão Crédito, Cartão Débito, Cartão Crédito e Débito, Pix, Voucher, Dinheiro':
             'Selecione uma forma de pagamento válida.',
+        'Forma de pagamento inválida. Opções permitidas: Cartão Crédito, Cartão Débito, Cartão Crédito e Débito, Pix, Voucher, Dinheiro, Não confirmada, iFood':
+            'Selecione uma forma de pagamento válida.',
+        'Valores do iFood só podem ser lançados como entrada no caixa.':
+            'Valores do iFood só podem ser lançados como entrada no caixa.',
         'A soma dos pagamentos informados é inferior ao valor total do pedido.':
             'A soma dos pagamentos informados é inferior ao valor total do pedido.',
         'A soma dos pagamentos eletrônicos excede o valor total do pedido.':

@@ -4790,4 +4790,101 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(pdvCss.includes('.btn-kds-voltar'), 'css/pdv.css deve estilizar .btn-kds-voltar')
         assert.ok(pdvCss.includes('html[data-theme="light"] .kds-card'), 'css/pdv.css deve manter cobertura do tema claro no KDS')
     })
+
+    it('REG-083: auditoria estrutural, anti-AI Slop e XSS do lançamento iFood no PDV e repaginada do Dashboard Admin', async () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
+        const adminCss = fs.readFileSync(path.join(ROOT_DIR, 'css/admin.css'), 'utf8')
+        const adminJs = fs.readFileSync(path.join(ROOT_DIR, 'js/admin.js'), 'utf8')
+
+        for (const token of ['id="btnPdvIfoodRapido"', 'id="pdvFecharCaixaIfoodBox"', 'value="iFood"']) {
+            assert.ok(pdvHtml.includes(token), `html/pdv.html deve conter ${token}`)
+        }
+        for (const token of ['id="secaoIfoodDashboard"', 'id="dashboardIfoodCaixas"', 'id="badgeIfoodDashboard"']) {
+            assert.ok(adminHtml.includes(token), `html/admin.html deve conter ${token}`)
+        }
+        assert.equal(/\sstyle\s*=\s*["']/.test(pdvHtml), false, 'html/pdv.html sem style= inline')
+        assert.equal(/\sstyle\s*=\s*["']/.test(adminHtml), false, 'html/admin.html sem style= inline')
+        assert.equal(/\.innerHTML\b|\.outerHTML\b|createElementNS\b|window\.confirm\b/.test(adminJs), false, 'js/admin.js sem sinks inseguros')
+        assert.equal(/#6366f1|#8b5cf6/i.test(adminCss), false, 'css/admin.css não deve usar roxo/indigo AI Slop')
+        assert.equal(/[✨🚀🔥💡🎉]/.test(adminHtml), false, 'html/admin.html não deve conter emojis decorativos proibidos')
+
+        for (const cls of [
+            '.dashboard__card--hero',
+            '.dashboard__card--ifood',
+            '.dashboard__meter',
+            '.dashboard__ifood__item',
+            'tabular-nums',
+            'prefers-reduced-motion',
+        ]) {
+            assert.ok(adminCss.includes(cls), `css/admin.css deve conter ${cls}`)
+        }
+        for (const cls of ['.btn-ifood-subtle', '.origin-badge--ifood', '.cash-close-ifood-notice', 'html[data-theme="light"] .btn-ifood-subtle']) {
+            assert.ok(pdvCss.includes(cls), `css/pdv.css deve conter ${cls}`)
+        }
+
+        // Payload XSS na descrição do lançamento iFood de caixa fechado deve renderizar como texto puro em #dashboardIfoodCaixas
+        const prevCashRegs = mockServer.state.cashRegisters.slice()
+        const prevCashMovs = mockServer.state.cashMovements.slice()
+        const cpfAdmin = gerarCpfValido(183)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin XSS REG083',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999830001',
+            address: 'Rua XSS, 83',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const regId = mockServer.state.nextCashRegisterId++
+        const xssPayload = '<img src=x onerror=alert(1)>'
+        mockServer.state.cashRegisters.push({
+            id: regId,
+            opened_by_id: adminId,
+            opened_by_name: 'Operador <script>window.pwn83=1</script>',
+            status: 'closed',
+            initial_balance: 50,
+            opened_at: new Date().toISOString(),
+            closed_at: new Date().toISOString(),
+            closing_cash_balance: 50,
+            closing_total_balance: 170,
+        })
+        mockServer.state.cashMovements.push({
+            id: mockServer.state.nextCashMovementId++,
+            cash_register_id: regId,
+            order_id: null,
+            type: 'supply',
+            direction: 'in',
+            amount: 120,
+            payment_method: 'iFood',
+            description: xssPayload,
+            is_reversed: false,
+            created_by_name: 'Admin',
+            createdAt: new Date().toISOString(),
+        })
+
+        try {
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin XSS REG083' }) },
+            })
+            await adminPage.waitFor(
+                () => adminPage.document.querySelector('#dashboardIfoodCaixas').textContent.includes('120,00'),
+                { timeoutMs: 2500 }
+            )
+            const box = adminPage.document.querySelector('#dashboardIfoodCaixas')
+            assert.equal(box._innerHTMLWrites, 0)
+            assert.ok(box.textContent.includes(xssPayload), 'Descrição XSS deve aparecer como texto literal')
+            assert.equal(adminPage.context.window.pwn83, undefined)
+        } finally {
+            mockServer.state.cashRegisters.length = 0
+            mockServer.state.cashRegisters.push(...prevCashRegs)
+            mockServer.state.cashMovements.length = 0
+            mockServer.state.cashMovements.push(...prevCashMovs)
+        }
+    })
 })

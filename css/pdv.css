@@ -1147,6 +1147,50 @@ body[data-theme="light"] .btn-theme-toggle .icon-theme-moon {
     cursor: pointer;
 }
 
+.btn-ifood-subtle {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(234, 29, 44, 0.55);
+    background-color: rgba(234, 29, 44, 0.18);
+    color: #fecaca;
+    font-weight: 700;
+    font-size: 12.5px;
+    cursor: pointer;
+}
+
+.btn-ifood-subtle:hover,
+.btn-ifood-subtle:focus-visible {
+    background-color: rgba(234, 29, 44, 0.28);
+    border-color: rgba(248, 113, 113, 0.85);
+}
+
+.origin-badge--ifood {
+    background-color: rgba(234, 29, 44, 0.2);
+    border-color: rgba(234, 29, 44, 0.55);
+    color: #fecaca;
+}
+
+.cash-close-ifood-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(234, 29, 44, 0.45);
+    border-left: 3px solid #ea1d2c;
+    background-color: rgba(234, 29, 44, 0.12);
+    color: #fecaca;
+    font-size: 12.5px;
+}
+
+.cash-close-ifood-notice strong {
+    color: #ffffff;
+    font-size: 14px;
+    white-space: nowrap;
+}
+
 .btn-sangria-subtle {
     width: 100%;
     padding: 8px 10px;
@@ -4437,6 +4481,38 @@ body[data-theme="light"] .kds-bancada,
 html[data-theme="light"] .cmd-palette-item,
 body[data-theme="light"] .cmd-palette-item {
     background-color: #f3efe4;
+}
+
+html[data-theme="light"] .btn-ifood-subtle,
+body[data-theme="light"] .btn-ifood-subtle {
+    background-color: #fef2f2;
+    border-color: #dc2626;
+    color: #991b1b;
+}
+
+html[data-theme="light"] .btn-ifood-subtle:hover,
+body[data-theme="light"] .btn-ifood-subtle:hover {
+    background-color: #fee2e2;
+}
+
+html[data-theme="light"] .origin-badge--ifood,
+body[data-theme="light"] .origin-badge--ifood {
+    background-color: #fee2e2;
+    border-color: #dc2626;
+    color: #991b1b;
+}
+
+html[data-theme="light"] .cash-close-ifood-notice,
+body[data-theme="light"] .cash-close-ifood-notice {
+    background-color: #fef2f2;
+    border-color: #fca5a5;
+    border-left-color: #b91c1c;
+    color: #7f1d1d;
+}
+
+html[data-theme="light"] .cash-close-ifood-notice strong,
+body[data-theme="light"] .cash-close-ifood-notice strong {
+    color: #7f1d1d;
 }
 
 @media (max-width: 1024px) {

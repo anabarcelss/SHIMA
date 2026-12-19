@@ -4003,7 +4003,42 @@ function validateCloseCashRegisterInput(req, res, next) {
         cleaned.notes = sanitizedNotes || null;
     }
 
+    if (raw.counted_cash !== undefined && raw.counted_cash !== null && String(raw.counted_cash).trim() !== '') {
+        let countedCandidate = raw.counted_cash;
+        if (typeof countedCandidate === 'string') {
+            countedCandidate = countedCandidate.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.');
+        }
+        const parsedCounted = parseValidNumber(countedCandidate);
+        if (Number.isNaN(parsedCounted) || parsedCounted < 0 || parsedCounted > 1000000) {
+            return next(new RequisicaoIncorreta('Valor contado em dinheiro inválido'));
+        }
+        cleaned.counted_cash = Number(parsedCounted.toFixed(2));
+    }
+
     req.body = cleaned;
+    return next();
+}
+
+// Valida transferência ou junção de mesas (POST /pedidos/mesa/:number/transferir)
+function validateTransferTableInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Mesa de destino inválida'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    if (!isValidPositiveInt(raw.target_table_number)) {
+        return next(new RequisicaoIncorreta('Mesa de destino inválida'));
+    }
+    let merge = false;
+    if (raw.merge !== undefined) {
+        if (typeof raw.merge !== 'boolean') {
+            return next(new RequisicaoIncorreta('Campo merge deve ser booleano (true ou false)'));
+        }
+        merge = raw.merge;
+    }
+    req.body = {
+        target_table_number: Number(String(raw.target_table_number).trim()),
+        merge,
+    };
     return next();
 }
 
@@ -4582,6 +4617,7 @@ module.exports = {
     validateTableNumberParam,
     validatePublicTableOrderInput,
     validateCloseTableInput,
+    validateTransferTableInput,
     validateOpenCashRegisterInput,
     validateCloseCashRegisterInput,
     validateCashMovementInput,

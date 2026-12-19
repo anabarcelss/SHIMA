@@ -3594,4 +3594,243 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             await new Promise((resolve) => srv.close(resolve));
         }
     });
+
+    it('REG-089 (offline): validateTransferTableInput e OrderController.transferTableOrders validam limites, conflito 409 sem merge, transferência livre e junção atômica com SSE', async () => {
+        const { validateTransferTableInput } = require('../src/middlewares/inputValidator.js');
+        const OrderController = require('../src/controller/OrderController.js');
+        const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+        const dataSource = require('../src/models');
+
+        assert.equal(typeof validateTransferTableInput, 'function', 'validateTransferTableInput deve ser exportado');
+
+        const runMiddleware = (mw, body) =>
+            new Promise((resolve) => {
+                const req = { body };
+                mw(req, {}, (err) => resolve({ err: err || null, body: req.body }));
+            });
+
+        // 1) Validador rejeita entradas inválidas e higieniza válidas
+        const badTarget = await runMiddleware(validateTransferTableInput, { target_table_number: 0 });
+        assert.ok(badTarget.err && badTarget.err.status === 400);
+        const badMerge = await runMiddleware(validateTransferTableInput, { target_table_number: 3, merge: 'sim' });
+        assert.ok(badMerge.err && badMerge.err.status === 400);
+        const okValid = await runMiddleware(validateTransferTableInput, { target_table_number: '4', merge: true });
+        assert.equal(okValid.err, null);
+        assert.deepEqual(okValid.body, { target_table_number: 4, merge: true });
+
+        // 2) Controller: mesmas regras de negócio com transação e SSE mockados
+        const emitted = [];
+        const spyBus = { broadcast(type, payload) { emitted.push({ type, payload }); } };
+        const ctrl = new OrderController({ pdvEventBus: spyBus });
+        ctrl._ensureAdmin = async () => ({ id: 1, role: 'admin', name: 'Admin' });
+
+        const origGetTableConfig = StoreSettingServices.prototype.getTableConfig;
+        const origTx = dataSource.sequelize.transaction;
+        const origFindAll = dataSource.Order.findAll;
+        const fakeOrders = [
+            { id: 501, order_type: 'dine_in', table_number: '2', paid: false, status: 'Em preparo', async update(patch) { Object.assign(this, patch); } },
+            { id: 502, order_type: 'dine_in', table_number: '2', paid: false, status: 'Em preparo', async update(patch) { Object.assign(this, patch); } },
+            { id: 503, order_type: 'dine_in', table_number: '5', paid: false, status: 'Em preparo', async update(patch) { Object.assign(this, patch); } },
+        ];
+        try {
+            StoreSettingServices.prototype.getTableConfig = async () => ({ table_count: 10 });
+            dataSource.sequelize.transaction = async (fn) => fn({ LOCK: { UPDATE: 'UPDATE' } });
+            dataSource.Order.findAll = async ({ where }) =>
+                fakeOrders.filter(
+                    (o) =>
+                        o.order_type === where.order_type &&
+                        String(o.table_number) === String(where.table_number) &&
+                        o.paid === false &&
+                        o.status !== 'Cancelado'
+                );
+
+            const callTransfer = async (sourceNum, body) => {
+                let capturedErr = null;
+                const res = {
+                    statusCode: null,
+                    body: null,
+                    status(c) { this.statusCode = c; return this; },
+                    json(b) { this.body = b; return this; },
+                };
+                await ctrl.transferTableOrders({ tableNumber: sourceNum, body, user: { id: 1, role: 'admin' } }, res, (err) => {
+                    capturedErr = err;
+                });
+                return { err: capturedErr, res };
+            };
+
+            // Mesma mesa -> 400
+            const sameRes = await callTransfer(2, { target_table_number: 2, merge: false });
+            assert.ok(sameRes.err && sameRes.err.status === 400);
+
+            // Acima de table_count -> 400
+            const outRes = await callTransfer(2, { target_table_number: 15, merge: false });
+            assert.ok(outRes.err && outRes.err.status === 400);
+
+            // Mesa vazia -> 404
+            const emptyRes = await callTransfer(9, { target_table_number: 4, merge: false });
+            assert.ok(emptyRes.err && emptyRes.err.status === 404);
+
+            // Mesa destino ocupada sem merge -> 409 e nenhum pedido alterado
+            const conflictRes = await callTransfer(2, { target_table_number: 5, merge: false });
+            assert.ok(conflictRes.err && conflictRes.err.status === 409);
+            assert.equal(fakeOrders[0].table_number, '2');
+
+            // Transferência para mesa livre 4 -> 200
+            const moveRes = await callTransfer(2, { target_table_number: 4, merge: false });
+            assert.equal(moveRes.err, null);
+            assert.equal(moveRes.res.statusCode, 200);
+            assert.equal(moveRes.res.body.transferred_count, 2);
+            assert.equal(moveRes.res.body.merged, false);
+            assert.equal(fakeOrders[0].table_number, '4');
+            assert.equal(fakeOrders[1].table_number, '4');
+            assert.ok(
+                emitted.some(
+                    (e) =>
+                        e.type === 'table.updated' &&
+                        e.payload.table_number === '2' &&
+                        e.payload.target_table_number === '4' &&
+                        e.payload.action === 'transferred'
+                )
+            );
+
+            // Junção da mesa 4 na mesa 5 ocupada com merge: true -> 200
+            const mergeRes = await callTransfer(4, { target_table_number: 5, merge: true });
+            assert.equal(mergeRes.err, null);
+            assert.equal(mergeRes.res.statusCode, 200);
+            assert.equal(mergeRes.res.body.merged, true);
+            assert.equal(mergeRes.res.body.transferred_count, 2);
+            assert.equal(fakeOrders[0].table_number, '5');
+            assert.equal(fakeOrders[1].table_number, '5');
+        } finally {
+            StoreSettingServices.prototype.getTableConfig = origGetTableConfig;
+            dataSource.sequelize.transaction = origTx;
+            dataSource.Order.findAll = origFindAll;
+        }
+    });
+
+    it('REG-090 (offline): validateCloseCashRegisterInput e CashRegisterServices.closeCashRegister calculam conferência de gaveta (shortage/surplus/exact) mantendo retrocompatibilidade', async () => {
+        const { validateCloseCashRegisterInput } = require('../src/middlewares/inputValidator.js');
+        const { CashRegisterServices } = require('../src/services/CashRegisterServices.js');
+
+        const runMw = (body) =>
+            new Promise((resolve) => {
+                const req = { body };
+                validateCloseCashRegisterInput(req, {}, (err) => resolve({ err: err || null, body: req.body }));
+            });
+
+        // Rejeita negativo e texto inválido
+        const neg = await runMw({ counted_cash: -10 });
+        assert.ok(neg.err && neg.err.status === 400);
+        const txt = await runMw({ counted_cash: 'abc' });
+        assert.ok(txt.err && txt.err.status === 400);
+
+        // Aceita {} legado e valor com vírgula BR
+        const legacy = await runMw({});
+        assert.equal(legacy.err, null);
+        assert.equal(legacy.body.counted_cash, undefined);
+
+        const brVal = await runMw({ counted_cash: '175,50', notes: 'Turno noite' });
+        assert.equal(brVal.err, null);
+        assert.equal(brVal.body.counted_cash, 175.5);
+
+        const makeCashService = () => {
+            const reg = {
+                id: 77,
+                status: 'open',
+                initial_balance: 100,
+                notes: 'Abertura',
+                async update(fields) { Object.assign(this, fields); return this; },
+                toJSON() { return { ...this }; },
+            };
+            const movs = [
+                { id: 1, type: 'initial', direction: 'in', amount: 100, payment_method: 'Dinheiro', is_reversed: false },
+                { id: 2, type: 'order_payment', direction: 'in', amount: 80, payment_method: 'Dinheiro', is_reversed: false },
+            ];
+            return new CashRegisterServices({
+                sequelize: { async transaction(fn) { return fn({ LOCK: { UPDATE: 'UPDATE' } }); } },
+                Cash_register: { async findOne() { return reg; } },
+                Cash_movement: { async findAll() { return movs; } },
+            });
+        };
+
+        // Legado sem counted_cash -> conference: null
+        const resLegacy = await makeCashService().closeCashRegister({});
+        assert.equal(resLegacy.conference, null);
+
+        // Falta (-4.50)
+        const resShort = await makeCashService().closeCashRegister({ counted_cash: 175.5, notes: 'Turno noite' });
+        assert.deepEqual(resShort.conference, {
+            expected_cash: 180,
+            counted_cash: 175.5,
+            cash_difference: -4.5,
+            status: 'shortage',
+        });
+        assert.ok(String(resShort.cashRegister.notes || '').includes('Turno noite'));
+        assert.ok(String(resShort.cashRegister.notes || '').includes('Conferência:'));
+
+        // Sobra (+5.00)
+        const resSurplus = await makeCashService().closeCashRegister({ counted_cash: 185 });
+        assert.equal(resSurplus.conference.cash_difference, 5);
+        assert.equal(resSurplus.conference.status, 'surplus');
+
+        // Bateu (0.00)
+        const resExact = await makeCashService().closeCashRegister({ counted_cash: 180 });
+        assert.equal(resExact.conference.cash_difference, 0);
+        assert.equal(resExact.conference.status, 'exact');
+    });
+
+    it('REG-091 (offline): pdvEventBus permite menuItemId/stock/target_table_number sem PII e MenuItemController.updateData emite menu.updated', async () => {
+        const { sanitizeEventPayload } = require('../src/cfg/pdvEventBus.js');
+        const MenuItemController = require('../src/controller/MenuItemController.js');
+
+        const safeMenu = sanitizeEventPayload('menu.updated', {
+            menuItemId: 42,
+            stock: 0,
+            action: 'updated',
+            cpf: '12345678901',
+            phone: '27999990000',
+            password: 'secret',
+            token: 'jwt_leak',
+        });
+        assert.equal(safeMenu.menuItemId, 42);
+        assert.equal(safeMenu.stock, 0);
+        assert.equal(safeMenu.cpf, undefined);
+        assert.equal(safeMenu.phone, undefined);
+        assert.equal(safeMenu.password, undefined);
+        assert.equal(safeMenu.token, undefined);
+
+        const safeTable = sanitizeEventPayload('table.updated', {
+            table_number: '2',
+            target_table_number: '5',
+            action: 'merged',
+            cpf: '00000000000',
+        });
+        assert.equal(safeTable.target_table_number, '5');
+        assert.equal(safeTable.cpf, undefined);
+
+        const emitted = [];
+        const ctrl = new MenuItemController({
+            pdvEventBus: {
+                broadcast(type, payload) {
+                    emitted.push({ type, payload });
+                },
+            },
+        });
+        ctrl.entityService = {
+            async getRegistryById(id) { return { id, name: 'Combo Teste', stock: 10 }; },
+            async updateRegistry(data, id) { return { id, name: 'Combo Teste', ...data }; },
+        };
+        const res = {
+            statusCode: null,
+            body: null,
+            status(c) { this.statusCode = c; return this; },
+            json(b) { this.body = b; return this; },
+        };
+        await ctrl.updateData({ params: { id: '42' }, body: { stock: 0 } }, res, () => {});
+        assert.equal(res.statusCode, 200);
+        assert.ok(
+            emitted.some((e) => e.type === 'menu.updated' && e.payload.menuItemId === 42 && e.payload.stock === 0),
+            'MenuItemController.updateData deve emitir evento SSE menu.updated com menuItemId e stock'
+        );
+    });
 });

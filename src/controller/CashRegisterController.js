@@ -60,6 +60,7 @@ class CashRegisterController {
       res.set('Cache-Control', 'no-store');
       const result = await this.cashRegisterServices.closeCashRegister({
         notes: req.body ? req.body.notes : undefined,
+        counted_cash: req.body ? req.body.counted_cash : undefined,
       });
       this._emitCashEvent({
         cashRegisterId:

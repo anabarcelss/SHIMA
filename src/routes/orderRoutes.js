@@ -15,6 +15,7 @@ const {
     validatePublicTableOrderInput,
     validateTableNumberParam,
     validateCloseTableInput,
+    validateTransferTableInput,
 } = require("../middlewares/inputValidator.js");
 
 const routes = express.Router();
@@ -22,6 +23,7 @@ const orderController = new OrderController();
 
 routes.post("/pedidos/mesa", validatePublicTableOrderInput, (req, res, next) => orderController.createPublicTableOrder(req, res, next));
 routes.post("/pedidos/mesa/:number/fechar", tokenValidate, requireRole('admin'), validateTableNumberParam, validateCloseTableInput, (req, res, next) => orderController.closeTableOrders(req, res, next));
+routes.post("/pedidos/mesa/:number/transferir", tokenValidate, requireRole('admin'), validateTableNumberParam, validateTransferTableInput, (req, res, next) => orderController.transferTableOrders(req, res, next));
 routes.post("/pedidos/", tokenValidate, validateCreateOrderInput, checkStoreOpenForOrder, (req, res, next) => orderController.createData(req, res, next));
 routes.get("/pedidos/", tokenValidate, validatePaginationQuery, validateOrderQuery, (req, res, next) => orderController.getAll(req, res, next));
 routes.get('/pedidos/dashboard', tokenValidate, requireRole('admin'), validateDashboardQuery, (req, res, next) => orderController.getDashboard(req, res, next));

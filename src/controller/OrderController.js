@@ -2969,6 +2969,98 @@ class OrderController extends Controller {
         }
     }
 
+    // Transfere ou junta todos os pedidos em aberto da Mesa :number para target_table_number de forma atômica
+    async transferTableOrders(req, res, next) {
+        try {
+            await this._ensureAdmin(req);
+            const sourceNum = Number(req.tableNumber);
+            const sourceStr = String(sourceNum);
+            const targetNum = Number(req.body && req.body.target_table_number);
+            const targetStr = String(targetNum);
+            const merge = Boolean(req.body && req.body.merge);
+
+            if (sourceNum === targetNum) {
+                return next(new RequisicaoIncorreta('A mesa de destino deve ser diferente da mesa de origem'));
+            }
+
+            const tableConfig = await storeSettingServices.getTableConfig();
+            const maxTables = Number((tableConfig && tableConfig.table_count) || 10);
+            if (targetNum < 1 || targetNum > maxTables) {
+                return next(
+                    new RequisicaoIncorreta('Mesa de destino fora da quantidade configurada para o restaurante')
+                );
+            }
+
+            const result = await dataSource.sequelize.transaction(async (transaction) => {
+                const sourceOrders = await dataSource.Order.findAll({
+                    where: {
+                        order_type: 'dine_in',
+                        table_number: sourceStr,
+                        paid: false,
+                        status: { [Op.ne]: 'Cancelado' },
+                    },
+                    order: [['id', 'ASC']],
+                    lock: transaction.LOCK.UPDATE,
+                    transaction,
+                });
+
+                if (!sourceOrders || sourceOrders.length === 0) {
+                    throw new NotFound(`Nenhum pedido em aberto encontrado para a Mesa ${sourceStr}.`);
+                }
+
+                const targetOrders = await dataSource.Order.findAll({
+                    where: {
+                        order_type: 'dine_in',
+                        table_number: targetStr,
+                        paid: false,
+                        status: { [Op.ne]: 'Cancelado' },
+                    },
+                    order: [['id', 'ASC']],
+                    lock: transaction.LOCK.UPDATE,
+                    transaction,
+                });
+
+                const targetOccupied = Array.isArray(targetOrders) && targetOrders.length > 0;
+                if (targetOccupied && !merge) {
+                    throw new BaseError(
+                        'A mesa de destino já está ocupada. Confirme a junção das mesas para continuar.',
+                        409
+                    );
+                }
+
+                const orderIds = [];
+                for (const order of sourceOrders) {
+                    await order.update({ table_number: targetStr }, { transaction });
+                    orderIds.push(Number(order.id));
+                }
+
+                return {
+                    source_table: sourceNum,
+                    target_table: targetNum,
+                    merged: targetOccupied && merge,
+                    transferred_count: sourceOrders.length,
+                    order_ids: orderIds,
+                };
+            });
+
+            this._emitPdvEvent('table.updated', {
+                table_number: sourceStr,
+                target_table_number: targetStr,
+                order_ids: result.order_ids,
+                action: result.merged ? 'merged' : 'transferred',
+            });
+
+            return res.status(200).json({
+                msg: result.merged
+                    ? `Mesa ${sourceStr} juntada à Mesa ${targetStr} (${result.transferred_count} pedido(s)).`
+                    : `Mesa ${sourceStr} transferida para a Mesa ${targetStr} (${result.transferred_count} pedido(s)).`,
+                ...result,
+            });
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
     // Retorna indicadores do dashboard administrativo (apenas admin)
     async getDashboard(req, res, next) {
         try {

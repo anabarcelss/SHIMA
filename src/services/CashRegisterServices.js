@@ -407,7 +407,7 @@ class CashRegisterServices {
     return this.db.sequelize.transaction(exec);
   }
 
-  async closeCashRegister({ notes = undefined } = {}) {
+  async closeCashRegister({ notes = undefined, counted_cash = undefined } = {}) {
     return this.db.sequelize.transaction(async (transaction) => {
       const openReg = await this.requireOpenCashRegister({ transaction, lock: true });
       const movements = await this.db.Cash_movement.findAll({
@@ -420,13 +420,37 @@ class CashRegisterServices {
         movements.map((m) => (typeof m.toJSON === 'function' ? m.toJSON() : m))
       );
 
+      let conference = null;
+      let conferenceSummaryText = null;
+      if (counted_cash !== undefined && counted_cash !== null) {
+        const expectedCash = roundMoney(summary.cash_balance);
+        const countedCash = roundMoney(counted_cash);
+        const diff = roundMoney(countedCash - expectedCash);
+        const status = Math.abs(diff) < 0.005 ? 'exact' : diff > 0 ? 'surplus' : 'shortage';
+        conference = {
+          expected_cash: expectedCash,
+          counted_cash: countedCash,
+          cash_difference: diff,
+          status,
+        };
+        const fmtBr = (n) =>
+          Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const sinal = diff > 0 ? '+' : diff < 0 ? '-' : '';
+        conferenceSummaryText = `Conferência: contado R$ ${fmtBr(countedCash)} | esperado R$ ${fmtBr(expectedCash)} | dif. ${sinal}R$ ${fmtBr(Math.abs(diff))}`;
+      }
+
       const updateFields = {
         status: 'closed',
         closed_at: new Date(),
         closing_cash_balance: summary.cash_balance,
         closing_total_balance: summary.total_balance,
       };
-      if (notes !== undefined) {
+      if (conferenceSummaryText) {
+        const baseNote =
+          notes !== undefined && notes !== null ? String(notes).trim() : '';
+        const combined = baseNote ? `${baseNote} · ${conferenceSummaryText}` : conferenceSummaryText;
+        updateFields.notes = combined.slice(0, 255);
+      } else if (notes !== undefined) {
         updateFields.notes = notes ? String(notes).trim().slice(0, 255) : null;
       }
 
@@ -434,6 +458,7 @@ class CashRegisterServices {
       return {
         cashRegister: typeof openReg.toJSON === 'function' ? openReg.toJSON() : openReg,
         summary,
+        conference,
       };
     });
   }

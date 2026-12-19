@@ -60,7 +60,8 @@ module.exports = {
         post: {
             tags: ['Caixa'],
             summary: 'Fechar o caixa aberto atual (Admin)',
-            description: 'Consolida os saldos finais (`cash_balance` e `total_balance`) e encerra o turno atual.',
+            description:
+                'Consolida os saldos finais (`cash_balance` e `total_balance`), calcula opcionalmente a conferência de gaveta (`conference: { expected_cash, counted_cash, cash_difference, status }`) quando `counted_cash` é enviado e encerra o turno atual.',
             security: [{ bearerAuth: [] }],
             requestBody: {
                 required: false,
@@ -69,6 +70,7 @@ module.exports = {
                         schema: {
                             type: 'object',
                             properties: {
+                                counted_cash: { type: 'number', minimum: 0, example: 175.5 },
                                 notes: { type: 'string', nullable: true, maxLength: 255 },
                             },
                         },
@@ -76,7 +78,7 @@ module.exports = {
                 },
             },
             responses: {
-                200: { description: 'Caixa fechado com sucesso.' },
+                200: { description: 'Caixa fechado com sucesso (incluindo objeto conference quando counted_cash for informado).' },
                 400: { $ref: '#/components/responses/BadRequest' },
                 401: { $ref: '#/components/responses/Unauthorized' },
                 403: { $ref: '#/components/responses/Forbidden' },

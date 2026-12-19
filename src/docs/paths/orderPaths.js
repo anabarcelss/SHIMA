@@ -6,7 +6,7 @@ module.exports = {
             tags: ['Pedidos'],
             summary: 'Stream SSE em tempo real de eventos operacionais do PDV (Admin)',
             description:
-                'Abre conexão Server-Sent Events (`text/event-stream`) exclusiva para administradores autenticados via cookie `HttpOnly` (`shima_access_token`) ou cabeçalho `Authorization: Bearer`. Emite sinais leves de invalidação sem PII (`connected`, `order.created`, `order.updated`, `order.deleted`, `table.updated`, `cash_register.updated`, `store.status`, `printer.status`) e heartbeat `: ping` a cada 25s, com limites de 10 conexões por admin e 30 conexões globais.',
+                'Abre conexão Server-Sent Events (`text/event-stream`) exclusiva para administradores autenticados via cookie `HttpOnly` (`shima_access_token`) ou cabeçalho `Authorization: Bearer`. Emite sinais leves de invalidação sem PII (`connected`, `order.created`, `order.updated`, `order.deleted`, `table.updated`, `cash_register.updated`, `store.status`, `printer.status`, `menu.updated`) e heartbeat `: ping` a cada 25s, com limites de 10 conexões por admin e 30 conexões globais.',
             security: [{ bearerAuth: [] }],
             responses: {
                 200: {
@@ -88,6 +88,42 @@ module.exports = {
             },
             responses: {
                 200: { description: 'Conta da mesa fechada com sucesso.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                409: { $ref: '#/components/responses/Conflict' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/pedidos/mesa/{number}/transferir': {
+        post: {
+            tags: ['Pedidos'],
+            summary: 'Transferir ou juntar pedidos em aberto para outra mesa (Admin)',
+            description:
+                'Move atomicamente todos os pedidos em aberto (`paid: false`, `order_type: "dine_in"`) da mesa de origem para `target_table_number`. Quando a mesa de destino já estiver ocupada, exige `merge: true` (retornando `409` caso contrário) e emite SSE `table.updated`.',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                { name: 'number', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
+            ],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            required: ['target_table_number'],
+                            properties: {
+                                target_table_number: { type: 'integer', minimum: 1, example: 4 },
+                                merge: { type: 'boolean', default: false, example: false },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                200: { description: 'Mesa transferida ou juntada com sucesso.' },
                 400: { $ref: '#/components/responses/BadRequest' },
                 401: { $ref: '#/components/responses/Unauthorized' },
                 403: { $ref: '#/components/responses/Forbidden' },

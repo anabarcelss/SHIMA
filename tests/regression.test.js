@@ -5238,7 +5238,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             swaggerSpec.paths['/pedidos/stream']?.get,
             'OpenAPI deve documentar GET /pedidos/stream'
         );
-        assert.equal(totalOps, 102, `OpenAPI deve documentar exatamente 102 operações, encontrou ${totalOps}`);
+        assert.equal(totalOps, 103, `OpenAPI deve documentar exatamente 103 operações, encontrou ${totalOps}`);
     });
 
     it('REG-049: tabela orders persiste order_type (delivery/pickup/dine_in) e table_number, exige endereço em delivery, zera taxa em pickup/dine_in e retorna delivery em /addresses?include_delivery_fee=true', async () => {
@@ -10722,6 +10722,261 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
             if (createdMenuIds.length > 0) {
                 await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-089: POST /pedidos/mesa/:number/transferir exige admin, valida mesa destino/conflito 409 sem merge e transfere/junta pedidos atomicamente', async () => {
+        const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const storeSvc = new StoreSettingServices();
+        const prevTables = await storeSvc.getTableConfig();
+        const createdOrderIds = [];
+        const createdMenuIds = [];
+        const createdCustomerIds = [];
+
+        const adminCpf = buildValidCpf(8901);
+        const cliCpf = buildValidCpf(8902);
+        const hashedPw = await EncryptPassword('SenhaReg089!');
+        const suf = String(Date.now()).slice(-6);
+        const adminUser = await dataSource.Customer.create({
+            name: 'Admin Reg089 Mesa',
+            password: hashedPw,
+            cpf: adminCpf,
+            address: 'Rua Reg089',
+            phone: `27989${suf}`,
+            role: 'admin',
+        });
+        const cliUser = await dataSource.Customer.create({
+            name: 'Cliente Reg089 Mesa',
+            password: hashedPw,
+            cpf: cliCpf,
+            address: 'Rua Cli089',
+            phone: null,
+            role: 'user',
+        });
+        createdCustomerIds.push(adminUser.id, cliUser.id);
+        const item = await dataSource.Menu_item.create({
+            name: `Combo Reg089 ${suf}`,
+            price: 40.0,
+            category: 'Combos Classic',
+            ingredients: 'Salmão',
+            stock: 20,
+        });
+        createdMenuIds.push(item.id);
+        const adminJwt = await generateToken({ id: adminUser.id, cpf: adminCpf, role: 'admin', name: adminUser.name });
+        const cliJwt = await generateToken({ id: cliUser.id, cpf: cliCpf, role: 'user', name: cliUser.name });
+
+        try {
+            await storeSvc.updateTablesConfig({ table_count: 10 });
+            await dataSource.Order.destroy({ where: { order_type: 'dine_in', table_number: ['2', '4', '5'], paid: false } });
+
+            await withEphemeralServer(async (url) => {
+                // Criar 2 pedidos abertos na Mesa 2 e 1 pedido aberto na Mesa 5
+                for (const tbl of ['2', '2', '5']) {
+                    const r = await fetch(`${url}/pedidos/`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({
+                            order_type: 'dine_in',
+                            table_number: tbl,
+                            paid: false,
+                            skip_auto_print: true,
+                            order_items: [{ menu_item_id: item.id, quantity: 1 }],
+                        }),
+                    });
+                    assert.equal(r.status, 201);
+                    const created = await r.json();
+                    createdOrderIds.push(created.id);
+                }
+
+                // Sem token -> 401
+                const unauth = await fetch(`${url}/pedidos/mesa/2/transferir`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ target_table_number: 4 }),
+                });
+                assert.equal(unauth.status, 401);
+
+                // Cliente comum -> 403
+                const forb = await fetch(`${url}/pedidos/mesa/2/transferir`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${cliJwt}` },
+                    body: JSON.stringify({ target_table_number: 4 }),
+                });
+                assert.equal(forb.status, 403);
+
+                // Mesma mesa -> 400
+                const same = await fetch(`${url}/pedidos/mesa/2/transferir`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ target_table_number: 2 }),
+                });
+                assert.equal(same.status, 400);
+
+                // Mesa fora do limite -> 400
+                const out = await fetch(`${url}/pedidos/mesa/2/transferir`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ target_table_number: 99 }),
+                });
+                assert.equal(out.status, 400);
+
+                // Destino ocupado sem merge -> 409
+                const conflict = await fetch(`${url}/pedidos/mesa/2/transferir`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ target_table_number: 5, merge: false }),
+                });
+                assert.equal(conflict.status, 409);
+
+                // Transferência para mesa livre 4 -> 200
+                const moved = await fetch(`${url}/pedidos/mesa/2/transferir`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ target_table_number: 4, merge: false }),
+                });
+                assert.equal(moved.status, 200);
+                const movedBody = await moved.json();
+                assert.equal(movedBody.transferred_count, 2);
+                assert.equal(movedBody.merged, false);
+
+                // Mesa 2 agora vazia -> 404
+                const empty = await fetch(`${url}/pedidos/mesa/2/transferir`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ target_table_number: 4 }),
+                });
+                assert.equal(empty.status, 404);
+
+                // Junção da mesa 4 na mesa 5 ocupada (merge: true) -> 200
+                const merged = await fetch(`${url}/pedidos/mesa/4/transferir`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ target_table_number: 5, merge: true }),
+                });
+                assert.equal(merged.status, 200);
+                const mergedBody = await merged.json();
+                assert.equal(mergedBody.merged, true);
+                assert.equal(mergedBody.transferred_count, 2);
+
+                const openMesa5 = await dataSource.Order.findAll({
+                    where: { id: createdOrderIds, table_number: '5' },
+                });
+                assert.equal(openMesa5.length, 3);
+            });
+        } finally {
+            await storeSvc.updateTablesConfig({ table_count: Number(prevTables.table_count || 10) }).catch(() => {});
+            for (const oid of createdOrderIds) {
+                await dataSource.Order_dispatch_lock.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order_item.destroy({ where: { order_id: oid } }).catch(() => {});
+                await dataSource.Order.destroy({ where: { id: oid } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-090: POST /cash-register/close valida counted_cash opcional, calcula conferência no servidor e mantém {} retrocompatível', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const createdCashIds = [];
+        const createdCustomerIds = [];
+        const adminCpf = buildValidCpf(9001);
+        const hashedPw = await EncryptPassword('SenhaReg090!');
+        const suf = String(Date.now()).slice(-6);
+        const adminUser = await dataSource.Customer.create({
+            name: 'Admin Reg090 Caixa',
+            password: hashedPw,
+            cpf: adminCpf,
+            address: 'Rua Reg090',
+            phone: `27990${suf}`,
+            role: 'admin',
+        });
+        createdCustomerIds.push(adminUser.id);
+        const adminJwt = await generateToken({ id: adminUser.id, cpf: adminCpf, role: 'admin', name: adminUser.name });
+
+        const prevOpen = await dataSource.Cash_register.findOne({ where: { status: 'open' } });
+        if (prevOpen) {
+            await prevOpen.update({ status: 'closed', closed_at: new Date() });
+        }
+
+        try {
+            await withEphemeralServer(async (url) => {
+                // 1) Abre caixa com R$ 100 + suprimento R$ 80 -> esperado Dinheiro = R$ 180
+                const open1 = await fetch(`${url}/cash-register/open`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ initial_balance: 100 }),
+                });
+                assert.equal(open1.status, 201);
+                const open1Body = await open1.json();
+                createdCashIds.push(open1Body.cashRegister.id);
+
+                const mov1 = await fetch(`${url}/cash-register/movements`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ direction: 'in', amount: 80, description: 'Reforço troco', payment_method: 'Dinheiro' }),
+                });
+                assert.equal(mov1.status, 201);
+
+                // Negativo -> 400
+                const badClose = await fetch(`${url}/cash-register/close`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ counted_cash: -5 }),
+                });
+                assert.equal(badClose.status, 400);
+
+                // Fecha com falta (-4.50)
+                const close1 = await fetch(`${url}/cash-register/close`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ counted_cash: 175.5, notes: 'Turno noite' }),
+                });
+                assert.equal(close1.status, 200);
+                const close1Body = await close1.json();
+                assert.deepEqual(close1Body.conference, {
+                    expected_cash: 180,
+                    counted_cash: 175.5,
+                    cash_difference: -4.5,
+                    status: 'shortage',
+                });
+                assert.ok(String(close1Body.cashRegister.notes || '').includes('Turno noite'));
+                assert.ok(String(close1Body.cashRegister.notes || '').includes('Conferência:'));
+
+                // 2) Legado com {} continua funcionando com conference: null
+                const open2 = await fetch(`${url}/cash-register/open`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ initial_balance: 50 }),
+                });
+                assert.equal(open2.status, 201);
+                const open2Body = await open2.json();
+                createdCashIds.push(open2Body.cashRegister.id);
+
+                const close2 = await fetch(`${url}/cash-register/close`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({}),
+                });
+                assert.equal(close2.status, 200);
+                const close2Body = await close2.json();
+                assert.equal(close2Body.conference, null);
+            });
+        } finally {
+            for (const cid of createdCashIds) {
+                await dataSource.Cash_movement.destroy({ where: { cash_register_id: cid } }).catch(() => {});
+                await dataSource.Cash_register.destroy({ where: { id: cid } }).catch(() => {});
+            }
+            if (prevOpen) {
+                await prevOpen.update({ status: 'open', closed_at: null }).catch(() => {});
             }
             if (createdCustomerIds.length > 0) {
                 await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});

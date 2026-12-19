@@ -366,4 +366,72 @@ describe('SSE em Tempo Real no PDV (sem dependência de MySQL) — SHIMA', () =>
         assert.ok(reg087Slice.includes('EncryptPassword('), 'REG-087 deve usar EncryptPassword');
         assert.ok(reg087Slice.includes('withEphemeralServer('), 'REG-087 deve usar withEphemeralServer');
     });
+
+    it('REG-091: evento SSE menu.updated (Modo 86) e table.updated com target_table_number respeitam whitelist anti-PII no stream GET /pedidos/stream', async () => {
+        const { PdvEventBus } = require('../src/cfg/pdvEventBus.js');
+        const localBus = new PdvEventBus({ maxPerAdmin: 10, maxTotal: 30, heartbeatMs: 60000 });
+        const orderCtrl = new OrderController({
+            pdvEventBus: localBus,
+            printSocket: { getPrintAgentStatus: () => ({ online: true, connectedCount: 1 }) },
+        });
+
+        const app = express();
+        app.get('/pedidos/stream', tokenValidate, requireRole('admin'), (req, res, next) =>
+            orderCtrl.streamPdvEvents(req, res, next)
+        );
+        app.use(handler404);
+        app.use(errorHandler);
+
+        const server = http.createServer(app);
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+        const baseUrl = `http://127.0.0.1:${server.address().port}`;
+        let client;
+        try {
+            client = await openSseConnection(`${baseUrl}/pedidos/stream`, {
+                Authorization: `Bearer ${adminToken}`,
+            });
+            await client.waitFor(() => client.frames.some((f) => f.event === 'connected'));
+
+            localBus.broadcast('menu.updated', {
+                menuItemId: 15,
+                stock: 0,
+                action: 'updated',
+                cpf: '11122233344',
+                phone: '27999998888',
+                password: 'nao-pode-vazar',
+                token: 'jwt-secreto',
+            });
+            localBus.broadcast('table.updated', {
+                table_number: '2',
+                target_table_number: '7',
+                action: 'transferred',
+                order_ids: [10, 11],
+                cpf: '99988877766',
+            });
+
+            await client.waitFor(
+                () =>
+                    client.frames.some((f) => f.event === 'menu.updated') &&
+                    client.frames.some((f) => f.event === 'table.updated')
+            );
+
+            const menuEv = client.frames.find((f) => f.event === 'menu.updated');
+            assert.equal(menuEv.data.menuItemId, 15);
+            assert.equal(menuEv.data.stock, 0);
+            assert.equal(menuEv.data.cpf, undefined);
+            assert.equal(menuEv.data.phone, undefined);
+            assert.equal(menuEv.data.password, undefined);
+            assert.equal(menuEv.data.token, undefined);
+
+            const tableEv = client.frames.find((f) => f.event === 'table.updated');
+            assert.equal(tableEv.data.table_number, '2');
+            assert.equal(tableEv.data.target_table_number, '7');
+            assert.deepEqual(tableEv.data.order_ids, [10, 11]);
+            assert.equal(tableEv.data.cpf, undefined);
+        } finally {
+            localBus.closeAll();
+            if (client) client.close();
+            await new Promise((resolve) => server.close(resolve));
+        }
+    });
 });

@@ -2,14 +2,26 @@ const Controller = require('./Controller.js');
 const MenuItemServices = require("../services/MenuItemServices.js");
 const MenuImageServices = require("../services/MenuImageServices.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
+const NotFound = require("../errors/NotFound.js");
+const { pdvEventBus } = require("../cfg/pdvEventBus.js");
 const dataSource = require("../models");
 
 const menuItemServices = new MenuItemServices();
 const menuImageServices = new MenuImageServices();
 
 class MenuItemController extends Controller {
-    constructor() {
+    constructor(options = {}) {
         super(menuItemServices);
+        this.pdvEventBus = options.pdvEventBus || pdvEventBus;
+    }
+
+    _emitMenuEvent(payload) {
+        if (!this.pdvEventBus || typeof this.pdvEventBus.broadcast !== 'function') return;
+        try {
+            this.pdvEventBus.broadcast('menu.updated', payload);
+        } catch (_err) {
+            // Falha na notificação SSE nunca deve quebrar o fluxo HTTP principal
+        }
     }
 
     async getAll(req, res, next) {
@@ -68,6 +80,38 @@ class MenuItemController extends Controller {
             const limit = req.highlightLimit !== undefined ? req.highlightLimit : null;
             const list = await this.entityService.getBestSellingComboHighlights({ limit });
             return res.status(200).json(list);
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    async updateData(req, res, next) {
+        const { id } = req.params;
+        const updateData = req.body;
+        if (!updateData || Object.keys(updateData).length === 0) {
+            return next(new RequisicaoIncorreta());
+        }
+        try {
+            const numericId = Number(id);
+            const existing = await this.entityService.getRegistryById(numericId);
+            if (!existing) {
+                return next(new NotFound("Registro não encontrado"));
+            }
+            const update = await this.entityService.updateRegistry(updateData, numericId);
+            const resolvedStock =
+                update && update.stock !== undefined
+                    ? Number(update.stock)
+                    : updateData.stock !== undefined
+                      ? Number(updateData.stock)
+                      : existing.stock !== undefined
+                        ? Number(existing.stock)
+                        : undefined;
+            this._emitMenuEvent({
+                menuItemId: numericId,
+                stock: Number.isFinite(resolvedStock) ? resolvedStock : undefined,
+                action: 'updated',
+            });
+            return res.status(200).json({ msg: "Alterado com sucesso", update });
         } catch (erro) {
             return next(erro);
         }

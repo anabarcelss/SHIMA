@@ -66,6 +66,10 @@
                         </button>
                     </div>
 
+                    <button type="button" id="btnPdvAbrirComandos" class="btn-topbar-menu" title="Abrir paleta rápida de comandos e estoque 86 (Ctrl+K)">
+                        Comandos (Ctrl+K)
+                    </button>
+
                     <button type="button" id="btnPdvCaixaStatusPill" class="cash-pill is-closed">
                         Caixa Fechado
                     </button>
@@ -124,6 +128,15 @@
                             </svg>
                             <span>Mesas / Comandas</span>
                             <span id="pdvNavBadgeMesas" class="ribbon-btn__badge order-money" hidden>0</span>
+                        </button>
+                        <button type="button" id="btnNavPdvKds" class="ribbon-btn">
+                            <svg class="icon-22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                <rect x="3" y="4" width="5" height="16" rx="1" />
+                                <rect x="9.5" y="4" width="5" height="12" rx="1" />
+                                <rect x="16" y="4" width="5" height="9" rx="1" />
+                            </svg>
+                            <span>Cozinha / KDS</span>
+                            <span id="pdvNavBadgeKds" class="ribbon-btn__badge order-money" hidden>0</span>
                         </button>
                     </div>
                     <span class="ribbon-group__label">Operação</span>
@@ -556,6 +569,68 @@
             </div>
         </section>
 
+        <!-- MONITOR DA COZINHA / KDS + RESUMO DA BANCADA -->
+        <section id="pdvViewKds" class="pdv-view" aria-label="Monitor da Cozinha (KDS)" hidden>
+            <div class="pdv-card-window pdv-kds-window">
+                <div class="pdv-card-titlebar">
+                    <div class="pdv-card-titlebar__left">
+                        <strong>Cozinha / KDS</strong>
+                        <span id="pdvKdsResumoAtivos" class="pdv-tag-muted order-money">0 em produção</span>
+                    </div>
+                    <div class="pdv-card-filters">
+                        <div id="pdvKdsFiltrosTipo" class="filter-pills-group" role="group" aria-label="Filtrar KDS por modalidade">
+                            <button type="button" class="filter-pill is-active" data-kds-tipo="">Todos</button>
+                            <button type="button" class="filter-pill" data-kds-tipo="delivery">Delivery</button>
+                            <button type="button" class="filter-pill" data-kds-tipo="dine_in">Mesa</button>
+                            <button type="button" class="filter-pill" data-kds-tipo="pickup">Balcão</button>
+                        </div>
+                        <button type="button" id="btnPdvKdsAtualizar" class="btn-secondary-solid">Atualizar</button>
+                        <button type="button" id="btnPdvKdsTelaCheia" class="btn-secondary-solid" aria-pressed="false">Tela Cheia Cozinha</button>
+                    </div>
+                </div>
+
+                <div id="pdvKdsBancada" class="kds-bancada" aria-label="Resumo da bancada de produção">
+                    <div class="kds-bancada__header">
+                        <span class="kds-bancada__title">Resumo da Bancada (Produção Ativa)</span>
+                        <button type="button" id="btnPdvKdsLimparFiltroBancada" class="btn-mini" hidden>Limpar destaque</button>
+                    </div>
+                    <div id="pdvKdsBancadaLista" class="kds-bancada__list"></div>
+                </div>
+
+                <p id="mensagemPdvKds" class="pdv-msg pdv-msg--padded" role="alert" aria-live="polite"></p>
+
+                <div class="kds-board">
+                    <div class="kds-column">
+                        <div class="kds-column__header">
+                            <h3>Novos</h3>
+                            <span id="pdvKdsCountNovos" class="kds-column__count order-money">0</span>
+                        </div>
+                        <div id="pdvKdsColNovos" class="kds-column__list"></div>
+                    </div>
+
+                    <div class="kds-column">
+                        <div class="kds-column__header">
+                            <h3>Em Preparo</h3>
+                            <span id="pdvKdsCountPreparo" class="kds-column__count order-money">0</span>
+                        </div>
+                        <div id="pdvKdsColPreparo" class="kds-column__list"></div>
+                    </div>
+
+                    <div class="kds-column">
+                        <div class="kds-column__header">
+                            <h3>Em Rota</h3>
+                            <span id="pdvKdsCountRota" class="kds-column__count order-money">0</span>
+                        </div>
+                        <div id="pdvKdsColRota" class="kds-column__list"></div>
+                    </div>
+                </div>
+
+                <footer class="pdv-card-footer">
+                    <button type="button" id="btnPdvKdsVoltar" class="btn-secondary-solid">&larr; Voltar aos Pedidos (ESC)</button>
+                </footer>
+            </div>
+        </section>
+
         <!-- TELA DA COMANDA (.order-window) -->
         <section id="pdvViewComanda" class="order-window" aria-label="Comanda PDV" hidden>
         <div class="order-titlebar">
@@ -610,6 +685,7 @@
                         <button type="button" id="btnFecharPopoverProdutos" class="dialog-close" aria-label="Fechar lista de produtos">&times;</button>
                     </div>
                     <div id="pdvCategorias" class="products-popover__cats" role="tablist" aria-label="Categorias do PDV"></div>
+                    <div id="pdvSubcategoriasPecas" class="products-popover__subcats" role="group" aria-label="Filtrar peças unitárias por tipo" hidden></div>
                     <div id="pdvDropdownItens" class="products-popover__list"></div>
                 </div>
             </div>
@@ -661,6 +737,22 @@
                         <div id="pdvResumoClientePill" class="sidebar-summary-pill sidebar-client-card" hidden>
                             <span id="pdvResumoClienteTexto"></span>
                             <button type="button" id="btnPdvTrocarCliente" class="btn-mini">Trocar</button>
+                        </div>
+
+                        <div id="pdvClienteMemoriaBox" class="sidebar-client-memory" hidden>
+                            <div class="sidebar-client-memory__meta">
+                                <strong id="pdvClienteMemoriaResumo"></strong>
+                                <p id="pdvClienteMemoriaItens" class="sidebar-client-memory__items"></p>
+                            </div>
+                            <button type="button" id="btnPdvRepetirUltimoPedido" class="btn-secondary-solid btn-repetir-ultimo">Repetir último pedido</button>
+                            <div id="pdvRepetirConfirmacao" class="sidebar-client-memory__confirm" hidden>
+                                <p>A comanda já possui itens. Como deseja adicionar?</p>
+                                <div class="sidebar-client-memory__confirm-actions">
+                                    <button type="button" id="btnPdvRepetirSubstituir" class="btn-primary-solid btn-mini">Substituir itens</button>
+                                    <button type="button" id="btnPdvRepetirSomar" class="btn-secondary-solid btn-mini">Somar aos atuais</button>
+                                    <button type="button" id="btnPdvRepetirCancelar" class="btn-mini">Cancelar</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -999,6 +1091,22 @@
 
                     <div id="pdvPagamentoResumoItens" class="payment-summary__items"></div>
 
+                    <div id="pdvDividirItensBarra" class="payment-split-items-bar" hidden>
+                        <div class="payment-split-items-bar__top">
+                            <span id="pdvDividirItensResumo" class="order-money">Selecionado: R$ 0,00</span>
+                            <button type="button" id="btnPdvDividirResetar" class="btn-dark-inline">Limpar alocações</button>
+                        </div>
+                        <div class="payment-split-items-bar__controls">
+                            <select id="pdvDividirMetodoSelect" aria-label="Forma de pagamento para a parcela selecionada">
+                                <option value="pix">Pix</option>
+                                <option value="dinheiro">Dinheiro</option>
+                                <option value="debito">Débito</option>
+                                <option value="credito">Crédito</option>
+                            </select>
+                            <button type="button" id="btnPdvDividirLancar" class="btn-primary-solid" disabled>Lançar valor selecionado</button>
+                        </div>
+                    </div>
+
                     <div id="pdvBlocoDescontoPagamento" class="payment-discount-bar">
                         <div class="payment-discount-bar__controls">
                             <span class="payment-discount-bar__label">Desconto:</span>
@@ -1251,8 +1359,113 @@
                 <div class="atalho-row"><kbd>F9</kbd><span>Imprimir / Finalizar e Imprimir</span></div>
                 <div class="atalho-row"><kbd>F11</kbd><span>Focar Busca de Cliente</span></div>
                 <div class="atalho-row"><kbd>F12</kbd><span>Mais Opções (Frete, Troco, Excluir)</span></div>
+                <div class="atalho-row"><kbd>Ctrl+K</kbd><span>Paleta de Comandos / Estoque 86</span></div>
                 <div class="atalho-row"><kbd>?</kbd><span>Abrir este Guia de Atalhos</span></div>
                 <div class="atalho-row"><kbd>ESC</kbd><span>Fechar Modal / Voltar / Painel Admin</span></div>
+            </div>
+        </dialog>
+
+        <!-- MODAL FECHAMENTO DE CAIXA COM CONFERÊNCIA DE GAVETA -->
+        <dialog id="modalPdvFecharCaixa" class="pdv-dialog" aria-labelledby="tituloModalPdvFecharCaixa">
+            <div class="dialog-topbar">
+                <span id="tituloModalPdvFecharCaixa">Fechar Caixa — Conferência de Gaveta</span>
+                <button type="button" id="btnFecharModalPdvFecharCaixa" class="dialog-close" aria-label="Fechar conferência de caixa">&times;</button>
+            </div>
+            <div class="dialog-card-body">
+                <p id="mensagemModalPdvFecharCaixa" class="pdv-msg" role="alert" aria-live="polite"></p>
+                <div class="cash-close-expected">
+                    <div class="cash-close-expected__box">
+                        <span>Esperado em Dinheiro</span>
+                        <strong id="pdvFecharCaixaEsperado" class="order-money">R$ 0,00</strong>
+                    </div>
+                    <div class="cash-close-expected__box">
+                        <span>Total Geral (Todas Formas)</span>
+                        <strong id="pdvFecharCaixaTotal" class="order-money">R$ 0,00</strong>
+                    </div>
+                </div>
+
+                <div class="cash-bills-counter">
+                    <p class="cash-bills-counter__title">Contador de Cédulas e Moedas (opcional)</p>
+                    <div class="cash-bills-grid">
+                        <label class="cash-bill-cell"><span>R$ 200</span><input type="text" inputmode="numeric" maxlength="4" data-cedula="200" placeholder="0" aria-label="Quantidade de notas de 200 reais"></label>
+                        <label class="cash-bill-cell"><span>R$ 100</span><input type="text" inputmode="numeric" maxlength="4" data-cedula="100" placeholder="0" aria-label="Quantidade de notas de 100 reais"></label>
+                        <label class="cash-bill-cell"><span>R$ 50</span><input type="text" inputmode="numeric" maxlength="4" data-cedula="50" placeholder="0" aria-label="Quantidade de notas de 50 reais"></label>
+                        <label class="cash-bill-cell"><span>R$ 20</span><input type="text" inputmode="numeric" maxlength="4" data-cedula="20" placeholder="0" aria-label="Quantidade de notas de 20 reais"></label>
+                        <label class="cash-bill-cell"><span>R$ 10</span><input type="text" inputmode="numeric" maxlength="4" data-cedula="10" placeholder="0" aria-label="Quantidade de notas de 10 reais"></label>
+                        <label class="cash-bill-cell"><span>R$ 5</span><input type="text" inputmode="numeric" maxlength="4" data-cedula="5" placeholder="0" aria-label="Quantidade de notas de 5 reais"></label>
+                        <label class="cash-bill-cell"><span>R$ 2</span><input type="text" inputmode="numeric" maxlength="4" data-cedula="2" placeholder="0" aria-label="Quantidade de notas de 2 reais"></label>
+                        <label class="cash-bill-cell"><span>Moedas R$</span><input type="text" id="pdvFecharCaixaMoedas" inputmode="decimal" maxlength="10" placeholder="0,00" aria-label="Total em moedas"></label>
+                    </div>
+                </div>
+
+                <div class="form-grid-2">
+                    <label class="field-col">
+                        Valor contado na gaveta (R$)
+                        <input type="text" id="pdvFecharCaixaContado" inputmode="decimal" maxlength="14" placeholder="Opcional — ex: 150,00" class="order-money">
+                    </label>
+                    <div class="field-col">
+                        <span class="cash-close-diff-label">Resultado da conferência</span>
+                        <div id="pdvFecharCaixaDiferenca" class="cash-close-diff order-money">Sem conferência informada</div>
+                    </div>
+                </div>
+
+                <label class="field-col">
+                    Observação do fechamento (opcional)
+                    <input type="text" id="pdvFecharCaixaObs" maxlength="160" placeholder="Ex: Turno noite, conferido com gerente">
+                </label>
+
+                <div class="dialog-footer-between">
+                    <button type="button" id="btnPdvFecharCaixaCancelar" class="btn-secondary-solid">Cancelar (ESC)</button>
+                    <button type="button" id="btnPdvFecharCaixaConfirmar" class="btn-danger-solid">Confirmar Fechamento</button>
+                </div>
+            </div>
+        </dialog>
+
+        <!-- MODAL TRANSFERIR / JUNTAR MESAS -->
+        <dialog id="modalPdvTransferirMesa" class="pdv-dialog" aria-labelledby="tituloModalPdvTransferirMesa">
+            <div class="dialog-topbar">
+                <span id="tituloModalPdvTransferirMesa">Transferir / Juntar Mesa</span>
+                <button type="button" id="btnFecharModalPdvTransferirMesa" class="dialog-close" aria-label="Fechar transferência de mesa">&times;</button>
+            </div>
+            <div class="dialog-card-body">
+                <p id="mensagemModalPdvTransferirMesa" class="pdv-msg" role="alert" aria-live="polite"></p>
+                <p id="pdvTransferirMesaResumo" class="transfer-mesa-summary"></p>
+
+                <label class="field-col">
+                    Mesa de destino
+                    <select id="pdvTransferirMesaDestino" aria-label="Mesa de destino"></select>
+                </label>
+
+                <div id="pdvTransferirMesaAlertaJuncao" class="transfer-mesa-alert" hidden>
+                    <strong>Junção de Mesas:</strong> a mesa selecionada já possui pedidos em aberto. Ao confirmar, todas as comandas serão unidas na mesa de destino.
+                </div>
+
+                <div class="dialog-footer-between">
+                    <button type="button" id="btnPdvTransferirMesaCancelar" class="btn-secondary-solid">Cancelar (ESC)</button>
+                    <button type="button" id="btnPdvTransferirMesaConfirmar" class="btn-primary-solid">Transferir Mesa</button>
+                </div>
+            </div>
+        </dialog>
+
+        <!-- PALETA DE COMANDOS RÁPIDOS (CTRL+K) + MODO 86 + LOJA -->
+        <dialog id="modalPdvComandos" class="pdv-dialog pdv-dialog--comandos" aria-labelledby="tituloModalPdvComandos">
+            <div class="dialog-topbar">
+                <span id="tituloModalPdvComandos">Comandos Rápidos &amp; Estoque 86 (Ctrl+K)</span>
+                <button type="button" id="btnFecharModalPdvComandos" class="dialog-close" aria-label="Fechar paleta de comandos">&times;</button>
+            </div>
+            <div class="dialog-card-body">
+                <input type="text" id="pdvComandosBusca" maxlength="100" placeholder="Buscar ação, prato para esgotar (86), mesa ou pedido..." aria-label="Pesquisar comandos do PDV" class="cmd-palette-input">
+
+                <div id="pdvComandosLojaConfirm" class="cmd-store-confirm" hidden>
+                    <p id="pdvComandosLojaConfirmTexto"></p>
+                    <div class="cmd-store-confirm__actions">
+                        <button type="button" id="btnPdvComandosLojaCancelar" class="btn-secondary-solid btn-mini">Cancelar</button>
+                        <button type="button" id="btnPdvComandosLojaConfirmar" class="btn-danger-solid btn-mini">Confirmar</button>
+                    </div>
+                </div>
+
+                <p id="mensagemModalPdvComandos" class="pdv-msg" role="alert" aria-live="polite"></p>
+                <div id="pdvComandosLista" class="cmd-palette-list"></div>
             </div>
         </dialog>
 

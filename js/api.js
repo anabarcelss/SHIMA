@@ -309,6 +309,18 @@
             'Informe rua, bairro, cidade e estado completos.',
         'Informe um número de telefone válido com DDD':
             'Informe um número de telefone válido com DDD.',
+        'Valor contado em dinheiro inválido':
+            'Informe um valor contado em dinheiro válido (zero ou maior).',
+        'Mesa de destino inválida':
+            'Selecione uma mesa de destino válida.',
+        'A mesa de destino deve ser diferente da mesa de origem':
+            'Escolha uma mesa de destino diferente da mesa atual.',
+        'Mesa de destino fora da quantidade configurada para o restaurante':
+            'A mesa de destino está fora da quantidade de mesas configurada.',
+        'Campo merge deve ser booleano (true ou false)':
+            'Não foi possível confirmar a opção de junção de mesas.',
+        'A mesa de destino já está ocupada. Confirme a junção das mesas para continuar.':
+            'A mesa de destino já está ocupada. Confirme a junção das mesas para continuar.',
     }
 
     // Espelha localhost vs 127.0.0.1 em dev e força HTTPS em domínios externos de produção

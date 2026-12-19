@@ -1187,4 +1187,124 @@ describe('Suíte de Segurança e Proteção Anti-XSS — Frontend SHIMA', () => 
             pdvPage.closeEventSources()
         }
     })
+
+    it('SEC-018: payloads XSS no KDS, Bancada, Memória do Cliente, Paleta Ctrl+K e Transferir Mesas são renderizados com textContent sem execução e sem vazar PII', async () => {
+        const cpfAdmin = gerarCpfValido(93)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin SEC018',
+            password: 'SenhaAdminSec018!',
+            cpf: cpfAdmin,
+            phone: '27999008918',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const xssNome = '<img src=x onerror="window.xssPdvPro=1">Cliente XSS'
+        const xssObs = '<script>window.xssPdvPro=2</script>Sem cebolinha'
+        const cliXssId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliXssId,
+            name: xssNome,
+            password: null,
+            cpf: '98765432100',
+            phone: '27999009918',
+            role: 'user',
+        })
+        const item0 = mockServer.state.menuItems[0]
+        const nomeOrigItem = item0.name
+        item0.name = '<img src=x onerror="window.xssPdvPro=3">Combo XSS'
+
+        mockServer.state.orders.length = 0
+        const ordId = mockServer.state.nextOrderId++
+        mockServer.state.orders.push({
+            id: ordId,
+            customer_id: cliXssId,
+            order_items_id: item0.id,
+            total_amount: 55,
+            delivery_fee: 0,
+            discount_amount: 0,
+            order_type: 'dine_in',
+            table_number: '1',
+            status: 'Em preparo',
+            origin: 'pdv',
+            payment_method: 'Não confirmada',
+            paid: false,
+            notes: xssObs,
+            order_date: new Date().toISOString(),
+            order_items: [
+                {
+                    id: 91,
+                    menu_item_id: item0.id,
+                    quantity: 1,
+                    unit_price: 55,
+                    subtotal: 55,
+                    notes: xssObs,
+                    menuItem: { id: item0.id, name: item0.name, price: 55, category: item0.category },
+                },
+            ],
+            unit_items: [],
+        })
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin SEC018' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${ordId}"]`)),
+                { timeoutMs: 3000 }
+            )
+
+            // KDS e Bancada
+            await pdvPage.document.querySelector('#btnNavPdvKds').click()
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector(`#pdvKdsColPreparo [data-order-id="${ordId}"]`)),
+                { timeoutMs: 2500 }
+            )
+            assert.ok(pdvPage.document.querySelector('#pdvKdsBancadaLista').textContent.includes('Combo XSS'))
+            assert.equal(pdvPage.document.querySelector('#pdvViewKds').textContent.includes('98765432100'), false)
+
+            // Modal Transferir Mesa
+            await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector('.mesa-card[data-mesa="1"] .btn-transferir-mesa')),
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.document.querySelector('.mesa-card[data-mesa="1"] .btn-transferir-mesa').click()
+            await pdvPage.flushAsync(30)
+            await pdvPage.document.querySelector('#btnPdvTransferirMesaCancelar').click()
+
+            // Paleta Ctrl+K
+            await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'k', ctrlKey: true, target: pdvPage.document.body })
+            await pdvPage.flushAsync(40)
+            await pdvPage.setInput('#pdvComandosBusca', 'XSS')
+            await pdvPage.flushAsync(40)
+            assert.ok(pdvPage.document.querySelector('#pdvComandosLista').textContent.includes('Combo XSS'))
+            await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape', target: pdvPage.document.body })
+
+            // Memória do Cliente
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(30)
+            await pdvPage.setInput('#pdvBuscaCliente', 'Cliente XSS')
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelectorAll('#pdvResultadosCliente button').length > 0,
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.document.querySelector('#pdvResultadosCliente button').click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvClienteMemoriaBox')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+            assert.equal(pdvPage.document.querySelector('#pdvClienteMemoriaBox').textContent.includes('98765432100'), false)
+
+            assert.equal(pdvPage.context.window.xssPdvPro, undefined)
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            item0.name = nomeOrigItem
+            pdvPage.closeEventSources()
+        }
+    })
 })

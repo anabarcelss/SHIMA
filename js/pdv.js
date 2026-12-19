@@ -33,8 +33,10 @@ const PDV_MENU_DROPDOWN = document.querySelector('#pdvMenuDropdown')
 const BTN_NAV_PDV_PEDIDOS = document.querySelector('#btnNavPdvPedidos')
 const BTN_NAV_PDV_CAIXA = document.querySelector('#btnNavPdvCaixa')
 const BTN_NAV_PDV_MESAS = document.querySelector('#btnNavPdvMesas')
+const BTN_NAV_PDV_KDS = document.querySelector('#btnNavPdvKds')
 const BTN_NAV_PDV_QR = document.querySelector('#btnNavPdvQr')
 const BTN_NAV_PDV_ADMIN = document.querySelector('#btnNavPdvAdmin')
+const BTN_PDV_ABRIR_COMANDOS = document.querySelector('#btnPdvAbrirComandos')
 
 const PDV_PEDIDOS_BUSCA = document.querySelector('#pdvPedidosBusca')
 const BTN_LIMPAR_BUSCA_PDV = document.querySelector('#btnLimparBuscaPdv')
@@ -62,6 +64,23 @@ const BTN_PDV_EDITAR_PEDIDO_F6 = document.querySelector('#btnPdvEditarPedidoF6')
 const BTN_PDV_NOVO_PEDIDO_F2 = document.querySelector('#btnPdvNovoPedidoF2')
 const PDV_NAV_BADGE_PEDIDOS = document.querySelector('#pdvNavBadgePedidos')
 const PDV_NAV_BADGE_MESAS = document.querySelector('#pdvNavBadgeMesas')
+const PDV_NAV_BADGE_KDS = document.querySelector('#pdvNavBadgeKds')
+
+const PDV_VIEW_KDS = document.querySelector('#pdvViewKds')
+const PDV_KDS_RESUMO_ATIVOS = document.querySelector('#pdvKdsResumoAtivos')
+const PDV_KDS_FILTROS_TIPO = document.querySelector('#pdvKdsFiltrosTipo')
+const BTN_PDV_KDS_ATUALIZAR = document.querySelector('#btnPdvKdsAtualizar')
+const BTN_PDV_KDS_TELA_CHEIA = document.querySelector('#btnPdvKdsTelaCheia')
+const PDV_KDS_BANCADA_LISTA = document.querySelector('#pdvKdsBancadaLista')
+const BTN_PDV_KDS_LIMPAR_FILTRO_BANCADA = document.querySelector('#btnPdvKdsLimparFiltroBancada')
+const MENSAGEM_PDV_KDS = document.querySelector('#mensagemPdvKds')
+const PDV_KDS_COUNT_NOVOS = document.querySelector('#pdvKdsCountNovos')
+const PDV_KDS_COL_NOVOS = document.querySelector('#pdvKdsColNovos')
+const PDV_KDS_COUNT_PREPARO = document.querySelector('#pdvKdsCountPreparo')
+const PDV_KDS_COL_PREPARO = document.querySelector('#pdvKdsColPreparo')
+const PDV_KDS_COUNT_ROTA = document.querySelector('#pdvKdsCountRota')
+const PDV_KDS_COL_ROTA = document.querySelector('#pdvKdsColRota')
+const BTN_PDV_KDS_VOLTAR = document.querySelector('#btnPdvKdsVoltar')
 
 const PDV_VIEW_PEDIDOS = document.querySelector('#pdvViewPedidos')
 const PDV_KPI_EM_ANDAMENTO = document.querySelector('#pdvKpiEmAndamento')
@@ -179,6 +198,7 @@ const BTN_PDV_PRODUTOS_F3 = document.querySelector('#btnPdvProdutosF3')
 const PDV_POPOVER_PRODUTOS = document.querySelector('#pdvPopoverProdutos')
 const BTN_FECHAR_POPOVER_PRODUTOS = document.querySelector('#btnFecharPopoverProdutos')
 const PDV_CATEGORIAS = document.querySelector('#pdvCategorias')
+const PDV_SUBCATEGORIAS_PECAS = document.querySelector('#pdvSubcategoriasPecas')
 const PDV_DROPDOWN_ITENS = document.querySelector('#pdvDropdownItens')
 
 const PDV_CRIADO_POR_NOME = document.querySelector('#pdvCriadoPorNome')
@@ -189,6 +209,14 @@ const PDV_BUSCA_CLIENTE_BOX = document.querySelector('#pdvBuscaClienteBox')
 const PDV_RESUMO_CLIENTE_PILL = document.querySelector('#pdvResumoClientePill')
 const PDV_RESUMO_CLIENTE_TEXTO = document.querySelector('#pdvResumoClienteTexto')
 const BTN_PDV_TROCAR_CLIENTE = document.querySelector('#btnPdvTrocarCliente')
+const PDV_CLIENTE_MEMORIA_BOX = document.querySelector('#pdvClienteMemoriaBox')
+const PDV_CLIENTE_MEMORIA_RESUMO = document.querySelector('#pdvClienteMemoriaResumo')
+const PDV_CLIENTE_MEMORIA_ITENS = document.querySelector('#pdvClienteMemoriaItens')
+const BTN_PDV_REPETIR_ULTIMO_PEDIDO = document.querySelector('#btnPdvRepetirUltimoPedido')
+const PDV_REPETIR_CONFIRMACAO = document.querySelector('#pdvRepetirConfirmacao')
+const BTN_PDV_REPETIR_SUBSTITUIR = document.querySelector('#btnPdvRepetirSubstituir')
+const BTN_PDV_REPETIR_SOMAR = document.querySelector('#btnPdvRepetirSomar')
+const BTN_PDV_REPETIR_CANCELAR = document.querySelector('#btnPdvRepetirCancelar')
 const PDV_GRUPO_ENTREGA_SIDEBAR = document.querySelector('#pdvGrupoEntregaSidebar')
 const PDV_RESUMO_ENTREGA_PILL = document.querySelector('#pdvResumoEntregaPill')
 const BTN_PDV_MAIS_OPCOES_F12 = document.querySelector('#btnPdvMaisOpcoesF12')
@@ -289,6 +317,43 @@ const BTN_FECHAR_MODAL_PDV_PAGAMENTO = document.querySelector('#btnFecharModalPd
 const BTN_PDV_SELECIONAR_DIVIDIR = document.querySelector('#btnPdvSelecionarDividir')
 const PDV_PAGAMENTO_MOSTRAR_OBS = document.querySelector('#pdvPagamentoMostrarObs')
 const PDV_PAGAMENTO_RESUMO_ITENS = document.querySelector('#pdvPagamentoResumoItens')
+const PDV_DIVIDIR_ITENS_BARRA = document.querySelector('#pdvDividirItensBarra')
+const PDV_DIVIDIR_ITENS_RESUMO = document.querySelector('#pdvDividirItensResumo')
+const PDV_DIVIDIR_METODO_SELECT = document.querySelector('#pdvDividirMetodoSelect')
+const BTN_PDV_DIVIDIR_LANCAR = document.querySelector('#btnPdvDividirLancar')
+const BTN_PDV_DIVIDIR_RESETAR = document.querySelector('#btnPdvDividirResetar')
+
+const MODAL_PDV_FECHAR_CAIXA = document.querySelector('#modalPdvFecharCaixa')
+const BTN_FECHAR_MODAL_PDV_FECHAR_CAIXA = document.querySelector('#btnFecharModalPdvFecharCaixa')
+const MENSAGEM_MODAL_PDV_FECHAR_CAIXA = document.querySelector('#mensagemModalPdvFecharCaixa')
+const PDV_FECHAR_CAIXA_ESPERADO = document.querySelector('#pdvFecharCaixaEsperado')
+const PDV_FECHAR_CAIXA_TOTAL = document.querySelector('#pdvFecharCaixaTotal')
+const PDV_FECHAR_CAIXA_MOEDAS = document.querySelector('#pdvFecharCaixaMoedas')
+const PDV_FECHAR_CAIXA_CONTADO = document.querySelector('#pdvFecharCaixaContado')
+const PDV_FECHAR_CAIXA_DIFERENCA = document.querySelector('#pdvFecharCaixaDiferenca')
+const PDV_FECHAR_CAIXA_OBS = document.querySelector('#pdvFecharCaixaObs')
+const BTN_PDV_FECHAR_CAIXA_CANCELAR = document.querySelector('#btnPdvFecharCaixaCancelar')
+const BTN_PDV_FECHAR_CAIXA_CONFIRMAR = document.querySelector('#btnPdvFecharCaixaConfirmar')
+
+const MODAL_PDV_TRANSFERIR_MESA = document.querySelector('#modalPdvTransferirMesa')
+const TITULO_MODAL_PDV_TRANSFERIR_MESA = document.querySelector('#tituloModalPdvTransferirMesa')
+const BTN_FECHAR_MODAL_PDV_TRANSFERIR_MESA = document.querySelector('#btnFecharModalPdvTransferirMesa')
+const MENSAGEM_MODAL_PDV_TRANSFERIR_MESA = document.querySelector('#mensagemModalPdvTransferirMesa')
+const PDV_TRANSFERIR_MESA_RESUMO = document.querySelector('#pdvTransferirMesaResumo')
+const PDV_TRANSFERIR_MESA_DESTINO = document.querySelector('#pdvTransferirMesaDestino')
+const PDV_TRANSFERIR_MESA_ALERTA_JUNCAO = document.querySelector('#pdvTransferirMesaAlertaJuncao')
+const BTN_PDV_TRANSFERIR_MESA_CANCELAR = document.querySelector('#btnPdvTransferirMesaCancelar')
+const BTN_PDV_TRANSFERIR_MESA_CONFIRMAR = document.querySelector('#btnPdvTransferirMesaConfirmar')
+
+const MODAL_PDV_COMANDOS = document.querySelector('#modalPdvComandos')
+const BTN_FECHAR_MODAL_PDV_COMANDOS = document.querySelector('#btnFecharModalPdvComandos')
+const PDV_COMANDOS_BUSCA = document.querySelector('#pdvComandosBusca')
+const PDV_COMANDOS_LOJA_CONFIRM = document.querySelector('#pdvComandosLojaConfirm')
+const PDV_COMANDOS_LOJA_CONFIRM_TEXTO = document.querySelector('#pdvComandosLojaConfirmTexto')
+const BTN_PDV_COMANDOS_LOJA_CANCELAR = document.querySelector('#btnPdvComandosLojaCancelar')
+const BTN_PDV_COMANDOS_LOJA_CONFIRMAR = document.querySelector('#btnPdvComandosLojaConfirmar')
+const MENSAGEM_MODAL_PDV_COMANDOS = document.querySelector('#mensagemModalPdvComandos')
+const PDV_COMANDOS_LISTA = document.querySelector('#pdvComandosLista')
 const PDV_DIVIDIR_PESSOAS = document.querySelector('#pdvDividirPessoas')
 const PDV_VALOR_POR_PESSOA = document.querySelector('#pdvValorPorPessoa')
 const PDV_PAGAMENTO_TOTAL_PAGAR = document.querySelector('#pdvPagamentoTotalPagar')
@@ -381,8 +446,10 @@ const METODOS_PAGAMENTO_PDV = {
 
 let menuItemsEmCache = []
 let unidadesEmCache = []
+let carregandoUnidadesPdv = false
 let nomeAdminLogado = 'Admin'
 let categoriaPdvAtual = 'Todas'
+let subcategoriaPecaPdvAtual = 'Todas'
 let comandaPdvItens = []
 let itemPdvEmEdicao = null
 let clientePdvSelecionado = null
@@ -443,6 +510,26 @@ let pedidosMesasCachePdv = []
 let filtroMesaPdv = 'all'
 let buscaMesaPdv = ''
 const qrSvgDataUrlCache = new Map()
+
+let kdsFiltroTipoPdv = ''
+let kdsItemDestaquePdv = ''
+let kdsTelaCheiaAtiva = false
+let kdsAcaoEmAndamento = false
+let lojaAbertaAtualPdv = true
+let acaoLojaPendentePdv = null
+let alterandoLojaPdv = false
+let sequenciaMemoriaClientePdv = 0
+let ultimoPedidoClienteMemoriaPdv = null
+let modoDividirItensPdv = false
+let selecaoDividirItensPdv = new Map()
+let alocadosDividirItensPdv = new Map()
+let valorSugeridoSubmodalPdv = null
+let alocacaoPendenteSubmodalPdv = null
+let fechandoCaixaPdv = false
+let mesaOrigemTransferenciaPdv = null
+let mesasOcupadasMapaTransferenciaPdv = new Map()
+let transferindoMesaPdv = false
+let sseTimerDebounceMenu = null
 
 function lerTemaSalvoPdv() {
     try {
@@ -810,7 +897,10 @@ function formatarDataHoraBrtPedido(valor) {
 }
 
 function obterPassoUnit(unit) {
-    if (Number(unit.quantity_step) === 5 || String(unit.category || '').toLowerCase() === 'hot') {
+    if (
+        Number(unit && unit.quantity_step) === 5 ||
+        normalizarTextoPdv(unit && unit.category).includes('hot')
+    ) {
         return 5
     }
     return 1
@@ -1724,23 +1814,30 @@ function confirmarItemPdv() {
 function renderizarCategoriasPdv() {
     if (!PDV_CATEGORIAS) return
     PDV_CATEGORIAS.replaceChildren()
-    const categorias = ['Todas']
+    const categorias = ['Todas', 'Monte seu Combo (Peças)']
     for (const item of menuItemsEmCache) {
         const cat = String(item.category || '').trim()
         if (cat && !categorias.includes(cat)) {
             categorias.push(cat)
         }
     }
-    categorias.push('Monte seu Combo (Peças)')
     categorias.push('Molhos e Adicionais')
 
     for (const cat of categorias) {
         const btn = document.createElement('button')
         btn.type = 'button'
         btn.className = categoriaPdvAtual === cat ? 'cat-pill active' : 'cat-pill'
-        btn.textContent = cat
+        if (cat === 'Monte seu Combo (Peças)') {
+            btn.textContent =
+                unidadesEmCache.length > 0
+                    ? `Monte seu Combo (Peças · ${unidadesEmCache.length})`
+                    : 'Monte seu Combo (Peças)'
+        } else {
+            btn.textContent = cat
+        }
         btn.addEventListener('click', () => {
             categoriaPdvAtual = cat
+            subcategoriaPecaPdvAtual = 'Todas'
             renderizarCategoriasPdv()
             renderizarCatalogoPdv()
         })
@@ -1748,54 +1845,139 @@ function renderizarCategoriasPdv() {
     }
 }
 
+function renderizarSubcategoriasPecasPdv(termo) {
+    if (!PDV_SUBCATEGORIAS_PECAS) return
+    PDV_SUBCATEGORIAS_PECAS.replaceChildren()
+    const mostrar =
+        categoriaPdvAtual === 'Monte seu Combo (Peças)' &&
+        unidadesEmCache.length > 0 &&
+        !termo
+    if (!mostrar) {
+        PDV_SUBCATEGORIAS_PECAS.hidden = true
+        return
+    }
+
+    const subcats = ['Todas']
+    for (const u of unidadesEmCache) {
+        const sub = String((u && u.category) || '').trim()
+        if (sub && !subcats.includes(sub)) {
+            subcats.push(sub)
+        }
+    }
+    if (!subcats.includes(subcategoriaPecaPdvAtual)) {
+        subcategoriaPecaPdvAtual = 'Todas'
+    }
+
+    for (const sub of subcats) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = subcategoriaPecaPdvAtual === sub ? 'subcat-pill active' : 'subcat-pill'
+        btn.textContent = sub
+        btn.addEventListener('click', () => {
+            subcategoriaPecaPdvAtual = sub
+            renderizarCatalogoPdv()
+        })
+        PDV_SUBCATEGORIAS_PECAS.appendChild(btn)
+    }
+    PDV_SUBCATEGORIAS_PECAS.hidden = false
+}
+
+function unidadeCorrespondeBuscaPdv(unit, termo) {
+    if (!termo) return true
+    const texto = normalizarTextoPdv(
+        `${(unit && unit.name) || ''} ${(unit && unit.category) || ''} peca pecas unitaria unitario avulsa monte seu combo`
+    )
+    return texto.includes(termo)
+}
+
 function renderizarCatalogoPdv() {
     if (!PDV_DROPDOWN_ITENS) return
     PDV_DROPDOWN_ITENS.replaceChildren()
-    const termo = lerTexto(PDV_BUSCA_ITEM).toLowerCase()
+    const termo = normalizarTextoPdv(lerTexto(PDV_BUSCA_ITEM))
+    renderizarSubcategoriasPecasPdv(termo)
     const listaExibicao = []
     const avulsosAtivos = obterOpcoesPdvPorTipo('standalone_addon', true)
 
-    if (categoriaPdvAtual === 'Monte seu Combo (Peças)') {
-        for (const u of unidadesEmCache) {
-            const texto = `${u.name || ''} ${u.category || ''}`.toLowerCase()
-            if (!termo || texto.includes(termo)) {
-                listaExibicao.push({ origemTipo: 'unit', item: u })
-            }
-        }
-    } else if (categoriaPdvAtual === 'Molhos e Adicionais') {
-        for (const a of avulsosAtivos) {
-            if (!termo || String(a.name || '').toLowerCase().includes(termo)) {
-                listaExibicao.push({ origemTipo: 'addon', item: a })
-            }
-        }
-    } else {
+    if (termo) {
+        // Busca global sem acento entre cardápio, peças unitárias e adicionais, independente da categoria ativa
         const menuNomeMatch = []
         const menuOutrosMatch = []
         for (const m of menuItemsEmCache) {
-            if (categoriaPdvAtual !== 'Todas' && String(m.category || '').trim() !== categoriaPdvAtual) {
-                continue
-            }
-            const nomeLower = String(m.name || '').toLowerCase()
+            const nomeNorm = normalizarTextoPdv(m.name)
             const idStr = `#${m.id}`
-            const texto = `${nomeLower} ${idStr} ${String(m.category || '').toLowerCase()} ${String(m.ingredients || '').toLowerCase()}`
-            if (!termo || nomeLower.includes(termo) || idStr === termo) {
+            const texto = normalizarTextoPdv(`${m.name || ''} ${idStr} ${m.category || ''} ${m.ingredients || ''}`)
+            if (nomeNorm.includes(termo) || idStr === termo) {
                 menuNomeMatch.push({ origemTipo: 'menu', item: m })
             } else if (texto.includes(termo)) {
                 menuOutrosMatch.push({ origemTipo: 'menu', item: m })
             }
         }
         listaExibicao.push(...menuNomeMatch, ...menuOutrosMatch)
+        for (const u of unidadesEmCache) {
+            if (unidadeCorrespondeBuscaPdv(u, termo)) {
+                listaExibicao.push({ origemTipo: 'unit', item: u })
+            }
+        }
+        for (const a of avulsosAtivos) {
+            if (normalizarTextoPdv(a.name).includes(termo)) {
+                listaExibicao.push({ origemTipo: 'addon', item: a })
+            }
+        }
+    } else if (categoriaPdvAtual === 'Monte seu Combo (Peças)') {
+        if (unidadesEmCache.length === 0) {
+            if (carregandoUnidadesPdv) {
+                PDV_DROPDOWN_ITENS.appendChild(
+                    criarTexto('p', 'Carregando peças unitárias...', 'pdv-empty-text')
+                )
+                return
+            }
+            const emptyBox = document.createElement('div')
+            emptyBox.className = 'pdv-empty-state'
+            emptyBox.appendChild(
+                criarTexto('p', 'Não foi possível carregar as peças unitárias.', 'pdv-empty-text')
+            )
+            const btnRecarregar = document.createElement('button')
+            btnRecarregar.type = 'button'
+            btnRecarregar.setAttribute('id', 'btnPdvRecarregarPecas')
+            btnRecarregar.className = 'btn-secondary-solid'
+            btnRecarregar.textContent = 'Recarregar peças'
+            btnRecarregar.addEventListener('click', () => {
+                btnRecarregar.disabled = true
+                carregarUnidadesPdv().then(() => {
+                    renderizarCategoriasPdv()
+                    renderizarCatalogoPdv()
+                })
+            })
+            emptyBox.appendChild(btnRecarregar)
+            PDV_DROPDOWN_ITENS.appendChild(emptyBox)
+            return
+        }
+        for (const u of unidadesEmCache) {
+            if (
+                subcategoriaPecaPdvAtual !== 'Todas' &&
+                String((u && u.category) || '').trim() !== subcategoriaPecaPdvAtual
+            ) {
+                continue
+            }
+            listaExibicao.push({ origemTipo: 'unit', item: u })
+        }
+    } else if (categoriaPdvAtual === 'Molhos e Adicionais') {
+        for (const a of avulsosAtivos) {
+            listaExibicao.push({ origemTipo: 'addon', item: a })
+        }
+    } else {
+        for (const m of menuItemsEmCache) {
+            if (categoriaPdvAtual !== 'Todas' && String(m.category || '').trim() !== categoriaPdvAtual) {
+                continue
+            }
+            listaExibicao.push({ origemTipo: 'menu', item: m })
+        }
         if (categoriaPdvAtual === 'Todas') {
             for (const u of unidadesEmCache) {
-                const texto = `${u.name || ''} ${u.category || ''}`.toLowerCase()
-                if (!termo || texto.includes(termo)) {
-                    listaExibicao.push({ origemTipo: 'unit', item: u })
-                }
+                listaExibicao.push({ origemTipo: 'unit', item: u })
             }
             for (const a of avulsosAtivos) {
-                if (!termo || String(a.name || '').toLowerCase().includes(termo)) {
-                    listaExibicao.push({ origemTipo: 'addon', item: a })
-                }
+                listaExibicao.push({ origemTipo: 'addon', item: a })
             }
         }
     }
@@ -1838,6 +2020,14 @@ function abrirPopoverProdutosPdv() {
     renderizarCatalogoPdv()
     if (PDV_POPOVER_PRODUTOS) {
         PDV_POPOVER_PRODUTOS.hidden = false
+    }
+    if (unidadesEmCache.length === 0 && !carregandoUnidadesPdv) {
+        carregarUnidadesPdv().then(() => {
+            if (PDV_POPOVER_PRODUTOS && !PDV_POPOVER_PRODUTOS.hidden) {
+                renderizarCategoriasPdv()
+                renderizarCatalogoPdv()
+            }
+        })
     }
 }
 
@@ -2073,6 +2263,7 @@ function trocarClientePdv(focarBusca = true) {
         BTN_PDV_CADASTRAR_TERMO.hidden = true
     }
     preencherSelectEnderecosPdv([])
+    limparMemoriaClientePdv()
     atualizarResumoClientePdv()
     atualizarPreviewTotalPdv()
     sincronizarRascunhoComandaAtualPdv()
@@ -2126,6 +2317,11 @@ function selecionarClientePdv(cli, opcoes = {}) {
     }
     atualizarEstadoBotaoEditarEnderecoPdv()
     sincronizarRascunhoComandaAtualPdv()
+    if (cli && ehIdPositivo(cli.id)) {
+        carregarMemoriaClientePdv(cli.id)
+    } else {
+        limparMemoriaClientePdv()
+    }
 }
 
 async function buscarClientesPdv() {
@@ -2341,54 +2537,206 @@ function alternarBloqueioComandaPdv(forcarEstado) {
     renderizarComandaPdv()
 }
 
+function obterItensParaDividirPagamentoPdv() {
+    if (mesaAgrupadaPagamentoPdv) {
+        const itensMesa = Array.isArray(mesaAgrupadaPagamentoPdv.itensResumo) ? mesaAgrupadaPagamentoPdv.itensResumo : []
+        return itensMesa.map((item, idx) => {
+            const qtd = Math.max(1, Number(item.quantity || 1))
+            const sub = Number(item.subtotal || 0)
+            return {
+                chave: `m_${idx}`,
+                name: String(item.name || 'Item'),
+                quantity: qtd,
+                subtotal: sub,
+                unitPrice: sub / qtd,
+                notes: String(item.notes || ''),
+                addonsText: '',
+            }
+        })
+    }
+    return comandaPdvItens.map((item, idx) => {
+        const qtd = Math.max(1, Number(item.quantity || 1))
+        const sub = calcularTotalLinhaPdv(item)
+        const addonsText =
+            Array.isArray(item.addons) && item.addons.length > 0
+                ? item.addons.map((a) => `+ ${a.quantity}x ${a.name}`).join(', ')
+                : ''
+        return {
+            chave: `c_${idx}`,
+            name: String(item.name || 'Item'),
+            quantity: qtd,
+            subtotal: sub,
+            unitPrice: sub / qtd,
+            notes: item.notes ? `Obs: ${item.notes}` : '',
+            addonsText,
+        }
+    })
+}
+
+function calcularSelecaoDividirItensPdv() {
+    const itens = obterItensParaDividirPagamentoPdv()
+    let somaBrutaSelecionada = 0
+    let subtotalTodosItens = 0
+    for (const item of itens) {
+        subtotalTodosItens += item.subtotal
+        const selQtd = Number(selecaoDividirItensPdv.get(item.chave) || 0)
+        if (selQtd > 0) {
+            somaBrutaSelecionada += item.unitPrice * selQtd
+        }
+    }
+    const { valorDesconto, falta } = calcularTotaisPagamentoPdv()
+    let fatorDesconto = 1
+    if (subtotalTodosItens > 0 && valorDesconto > 0) {
+        fatorDesconto = Math.max(0, (subtotalTodosItens - valorDesconto) / subtotalTodosItens)
+    }
+    let valorLiquido = Math.round(somaBrutaSelecionada * fatorDesconto * 100) / 100
+    if (falta > 0 && valorLiquido > falta && Math.abs(valorLiquido - falta) <= 0.05) {
+        valorLiquido = falta
+    }
+    return { valorLiquido, temSelecao: somaBrutaSelecionada > 0 }
+}
+
+function atualizarBarraDividirItensPdv() {
+    if (!PDV_DIVIDIR_ITENS_BARRA) return
+    PDV_DIVIDIR_ITENS_BARRA.hidden = !modoDividirItensPdv
+    if (!modoDividirItensPdv) return
+    const { valorLiquido, temSelecao } = calcularSelecaoDividirItensPdv()
+    if (PDV_DIVIDIR_ITENS_RESUMO) {
+        PDV_DIVIDIR_ITENS_RESUMO.textContent = `Selecionado: ${formatarMoeda(valorLiquido)}`
+    }
+    if (BTN_PDV_DIVIDIR_LANCAR) {
+        BTN_PDV_DIVIDIR_LANCAR.disabled = !temSelecao || valorLiquido <= 0
+    }
+}
+
+function resetarDivisaoItensPagamentoPdv() {
+    modoDividirItensPdv = false
+    selecaoDividirItensPdv.clear()
+    alocadosDividirItensPdv.clear()
+    valorSugeridoSubmodalPdv = null
+    alocacaoPendenteSubmodalPdv = null
+    if (PDV_DIVIDIR_ITENS_BARRA) PDV_DIVIDIR_ITENS_BARRA.hidden = true
+}
+
 function renderizarResumoItensPagamentoPdv() {
     if (!PDV_PAGAMENTO_RESUMO_ITENS) return
     PDV_PAGAMENTO_RESUMO_ITENS.replaceChildren()
     const mostrarObs = PDV_PAGAMENTO_MOSTRAR_OBS ? Boolean(PDV_PAGAMENTO_MOSTRAR_OBS.checked) : true
+    const itens = obterItensParaDividirPagamentoPdv()
 
-    if (mesaAgrupadaPagamentoPdv) {
-        const itensMesa = Array.isArray(mesaAgrupadaPagamentoPdv.itensResumo) ? mesaAgrupadaPagamentoPdv.itensResumo : []
-        for (const item of itensMesa) {
-            const row = document.createElement('div')
-            row.className = 'payment-summary__row'
-            const esq = document.createElement('div')
-            esq.appendChild(document.createTextNode(`${item.quantity}x ${item.name}`))
-            if (mostrarObs && item.notes) {
-                esq.appendChild(criarTexto('small', item.notes, 'payment-summary__obs'))
-            }
-            row.appendChild(esq)
-            row.appendChild(criarTexto('span', formatarMoeda(item.subtotal), 'order-money'))
-            PDV_PAGAMENTO_RESUMO_ITENS.appendChild(row)
-        }
-        return
-    }
-
-    for (const item of comandaPdvItens) {
+    for (const item of itens) {
         const row = document.createElement('div')
         row.className = 'payment-summary__row'
 
-        const esq = document.createElement('div')
-        esq.appendChild(document.createTextNode(`${item.quantity}x ${item.name}`))
-        if (mostrarObs && item.notes) {
-            esq.appendChild(criarTexto('small', `Obs: ${item.notes}`, 'payment-summary__obs'))
+        const alocado = Number(alocadosDividirItensPdv.get(item.chave) || 0)
+        const disponivel = Math.max(0, item.quantity - alocado)
+        const selecionado = Math.min(disponivel, Number(selecaoDividirItensPdv.get(item.chave) || 0))
+        if (selecionado !== Number(selecaoDividirItensPdv.get(item.chave) || 0)) {
+            if (selecionado > 0) selecaoDividirItensPdv.set(item.chave, selecionado)
+            else selecaoDividirItensPdv.delete(item.chave)
         }
-        if (mostrarObs && Array.isArray(item.addons) && item.addons.length > 0) {
-            const listaAddons = item.addons.map((a) => `+ ${a.quantity}x ${a.name}`).join(', ')
-            esq.appendChild(criarTexto('small', listaAddons, 'payment-summary__obs'))
+
+        if (modoDividirItensPdv) {
+            const wrap = document.createElement('div')
+            wrap.className = 'split-item-row'
+
+            const esq = document.createElement('div')
+            esq.className = 'split-item-left'
+
+            const chk = document.createElement('input')
+            chk.type = 'checkbox'
+            chk.className = 'split-item-check'
+            chk.checked = selecionado > 0
+            chk.disabled = disponivel <= 0
+            chk.setAttribute('aria-label', `Selecionar ${item.name} para dividir`)
+            chk.addEventListener('change', () => {
+                if (chk.checked && disponivel > 0) {
+                    selecaoDividirItensPdv.set(item.chave, disponivel)
+                } else {
+                    selecaoDividirItensPdv.delete(item.chave)
+                }
+                renderizarResumoItensPagamentoPdv()
+            })
+
+            const info = document.createElement('div')
+            info.appendChild(document.createTextNode(`${item.quantity}x ${item.name}`))
+            if (alocado > 0) {
+                info.appendChild(document.createTextNode(' '))
+                info.appendChild(
+                    criarTexto('span', `Alocado: ${alocado}/${item.quantity}`, 'split-item-badge-allocated')
+                )
+            }
+            if (mostrarObs && item.notes) {
+                info.appendChild(criarTexto('small', item.notes, 'payment-summary__obs'))
+            }
+            if (mostrarObs && item.addonsText) {
+                info.appendChild(criarTexto('small', item.addonsText, 'payment-summary__obs'))
+            }
+            esq.append(chk, info)
+
+            const dir = document.createElement('div')
+            dir.className = 'split-item-stepper'
+            if (selecionado > 0 && disponivel > 1) {
+                const btnMenos = criarTexto('button', '-', 'btn-mini btn-split-qty-menos')
+                btnMenos.type = 'button'
+                btnMenos.disabled = selecionado <= 1
+                btnMenos.addEventListener('click', () => {
+                    if (selecionado > 1) {
+                        selecaoDividirItensPdv.set(item.chave, selecionado - 1)
+                        renderizarResumoItensPagamentoPdv()
+                    }
+                })
+                const lblQtd = criarTexto('span', `${selecionado}/${disponivel}`, 'order-money')
+                const btnMais = criarTexto('button', '+', 'btn-mini btn-split-qty-mais')
+                btnMais.type = 'button'
+                btnMais.disabled = selecionado >= disponivel
+                btnMais.addEventListener('click', () => {
+                    if (selecionado < disponivel) {
+                        selecaoDividirItensPdv.set(item.chave, selecionado + 1)
+                        renderizarResumoItensPagamentoPdv()
+                    }
+                })
+                dir.append(btnMenos, lblQtd, btnMais)
+            }
+            const valorMostrado = selecionado > 0 ? item.unitPrice * selecionado : item.subtotal
+            dir.appendChild(criarTexto('span', formatarMoeda(valorMostrado), 'order-money'))
+
+            wrap.append(esq, dir)
+            row.appendChild(wrap)
+        } else {
+            const esq = document.createElement('div')
+            esq.appendChild(document.createTextNode(`${item.quantity}x ${item.name}`))
+            if (alocado > 0) {
+                esq.appendChild(document.createTextNode(' '))
+                esq.appendChild(
+                    criarTexto('span', `Alocado: ${alocado}/${item.quantity}`, 'split-item-badge-allocated')
+                )
+            }
+            if (mostrarObs && item.notes) {
+                esq.appendChild(criarTexto('small', item.notes, 'payment-summary__obs'))
+            }
+            if (mostrarObs && item.addonsText) {
+                esq.appendChild(criarTexto('small', item.addonsText, 'payment-summary__obs'))
+            }
+            row.appendChild(esq)
+            row.appendChild(criarTexto('span', formatarMoeda(item.subtotal), 'order-money'))
         }
-        row.appendChild(esq)
-        row.appendChild(criarTexto('span', formatarMoeda(calcularTotalLinhaPdv(item)), 'order-money'))
+
         PDV_PAGAMENTO_RESUMO_ITENS.appendChild(row)
     }
 
-    const taxa = calcularTaxaEntregaComandaPdv()
-    if (taxa > 0) {
-        const rowTaxa = document.createElement('div')
-        rowTaxa.className = 'payment-summary__row'
-        rowTaxa.appendChild(criarTexto('span', 'Taxa de entrega'))
-        rowTaxa.appendChild(criarTexto('span', formatarMoeda(taxa), 'order-money'))
-        PDV_PAGAMENTO_RESUMO_ITENS.appendChild(rowTaxa)
+    if (!mesaAgrupadaPagamentoPdv) {
+        const taxa = calcularTaxaEntregaComandaPdv()
+        if (taxa > 0) {
+            const rowTaxa = document.createElement('div')
+            rowTaxa.className = 'payment-summary__row'
+            rowTaxa.appendChild(criarTexto('span', 'Taxa de entrega'))
+            rowTaxa.appendChild(criarTexto('span', formatarMoeda(taxa), 'order-money'))
+            PDV_PAGAMENTO_RESUMO_ITENS.appendChild(rowTaxa)
+        }
     }
+
+    atualizarBarraDividirItensPdv()
 }
 
 function sincronizarCamposDescontoPdv() {
@@ -2497,6 +2845,7 @@ function renderizarPagamentosPdv() {
     if (MODAL_PDV_PAGAMENTO) {
         MODAL_PDV_PAGAMENTO.classList.toggle('is-paid', quitado)
     }
+    atualizarBarraDividirItensPdv()
 
     if (!PDV_LISTA_PAGAMENTOS) return
     PDV_LISTA_PAGAMENTOS.replaceChildren()
@@ -2534,7 +2883,16 @@ function renderizarPagamentosPdv() {
         btnExcluir.textContent = '🗑'
         btnExcluir.setAttribute('aria-label', `Remover pagamento ${pag.rotuloExibicao}`)
         btnExcluir.addEventListener('click', () => {
-            pagamentosPdv.splice(idx, 1)
+            const removido = pagamentosPdv.splice(idx, 1)[0]
+            if (removido && Array.isArray(removido.alocacoesSplit)) {
+                for (const [chave, qtd] of removido.alocacoesSplit) {
+                    const atual = Number(alocadosDividirItensPdv.get(chave) || 0)
+                    const resto = Math.max(0, atual - Number(qtd || 0))
+                    if (resto > 0) alocadosDividirItensPdv.set(chave, resto)
+                    else alocadosDividirItensPdv.delete(chave)
+                }
+                renderizarResumoItensPagamentoPdv()
+            }
             renderizarPagamentosPdv()
         })
         row.appendChild(btnExcluir)
@@ -2554,6 +2912,8 @@ function atualizarBotoesBandeiraSubmodal() {
 
 function fecharSubmodalPagamentoPdv() {
     metodoSubmodalAtual = null
+    valorSugeridoSubmodalPdv = null
+    alocacaoPendenteSubmodalPdv = null
     if (PDV_SUBMODAL_PAGAMENTO) {
         PDV_SUBMODAL_PAGAMENTO.classList.remove('is-open')
         PDV_SUBMODAL_PAGAMENTO.hidden = true
@@ -2561,7 +2921,7 @@ function fecharSubmodalPagamentoPdv() {
     mostrarMensagemElemento(MENSAGEM_SUBMODAL_PAGAMENTO, '', null)
 }
 
-function abrirSubmodalPagamentoPdv(metodoChave) {
+function abrirSubmodalPagamentoPdv(metodoChave, opcoes = {}) {
     const meta = METODOS_PAGAMENTO_PDV[metodoChave]
     if (!meta || !PDV_SUBMODAL_PAGAMENTO) return
 
@@ -2569,11 +2929,22 @@ function abrirSubmodalPagamentoPdv(metodoChave) {
     bandeiraSubmodalAtual = ''
     mostrarMensagemElemento(MENSAGEM_SUBMODAL_PAGAMENTO, '', null)
 
+    const valorInicial =
+        opcoes && Number.isFinite(Number(opcoes.valorSugerido)) && Number(opcoes.valorSugerido) > 0
+            ? Number(opcoes.valorSugerido)
+            : null
+    valorSugeridoSubmodalPdv = valorInicial
+    alocacaoPendenteSubmodalPdv = opcoes && opcoes.alocacoes instanceof Map ? new Map(opcoes.alocacoes) : null
+
     if (PDV_SUBMODAL_TITULO) {
         PDV_SUBMODAL_TITULO.textContent = `Lançar ${meta.rotulo}`
     }
-    if (PDV_SUBMODAL_VALOR) PDV_SUBMODAL_VALOR.value = '0,00'
-    if (PDV_SUBMODAL_OBS) PDV_SUBMODAL_OBS.value = ''
+    if (PDV_SUBMODAL_VALOR) {
+        PDV_SUBMODAL_VALOR.value = valorInicial !== null ? formatarNumeroBr(valorInicial) : '0,00'
+    }
+    if (PDV_SUBMODAL_OBS) {
+        PDV_SUBMODAL_OBS.value = opcoes && typeof opcoes.obsInicial === 'string' ? opcoes.obsInicial : ''
+    }
     if (PDV_SUBMODAL_POS) PDV_SUBMODAL_POS.value = ''
     if (PDV_SUBMODAL_AUT) PDV_SUBMODAL_AUT.value = ''
     if (PDV_SUBMODAL_NSU) PDV_SUBMODAL_NSU.value = ''
@@ -2605,6 +2976,9 @@ function salvarLancamentoPagamentoPdv() {
     const bandeira = meta.exigeBandeira ? bandeiraSubmodalAtual : ''
     const rotuloExibicao = bandeira ? `${meta.rotulo} (${bandeira})` : meta.rotulo
 
+    const alocacoesConfirmadas =
+        alocacaoPendenteSubmodalPdv instanceof Map ? Array.from(alocacaoPendenteSubmodalPdv.entries()) : null
+
     pagamentosPdv.push({
         id: proximoIdPagamentoPdv++,
         metodoChave: metodoSubmodalAtual,
@@ -2617,9 +2991,19 @@ function salvarLancamentoPagamentoPdv() {
         pos: PDV_SUBMODAL_POS ? String(PDV_SUBMODAL_POS.value || '').trim() : '',
         aut: lerTexto(PDV_SUBMODAL_AUT).slice(0, 40),
         nsu: lerTexto(PDV_SUBMODAL_NSU).slice(0, 40),
+        alocacoesSplit: alocacoesConfirmadas,
     })
 
+    if (alocacoesConfirmadas) {
+        for (const [chave, qtd] of alocacoesConfirmadas) {
+            const atual = Number(alocadosDividirItensPdv.get(chave) || 0)
+            alocadosDividirItensPdv.set(chave, atual + Number(qtd || 0))
+        }
+        selecaoDividirItensPdv.clear()
+    }
+
     fecharSubmodalPagamentoPdv()
+    renderizarResumoItensPagamentoPdv()
     renderizarPagamentosPdv()
 }
 
@@ -2710,6 +3094,7 @@ function abrirModalPagamentoPdv() {
     }
 
     fecharSubmodalPagamentoPdv()
+    resetarDivisaoItensPagamentoPdv()
     renderizarResumoItensPagamentoPdv()
     renderizarPagamentosPdv()
     abrirModalPdv(MODAL_PDV_PAGAMENTO, MENSAGEM_MODAL_PDV_PAGAMENTO)
@@ -2772,6 +3157,7 @@ function abrirModalPagamentoMesaAgrupada(tableNumber, pedidosMesa) {
     }
 
     fecharSubmodalPagamentoPdv()
+    resetarDivisaoItensPagamentoPdv()
     renderizarResumoItensPagamentoPdv()
     renderizarPagamentosPdv()
     abrirModalPdv(MODAL_PDV_PAGAMENTO, MENSAGEM_MODAL_PDV_PAGAMENTO)
@@ -2816,6 +3202,7 @@ function resetarComandaPdv() {
     restaurandoComandaPdv = true
     try {
         categoriaPdvAtual = 'Todas'
+        subcategoriaPecaPdvAtual = 'Todas'
         comandaPdvItens = []
         itemPdvEmEdicao = null
         clientePdvSelecionado = null
@@ -2864,6 +3251,7 @@ function resetarComandaPdv() {
             PDV_HORA_INICIO_COMANDA.textContent = `Iniciado em ${formatarDataHoraBrtPedido(new Date())}`
         }
         preencherSelectEnderecosPdv([])
+        limparMemoriaClientePdv()
         atualizarResumoClientePdv()
         atualizarVisibilidadeModalidadePdv()
         renderizarComandaPdv()
@@ -3208,11 +3596,28 @@ async function finalizarPedidoPdv(opcoes = {}) {
     }
 }
 
+async function carregarUnidadesPdv() {
+    if (carregandoUnidadesPdv) return unidadesEmCache
+    carregandoUnidadesPdv = true
+    try {
+        let res = await requisicaoApi('/units', { method: 'GET' })
+        if (!res || !res.ok) {
+            res = await requisicaoApi('/menu/pecas', { method: 'GET' })
+        }
+        if (res && res.ok) {
+            unidadesEmCache = extrairLista(res.dados)
+        }
+        return unidadesEmCache
+    } finally {
+        carregandoUnidadesPdv = false
+    }
+}
+
 async function carregarCatalogoInicialPdv() {
-    const [resStatus, resMenu, resUnits, resOptions] = await Promise.all([
+    const [resStatus, resMenu, , resOptions] = await Promise.all([
         requisicaoApi('/store/status', { method: 'GET' }),
         requisicaoApi('/menu', { method: 'GET' }),
-        requisicaoApi('/units', { method: 'GET' }),
+        carregarUnidadesPdv(),
         requisicaoApi('/catalog-options', { method: 'GET' }),
     ])
 
@@ -3225,9 +3630,6 @@ async function carregarCatalogoInicialPdv() {
     if (resMenu.ok) {
         menuItemsEmCache = extrairLista(resMenu.dados)
     }
-    if (resUnits.ok) {
-        unidadesEmCache = extrairLista(resUnits.dados)
-    }
     if (resOptions && resOptions.ok && resOptions.dados) {
         const opts = extrairLista(resOptions.dados)
         if (opts.length > 0) {
@@ -3236,6 +3638,10 @@ async function carregarCatalogoInicialPdv() {
                 .filter((o) => o.is_active !== false && o.type === 'piece_complement')
                 .map((o) => ({ id: o.id, name: o.name, price: Number(o.price || 0), type: o.type }))
         }
+    }
+    if (PDV_POPOVER_PRODUTOS && !PDV_POPOVER_PRODUTOS.hidden) {
+        renderizarCategoriasPdv()
+        renderizarCatalogoPdv()
     }
 }
 
@@ -3809,6 +4215,7 @@ if (BTN_PDV_ABRIR_PAGAMENTO) {
 }
 function fecharModalPagamentoComLimpezaPdv() {
     fecharSubmodalPagamentoPdv()
+    resetarDivisaoItensPagamentoPdv()
     mesaAgrupadaPagamentoPdv = null
     // Descarta lançamentos ainda não finalizados ao sair do modal de pagamento (ESC / Voltar)
     pagamentosPdv = []
@@ -3821,10 +4228,33 @@ if (BTN_FECHAR_MODAL_PDV_PAGAMENTO) {
 if (BTN_PDV_PAGAMENTO_VOLTAR) {
     BTN_PDV_PAGAMENTO_VOLTAR.addEventListener('click', fecharModalPagamentoComLimpezaPdv)
 }
-if (BTN_PDV_SELECIONAR_DIVIDIR && PDV_DIVIDIR_PESSOAS) {
+if (BTN_PDV_SELECIONAR_DIVIDIR) {
     BTN_PDV_SELECIONAR_DIVIDIR.addEventListener('click', () => {
-        if (typeof PDV_DIVIDIR_PESSOAS.focus === 'function') PDV_DIVIDIR_PESSOAS.focus()
+        modoDividirItensPdv = !modoDividirItensPdv
+        if (!modoDividirItensPdv) {
+            selecaoDividirItensPdv.clear()
+        }
+        renderizarResumoItensPagamentoPdv()
         renderizarPagamentosPdv()
+    })
+}
+if (BTN_PDV_DIVIDIR_LANCAR) {
+    BTN_PDV_DIVIDIR_LANCAR.addEventListener('click', () => {
+        const { valorLiquido, temSelecao } = calcularSelecaoDividirItensPdv()
+        if (!temSelecao || valorLiquido <= 0) return
+        const metodo = PDV_DIVIDIR_METODO_SELECT && PDV_DIVIDIR_METODO_SELECT.value ? PDV_DIVIDIR_METODO_SELECT.value : 'pix'
+        abrirSubmodalPagamentoPdv(metodo, {
+            valorSugerido: valorLiquido,
+            alocacoes: new Map(selecaoDividirItensPdv),
+            obsInicial: 'Parcela por itens',
+        })
+    })
+}
+if (BTN_PDV_DIVIDIR_RESETAR) {
+    BTN_PDV_DIVIDIR_RESETAR.addEventListener('click', () => {
+        selecaoDividirItensPdv.clear()
+        alocadosDividirItensPdv.clear()
+        renderizarResumoItensPagamentoPdv()
     })
 }
 if (PDV_DIVIDIR_PESSOAS) {
@@ -3947,18 +4377,23 @@ if (BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR) {
 
 function alternarVistaPdv(vista) {
     vistaAtualPdv = vista
+    if (vista !== 'kds' && kdsTelaCheiaAtiva) {
+        alternarTelaCheiaKdsPdv(false)
+    }
     if (PDV_VIEW_PEDIDOS) PDV_VIEW_PEDIDOS.hidden = vista !== 'pedidos'
     if (PDV_VIEW_CAIXA) PDV_VIEW_CAIXA.hidden = vista !== 'caixa'
     if (PDV_VIEW_MESAS) PDV_VIEW_MESAS.hidden = vista !== 'mesas'
+    if (PDV_VIEW_KDS) PDV_VIEW_KDS.hidden = vista !== 'kds'
     if (PDV_VIEW_QR) PDV_VIEW_QR.hidden = vista !== 'qr'
     if (PDV_VIEW_COMANDA) PDV_VIEW_COMANDA.hidden = vista !== 'comanda'
-    if (PDV_TOPBAR) PDV_TOPBAR.hidden = vista === 'comanda'
+    if (PDV_TOPBAR) PDV_TOPBAR.hidden = vista === 'comanda' || (vista === 'kds' && kdsTelaCheiaAtiva)
     if (PDV_MENU_DROPDOWN) PDV_MENU_DROPDOWN.hidden = true
 
     const mapaNav = {
         pedidos: BTN_NAV_PDV_PEDIDOS,
         caixa: BTN_NAV_PDV_CAIXA,
         mesas: BTN_NAV_PDV_MESAS,
+        kds: BTN_NAV_PDV_KDS,
         qr: BTN_NAV_PDV_QR,
     }
     for (const [k, btn] of Object.entries(mapaNav)) {
@@ -4106,6 +4541,10 @@ function atualizarIndicadoresOperacionaisPedidosPdv() {
     if (PDV_NAV_BADGE_PEDIDOS) {
         PDV_NAV_BADGE_PEDIDOS.textContent = String(emAndamento)
         PDV_NAV_BADGE_PEDIDOS.hidden = emAndamento <= 0
+    }
+    if (PDV_NAV_BADGE_KDS) {
+        PDV_NAV_BADGE_KDS.textContent = String(emAndamento)
+        PDV_NAV_BADGE_KDS.hidden = emAndamento <= 0
     }
     if (PDV_NAV_BADGE_MESAS && mesasCachePdv.length === 0) {
         PDV_NAV_BADGE_MESAS.textContent = String(mesasOcupadasSet.size)
@@ -4531,6 +4970,9 @@ async function carregarPedidosDoDia() {
     }
     pedidosListaCache = extrairLista(res.dados)
     renderizarTabelaPedidosDoDia()
+    if (vistaAtualPdv === 'kds') {
+        renderizarKdsPdv()
+    }
 }
 
 function abrirNovaComandaPdv({ orderType = 'delivery', tableNumber = '', origem = 'pedidos' } = {}) {
@@ -5390,7 +5832,13 @@ function renderizarMapaMesasPdv() {
                 abrirModalPagamentoMesaAgrupada(item.num, item.pedidosMesa)
             })
 
-            actions.append(btnAdd, btnPrint, btnPreConta, btnClose)
+            const btnTransfer = criarTexto('button', 'Transferir / Juntar', 'btn-secondary-solid btn-transferir-mesa')
+            btnTransfer.type = 'button'
+            btnTransfer.addEventListener('click', () => {
+                abrirModalTransferirMesaPdv(item)
+            })
+
+            actions.append(btnAdd, btnPrint, btnPreConta, btnTransfer, btnClose)
             card.append(top, clienteLinha, tempoLinha, listaPedidosEl, val, actions)
             gridAtivas.appendChild(card)
         }
@@ -5578,6 +6026,16 @@ if (BTN_NAV_PDV_MESAS) {
         carregarMapaMesasPdv()
     })
 }
+if (BTN_NAV_PDV_KDS) {
+    BTN_NAV_PDV_KDS.addEventListener('click', async () => {
+        alternarVistaPdv('kds')
+        renderizarKdsPdv()
+        await carregarPedidosDoDia()
+    })
+}
+if (BTN_PDV_ABRIR_COMANDOS) {
+    BTN_PDV_ABRIR_COMANDOS.addEventListener('click', abrirPaletaComandosPdv)
+}
 if (BTN_NAV_PDV_QR) {
     BTN_NAV_PDV_QR.addEventListener('click', () => {
         alternarVistaPdv('qr')
@@ -5743,7 +6201,7 @@ if (BTN_PDV_CAIXA_TAB_HISTORICO) {
     BTN_PDV_CAIXA_TAB_HISTORICO.addEventListener('click', () => alternarSubAbaCaixaPdv('historico'))
 }
 if (BTN_PDV_ABRIR_CAIXA_F2) BTN_PDV_ABRIR_CAIXA_F2.addEventListener('click', abrirCaixaPdv)
-if (BTN_PDV_FECHAR_CAIXA_F3) BTN_PDV_FECHAR_CAIXA_F3.addEventListener('click', fecharCaixaPdv)
+if (BTN_PDV_FECHAR_CAIXA_F3) BTN_PDV_FECHAR_CAIXA_F3.addEventListener('click', abrirModalFecharCaixaPdv)
 if (PDV_CAIXA_MOSTRAR_ESTORNADOS) {
     PDV_CAIXA_MOSTRAR_ESTORNADOS.addEventListener('change', carregarEstadoCaixaPdv)
 }
@@ -5833,7 +6291,28 @@ document.addEventListener('keydown', (evento) => {
     const emCampoTexto = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
     const submodalAberto = Boolean(PDV_SUBMODAL_PAGAMENTO && PDV_SUBMODAL_PAGAMENTO.classList.contains('is-open'))
 
+    if ((evento.ctrlKey || evento.metaKey) && key.toLowerCase() === 'k') {
+        if (typeof evento.preventDefault === 'function') evento.preventDefault()
+        abrirPaletaComandosPdv()
+        return
+    }
+
     if (key === 'Escape') {
+        if (MODAL_PDV_COMANDOS && MODAL_PDV_COMANDOS.open) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharModalPdv(MODAL_PDV_COMANDOS)
+            return
+        }
+        if (MODAL_PDV_FECHAR_CAIXA && MODAL_PDV_FECHAR_CAIXA.open) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharModalPdv(MODAL_PDV_FECHAR_CAIXA)
+            return
+        }
+        if (MODAL_PDV_TRANSFERIR_MESA && MODAL_PDV_TRANSFERIR_MESA.open) {
+            if (typeof evento.preventDefault === 'function') evento.preventDefault()
+            fecharModalPdv(MODAL_PDV_TRANSFERIR_MESA)
+            return
+        }
         if (MODAL_PDV_ATALHOS && MODAL_PDV_ATALHOS.open) {
             if (typeof evento.preventDefault === 'function') evento.preventDefault()
             fecharModalPdv(MODAL_PDV_ATALHOS)
@@ -5881,6 +6360,10 @@ document.addEventListener('keydown', (evento) => {
             return
         }
         if (typeof evento.preventDefault === 'function') evento.preventDefault()
+        if (vistaAtualPdv === 'kds' && kdsTelaCheiaAtiva) {
+            alternarTelaCheiaKdsPdv(false)
+            return
+        }
         if (vistaAtualPdv === 'comanda') {
             voltarDaComandaPdv()
             return
@@ -5984,7 +6467,7 @@ document.addEventListener('keydown', (evento) => {
             abrirCaixaPdv()
         } else if (key === 'F3' && aberto) {
             if (typeof evento.preventDefault === 'function') evento.preventDefault()
-            fecharCaixaPdv()
+            abrirModalFecharCaixaPdv()
         } else if (key === 'Enter' && subAbaCaixaAtual === 'balcao' && !emCampoTexto && tag !== 'BUTTON') {
             if (typeof evento.preventDefault === 'function') evento.preventDefault()
             abrirNovaComandaPdv({ orderType: 'pickup' })
@@ -6169,10 +6652,10 @@ function mostrarBannerComandaAtualizadaPdv(texto) {
 }
 
 function atualizarBadgeStatusLojaPdv(aberta) {
+    lojaAbertaAtualPdv = Boolean(aberta)
     if (!PDV_STATUS_LOJA_BADGE) return
-    const lojaAberta = Boolean(aberta)
-    PDV_STATUS_LOJA_BADGE.textContent = lojaAberta ? 'Restaurante Aberto' : 'Restaurante Fechado'
-    PDV_STATUS_LOJA_BADGE.classList.toggle('status-store-pill--closed', !lojaAberta)
+    PDV_STATUS_LOJA_BADGE.textContent = lojaAbertaAtualPdv ? 'Restaurante Aberto' : 'Restaurante Fechado'
+    PDV_STATUS_LOJA_BADGE.classList.toggle('status-store-pill--closed', !lojaAbertaAtualPdv)
 }
 
 function atualizarStatusConexaoSsePdv(estado) {
@@ -6204,13 +6687,24 @@ async function sincronizarStatusLojaSsePdv() {
     }
 }
 
-function agendarSincronizacaoSsePdv({ pedidos = false, mesas = false, caixa = false, loja = false } = {}) {
-    if (pedidos && vistaAtualPdv === 'pedidos') {
+function agendarSincronizacaoSsePdv({ pedidos = false, mesas = false, caixa = false, loja = false, menu = false } = {}) {
+    if (pedidos && (vistaAtualPdv === 'pedidos' || vistaAtualPdv === 'kds')) {
         if (sseTimerDebouncePedidos !== null) clearTimeout(sseTimerDebouncePedidos)
         sseTimerDebouncePedidos = setTimeout(() => {
             sseTimerDebouncePedidos = null
-            if (vistaAtualPdv === 'pedidos') {
+            if (vistaAtualPdv === 'pedidos' || vistaAtualPdv === 'kds') {
                 carregarPedidosDoDia()
+            }
+        }, SSE_DEBOUNCE_MS)
+    }
+
+    if (menu) {
+        if (sseTimerDebounceMenu !== null) clearTimeout(sseTimerDebounceMenu)
+        sseTimerDebounceMenu = setTimeout(async () => {
+            sseTimerDebounceMenu = null
+            await carregarCatalogoInicialPdv()
+            if (MODAL_PDV_COMANDOS && MODAL_PDV_COMANDOS.open) {
+                renderizarPaletaComandosPdv()
             }
         }, SSE_DEBOUNCE_MS)
     }
@@ -6253,7 +6747,7 @@ function iniciarFallbackPollingPdv() {
     if (sseTimerFallback !== null) return
     sseTimerFallback = setInterval(() => {
         if (document.visibilityState === 'hidden') return
-        if (vistaAtualPdv === 'pedidos') {
+        if (vistaAtualPdv === 'pedidos' || vistaAtualPdv === 'kds') {
             carregarPedidosDoDia()
         } else if (vistaAtualPdv === 'mesas') {
             carregarMapaMesasPdv()
@@ -6309,6 +6803,21 @@ function tratarEventoSsePdv(tipo, eventoBruto) {
 
     if (tipo === 'cash_register.updated') {
         agendarSincronizacaoSsePdv({ caixa: true })
+        return
+    }
+
+    if (tipo === 'menu.updated') {
+        if (payload && payload.menuItemId !== undefined && payload.stock !== undefined) {
+            const alvo = menuItemsEmCache.find((m) => Number(m.id) === Number(payload.menuItemId))
+            if (alvo) {
+                alvo.stock = Number(payload.stock)
+                renderizarCatalogoPdv()
+                if (MODAL_PDV_COMANDOS && MODAL_PDV_COMANDOS.open) {
+                    renderizarPaletaComandosPdv()
+                }
+            }
+        }
+        agendarSincronizacaoSsePdv({ menu: true })
         return
     }
 
@@ -6427,6 +6936,7 @@ function conectarFonteSsePdv() {
         'cash_register.updated',
         'store.status',
         'printer.status',
+        'menu.updated',
     ]
     for (const tipo of tiposEvento) {
         fonte.addEventListener(tipo, (ev) => {
@@ -6476,6 +6986,10 @@ function encerrarSsePdv() {
     if (sseTimerDebounceLoja !== null) {
         clearTimeout(sseTimerDebounceLoja)
         sseTimerDebounceLoja = null
+    }
+    if (sseTimerDebounceMenu !== null) {
+        clearTimeout(sseTimerDebounceMenu)
+        sseTimerDebounceMenu = null
     }
     pararFallbackPollingPdv()
     fecharFonteSseAtual()
@@ -6539,6 +7053,964 @@ if (typeof aoRenovarSessao === 'function') {
 }
 if (typeof window.addEventListener === 'function') {
     window.addEventListener('beforeunload', encerrarSsePdv)
+}
+
+// =========================================================================
+// PDV PRO: KDS + BANCADA, MEMÓRIA DO CLIENTE, CONFERÊNCIA DE CAIXA,
+// TRANSFERIR / JUNTAR MESAS E PALETA CTRL+K (MODO 86 + LOJA)
+// =========================================================================
+
+function alternarTelaCheiaKdsPdv(forcarEstado) {
+    const proximo = typeof forcarEstado === 'boolean' ? forcarEstado : !kdsTelaCheiaAtiva
+    kdsTelaCheiaAtiva = proximo
+    if (PDV_APP) {
+        PDV_APP.classList.toggle('is-kds-fullscreen', proximo)
+    }
+    if (PDV_TOPBAR) {
+        PDV_TOPBAR.hidden = vistaAtualPdv === 'comanda' || (vistaAtualPdv === 'kds' && proximo)
+    }
+    if (BTN_PDV_KDS_TELA_CHEIA) {
+        BTN_PDV_KDS_TELA_CHEIA.setAttribute('aria-pressed', proximo ? 'true' : 'false')
+        BTN_PDV_KDS_TELA_CHEIA.textContent = proximo ? 'Sair da Tela Cheia (ESC)' : 'Tela Cheia Cozinha'
+    }
+}
+
+function extrairItensProducaoPedidoKds(order) {
+    const linhas = []
+    const oItems = Array.isArray(order && order.order_items) ? order.order_items : []
+    for (const oi of oItems) {
+        const nome = (oi.menuItem && oi.menuItem.name) || oi.name || `Item #${oi.menu_item_id || '?'}`
+        const qtd = Math.max(1, Number(oi.quantity || 1))
+        linhas.push({
+            nome: String(nome),
+            chave: normalizarTextoPdv(nome),
+            quantidade: qtd,
+            notes: oi.notes ? String(oi.notes).trim() : '',
+        })
+    }
+    const uItems = Array.isArray(order && order.unit_items) ? order.unit_items : []
+    for (const ui of uItems) {
+        const nome = ui.name || (ui.unit && ui.unit.name) || 'Peça unitária'
+        const qtd = Math.max(1, Number(ui.quantity || 1))
+        linhas.push({
+            nome: String(nome),
+            chave: normalizarTextoPdv(nome),
+            quantidade: qtd,
+            notes: '',
+        })
+    }
+    return linhas
+}
+
+async function avancarStatusPedidoKds(order) {
+    if (!order || !order.id || kdsAcaoEmAndamento) return
+    kdsAcaoEmAndamento = true
+    mostrarMensagemElemento(MENSAGEM_PDV_KDS, '', null)
+    try {
+        const st = String(order.status || '')
+        const tipo = String(order.order_type || 'delivery')
+        let res = null
+
+        if (st === 'Pendente' || st === 'Confirmado') {
+            res = await requisicaoApi(`/pedidos/${order.id}`, {
+                method: 'PUT',
+                comAuth: true,
+                body: { status: 'Em preparo', skip_auto_print: true },
+            })
+        } else if (st === 'Em preparo') {
+            if (tipo === 'delivery') {
+                res = await requisicaoApi(`/pedidos/${order.id}/despachar`, {
+                    method: 'PATCH',
+                    comAuth: true,
+                    body: {},
+                })
+            } else {
+                // Para Mesa / Balcão marca como Entregue preservando paid sem fechar a conta automaticamente
+                res = await requisicaoApi(`/pedidos/${order.id}`, {
+                    method: 'PUT',
+                    comAuth: true,
+                    body: { status: 'Entregue', skip_auto_print: true },
+                })
+            }
+        } else if (st === 'Saiu para entrega') {
+            res = await requisicaoApi(`/pedidos/${order.id}`, {
+                method: 'PUT',
+                comAuth: true,
+                body: { status: 'Entregue', skip_auto_print: true },
+            })
+        }
+
+        if (!res || !res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_PDV_KDS,
+                (res && res.erro) || `Não foi possível atualizar o pedido #${order.id}.`,
+                'erro'
+            )
+            return
+        }
+        await carregarPedidosDoDia()
+        mostrarMensagemElemento(MENSAGEM_PDV_KDS, `Pedido #${order.id} atualizado no KDS.`, 'sucesso')
+    } finally {
+        kdsAcaoEmAndamento = false
+    }
+}
+
+async function reimprimirPedidoKds(orderId) {
+    if (!orderId || kdsAcaoEmAndamento) return
+    kdsAcaoEmAndamento = true
+    mostrarMensagemElemento(MENSAGEM_PDV_KDS, '', null)
+    try {
+        const res = await requisicaoApi(`/pedidos/${orderId}/imprimir`, {
+            method: 'POST',
+            comAuth: true,
+            body: { reprint: true },
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(MENSAGEM_PDV_KDS, res.erro || 'Não foi possível reimprimir a comanda.', 'erro')
+            return
+        }
+        mostrarMensagemElemento(MENSAGEM_PDV_KDS, `Pedido #${orderId} reenviado para impressão.`, 'sucesso')
+    } finally {
+        kdsAcaoEmAndamento = false
+    }
+}
+
+function renderizarKdsPdv() {
+    if (!PDV_VIEW_KDS || !PDV_KDS_COL_NOVOS || !PDV_KDS_COL_PREPARO || !PDV_KDS_COL_ROTA) return
+
+    // Somente pedidos reais (exclui rascunhos locais, Entregue e Cancelado)
+    const ativos = (Array.isArray(pedidosListaCache) ? pedidosListaCache : []).filter((o) => {
+        if (!o || o.is_draft) return false
+        const st = String(o.status || '')
+        if (st === 'Entregue' || st === 'Cancelado') return false
+        if (kdsFiltroTipoPdv) {
+            const tipo = String(o.order_type || 'delivery')
+            if (tipo !== kdsFiltroTipoPdv) return false
+        }
+        return true
+    })
+
+    const colNovos = []
+    const colPreparo = []
+    const colRota = []
+    for (const ped of ativos) {
+        const st = String(ped.status || '')
+        if (st === 'Pendente' || st === 'Confirmado') {
+            colNovos.push(ped)
+        } else if (st === 'Saiu para entrega') {
+            colRota.push(ped)
+        } else {
+            colPreparo.push(ped)
+        }
+    }
+
+    if (PDV_KDS_RESUMO_ATIVOS) {
+        const totalProd = colNovos.length + colPreparo.length
+        PDV_KDS_RESUMO_ATIVOS.textContent = `${totalProd} em produção · ${colRota.length} em rota`
+    }
+    if (PDV_KDS_COUNT_NOVOS) PDV_KDS_COUNT_NOVOS.textContent = String(colNovos.length)
+    if (PDV_KDS_COUNT_PREPARO) PDV_KDS_COUNT_PREPARO.textContent = String(colPreparo.length)
+    if (PDV_KDS_COUNT_ROTA) PDV_KDS_COUNT_ROTA.textContent = String(colRota.length)
+
+    // Resumo Inteligente da Bancada (agrega colunas Novos + Em Preparo)
+    const mapaBancada = new Map()
+    for (const ped of [...colNovos, ...colPreparo]) {
+        for (const it of extrairItensProducaoPedidoKds(ped)) {
+            const atual = mapaBancada.get(it.chave)
+            if (atual) {
+                atual.quantidade += it.quantidade
+            } else {
+                mapaBancada.set(it.chave, { chave: it.chave, nome: it.nome, quantidade: it.quantidade })
+            }
+        }
+    }
+
+    if (kdsItemDestaquePdv && !mapaBancada.has(kdsItemDestaquePdv)) {
+        kdsItemDestaquePdv = ''
+    }
+    if (BTN_PDV_KDS_LIMPAR_FILTRO_BANCADA) {
+        BTN_PDV_KDS_LIMPAR_FILTRO_BANCADA.hidden = !kdsItemDestaquePdv
+    }
+
+    if (PDV_KDS_BANCADA_LISTA) {
+        PDV_KDS_BANCADA_LISTA.replaceChildren()
+        const listaBancada = Array.from(mapaBancada.values()).sort(
+            (a, b) => b.quantidade - a.quantidade || a.nome.localeCompare(b.nome)
+        )
+        if (listaBancada.length === 0) {
+            PDV_KDS_BANCADA_LISTA.appendChild(
+                criarTexto('span', 'Nenhum item aguardando preparo na bancada.', 'pdv-empty-state__text')
+            )
+        } else {
+            for (const entry of listaBancada) {
+                const chip = document.createElement('button')
+                chip.type = 'button'
+                chip.className = 'kds-bancada-chip order-money'
+                if (kdsItemDestaquePdv === entry.chave) {
+                    chip.classList.add('is-active')
+                }
+                chip.textContent = `${entry.quantidade}× ${entry.nome}`
+                chip.addEventListener('click', () => {
+                    kdsItemDestaquePdv = kdsItemDestaquePdv === entry.chave ? '' : entry.chave
+                    renderizarKdsPdv()
+                })
+                PDV_KDS_BANCADA_LISTA.appendChild(chip)
+            }
+        }
+    }
+
+    const montarColuna = (container, lista, tipoColuna) => {
+        container.replaceChildren()
+        if (lista.length === 0) {
+            const vazio = criarTexto('p', 'Nenhum pedido nesta etapa.', 'pdv-empty-state__text')
+            container.appendChild(vazio)
+            return
+        }
+        for (const order of lista) {
+            const itens = extrairItensProducaoPedidoKds(order)
+            const card = document.createElement('article')
+            card.className = 'kds-card'
+            card.setAttribute('data-order-id', String(order.id))
+            if (kdsItemDestaquePdv) {
+                const contem = itens.some((i) => i.chave === kdsItemDestaquePdv)
+                card.classList.add(contem ? 'is-highlighted' : 'is-dimmed')
+            }
+
+            const top = document.createElement('div')
+            top.className = 'kds-card__top'
+            const tipoTxt =
+                order.order_type === 'dine_in' && order.table_number
+                    ? `Mesa ${String(order.table_number).padStart(2, '0')}`
+                    : traduzirTipoPedidoPdv(order.order_type)
+            top.appendChild(criarTexto('strong', `#${order.id} · ${tipoTxt}`, 'order-money'))
+            const sla = calcularSlaPedido(order)
+            top.appendChild(criarTexto('span', sla.texto, sla.classe))
+
+            const meta = document.createElement('div')
+            meta.className = 'kds-card__meta'
+            const nomeCli = (order.Customer && order.Customer.name) || 'Cliente'
+            meta.appendChild(criarTexto('span', nomeCli))
+            meta.appendChild(criarTexto('span', `· ${traduzirOrigemPedido(order.origin)}`))
+
+            const itensBox = document.createElement('div')
+            itensBox.className = 'kds-card__items'
+            for (const it of itens) {
+                itensBox.appendChild(criarTexto('div', `${it.quantidade}x ${it.nome}`))
+                if (it.notes) {
+                    itensBox.appendChild(criarTexto('span', it.notes, 'kds-card__item-obs'))
+                }
+            }
+            if (order.notes && String(order.notes).trim()) {
+                itensBox.appendChild(criarTexto('span', `Obs: ${String(order.notes).trim()}`, 'kds-card__obs'))
+            }
+
+            const acoes = document.createElement('div')
+            acoes.className = 'kds-card__actions'
+            let labelAvancar = 'Iniciar Preparo'
+            if (tipoColuna === 'preparo') {
+                labelAvancar = order.order_type === 'delivery' ? 'Despachar' : 'Pronto / Entregar'
+            } else if (tipoColuna === 'rota') {
+                labelAvancar = 'Confirmar Entrega'
+            }
+
+            const btnAvancar = criarTexto('button', labelAvancar, 'btn-primary-solid btn-mini btn-kds-avancar')
+            btnAvancar.type = 'button'
+            btnAvancar.addEventListener('click', () => avancarStatusPedidoKds(order))
+
+            const btnReimp = criarTexto('button', 'Reimprimir', 'btn-secondary-solid btn-mini')
+            btnReimp.type = 'button'
+            btnReimp.addEventListener('click', () => reimprimirPedidoKds(order.id))
+
+            acoes.append(btnAvancar, btnReimp)
+            card.append(top, meta, itensBox, acoes)
+            container.appendChild(card)
+        }
+    }
+
+    montarColuna(PDV_KDS_COL_NOVOS, colNovos, 'novos')
+    montarColuna(PDV_KDS_COL_PREPARO, colPreparo, 'preparo')
+    montarColuna(PDV_KDS_COL_ROTA, colRota, 'rota')
+}
+
+if (PDV_KDS_FILTROS_TIPO) {
+    for (const btn of PDV_KDS_FILTROS_TIPO.querySelectorAll('.filter-pill')) {
+        btn.addEventListener('click', () => {
+            kdsFiltroTipoPdv = btn.getAttribute('data-kds-tipo') || ''
+            for (const outro of PDV_KDS_FILTROS_TIPO.querySelectorAll('.filter-pill')) {
+                outro.classList.toggle('is-active', outro === btn)
+            }
+            renderizarKdsPdv()
+        })
+    }
+}
+if (BTN_PDV_KDS_ATUALIZAR) {
+    BTN_PDV_KDS_ATUALIZAR.addEventListener('click', carregarPedidosDoDia)
+}
+if (BTN_PDV_KDS_TELA_CHEIA) {
+    BTN_PDV_KDS_TELA_CHEIA.addEventListener('click', () => alternarTelaCheiaKdsPdv())
+}
+if (BTN_PDV_KDS_LIMPAR_FILTRO_BANCADA) {
+    BTN_PDV_KDS_LIMPAR_FILTRO_BANCADA.addEventListener('click', () => {
+        kdsItemDestaquePdv = ''
+        renderizarKdsPdv()
+    })
+}
+if (BTN_PDV_KDS_VOLTAR) {
+    BTN_PDV_KDS_VOLTAR.addEventListener('click', () => {
+        alternarVistaPdv('pedidos')
+        carregarPedidosDoDia()
+    })
+}
+
+// MEMÓRIA DO CLIENTE ("Repetir último pedido")
+function limparMemoriaClientePdv() {
+    sequenciaMemoriaClientePdv += 1
+    ultimoPedidoClienteMemoriaPdv = null
+    if (PDV_CLIENTE_MEMORIA_BOX) PDV_CLIENTE_MEMORIA_BOX.hidden = true
+    if (PDV_CLIENTE_MEMORIA_RESUMO) PDV_CLIENTE_MEMORIA_RESUMO.textContent = ''
+    if (PDV_CLIENTE_MEMORIA_ITENS) PDV_CLIENTE_MEMORIA_ITENS.textContent = ''
+    if (PDV_REPETIR_CONFIRMACAO) PDV_REPETIR_CONFIRMACAO.hidden = true
+}
+
+async function carregarMemoriaClientePdv(customerId) {
+    if (!ehIdPositivo(customerId) || !PDV_CLIENTE_MEMORIA_BOX) return
+    const seq = ++sequenciaMemoriaClientePdv
+    if (PDV_REPETIR_CONFIRMACAO) PDV_REPETIR_CONFIRMACAO.hidden = true
+
+    const res = await requisicaoApi(`/users/${customerId}/profile-summary`, { method: 'GET', comAuth: true })
+    if (seq !== sequenciaMemoriaClientePdv) return
+    if (!clientePdvSelecionado || Number(clientePdvSelecionado.id) !== Number(customerId)) return
+    if (!res.ok || !res.dados) {
+        PDV_CLIENTE_MEMORIA_BOX.hidden = true
+        return
+    }
+
+    const pedidos = (Array.isArray(res.dados.orders) ? res.dados.orders : []).filter(
+        (o) => o && String(o.status || '') !== 'Cancelado'
+    )
+    if (pedidos.length === 0) {
+        ultimoPedidoClienteMemoriaPdv = null
+        PDV_CLIENTE_MEMORIA_BOX.hidden = true
+        return
+    }
+
+    const ultimo = pedidos[0]
+    ultimoPedidoClienteMemoriaPdv = ultimo
+    const dataTxt = formatarDataHoraBrtPedido(ultimo.order_date || ultimo.createdAt).split(' ')[0] || 'recente'
+    if (PDV_CLIENTE_MEMORIA_RESUMO) {
+        PDV_CLIENTE_MEMORIA_RESUMO.textContent = `${pedidos.length} ${pedidos.length === 1 ? 'pedido' : 'pedidos'} · último em ${dataTxt} (${formatarMoeda(ultimo.total_amount)})`
+    }
+    if (PDV_CLIENTE_MEMORIA_ITENS) {
+        const nomes = []
+        for (const oi of Array.isArray(ultimo.order_items) ? ultimo.order_items : []) {
+            const nm = (oi.menuItem && oi.menuItem.name) || `Item #${oi.menu_item_id}`
+            nomes.push(`${oi.quantity || 1}x ${nm}`)
+        }
+        for (const ui of Array.isArray(ultimo.unit_items) ? ultimo.unit_items : []) {
+            nomes.push(`${ui.quantity || 1}x ${ui.name || 'Peça'}`)
+        }
+        PDV_CLIENTE_MEMORIA_ITENS.textContent = nomes.slice(0, 4).join(', ')
+    }
+    PDV_CLIENTE_MEMORIA_BOX.hidden = false
+}
+
+function aplicarUltimoPedidoNaComandaPdv(modo) {
+    if (!ultimoPedidoClienteMemoriaPdv) return
+    if (PDV_REPETIR_CONFIRMACAO) PDV_REPETIR_CONFIRMACAO.hidden = true
+
+    const novosItens = []
+    const esgotados = []
+
+    const oItems = Array.isArray(ultimoPedidoClienteMemoriaPdv.order_items)
+        ? ultimoPedidoClienteMemoriaPdv.order_items
+        : []
+    for (const oi of oItems) {
+        const menuId = Number(oi.menu_item_id || (oi.menuItem && oi.menuItem.id))
+        const menuAtual = menuItemsEmCache.find((m) => Number(m.id) === menuId)
+        const nomeItem = (menuAtual && menuAtual.name) || (oi.menuItem && oi.menuItem.name) || `Item #${menuId}`
+        if (!menuAtual || Number(menuAtual.stock || 0) <= 0) {
+            esgotados.push(nomeItem)
+            continue
+        }
+        const qtdDesejada = Math.max(1, Number(oi.quantity || 1))
+        const qtdAjustada = Math.min(qtdDesejada, Number(menuAtual.stock || qtdDesejada))
+        novosItens.push({
+            tipo: 'menu',
+            id: menuAtual.id,
+            name: menuAtual.name,
+            price: Number(menuAtual.price || 0),
+            step: 1,
+            stock: Number(menuAtual.stock),
+            quantity: qtdAjustada,
+            notes: oi.notes ? String(oi.notes).trim() : '',
+            addons: [],
+        })
+    }
+
+    const uItems = Array.isArray(ultimoPedidoClienteMemoriaPdv.unit_items)
+        ? ultimoPedidoClienteMemoriaPdv.unit_items
+        : []
+    for (const ui of uItems) {
+        const unitId = Number(ui.unit_id || ui.id)
+        const unitAtual = unidadesEmCache.find((u) => Number(u.id) === unitId)
+        if (!unitAtual) continue
+        novosItens.push({
+            tipo: 'unit',
+            id: unitAtual.id,
+            name: unitAtual.name,
+            price: Number(unitAtual.price || 0),
+            step: obterPassoUnit(unitAtual),
+            stock: null,
+            quantity: Math.max(obterPassoUnit(unitAtual), Number(ui.quantity || 1)),
+            notes: '',
+            addons: [],
+        })
+    }
+
+    if (novosItens.length === 0) {
+        mostrarMensagemElemento(
+            MENSAGEM_PDV,
+            esgotados.length > 0
+                ? `Itens do último pedido indisponíveis no estoque: ${esgotados.join(', ')}.`
+                : 'Nenhum item disponível para repetir neste pedido.',
+            'erro'
+        )
+        return
+    }
+
+    if (modo === 'substituir') {
+        comandaPdvItens = novosItens
+    } else {
+        comandaPdvItens = [...comandaPdvItens, ...novosItens]
+    }
+    renderizarComandaPdv()
+    sincronizarRascunhoComandaAtualPdv()
+
+    if (esgotados.length > 0) {
+        mostrarMensagemElemento(
+            MENSAGEM_PDV,
+            `Último pedido carregado. Itens esgotados ignorados: ${esgotados.join(', ')}.`,
+            'sucesso'
+        )
+    } else {
+        mostrarMensagemElemento(MENSAGEM_PDV, 'Itens do último pedido carregados na comanda.', 'sucesso')
+    }
+}
+
+if (BTN_PDV_REPETIR_ULTIMO_PEDIDO) {
+    BTN_PDV_REPETIR_ULTIMO_PEDIDO.addEventListener('click', () => {
+        if (!ultimoPedidoClienteMemoriaPdv) return
+        if (comandaPdvItens.length > 0 && PDV_REPETIR_CONFIRMACAO) {
+            PDV_REPETIR_CONFIRMACAO.hidden = false
+            return
+        }
+        aplicarUltimoPedidoNaComandaPdv('somar')
+    })
+}
+if (BTN_PDV_REPETIR_SUBSTITUIR) {
+    BTN_PDV_REPETIR_SUBSTITUIR.addEventListener('click', () => aplicarUltimoPedidoNaComandaPdv('substituir'))
+}
+if (BTN_PDV_REPETIR_SOMAR) {
+    BTN_PDV_REPETIR_SOMAR.addEventListener('click', () => aplicarUltimoPedidoNaComandaPdv('somar'))
+}
+if (BTN_PDV_REPETIR_CANCELAR) {
+    BTN_PDV_REPETIR_CANCELAR.addEventListener('click', () => {
+        if (PDV_REPETIR_CONFIRMACAO) PDV_REPETIR_CONFIRMACAO.hidden = true
+    })
+}
+
+// FECHAMENTO DE CAIXA COM CONFERÊNCIA DE GAVETA (CÉDULAS & SOBRA/FALTA)
+function atualizarResumoConferenciaCaixaPdv() {
+    if (!PDV_FECHAR_CAIXA_DIFERENCA) return
+    const sum = (caixaAtualEstado && caixaAtualEstado.summary) || {}
+    const esperado = Number(sum.cash_balance || 0)
+    const bruto = PDV_FECHAR_CAIXA_CONTADO ? lerTexto(PDV_FECHAR_CAIXA_CONTADO) : ''
+
+    PDV_FECHAR_CAIXA_DIFERENCA.classList.remove('is-exact', 'is-surplus', 'is-shortage')
+    if (!bruto) {
+        PDV_FECHAR_CAIXA_DIFERENCA.textContent = 'Sem conferência informada'
+        return
+    }
+    const contado = parseValorMonetarioPdv(bruto)
+    if (!Number.isFinite(contado) || contado < 0) {
+        PDV_FECHAR_CAIXA_DIFERENCA.textContent = 'Valor inválido'
+        return
+    }
+    const diff = Math.round((contado - esperado) * 100) / 100
+    if (Math.abs(diff) < 0.005) {
+        PDV_FECHAR_CAIXA_DIFERENCA.classList.add('is-exact')
+        PDV_FECHAR_CAIXA_DIFERENCA.textContent = 'Bateu (R$ 0,00)'
+    } else if (diff > 0) {
+        PDV_FECHAR_CAIXA_DIFERENCA.classList.add('is-surplus')
+        PDV_FECHAR_CAIXA_DIFERENCA.textContent = `Sobra +${formatarMoeda(diff)}`
+    } else {
+        PDV_FECHAR_CAIXA_DIFERENCA.classList.add('is-shortage')
+        PDV_FECHAR_CAIXA_DIFERENCA.textContent = `Falta -${formatarMoeda(Math.abs(diff))}`
+    }
+}
+
+function somarCedulasConferenciaCaixaPdv() {
+    if (!MODAL_PDV_FECHAR_CAIXA || !PDV_FECHAR_CAIXA_CONTADO) return
+    let soma = 0
+    let algumPreenchido = false
+    for (const inp of MODAL_PDV_FECHAR_CAIXA.querySelectorAll('input[data-cedula]')) {
+        const denom = Number(inp.getAttribute('data-cedula') || 0)
+        const qtd = Number.parseInt(limparDigitos(inp.value), 10)
+        if (Number.isInteger(qtd) && qtd > 0) {
+            soma += denom * qtd
+            algumPreenchido = true
+        }
+    }
+    if (PDV_FECHAR_CAIXA_MOEDAS && lerTexto(PDV_FECHAR_CAIXA_MOEDAS)) {
+        const moedas = parseValorMonetarioPdv(PDV_FECHAR_CAIXA_MOEDAS.value)
+        if (Number.isFinite(moedas) && moedas > 0) {
+            soma += moedas
+            algumPreenchido = true
+        }
+    }
+    PDV_FECHAR_CAIXA_CONTADO.value = algumPreenchido ? formatarNumeroBr(soma) : ''
+    atualizarResumoConferenciaCaixaPdv()
+}
+
+function abrirModalFecharCaixaPdv() {
+    if (!MODAL_PDV_FECHAR_CAIXA) {
+        fecharCaixaPdv()
+        return
+    }
+    const sum = (caixaAtualEstado && caixaAtualEstado.summary) || {}
+    if (PDV_FECHAR_CAIXA_ESPERADO) PDV_FECHAR_CAIXA_ESPERADO.textContent = formatarMoeda(sum.cash_balance || 0)
+    if (PDV_FECHAR_CAIXA_TOTAL) PDV_FECHAR_CAIXA_TOTAL.textContent = formatarMoeda(sum.total_balance || 0)
+    for (const inp of MODAL_PDV_FECHAR_CAIXA.querySelectorAll('input[data-cedula]')) {
+        inp.value = ''
+    }
+    if (PDV_FECHAR_CAIXA_MOEDAS) PDV_FECHAR_CAIXA_MOEDAS.value = ''
+    if (PDV_FECHAR_CAIXA_CONTADO) PDV_FECHAR_CAIXA_CONTADO.value = ''
+    if (PDV_FECHAR_CAIXA_OBS) PDV_FECHAR_CAIXA_OBS.value = ''
+    atualizarResumoConferenciaCaixaPdv()
+    abrirModalPdv(MODAL_PDV_FECHAR_CAIXA, MENSAGEM_MODAL_PDV_FECHAR_CAIXA)
+}
+
+async function confirmarFecharCaixaPdv() {
+    if (fechandoCaixaPdv) return
+    fechandoCaixaPdv = true
+    mostrarMensagemElemento(MENSAGEM_MODAL_PDV_FECHAR_CAIXA, '', null)
+    try {
+        const payload = {}
+        const contadoTexto = PDV_FECHAR_CAIXA_CONTADO ? lerTexto(PDV_FECHAR_CAIXA_CONTADO) : ''
+        if (contadoTexto) {
+            const contadoVal = parseValorMonetarioPdv(contadoTexto)
+            if (!Number.isFinite(contadoVal) || contadoVal < 0) {
+                mostrarMensagemElemento(MENSAGEM_MODAL_PDV_FECHAR_CAIXA, 'Informe um valor contado válido.', 'erro')
+                return
+            }
+            payload.counted_cash = Number(contadoVal.toFixed(2))
+        }
+        const obs = PDV_FECHAR_CAIXA_OBS ? lerTexto(PDV_FECHAR_CAIXA_OBS) : ''
+        if (obs) {
+            payload.notes = obs
+        }
+
+        const res = await requisicaoApi('/cash-register/close', {
+            method: 'POST',
+            comAuth: true,
+            body: payload,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_PDV_FECHAR_CAIXA,
+                res.erro || 'Não foi possível fechar o caixa.',
+                'erro'
+            )
+            return
+        }
+        fecharModalPdv(MODAL_PDV_FECHAR_CAIXA)
+        await carregarEstadoCaixaPdv()
+        const conf = res.dados && res.dados.conference
+        let msgFinal = 'Caixa fechado com sucesso.'
+        if (conf) {
+            const diff = Number(conf.cash_difference || 0)
+            if (conf.status === 'exact') {
+                msgFinal = `Caixa fechado com conferência exata (${formatarMoeda(conf.counted_cash)}).`
+            } else if (conf.status === 'surplus') {
+                msgFinal = `Caixa fechado com sobra de +${formatarMoeda(diff)}.`
+            } else {
+                msgFinal = `Caixa fechado com falta de -${formatarMoeda(Math.abs(diff))}.`
+            }
+        }
+        mostrarMensagemElemento(MENSAGEM_PDV_CAIXA, msgFinal, 'sucesso')
+    } finally {
+        fechandoCaixaPdv = false
+    }
+}
+
+if (MODAL_PDV_FECHAR_CAIXA) {
+    for (const inp of MODAL_PDV_FECHAR_CAIXA.querySelectorAll('input[data-cedula]')) {
+        inp.addEventListener('input', somarCedulasConferenciaCaixaPdv)
+    }
+}
+if (PDV_FECHAR_CAIXA_MOEDAS) {
+    PDV_FECHAR_CAIXA_MOEDAS.addEventListener('input', somarCedulasConferenciaCaixaPdv)
+}
+if (PDV_FECHAR_CAIXA_CONTADO) {
+    PDV_FECHAR_CAIXA_CONTADO.addEventListener('input', atualizarResumoConferenciaCaixaPdv)
+}
+if (BTN_FECHAR_MODAL_PDV_FECHAR_CAIXA) {
+    BTN_FECHAR_MODAL_PDV_FECHAR_CAIXA.addEventListener('click', () => fecharModalPdv(MODAL_PDV_FECHAR_CAIXA))
+}
+if (BTN_PDV_FECHAR_CAIXA_CANCELAR) {
+    BTN_PDV_FECHAR_CAIXA_CANCELAR.addEventListener('click', () => fecharModalPdv(MODAL_PDV_FECHAR_CAIXA))
+}
+if (BTN_PDV_FECHAR_CAIXA_CONFIRMAR) {
+    BTN_PDV_FECHAR_CAIXA_CONFIRMAR.addEventListener('click', confirmarFecharCaixaPdv)
+}
+
+// TRANSFERIR / JUNTAR MESAS
+function atualizarEstadoTransferirMesaPdv() {
+    if (!PDV_TRANSFERIR_MESA_DESTINO) return
+    const destNum = Number(PDV_TRANSFERIR_MESA_DESTINO.value || 0)
+    const ocupadaInfo = mesasOcupadasMapaTransferenciaPdv.get(String(destNum))
+    const ehJuncao = Boolean(ocupadaInfo)
+    if (PDV_TRANSFERIR_MESA_ALERTA_JUNCAO) {
+        PDV_TRANSFERIR_MESA_ALERTA_JUNCAO.hidden = !ehJuncao
+    }
+    if (BTN_PDV_TRANSFERIR_MESA_CONFIRMAR) {
+        BTN_PDV_TRANSFERIR_MESA_CONFIRMAR.textContent = ehJuncao ? 'Confirmar Junção' : 'Transferir Mesa'
+    }
+}
+
+function abrirModalTransferirMesaPdv(item) {
+    if (!MODAL_PDV_TRANSFERIR_MESA || !PDV_TRANSFERIR_MESA_DESTINO || !item) return
+    mesaOrigemTransferenciaPdv = Number(item.num)
+    mesasOcupadasMapaTransferenciaPdv = new Map()
+
+    for (const o of pedidosMesasCachePdv) {
+        if (o.status === 'Cancelado' || o.paid !== false) continue
+        const key = String(Number(o.table_number || 0))
+        const atual = mesasOcupadasMapaTransferenciaPdv.get(key) || { qtd: 0, total: 0 }
+        atual.qtd += 1
+        atual.total = Number((atual.total + Number(o.total_amount || 0)).toFixed(2))
+        mesasOcupadasMapaTransferenciaPdv.set(key, atual)
+    }
+
+    if (TITULO_MODAL_PDV_TRANSFERIR_MESA) {
+        TITULO_MODAL_PDV_TRANSFERIR_MESA.textContent = `Transferir / Juntar — Mesa ${String(item.num).padStart(2, '0')}`
+    }
+    if (PDV_TRANSFERIR_MESA_RESUMO) {
+        PDV_TRANSFERIR_MESA_RESUMO.textContent = `Origem: Mesa ${String(item.num).padStart(2, '0')} · ${item.pedidosMesa.length} pedido(s) (${formatarMoeda(item.totalMesa)})`
+    }
+
+    PDV_TRANSFERIR_MESA_DESTINO.replaceChildren()
+    for (const tbl of mesasCachePdv) {
+        const num = Number(tbl.table_number)
+        if (num === mesaOrigemTransferenciaPdv) continue
+        const opt = document.createElement('option')
+        opt.value = String(num)
+        const ocup = mesasOcupadasMapaTransferenciaPdv.get(String(num))
+        const labelPad = `Mesa ${String(num).padStart(2, '0')}`
+        opt.textContent = ocup
+            ? `${labelPad} — Ocupada (${formatarMoeda(ocup.total)} · Juntar)`
+            : `${labelPad} — Livre`
+        PDV_TRANSFERIR_MESA_DESTINO.appendChild(opt)
+    }
+
+    atualizarEstadoTransferirMesaPdv()
+    abrirModalPdv(MODAL_PDV_TRANSFERIR_MESA, MENSAGEM_MODAL_PDV_TRANSFERIR_MESA)
+}
+
+async function confirmarTransferirMesaPdv() {
+    if (transferindoMesaPdv || !mesaOrigemTransferenciaPdv || !PDV_TRANSFERIR_MESA_DESTINO) return
+    const destinoNum = Number(PDV_TRANSFERIR_MESA_DESTINO.value || 0)
+    if (!Number.isInteger(destinoNum) || destinoNum < 1) {
+        mostrarMensagemElemento(MENSAGEM_MODAL_PDV_TRANSFERIR_MESA, 'Selecione uma mesa de destino válida.', 'erro')
+        return
+    }
+    const ehJuncao = mesasOcupadasMapaTransferenciaPdv.has(String(destinoNum))
+    transferindoMesaPdv = true
+    mostrarMensagemElemento(MENSAGEM_MODAL_PDV_TRANSFERIR_MESA, '', null)
+    try {
+        const res = await requisicaoApi(`/pedidos/mesa/${mesaOrigemTransferenciaPdv}/transferir`, {
+            method: 'POST',
+            comAuth: true,
+            body: { target_table_number: destinoNum, merge: ehJuncao },
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_PDV_TRANSFERIR_MESA,
+                res.erro || 'Não foi possível transferir a mesa.',
+                'erro'
+            )
+            return
+        }
+        fecharModalPdv(MODAL_PDV_TRANSFERIR_MESA)
+        await carregarMapaMesasPdv()
+        await carregarPedidosDoDia()
+        mostrarMensagemElemento(
+            MENSAGEM_PDV_MESAS,
+            (res.dados && res.dados.msg) || 'Mesa atualizada com sucesso.',
+            'sucesso'
+        )
+    } finally {
+        transferindoMesaPdv = false
+    }
+}
+
+if (PDV_TRANSFERIR_MESA_DESTINO) {
+    PDV_TRANSFERIR_MESA_DESTINO.addEventListener('change', atualizarEstadoTransferirMesaPdv)
+}
+if (BTN_FECHAR_MODAL_PDV_TRANSFERIR_MESA) {
+    BTN_FECHAR_MODAL_PDV_TRANSFERIR_MESA.addEventListener('click', () => fecharModalPdv(MODAL_PDV_TRANSFERIR_MESA))
+}
+if (BTN_PDV_TRANSFERIR_MESA_CANCELAR) {
+    BTN_PDV_TRANSFERIR_MESA_CANCELAR.addEventListener('click', () => fecharModalPdv(MODAL_PDV_TRANSFERIR_MESA))
+}
+if (BTN_PDV_TRANSFERIR_MESA_CONFIRMAR) {
+    BTN_PDV_TRANSFERIR_MESA_CONFIRMAR.addEventListener('click', confirmarTransferirMesaPdv)
+}
+
+// PALETA DE COMANDOS RÁPIDOS (CTRL+K) + MODO "86" + STATUS DA LOJA
+async function alternarEstoqueRapido86Pdv(item) {
+    if (!item || !item.id) return
+    const novoStock = Number(item.stock || 0) > 0 ? 0 : 10
+    mostrarMensagemElemento(MENSAGEM_MODAL_PDV_COMANDOS, '', null)
+    const res = await requisicaoApi(`/menu/${item.id}`, {
+        method: 'PUT',
+        comAuth: true,
+        body: { stock: novoStock },
+    })
+    if (!res.ok) {
+        mostrarMensagemElemento(
+            MENSAGEM_MODAL_PDV_COMANDOS,
+            res.erro || 'Não foi possível atualizar o estoque do item.',
+            'erro'
+        )
+        return
+    }
+    item.stock = novoStock
+    renderizarCatalogoPdv()
+    renderizarPaletaComandosPdv()
+    mostrarMensagemElemento(
+        MENSAGEM_MODAL_PDV_COMANDOS,
+        novoStock === 0 ? `"${item.name}" marcado como esgotado (86).` : `"${item.name}" reposto com estoque ${novoStock}.`,
+        'sucesso'
+    )
+}
+
+async function confirmarAlteracaoLojaPdv() {
+    if (alterandoLojaPdv || acaoLojaPendentePdv === null) return
+    alterandoLojaPdv = true
+    mostrarMensagemElemento(MENSAGEM_MODAL_PDV_COMANDOS, '', null)
+    try {
+        const novoAberta = Boolean(acaoLojaPendentePdv)
+        const res = await requisicaoApi('/store/status', {
+            method: 'PUT',
+            comAuth: true,
+            body: { is_open: novoAberta },
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_PDV_COMANDOS,
+                res.erro || 'Não foi possível atualizar o status da loja.',
+                'erro'
+            )
+            return
+        }
+        acaoLojaPendentePdv = null
+        if (PDV_COMANDOS_LOJA_CONFIRM) PDV_COMANDOS_LOJA_CONFIRM.hidden = true
+        atualizarBadgeStatusLojaPdv(novoAberta)
+        renderizarPaletaComandosPdv()
+        mostrarMensagemElemento(
+            MENSAGEM_MODAL_PDV_COMANDOS,
+            novoAberta ? 'Restaurante aberto para pedidos.' : 'Restaurante fechado para pedidos.',
+            'sucesso'
+        )
+    } finally {
+        alterandoLojaPdv = false
+    }
+}
+
+function renderizarPaletaComandosPdv() {
+    if (!PDV_COMANDOS_LISTA) return
+    PDV_COMANDOS_LISTA.replaceChildren()
+    const termo = normalizarTextoPdv(PDV_COMANDOS_BUSCA ? PDV_COMANDOS_BUSCA.value : '')
+
+    const adicionarGrupo = (titulo, rows) => {
+        if (!rows || rows.length === 0) return
+        const grp = document.createElement('div')
+        grp.appendChild(criarTexto('p', titulo, 'cmd-palette-group__title'))
+        for (const row of rows) {
+            grp.appendChild(row)
+        }
+        PDV_COMANDOS_LISTA.appendChild(grp)
+    }
+
+    // 1) Ações Rápidas (incluindo Abrir / Fechar Loja com confirmação em 2 passos)
+    const acoes = [
+        {
+            label: 'Novo Pedido (Balcão / Delivery)',
+            meta: 'Atalho F2',
+            textoBusca: 'novo pedido comanda f2',
+            classeBtn: 'btn-secondary-solid btn-mini',
+            rotuloBtn: 'Abrir',
+            acao: () => {
+                fecharModalPdv(MODAL_PDV_COMANDOS)
+                abrirNovaComandaPdv()
+            },
+        },
+        {
+            label: 'Abrir Monitor da Cozinha (KDS)',
+            meta: 'Produção e Bancada',
+            textoBusca: 'cozinha kds bancada producao',
+            classeBtn: 'btn-secondary-solid btn-mini',
+            rotuloBtn: 'Ir ao KDS',
+            acao: async () => {
+                fecharModalPdv(MODAL_PDV_COMANDOS)
+                alternarVistaPdv('kds')
+                renderizarKdsPdv()
+                await carregarPedidosDoDia()
+            },
+        },
+        {
+            label: lojaAbertaAtualPdv ? 'Fechar Loja (pausar pedidos online)' : 'Abrir Loja (aceitar pedidos online)',
+            meta: lojaAbertaAtualPdv ? 'Status atual: Aberto' : 'Status atual: Fechado',
+            textoBusca: 'loja abrir fechar restaurante status pausar',
+            classeBtn: 'btn-danger-solid btn-mini btn-cmd-loja',
+            rotuloBtn: lojaAbertaAtualPdv ? 'Fechar Loja' : 'Abrir Loja',
+            acao: () => {
+                acaoLojaPendentePdv = !lojaAbertaAtualPdv
+                if (PDV_COMANDOS_LOJA_CONFIRM_TEXTO) {
+                    PDV_COMANDOS_LOJA_CONFIRM_TEXTO.textContent = lojaAbertaAtualPdv
+                        ? 'Confirmar fechamento da loja para novos pedidos?'
+                        : 'Confirmar abertura da loja para novos pedidos?'
+                }
+                if (PDV_COMANDOS_LOJA_CONFIRM) PDV_COMANDOS_LOJA_CONFIRM.hidden = false
+            },
+        },
+    ]
+
+    const acoesRows = []
+    for (const ac of acoes) {
+        if (termo && !normalizarTextoPdv(`${ac.label} ${ac.textoBusca}`).includes(termo)) continue
+        const row = document.createElement('div')
+        row.className = 'cmd-palette-item'
+        const info = document.createElement('div')
+        info.appendChild(criarTexto('div', ac.label, 'cmd-palette-item__label'))
+        info.appendChild(criarTexto('div', ac.meta, 'cmd-palette-item__meta'))
+        const btn = criarTexto('button', ac.rotuloBtn, ac.classeBtn)
+        btn.type = 'button'
+        btn.addEventListener('click', ac.acao)
+        row.append(info, btn)
+        acoesRows.push(row)
+    }
+    adicionarGrupo('Ações Rápidas', acoesRows)
+
+    // 2) Estoque Rápido (Modo 86)
+    const pratosFiltrados = menuItemsEmCache
+        .filter((m) => !termo || normalizarTextoPdv(`${m.name} ${m.category || ''} 86 estoque esgotar repor`).includes(termo))
+        .slice(0, 8)
+    const pratosRows = pratosFiltrados.map((item) => {
+        const esgotado = Number(item.stock || 0) <= 0
+        const row = document.createElement('div')
+        row.className = 'cmd-palette-item'
+        const info = document.createElement('div')
+        info.appendChild(criarTexto('div', String(item.name || 'Item'), 'cmd-palette-item__label'))
+        info.appendChild(
+            criarTexto(
+                'div',
+                esgotado ? 'Esgotado (0 un.)' : `Disponível (${Number(item.stock)} un.)`,
+                'cmd-palette-item__meta order-money'
+            )
+        )
+        const btn86 = criarTexto(
+            'button',
+            esgotado ? 'Repor (10)' : 'Esgotar (86)',
+            esgotado ? 'btn-primary-solid btn-mini btn-cmd-86' : 'btn-danger-solid btn-mini btn-cmd-86'
+        )
+        btn86.type = 'button'
+        btn86.setAttribute('data-menu-id', String(item.id))
+        btn86.addEventListener('click', () => alternarEstoqueRapido86Pdv(item))
+        row.append(info, btn86)
+        return row
+    })
+    adicionarGrupo('Estoque Rápido (Modo 86)', pratosRows)
+
+    // 3) Mesas
+    const mesasDisponiveis = mesasCachePdv.length > 0 ? mesasCachePdv : Array.from({ length: 10 }, (_, i) => ({ table_number: i + 1 }))
+    const mesasRows = mesasDisponiveis
+        .filter((t) => !termo || normalizarTextoPdv(`mesa ${String(t.table_number).padStart(2, '0')} ${t.table_number}`).includes(termo))
+        .slice(0, 6)
+        .map((t) => {
+            const num = Number(t.table_number)
+            const row = document.createElement('div')
+            row.className = 'cmd-palette-item'
+            row.appendChild(criarTexto('div', `Mesa ${String(num).padStart(2, '0')}`, 'cmd-palette-item__label order-money'))
+            const btnMesa = criarTexto('button', 'Abrir Mesa', 'btn-secondary-solid btn-mini')
+            btnMesa.type = 'button'
+            btnMesa.addEventListener('click', () => {
+                fecharModalPdv(MODAL_PDV_COMANDOS)
+                abrirNovaComandaPdv({ orderType: 'dine_in', tableNumber: String(num), origem: 'mesas' })
+            })
+            row.appendChild(btnMesa)
+            return row
+        })
+    adicionarGrupo('Mesas', mesasRows)
+
+    // 4) Pedidos de Hoje
+    const pedidosRows = (Array.isArray(pedidosListaCache) ? pedidosListaCache : [])
+        .filter((o) => {
+            if (!termo) return true
+            const nome = (o.Customer && o.Customer.name) || ''
+            return normalizarTextoPdv(`#${o.id} ${o.id} ${nome} ${o.status || ''}`).includes(termo)
+        })
+        .slice(0, 5)
+        .map((o) => {
+            const nome = (o.Customer && o.Customer.name) || 'Cliente'
+            const row = document.createElement('div')
+            row.className = 'cmd-palette-item'
+            const info = document.createElement('div')
+            info.appendChild(criarTexto('div', `#${o.id} · ${nome}`, 'cmd-palette-item__label'))
+            info.appendChild(criarTexto('div', `${o.status || 'Em preparo'} · ${formatarMoeda(o.total_amount)}`, 'cmd-palette-item__meta order-money'))
+            const btnAbrir = criarTexto('button', 'Abrir', 'btn-secondary-solid btn-mini')
+            btnAbrir.type = 'button'
+            btnAbrir.addEventListener('click', () => {
+                fecharModalPdv(MODAL_PDV_COMANDOS)
+                abrirEditarPedidoPorId(o.id, 'pedidos')
+            })
+            row.append(info, btnAbrir)
+            return row
+        })
+    adicionarGrupo('Pedidos de Hoje', pedidosRows)
+
+    if (PDV_COMANDOS_LISTA.children.length === 0) {
+        PDV_COMANDOS_LISTA.appendChild(criarTexto('p', 'Nenhum comando ou item encontrado.', 'pdv-empty-state__text'))
+    }
+}
+
+function abrirPaletaComandosPdv() {
+    if (!MODAL_PDV_COMANDOS) return
+    acaoLojaPendentePdv = null
+    if (PDV_COMANDOS_LOJA_CONFIRM) PDV_COMANDOS_LOJA_CONFIRM.hidden = true
+    if (PDV_COMANDOS_BUSCA) PDV_COMANDOS_BUSCA.value = ''
+    renderizarPaletaComandosPdv()
+    abrirModalPdv(MODAL_PDV_COMANDOS, MENSAGEM_MODAL_PDV_COMANDOS)
+    if (PDV_COMANDOS_BUSCA && typeof PDV_COMANDOS_BUSCA.focus === 'function') {
+        PDV_COMANDOS_BUSCA.focus()
+    }
+}
+
+if (PDV_COMANDOS_BUSCA) {
+    PDV_COMANDOS_BUSCA.addEventListener('input', renderizarPaletaComandosPdv)
+}
+if (BTN_FECHAR_MODAL_PDV_COMANDOS) {
+    BTN_FECHAR_MODAL_PDV_COMANDOS.addEventListener('click', () => fecharModalPdv(MODAL_PDV_COMANDOS))
+}
+if (BTN_PDV_COMANDOS_LOJA_CANCELAR) {
+    BTN_PDV_COMANDOS_LOJA_CANCELAR.addEventListener('click', () => {
+        acaoLojaPendentePdv = null
+        if (PDV_COMANDOS_LOJA_CONFIRM) PDV_COMANDOS_LOJA_CONFIRM.hidden = true
+    })
+}
+if (BTN_PDV_COMANDOS_LOJA_CONFIRMAR) {
+    BTN_PDV_COMANDOS_LOJA_CONFIRMAR.addEventListener('click', confirmarAlteracaoLojaPdv)
 }
 
 verificarAcessoAdmin()

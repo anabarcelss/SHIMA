@@ -4422,4 +4422,232 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         assert.ok(pdvHtml.includes('id="pdvStatusPedidoHeader"'), 'html/pdv.html deve conter #pdvStatusPedidoHeader')
         assert.equal(pdvJs.includes('🖨'), false, 'js/pdv.js não deve usar emoji fixo 🖨 na linha da comanda')
     })
+
+    it('REG-079: auditoria estrutural e anti-AI Slop do upgrade PDV Pro (KDS, Bancada, Divisão por Itens, Memória do Cliente, Conferência de Caixa, Paleta Ctrl+K e Transferir Mesas)', () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+        const apiJs = fs.readFileSync(path.join(ROOT_DIR, 'js/api.js'), 'utf8')
+
+        for (const idToken of [
+            'id="btnNavPdvKds"',
+            'id="pdvViewKds"',
+            'id="pdvKdsBancada"',
+            'id="btnPdvKdsTelaCheia"',
+            'id="pdvClienteMemoriaBox"',
+            'id="btnPdvRepetirUltimoPedido"',
+            'id="pdvDividirItensBarra"',
+            'id="modalPdvFecharCaixa"',
+            'id="modalPdvTransferirMesa"',
+            'id="modalPdvComandos"',
+            'id="btnPdvAbrirComandos"',
+        ]) {
+            assert.ok(pdvHtml.includes(idToken), `html/pdv.html deve conter ${idToken}`)
+        }
+
+        // Anti-AI Slop & Segurança estrutural
+        assert.equal(/\sstyle\s*=\s*["']/.test(pdvHtml), false, 'html/pdv.html não pode conter style= inline')
+        assert.equal(/\.innerHTML\b|\.outerHTML\b|createElementNS\b|window\.confirm\b/.test(pdvJs), false, 'js/pdv.js não pode usar innerHTML/outerHTML/createElementNS/window.confirm')
+        for (const forbiddenEmoji of ['✨', '🚀', '🔥', '💡', '🎉', '⭐']) {
+            assert.equal(pdvHtml.includes(forbiddenEmoji), false, `html/pdv.html não pode conter emoji decorativo ${forbiddenEmoji}`)
+        }
+        assert.equal(/#6366f1|#8b5cf6/i.test(pdvCss), false, 'css/pdv.css não pode usar paleta roxa/indigo de AI Slop')
+        assert.ok(pdvCss.includes('.kds-board'), 'css/pdv.css deve estilizar .kds-board')
+        assert.ok(pdvCss.includes('.is-kds-fullscreen'), 'css/pdv.css deve suportar .is-kds-fullscreen')
+        assert.ok(pdvCss.includes('html[data-theme="light"] .kds-card'), 'css/pdv.css deve cobrir tema claro no KDS')
+        assert.ok(pdvCss.includes('@media (prefers-reduced-motion: reduce)'), 'css/pdv.css deve preservar prefers-reduced-motion')
+        assert.ok(pdvJs.includes("'menu.updated'"), 'js/pdv.js deve assinar evento SSE menu.updated')
+        assert.ok(
+            apiJs.includes('A mesa de destino já está ocupada. Confirme a junção das mesas para continuar.'),
+            'js/api.js deve aprovar mensagem amigável 409 de junção de mesas'
+        )
+    })
+
+    it('REG-080: peças unitárias no PDV sobrevivem a falha/fallback (/units -> /menu/pecas), aparecem logo após Todas com contador e subfiltros, buscam sem acento entre categorias e preservam flex-shrink no popover', async () => {
+        // 1. Auditoria estática do CSS do popover de produtos (evita colapso flexbox da lista)
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const extrairBlocoCss = (seletor) => {
+            const idx = pdvCss.indexOf(`${seletor} {`)
+            assert.ok(idx >= 0, `css/pdv.css deve definir o seletor ${seletor}`)
+            const fim = pdvCss.indexOf('}', idx)
+            return pdvCss.slice(idx, fim + 1)
+        }
+        assert.match(
+            extrairBlocoCss('.products-popover__bar'),
+            /flex-shrink\s*:\s*0/,
+            '.products-popover__bar deve declarar flex-shrink: 0'
+        )
+        assert.match(
+            extrairBlocoCss('.products-popover__cats'),
+            /flex-shrink\s*:\s*0/,
+            '.products-popover__cats deve declarar flex-shrink: 0'
+        )
+        assert.match(
+            extrairBlocoCss('.pdv__dropdown__item'),
+            /flex-shrink\s*:\s*0/,
+            '.pdv__dropdown__item deve declarar flex-shrink: 0'
+        )
+        assert.match(
+            extrairBlocoCss('.products-popover__list'),
+            /min-height\s*:\s*0/,
+            '.products-popover__list deve declarar min-height: 0'
+        )
+
+        const unidadesOriginais = mockServer.state.units.slice()
+        const failUnitsOriginal = mockServer.state.failUnitsCount
+        const failMenuPecasOriginal = mockServer.state.failMenuPecas
+
+        try {
+            const cpfAdmin = gerarCpfValido(80)
+            const adminId = mockServer.state.nextId++
+            mockServer.state.users.push({
+                id: adminId,
+                name: 'Admin REG080',
+                password: 'SenhaAdminReg80!',
+                cpf: cpfAdmin,
+                phone: '27988808080',
+                address: 'Rua Reg, 80',
+                role: 'admin',
+            })
+            const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+            mockServer.state.units = [
+                { id: 901, name: 'Sushi Salmão', category: 'Sushi', price: 4.5 },
+                { id: 902, name: 'Joy Alho-Poró', category: 'Joy', price: 5.0 },
+                { id: 903, name: 'Hot Salmão', category: 'Hot', price: 2.5, quantity_step: 5 },
+            ]
+            // Boot falha em /units (1a tentativa) e /menu/pecas; ao abrir Produtos (F3), /units falha de novo (2a tentativa) e cai no fallback /menu/pecas
+            mockServer.state.failUnitsCount = 2
+            mockServer.state.failMenuPecas = true
+
+            const pdvPage = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG080' }) },
+            })
+            await pdvPage.flushAsync(140)
+
+            // Libera o fallback /menu/pecas antes de abrir Produtos (F3)
+            mockServer.state.failMenuPecas = false
+
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvPage.flushAsync(140)
+
+            const catBotoes = pdvPage.document.querySelectorAll('#pdvCategorias button')
+            assert.ok(catBotoes.length >= 2, 'Deve renderizar categorias no popover de produtos')
+            assert.equal(catBotoes[0].textContent.trim(), 'Todas')
+            assert.ok(
+                catBotoes[1].textContent.includes('Monte seu Combo (Peças') && catBotoes[1].textContent.includes('3'),
+                `Pílula no índice 1 deve ser "Monte seu Combo (Peças" com contagem 3, recebido: "${catBotoes[1].textContent}"`
+            )
+
+            // Seleciona uma categoria normal de cardápio (nem Todas nem Monte seu Combo) e busca peças sem acento entre categorias
+            const btnCategoriaComum = catBotoes.find(
+                (b) =>
+                    b.textContent.trim() !== 'Todas' &&
+                    !b.textContent.includes('Monte seu Combo') &&
+                    !b.textContent.includes('Molhos e Adicionais')
+            )
+            assert.ok(btnCategoriaComum, 'Deve existir ao menos uma categoria de cardápio regular')
+            await btnCategoriaComum.click()
+            await pdvPage.flushAsync(30)
+
+            for (const [termo, esperado] of [
+                ['salmao', 'Sushi Salmão'],
+                ['alho-poro', 'Joy Alho-Poró'],
+                ['peca', 'Hot Salmão'],
+            ]) {
+                await pdvPage.setInput('#pdvBuscaItem', termo)
+                await pdvPage.flushAsync(30)
+                const itensBusca = pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')
+                assert.ok(
+                    itensBusca.some((el) => el.textContent.includes(esperado)),
+                    `Busca "${termo}" deve exibir "${esperado}" mesmo com outra categoria ativa`
+                )
+            }
+
+            // Limpa busca, abre Monte seu Combo (Peças) e valida subcategorias (Todas, Sushi, Joy, Hot)
+            await pdvPage.setInput('#pdvBuscaItem', '')
+            await pdvPage.flushAsync(30)
+            const btnPecas = pdvPage.document.querySelectorAll('#pdvCategorias button')[1]
+            await btnPecas.click()
+            await pdvPage.flushAsync(30)
+
+            const subcatsBox = pdvPage.document.querySelector('#pdvSubcategoriasPecas')
+            assert.ok(subcatsBox, 'Deve existir #pdvSubcategoriasPecas no popover')
+            assert.equal(subcatsBox.hidden, false, '#pdvSubcategoriasPecas deve ficar visível em Monte seu Combo (Peças)')
+            const subcatBotoes = pdvPage.document.querySelectorAll('#pdvSubcategoriasPecas button')
+            const subcatRotulos = subcatBotoes.map((b) => b.textContent.trim())
+            for (const sub of ['Todas', 'Sushi', 'Joy', 'Hot']) {
+                assert.ok(subcatRotulos.includes(sub), `Subfiltro "${sub}" deve aparecer em #pdvSubcategoriasPecas`)
+            }
+
+            const btnHot = subcatBotoes.find((b) => b.textContent.trim() === 'Hot')
+            await btnHot.click()
+            await pdvPage.flushAsync(30)
+            const itensHot = pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')
+            assert.equal(itensHot.length, 1, 'Subfiltro Hot deve exibir exatamente 1 peça Hot')
+            assert.ok(itensHot[0].textContent.includes('Hot Salmão'))
+
+            // Clica na peça Hot, valida passo 5 e adiciona na comanda sem usar innerHTML
+            await itensHot[0].click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvItemQtd').textContent.trim(), '5', 'Peça Hot deve iniciar com quantidade 5')
+            await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+            await pdvPage.flushAsync(30)
+            assert.ok(
+                pdvPage.document.querySelector('#pdvListaComanda').textContent.includes('Hot Salmão'),
+                'Hot Salmão deve ser adicionado à comanda'
+            )
+            assert.equal(pdvPage.document.querySelector('#pdvCategorias')._innerHTMLWrites, 0, '#pdvCategorias não pode usar innerHTML')
+            assert.equal(pdvPage.document.querySelector('#pdvSubcategoriasPecas')._innerHTMLWrites, 0, '#pdvSubcategoriasPecas não pode usar innerHTML')
+            assert.equal(pdvPage.document.querySelector('#pdvDropdownItens')._innerHTMLWrites, 0, '#pdvDropdownItens não pode usar innerHTML')
+            assert.equal(pdvPage.document.querySelector('#pdvListaComanda')._innerHTMLWrites, 0, '#pdvListaComanda não pode usar innerHTML')
+
+            // Estado vazio acionável quando ambos endpoints (/units e /menu/pecas) falham
+            mockServer.state.failUnitsCount = 5
+            mockServer.state.failMenuPecas = true
+
+            const pdvOfflinePage = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG080' }) },
+            })
+            await pdvOfflinePage.flushAsync(140)
+            await pdvOfflinePage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvOfflinePage.flushAsync(40)
+            await pdvOfflinePage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvOfflinePage.flushAsync(120)
+
+            const btnPecasOffline = pdvOfflinePage.document
+                .querySelectorAll('#pdvCategorias button')
+                .find((b) => b.textContent.includes('Monte seu Combo'))
+            assert.ok(btnPecasOffline, 'Categoria Monte seu Combo (Peças) deve existir mesmo offline')
+            await btnPecasOffline.click()
+            await pdvOfflinePage.flushAsync(40)
+
+            const btnRecarregar = pdvOfflinePage.document.querySelector('#btnPdvRecarregarPecas')
+            assert.ok(btnRecarregar, 'Deve renderizar #btnPdvRecarregarPecas quando não houver peças carregadas')
+            assert.ok(
+                btnRecarregar.textContent.includes('Recarregar peças'),
+                'Botão de recarga deve exibir "Recarregar peças"'
+            )
+
+            // Restaura backend e aciona recarga manual
+            mockServer.state.failUnitsCount = 0
+            mockServer.state.failMenuPecas = false
+            await btnRecarregar.click()
+            await pdvOfflinePage.flushAsync(140)
+
+            const itensRecarregados = pdvOfflinePage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')
+            assert.equal(itensRecarregados.length, 3, 'Após clicar em Recarregar peças, as 3 peças unitárias devem aparecer')
+            assert.equal(pdvOfflinePage.document.querySelector('#pdvDropdownItens')._innerHTMLWrites, 0, 'Recarga de peças não pode usar innerHTML')
+        } finally {
+            mockServer.state.units = unidadesOriginais
+            mockServer.state.failUnitsCount = failUnitsOriginal
+            mockServer.state.failMenuPecas = failMenuPecasOriginal
+        }
+    })
 })

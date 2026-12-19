@@ -6647,4 +6647,601 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             pdvPage.closeEventSources()
         }
     })
+
+    it('T-FE-36: KDS (Monitor da Cozinha + Resumo da Bancada + Tela Cheia) e Paleta Ctrl+K (Modo 86 + Status da Loja + Salto para Mesa)', async () => {
+        const cpfAdmin = gerarCpfValido(76)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin PDV Pro 36',
+            password: 'SenhaAdmin36!',
+            cpf: cpfAdmin,
+            phone: '27999007636',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Marina KDS',
+            password: null,
+            cpf: null,
+            phone: '27999001136',
+            role: 'user',
+        })
+
+        const itemCombo = mockServer.state.menuItems[0]
+        const itemYaki = mockServer.state.menuItems[1] || mockServer.state.menuItems[0]
+        itemCombo.stock = 12
+        itemYaki.stock = 10
+        mockServer.state.storeOpen = true
+        mockServer.state.orders.length = 0
+
+        const agoraIso = new Date().toISOString()
+        const ordPendId = mockServer.state.nextOrderId++
+        const ordPrepDelId = mockServer.state.nextOrderId++
+        const ordPrepMesaId = mockServer.state.nextOrderId++
+        const ordRotaId = mockServer.state.nextOrderId++
+
+        mockServer.state.orders.push(
+            {
+                id: ordPendId,
+                customer_id: cliId,
+                order_items_id: itemCombo.id,
+                total_amount: Number(itemCombo.price || 50) * 2,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'delivery',
+                status: 'Pendente',
+                origin: 'site',
+                payment_method: 'Pix',
+                paid: false,
+                notes: 'Sem cebolinha',
+                order_date: agoraIso,
+                order_items: [
+                    {
+                        id: 1,
+                        menu_item_id: itemCombo.id,
+                        quantity: 2,
+                        unit_price: Number(itemCombo.price || 50),
+                        subtotal: Number(itemCombo.price || 50) * 2,
+                        notes: 'Molhos separados',
+                        menuItem: { id: itemCombo.id, name: itemCombo.name, price: itemCombo.price, category: itemCombo.category },
+                    },
+                ],
+                unit_items: [],
+            },
+            {
+                id: ordPrepDelId,
+                customer_id: cliId,
+                order_items_id: itemCombo.id,
+                total_amount: Number(itemCombo.price || 50),
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'delivery',
+                status: 'Em preparo',
+                origin: 'pdv',
+                payment_method: 'Dinheiro',
+                paid: true,
+                notes: '',
+                order_date: agoraIso,
+                order_items: [
+                    {
+                        id: 2,
+                        menu_item_id: itemCombo.id,
+                        quantity: 1,
+                        unit_price: Number(itemCombo.price || 50),
+                        subtotal: Number(itemCombo.price || 50),
+                        menuItem: { id: itemCombo.id, name: itemCombo.name, price: itemCombo.price, category: itemCombo.category },
+                    },
+                ],
+                unit_items: [],
+            },
+            {
+                id: ordPrepMesaId,
+                customer_id: cliId,
+                order_items_id: itemYaki.id,
+                total_amount: Number(itemYaki.price || 35),
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'dine_in',
+                table_number: '3',
+                status: 'Em preparo',
+                origin: 'table_qr',
+                payment_method: 'Não confirmada',
+                paid: false,
+                notes: '',
+                order_date: agoraIso,
+                order_items: [
+                    {
+                        id: 3,
+                        menu_item_id: itemYaki.id,
+                        quantity: 1,
+                        unit_price: Number(itemYaki.price || 35),
+                        subtotal: Number(itemYaki.price || 35),
+                        menuItem: { id: itemYaki.id, name: itemYaki.name, price: itemYaki.price, category: itemYaki.category },
+                    },
+                ],
+                unit_items: [],
+            },
+            {
+                id: ordRotaId,
+                customer_id: cliId,
+                order_items_id: itemYaki.id,
+                total_amount: Number(itemYaki.price || 35),
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'delivery',
+                status: 'Saiu para entrega',
+                origin: 'site',
+                payment_method: 'Pix',
+                paid: true,
+                notes: '',
+                order_date: agoraIso,
+                order_items: [
+                    {
+                        id: 4,
+                        menu_item_id: itemYaki.id,
+                        quantity: 1,
+                        unit_price: Number(itemYaki.price || 35),
+                        subtotal: Number(itemYaki.price || 35),
+                        menuItem: { id: itemYaki.id, name: itemYaki.name, price: itemYaki.price, category: itemYaki.category },
+                    },
+                ],
+                unit_items: [],
+            }
+        )
+
+        const rascunhoLocal = [
+            {
+                draft_id: 'draft_kds_ignorado_1',
+                draft_seq: 1,
+                created_at: agoraIso,
+                updated_at: agoraIso,
+                order_type: 'delivery',
+                items: [{ tipo: 'menu', id: itemCombo.id, name: itemCombo.name, price: Number(itemCombo.price || 50), quantity: 1 }],
+            },
+        ]
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: {
+                shima_usuario: JSON.stringify({ id: adminId, name: 'Admin PDV Pro 36' }),
+                shima_pdv_rascunhos: JSON.stringify(rascunhoLocal),
+            },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${ordPendId}"]`)),
+                { timeoutMs: 3000 }
+            )
+
+            // 1) Abrir KDS no Ribbon
+            const btnNavKds = pdvPage.document.querySelector('#btnNavPdvKds')
+            assert.ok(btnNavKds, 'Ribbon do PDV deve possuir aba Cozinha / KDS (#btnNavPdvKds)')
+            await btnNavKds.click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvViewKds')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+
+            // Rascunho local NÃO aparece no KDS
+            const kdsTexto = pdvPage.document.querySelector('#pdvViewKds').textContent
+            assert.equal(kdsTexto.includes('Rascunho #1'), false, 'Rascunhos locais não devem aparecer no KDS')
+
+            // Colunas corretas
+            assert.ok(pdvPage.document.querySelector(`#pdvKdsColNovos [data-order-id="${ordPendId}"]`), 'Pedido pendente deve aparecer em Novos')
+            assert.ok(pdvPage.document.querySelector(`#pdvKdsColPreparo [data-order-id="${ordPrepDelId}"]`), 'Delivery em preparo deve aparecer em Em Preparo')
+            assert.ok(pdvPage.document.querySelector(`#pdvKdsColPreparo [data-order-id="${ordPrepMesaId}"]`), 'Mesa em preparo deve aparecer em Em Preparo')
+            assert.ok(pdvPage.document.querySelector(`#pdvKdsColRota [data-order-id="${ordRotaId}"]`), 'Pedido em rota deve aparecer em Em Rota')
+
+            // Resumo da Bancada soma Coluna 1 + Coluna 2 (2 + 1 = 3x itemCombo; 1x itemYaki)
+            const bancadaTexto = pdvPage.document.querySelector('#pdvKdsBancadaLista').textContent
+            assert.ok(bancadaTexto.includes(`3× ${itemCombo.name}`), `Bancada deve somar 3x ${itemCombo.name}, veio: ${bancadaTexto}`)
+            assert.ok(bancadaTexto.includes(`1× ${itemYaki.name}`), `Bancada deve listar 1x ${itemYaki.name}`)
+
+            // Clicar no chip da bancada destaca tickets contendo o item
+            const primeiroChip = pdvPage.document.querySelector('#pdvKdsBancadaLista .kds-bancada-chip')
+            assert.ok(primeiroChip)
+            await primeiroChip.click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#btnPdvKdsLimparFiltroBancada').hidden, false)
+            await pdvPage.document.querySelector('#btnPdvKdsLimparFiltroBancada').click()
+            await pdvPage.flushAsync(30)
+
+            // Ações de 1 clique no KDS: Iniciar Preparo
+            await pdvPage.document.querySelector(`#pdvKdsColNovos [data-order-id="${ordPendId}"] .btn-kds-avancar`).click()
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector(`#pdvKdsColPreparo [data-order-id="${ordPendId}"]`)),
+                { timeoutMs: 2500 }
+            )
+
+            // Despachar delivery
+            await pdvPage.document.querySelector(`#pdvKdsColPreparo [data-order-id="${ordPrepDelId}"] .btn-kds-avancar`).click()
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector(`#pdvKdsColRota [data-order-id="${ordPrepDelId}"]`)),
+                { timeoutMs: 2500 }
+            )
+
+            // Pronto / Entregar mesa mantém paid: false!
+            await pdvPage.document.querySelector(`#pdvKdsColPreparo [data-order-id="${ordPrepMesaId}"] .btn-kds-avancar`).click()
+            await pdvPage.waitFor(
+                () => !pdvPage.document.querySelector(`#pdvKdsColPreparo [data-order-id="${ordPrepMesaId}"]`),
+                { timeoutMs: 2500 }
+            )
+            const mesaServer = mockServer.state.orders.find((o) => o.id === ordPrepMesaId)
+            assert.equal(mesaServer.status, 'Entregue')
+            assert.equal(mesaServer.paid, false, 'Pronto / Entregar na mesa no KDS não deve marcar paid: true')
+
+            // Confirmar entrega em Em Rota
+            await pdvPage.document.querySelector(`#pdvKdsColRota [data-order-id="${ordRotaId}"] .btn-kds-avancar`).click()
+            await pdvPage.waitFor(
+                () => !pdvPage.document.querySelector(`#pdvKdsColRota [data-order-id="${ordRotaId}"]`),
+                { timeoutMs: 2500 }
+            )
+
+            // Tela Cheia Cozinha + ESC restaura topbar antes de sair do KDS
+            await pdvPage.document.querySelector('#btnPdvKdsTelaCheia').click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvApp').classList.contains('is-kds-fullscreen'), true)
+            assert.equal(pdvPage.document.querySelector('#pdvTopbar').hidden, true)
+            await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape', target: pdvPage.document.body })
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvApp').classList.contains('is-kds-fullscreen'), false)
+            assert.equal(pdvPage.document.querySelector('#pdvTopbar').hidden, false)
+
+            // 2) Paleta Ctrl+K: Modo 86 (esgotar / repor) + Fechar Loja em 2 passos + salto para mesa
+            await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'k', ctrlKey: true, target: pdvPage.document.body })
+            await pdvPage.flushAsync(40)
+            assert.equal(pdvPage.document.querySelector('#modalPdvComandos').open, true, 'Ctrl+K deve abrir #modalPdvComandos')
+
+            // Filtrar prato e esgotar (86)
+            await pdvPage.setInput('#pdvComandosBusca', itemCombo.name)
+            await pdvPage.flushAsync(40)
+            const btn86 = pdvPage.document.querySelector(`#pdvComandosLista .btn-cmd-86[data-menu-id="${itemCombo.id}"]`)
+            assert.ok(btn86, 'Paleta deve exibir botão de estoque 86 para o prato buscado')
+            await btn86.click()
+            await pdvPage.waitFor(() => Number(itemCombo.stock) === 0, { timeoutMs: 2500 })
+
+            // Repor (10)
+            const btnRepor = pdvPage.document.querySelector(`#pdvComandosLista .btn-cmd-86[data-menu-id="${itemCombo.id}"]`)
+            assert.ok(btnRepor && btnRepor.textContent.includes('Repor'))
+            await btnRepor.click()
+            await pdvPage.waitFor(() => Number(itemCombo.stock) === 10, { timeoutMs: 2500 })
+
+            // Fechar Loja em 2 passos inline (sem window.confirm)
+            await pdvPage.setInput('#pdvComandosBusca', 'loja')
+            await pdvPage.flushAsync(40)
+            const btnToggleLoja = pdvPage.document.querySelector('#pdvComandosLista .btn-cmd-loja')
+            assert.ok(btnToggleLoja)
+            await btnToggleLoja.click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvComandosLojaConfirm').hidden, false, 'Alterar status da loja deve exigir confirmação inline em 2 passos')
+            assert.equal(mockServer.state.storeOpen, true, '1º clique ainda não deve fechar a loja')
+            await pdvPage.document.querySelector('#btnPdvComandosLojaConfirmar').click()
+            await pdvPage.waitFor(() => mockServer.state.storeOpen === false, { timeoutMs: 2500 })
+            mockServer.state.storeOpen = true
+        } finally {
+            pdvPage.closeEventSources()
+        }
+    })
+
+    it('T-FE-37: Memória do Cliente (Repetir último pedido), Dividir Conta por Itens, Transferir/Juntar Mesas e Fechamento de Caixa com Conferência', async () => {
+        const cpfAdmin = gerarCpfValido(77)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin PDV Pro 37',
+            password: 'SenhaAdmin37!',
+            cpf: cpfAdmin,
+            phone: '27999007737',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const cliRecId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliRecId,
+            name: 'Carlos Recorrente',
+            password: null,
+            cpf: null,
+            phone: '27999004437',
+            role: 'user',
+        })
+
+        const itemDisp = mockServer.state.menuItems[0]
+        const itemEsg = mockServer.state.menuItems[1] || mockServer.state.menuItems[0]
+        itemDisp.price = 50
+        itemDisp.stock = 15
+        itemEsg.price = 30
+        itemEsg.stock = 0
+
+        mockServer.state.orders.length = 0
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.tableCount = 10
+
+        const regId = mockServer.state.nextCashRegisterId++
+        mockServer.state.cashRegisters.push({
+            id: regId,
+            status: 'open',
+            initial_balance: 100,
+            opened_by_name: 'Admin PDV Pro 37',
+            opened_at: new Date().toISOString(),
+            notes: 'Abertura teste 37',
+        })
+        mockServer.state.cashMovements.push(
+            {
+                id: mockServer.state.nextCashMovementId++,
+                cash_register_id: regId,
+                order_id: null,
+                type: 'initial',
+                direction: 'in',
+                amount: 100,
+                payment_method: 'Dinheiro',
+                description: 'SALDO INICIAL',
+                is_reversed: false,
+                createdAt: new Date().toISOString(),
+            },
+            {
+                id: mockServer.state.nextCashMovementId++,
+                cash_register_id: regId,
+                order_id: null,
+                type: 'supply',
+                direction: 'in',
+                amount: 50,
+                payment_method: 'Dinheiro',
+                description: 'Reforço troco',
+                is_reversed: false,
+                createdAt: new Date().toISOString(),
+            }
+        )
+
+        const agoraIso = new Date().toISOString()
+        // Pedido anterior do Carlos Recorrente (1 disponível + 1 esgotado)
+        const ordHistId = mockServer.state.nextOrderId++
+        const ordMesa1Id = mockServer.state.nextOrderId++
+        const ordMesa3Id = mockServer.state.nextOrderId++
+
+        mockServer.state.orders.push(
+            {
+                id: ordHistId,
+                customer_id: cliRecId,
+                order_items_id: itemDisp.id,
+                total_amount: 130,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'pickup',
+                status: 'Entregue',
+                origin: 'pdv',
+                payment_method: 'Pix',
+                paid: true,
+                order_date: agoraIso,
+                order_items: [
+                    {
+                        id: 11,
+                        menu_item_id: itemDisp.id,
+                        quantity: 2,
+                        unit_price: 50,
+                        subtotal: 100,
+                        notes: 'Sem gengibre',
+                        menuItem: { id: itemDisp.id, name: itemDisp.name, price: 50, category: itemDisp.category },
+                    },
+                    {
+                        id: 12,
+                        menu_item_id: itemEsg.id,
+                        quantity: 1,
+                        unit_price: 30,
+                        subtotal: 30,
+                        notes: '',
+                        menuItem: { id: itemEsg.id, name: itemEsg.name, price: 30, category: itemEsg.category },
+                    },
+                ],
+                unit_items: [],
+            },
+            {
+                id: ordMesa1Id,
+                customer_id: adminId,
+                order_items_id: itemDisp.id,
+                total_amount: 50,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'dine_in',
+                table_number: '1',
+                status: 'Em preparo',
+                origin: 'pdv',
+                payment_method: 'Não confirmada',
+                paid: false,
+                order_date: agoraIso,
+                order_items: [
+                    {
+                        id: 13,
+                        menu_item_id: itemDisp.id,
+                        quantity: 1,
+                        unit_price: 50,
+                        subtotal: 50,
+                        menuItem: { id: itemDisp.id, name: itemDisp.name, price: 50, category: itemDisp.category },
+                    },
+                ],
+                unit_items: [],
+            },
+            {
+                id: ordMesa3Id,
+                customer_id: adminId,
+                order_items_id: itemDisp.id,
+                total_amount: 50,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'dine_in',
+                table_number: '3',
+                status: 'Em preparo',
+                origin: 'pdv',
+                payment_method: 'Não confirmada',
+                paid: false,
+                order_date: agoraIso,
+                order_items: [
+                    {
+                        id: 14,
+                        menu_item_id: itemDisp.id,
+                        quantity: 1,
+                        unit_price: 50,
+                        subtotal: 50,
+                        menuItem: { id: itemDisp.id, name: itemDisp.name, price: 50, category: itemDisp.category },
+                    },
+                ],
+                unit_items: [],
+            }
+        )
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin PDV Pro 37' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#btnPdvCaixaStatusPill')?.textContent.includes('Caixa Aberto'),
+                { timeoutMs: 3000 }
+            )
+
+            // 1) Memória do Cliente: abrir comanda, buscar Carlos Recorrente e clicar em Repetir último pedido
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.setInput('#pdvModalidade', 'pickup', 'change')
+            await pdvPage.setInput('#pdvBuscaCliente', 'Carlos Recorrente')
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelectorAll('#pdvResultadosCliente button').length > 0,
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.document.querySelector('#pdvResultadosCliente button').click()
+
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvClienteMemoriaBox')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+            assert.ok(pdvPage.document.querySelector('#pdvClienteMemoriaResumo').textContent.includes('pedido'))
+
+            await pdvPage.document.querySelector('#btnPdvRepetirUltimoPedido').click()
+            await pdvPage.flushAsync(40)
+            // Deve ter carregado apenas o itemDisp (qtd 2 = R$ 100) e avisado sobre itemEsg pulado
+            assert.ok(pdvPage.document.querySelector('#pdvListaComanda').textContent.includes(itemDisp.name))
+            assert.ok(pdvPage.document.querySelector('#mensagemPdv').textContent.includes(itemEsg.name))
+
+            // Clicar novamente com comanda preenchida mostra confirmação inline Substituir / Somar
+            await pdvPage.document.querySelector('#btnPdvRepetirUltimoPedido').click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvRepetirConfirmacao').hidden, false)
+            await pdvPage.document.querySelector('#btnPdvRepetirSubstituir').click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvRepetirConfirmacao').hidden, true)
+
+            // 2) Dividir Conta por Itens ("Quem comeu o quê") com desconto proporcional (10% sobre R$ 100 = R$ 90 -> 1 de 2 unidades = R$ 45,00)
+            await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.setInput('#pdvDescontoTipo', 'percent', 'change')
+            await pdvPage.setInput('#pdvDescontoValor', '10')
+            await pdvPage.document.querySelector('#btnPdvAplicarDesconto').click()
+            await pdvPage.flushAsync(30)
+
+            await pdvPage.document.querySelector('#btnPdvSelecionarDividir').click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvDividirItensBarra').hidden, false)
+
+            const checkItem = pdvPage.document.querySelector('#pdvPagamentoResumoItens .split-item-check')
+            assert.ok(checkItem, 'Modo divisão por itens deve renderizar checkboxes de itens')
+            checkItem.checked = true
+            await checkItem.dispatchEvent({ type: 'change', target: checkItem })
+            await pdvPage.flushAsync(30)
+            // Por padrão seleciona 1 unidade (ou decrementa para 1 se vier total)
+            const btnMenosSplit = pdvPage.document.querySelector('#pdvPagamentoResumoItens .btn-split-qty-menos')
+            if (btnMenosSplit && !btnMenosSplit.disabled) {
+                await btnMenosSplit.click()
+                await pdvPage.flushAsync(20)
+            }
+            assert.ok(
+                pdvPage.document.querySelector('#pdvDividirItensResumo').textContent.includes('45,00'),
+                `Parcela de 1 de 2 itens com 10% desconto deve dar R$ 45,00, veio: ${pdvPage.document.querySelector('#pdvDividirItensResumo').textContent}`
+            )
+            await pdvPage.document.querySelector('#btnPdvDividirLancar').click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvSubmodalPagamento').hidden, false)
+            assert.equal(pdvPage.document.querySelector('#pdvSubmodalValor').value, '45,00')
+            await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+            await pdvPage.flushAsync(30)
+            assert.ok(pdvPage.document.querySelector('#pdvPagamentoFalta').textContent.includes('45,00'))
+            assert.ok(pdvPage.document.querySelector('#pdvPagamentoResumoItens').textContent.includes('Alocado'))
+
+            // Fecha modal pagamento e volta aos pedidos
+            await pdvPage.document.querySelector('#btnPdvPagamentoVoltar').click()
+            await pdvPage.flushAsync(30)
+            await pdvPage.document.querySelector('#btnVoltarComandaTopo').click()
+            await pdvPage.flushAsync(40)
+
+            // 3) Transferir e Juntar Mesas no Mapa de Mesas
+            await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector('.mesa-card[data-mesa="1"] .btn-transferir-mesa')),
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.document.querySelector('.mesa-card[data-mesa="1"] .btn-transferir-mesa').click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#modalPdvTransferirMesa').open, true)
+            // Destino livre Mesa 2
+            await pdvPage.setInput('#pdvTransferirMesaDestino', '2', 'change')
+            assert.equal(pdvPage.document.querySelector('#pdvTransferirMesaAlertaJuncao').hidden, true)
+            await pdvPage.document.querySelector('#btnPdvTransferirMesaConfirmar').click()
+            await pdvPage.waitFor(
+                () => Boolean(pdvPage.document.querySelector('.mesa-card[data-mesa="2"] .btn-transferir-mesa')),
+                { timeoutMs: 2500 }
+            )
+            assert.equal(String(mockServer.state.orders.find((o) => o.id === ordMesa1Id).table_number), '2')
+
+            // Agora juntar Mesa 2 na Mesa 3 ocupada
+            await pdvPage.document.querySelector('.mesa-card[data-mesa="2"] .btn-transferir-mesa').click()
+            await pdvPage.flushAsync(30)
+            await pdvPage.setInput('#pdvTransferirMesaDestino', '3', 'change')
+            assert.equal(pdvPage.document.querySelector('#pdvTransferirMesaAlertaJuncao').hidden, false, 'Mesa destino ocupada deve exibir alerta de junção')
+            assert.ok(pdvPage.document.querySelector('#btnPdvTransferirMesaConfirmar').textContent.includes('Junção'))
+            await pdvPage.document.querySelector('#btnPdvTransferirMesaConfirmar').click()
+            await pdvPage.waitFor(
+                () => String(mockServer.state.orders.find((o) => o.id === ordMesa1Id).table_number) === '3',
+                { timeoutMs: 2500 }
+            )
+
+            // 4) Fechamento de Caixa com Conferência de Gaveta (esperado R$ 150,00 vs contado R$ 145,00 -> Falta -R$ 5,00)
+            await pdvPage.document.querySelector('#btnNavPdvCaixa').click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#btnPdvFecharCaixaF3')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.document.querySelector('#btnPdvFecharCaixaF3').click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#modalPdvFecharCaixa').open, true, 'Fechar Caixa deve abrir modal de conferência de gaveta')
+
+            await pdvPage.setInput('#modalPdvFecharCaixa input[data-cedula="100"]', '1')
+            await pdvPage.setInput('#modalPdvFecharCaixa input[data-cedula="20"]', '2')
+            await pdvPage.setInput('#modalPdvFecharCaixa input[data-cedula="5"]', '1')
+            await pdvPage.setInput('#pdvFecharCaixaObs', 'Turno noite')
+            await pdvPage.flushAsync(30)
+
+            assert.equal(pdvPage.document.querySelector('#pdvFecharCaixaContado').value, '145,00')
+            assert.ok(pdvPage.document.querySelector('#pdvFecharCaixaDiferenca').textContent.includes('Falta'))
+            assert.ok(pdvPage.document.querySelector('#pdvFecharCaixaDiferenca').textContent.includes('5,00'))
+
+            await pdvPage.document.querySelector('#btnPdvFecharCaixaConfirmar').click()
+            await pdvPage.waitFor(
+                () => mockServer.state.cashRegisters.find((r) => r.id === regId)?.status === 'closed',
+                { timeoutMs: 2500 }
+            )
+            const regFechado = mockServer.state.cashRegisters.find((r) => r.id === regId)
+            assert.ok(String(regFechado.notes || '').includes('Turno noite'))
+            assert.ok(String(regFechado.notes || '').includes('Conferência:'))
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            itemEsg.stock = 10
+            pdvPage.closeEventSources()
+        }
+    })
 })

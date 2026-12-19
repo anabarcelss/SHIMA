@@ -1543,6 +1543,11 @@ async function createMockBackendServer(initialOptions = {}) {
                         return
                     }
                     state.menuItems[idx] = { ...state.menuItems[idx], ...body }
+                    emitSseEvent('menu.updated', {
+                        menuItemId: menuId,
+                        stock: Number(state.menuItems[idx].stock || 0),
+                        action: 'updated',
+                    })
                     sendJson(res, 200, { msg: 'Alterado com sucesso', update: true })
                     return
                 }
@@ -1705,10 +1710,19 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
             }
 
-            // /units e /units/:id
-            if (cleanPath === '/units') {
+            // /units, /menu/pecas e /units/:id
+            if (cleanPath === '/units' || cleanPath === '/menu/pecas') {
                 if (req.method === 'GET') {
-                    const parsedUrl = new URL(req.url || '/units', 'http://localhost')
+                    if (cleanPath === '/units' && Number(state.failUnitsCount || 0) > 0) {
+                        state.failUnitsCount = Number(state.failUnitsCount) - 1
+                        sendJson(res, 503, { msg: 'Serviço de peças temporariamente indisponível', status: 503 })
+                        return
+                    }
+                    if (cleanPath === '/menu/pecas' && state.failMenuPecas) {
+                        sendJson(res, 503, { msg: 'Fallback de peças temporariamente indisponível', status: 503 })
+                        return
+                    }
+                    const parsedUrl = new URL(req.url || cleanPath, 'http://localhost')
                     const includePaused = parsedUrl.searchParams.get('include_paused') === 'true'
                     const listUnits = []
                     for (const unit of state.units) {
@@ -1724,7 +1738,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     sendJson(res, 200, listUnits)
                     return
                 }
-                if (req.method === 'POST') {
+                if (req.method === 'POST' && cleanPath === '/units') {
                     if (!requireAdmin()) return
                     if (!body || !body.name || !body.category || !body.price) {
                         sendJson(res, 400, { msg: 'Todos os campos obrigatórios (category, name, price) devem ser informados', status: 400 })
@@ -3921,6 +3935,83 @@ async function createMockBackendServer(initialOptions = {}) {
                 return
             }
 
+            const transferMesaMatch = cleanPath.match(/^\/pedidos\/mesa\/(\d+)\/transferir$/)
+            if (transferMesaMatch && req.method === 'POST') {
+                const authUser = requireAdmin()
+                if (!authUser) return
+                const sourceNum = Number(transferMesaMatch[1])
+                const sourceStr = String(sourceNum)
+                const targetNum = Number(body && body.target_table_number)
+                const merge = Boolean(body && body.merge)
+                if (!Number.isInteger(targetNum) || targetNum < 1) {
+                    sendJson(res, 400, { msg: 'Mesa de destino inválida', status: 400 })
+                    return
+                }
+                if (body && body.merge !== undefined && typeof body.merge !== 'boolean') {
+                    sendJson(res, 400, { msg: 'Campo merge deve ser booleano (true ou false)', status: 400 })
+                    return
+                }
+                if (sourceNum === targetNum) {
+                    sendJson(res, 400, { msg: 'A mesa de destino deve ser diferente da mesa de origem', status: 400 })
+                    return
+                }
+                const maxTables = Number(state.tableCount || 10)
+                if (targetNum > maxTables) {
+                    sendJson(res, 400, { msg: 'Mesa de destino fora da quantidade configurada para o restaurante', status: 400 })
+                    return
+                }
+                const sourceOrders = state.orders.filter(
+                    (o) =>
+                        o.order_type === 'dine_in' &&
+                        String(o.table_number || '') === sourceStr &&
+                        o.paid === false &&
+                        o.status !== 'Cancelado'
+                )
+                if (sourceOrders.length === 0) {
+                    sendJson(res, 404, { msg: `Nenhum pedido em aberto encontrado para a Mesa ${sourceStr}.`, status: 404 })
+                    return
+                }
+                const targetStr = String(targetNum)
+                const targetOrders = state.orders.filter(
+                    (o) =>
+                        o.order_type === 'dine_in' &&
+                        String(o.table_number || '') === targetStr &&
+                        o.paid === false &&
+                        o.status !== 'Cancelado'
+                )
+                const targetOccupied = targetOrders.length > 0
+                if (targetOccupied && !merge) {
+                    sendJson(res, 409, {
+                        msg: 'A mesa de destino já está ocupada. Confirme a junção das mesas para continuar.',
+                        status: 409,
+                    })
+                    return
+                }
+                const orderIds = []
+                for (const ord of sourceOrders) {
+                    ord.table_number = targetStr
+                    orderIds.push(ord.id)
+                }
+                const merged = targetOccupied && merge
+                emitSseEvent('table.updated', {
+                    table_number: sourceStr,
+                    target_table_number: targetStr,
+                    order_ids: orderIds,
+                    action: merged ? 'merged' : 'transferred',
+                })
+                sendJson(res, 200, {
+                    msg: merged
+                        ? `Mesa ${sourceStr} juntada à Mesa ${targetStr} (${sourceOrders.length} pedido(s)).`
+                        : `Mesa ${sourceStr} transferida para a Mesa ${targetStr} (${sourceOrders.length} pedido(s)).`,
+                    source_table: sourceNum,
+                    target_table: targetNum,
+                    merged,
+                    transferred_count: sourceOrders.length,
+                    order_ids: orderIds,
+                })
+                return
+            }
+
             const closeMesaMatch = cleanPath.match(/^\/pedidos\/mesa\/(\d+)\/fechar$/)
             if (closeMesaMatch && req.method === 'POST') {
                 const authUser = requireAdmin()
@@ -4207,12 +4298,47 @@ async function createMockBackendServer(initialOptions = {}) {
                     sendJson(res, 409, { msg: 'Não há nenhum caixa aberto para fechar.', status: 409 })
                     return
                 }
+                let countedCash = undefined
+                if (body && body.counted_cash !== undefined && body.counted_cash !== null && String(body.counted_cash).trim() !== '') {
+                    const normalized =
+                        typeof body.counted_cash === 'string'
+                            ? body.counted_cash.replace(/R\$/gi, '').replace(/\s+/g, '').replace(',', '.')
+                            : body.counted_cash
+                    const parsed = Number(normalized)
+                    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1000000) {
+                        sendJson(res, 400, { msg: 'Valor contado em dinheiro inválido', status: 400 })
+                        return
+                    }
+                    countedCash = Number(parsed.toFixed(2))
+                }
                 const summary = computeMockCashSummary(openReg)
+                let conference = null
+                let confText = ''
+                if (countedCash !== undefined) {
+                    const expectedCash = Number(Number(summary.cash_balance || 0).toFixed(2))
+                    const diff = Number((countedCash - expectedCash).toFixed(2))
+                    const status = Math.abs(diff) < 0.005 ? 'exact' : diff > 0 ? 'surplus' : 'shortage'
+                    conference = {
+                        expected_cash: expectedCash,
+                        counted_cash: countedCash,
+                        cash_difference: diff,
+                        status,
+                    }
+                    const fmt = (v) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                    const sinal = diff > 0 ? '+' : diff < 0 ? '-' : ''
+                    confText = `Conferência: contado R$ ${fmt(countedCash)} | esperado R$ ${fmt(expectedCash)} | dif. ${sinal}R$ ${fmt(Math.abs(diff))}`
+                }
+                const baseNote = body && typeof body.notes === 'string' ? body.notes.trim() : ''
+                if (confText) {
+                    openReg.notes = (baseNote ? `${baseNote} · ${confText}` : confText).slice(0, 255)
+                } else if (baseNote) {
+                    openReg.notes = baseNote.slice(0, 255)
+                }
                 openReg.status = 'closed'
                 openReg.closed_at = new Date().toISOString()
                 openReg.closing_cash_balance = summary.cash_balance
                 openReg.closing_total_balance = summary.total_balance
-                sendJson(res, 200, { msg: 'Caixa fechado com sucesso.', cashRegister: openReg, summary })
+                sendJson(res, 200, { msg: 'Caixa fechado com sucesso.', cashRegister: openReg, summary, conference })
                 return
             }
 

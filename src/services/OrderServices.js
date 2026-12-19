@@ -542,7 +542,7 @@ class OrderServices extends Services {
         }
 
         const periodBounds = getBrtRangeBounds(startStr, endStr);
-        const [allOrders, storeStatus] = await Promise.all([
+        const [allOrders, storeStatus, closedIfoodMovements] = await Promise.all([
             dataSource[this.model].findAll({
                 include: [
                     {
@@ -554,6 +554,27 @@ class OrderServices extends Services {
                 order: [['id', 'ASC']],
             }),
             storeSettingServices.getStoreStatus(),
+            dataSource.Cash_movement &&
+            dataSource.Cash_register &&
+            typeof dataSource.Cash_movement.findAll === 'function'
+                ? dataSource.Cash_movement.findAll({
+                      where: {
+                          direction: 'in',
+                          is_reversed: false,
+                          payment_method: 'iFood',
+                      },
+                      include: [
+                          {
+                              model: dataSource.Cash_register,
+                              as: 'cashRegister',
+                              required: true,
+                              where: { status: 'closed' },
+                              attributes: ['id', 'opened_at', 'closed_at', 'opened_by_name', 'status'],
+                          },
+                      ],
+                      order: [['id', 'ASC']],
+                  })
+                : Promise.resolve([]),
         ]);
 
         const buildBucketSummary = () => ({
@@ -561,6 +582,11 @@ class OrderServices extends Services {
             confirmed_orders: 0,
             total_revenue: 0,
             confirmed_revenue: 0,
+            ifood_revenue: 0,
+            ifood_entries_count: 0,
+            ifood_registers_count: 0,
+            consolidated_revenue: 0,
+            consolidated_confirmed_revenue: 0,
             total_delivery_fees: 0,
             total_discounts: 0,
             confirmed_discounts: 0,
@@ -761,10 +787,103 @@ class OrderServices extends Services {
                 bucket.confirmed_orders > 0
                     ? roundMoney(bucket.confirmed_revenue / bucket.confirmed_orders)
                     : 0;
+            bucket.consolidated_revenue = roundMoney(
+                Number(bucket.total_revenue || 0) + Number(bucket.ifood_revenue || 0)
+            );
+            bucket.consolidated_confirmed_revenue = roundMoney(
+                Number(bucket.confirmed_revenue || 0) + Number(bucket.ifood_revenue || 0)
+            );
         };
+
+        // Consolida entradas iFood exclusivamente de caixas já fechados (atribuídas à data de fechamento em BRT)
+        const todayIfoodRegisterIds = new Set();
+        const periodIfoodRegisterIds = new Set();
+        const dailyIfoodRegisterSets = new Map();
+        const closedIfoodRegistersMap = new Map();
+
+        for (const rawMov of Array.isArray(closedIfoodMovements) ? closedIfoodMovements : []) {
+            const mov = typeof rawMov?.toJSON === 'function' ? rawMov.toJSON() : rawMov;
+            if (!mov || mov.is_reversed || mov.direction !== 'in') continue;
+            if (String(mov.payment_method || '').trim().toLowerCase() !== 'ifood') continue;
+            const reg = mov.cashRegister || null;
+            if (!reg || reg.status !== 'closed') continue;
+
+            const amt = roundMoney(mov.amount);
+            if (amt <= 0) continue;
+
+            const rawClosedAt = reg.closed_at || mov.createdAt;
+            const closedAtDate = rawClosedAt instanceof Date ? rawClosedAt : new Date(rawClosedAt);
+            if (Number.isNaN(closedAtDate.getTime())) continue;
+
+            const regId = Number(reg.id || mov.cash_register_id || 0);
+
+            if (closedAtDate >= todayBounds.start && closedAtDate <= todayBounds.end) {
+                todaySummary.ifood_revenue = roundMoney(todaySummary.ifood_revenue + amt);
+                todaySummary.ifood_entries_count += 1;
+                if (regId > 0) todayIfoodRegisterIds.add(regId);
+            }
+
+            const inSelectedPeriod =
+                !periodBounds.start ||
+                !periodBounds.end ||
+                (closedAtDate >= periodBounds.start && closedAtDate <= periodBounds.end);
+
+            if (!inSelectedPeriod) continue;
+
+            periodSummary.ifood_revenue = roundMoney(periodSummary.ifood_revenue + amt);
+            periodSummary.ifood_entries_count += 1;
+            if (regId > 0) periodIfoodRegisterIds.add(regId);
+
+            const closedDateBrt = toBrtDateString(closedAtDate);
+            if (closedDateBrt) {
+                let dayBucket = dailyMap.get(closedDateBrt);
+                if (!dayBucket) {
+                    dayBucket = { date_brt: closedDateBrt, ...buildBucketSummary() };
+                    dailyMap.set(closedDateBrt, dayBucket);
+                }
+                dayBucket.ifood_revenue = roundMoney(dayBucket.ifood_revenue + amt);
+                dayBucket.ifood_entries_count += 1;
+                let dayRegSet = dailyIfoodRegisterSets.get(closedDateBrt);
+                if (!dayRegSet) {
+                    dayRegSet = new Set();
+                    dailyIfoodRegisterSets.set(closedDateBrt, dayRegSet);
+                }
+                if (regId > 0) dayRegSet.add(regId);
+                dayBucket.ifood_registers_count = dayRegSet.size;
+            }
+
+            let regSummary = closedIfoodRegistersMap.get(regId);
+            if (!regSummary) {
+                regSummary = {
+                    cash_register_id: regId,
+                    closed_at: closedAtDate.toISOString(),
+                    closed_date_brt: closedDateBrt,
+                    opened_by_name: String(reg.opened_by_name || 'Admin'),
+                    entries_count: 0,
+                    total: 0,
+                    entries: [],
+                };
+                closedIfoodRegistersMap.set(regId, regSummary);
+            }
+            regSummary.entries_count += 1;
+            regSummary.total = roundMoney(regSummary.total + amt);
+            regSummary.entries.push({
+                id: mov.id ? Number(mov.id) : null,
+                description: String(mov.description || 'Repasse iFood'),
+                amount: amt,
+                created_at: mov.createdAt ? new Date(mov.createdAt).toISOString() : closedAtDate.toISOString(),
+            });
+        }
+
+        todaySummary.ifood_registers_count = todayIfoodRegisterIds.size;
+        periodSummary.ifood_registers_count = periodIfoodRegisterIds.size;
 
         finalizeAverages(todaySummary);
         finalizeAverages(periodSummary);
+
+        const closedIfoodRegisters = Array.from(closedIfoodRegistersMap.values()).sort((a, b) =>
+            b.closed_at > a.closed_at ? 1 : b.closed_at < a.closed_at ? -1 : b.cash_register_id - a.cash_register_id
+        );
 
         for (const key of Object.keys(originSummary)) {
             originSummary[key].percentage =
@@ -772,6 +891,18 @@ class OrderServices extends Services {
                     ? Number(((originSummary[key].count / periodSummary.valid_orders) * 100).toFixed(1))
                     : 0;
         }
+        originSummary.ifood = {
+            count: periodSummary.ifood_entries_count,
+            total: periodSummary.ifood_revenue,
+            confirmed_count: periodSummary.ifood_entries_count,
+            confirmed_total: periodSummary.ifood_revenue,
+            registers_count: periodSummary.ifood_registers_count,
+            percentage: 0,
+            revenue_share:
+                periodSummary.consolidated_revenue > 0
+                    ? Number(((periodSummary.ifood_revenue / periodSummary.consolidated_revenue) * 100).toFixed(1))
+                    : 0,
+        };
         for (const key of Object.keys(orderTypeSummary)) {
             orderTypeSummary[key].percentage =
                 periodSummary.valid_orders > 0
@@ -866,6 +997,15 @@ class OrderServices extends Services {
             origins: originSummary,
             order_types: orderTypeSummary,
             daily_sales: dailySales,
+            ifood: {
+                today_total: todaySummary.ifood_revenue,
+                today_entries_count: todaySummary.ifood_entries_count,
+                today_registers_count: todaySummary.ifood_registers_count,
+                period_total: periodSummary.ifood_revenue,
+                period_entries_count: periodSummary.ifood_entries_count,
+                period_registers_count: periodSummary.ifood_registers_count,
+                closed_registers: closedIfoodRegisters,
+            },
         };
     }
 }

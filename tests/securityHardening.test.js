@@ -3928,4 +3928,181 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             watcher.stop();
         }
     });
+
+    it('REG-093: lançamento de entradas iFood no caixa (somente direction="in", sem inflar Dinheiro) e consolidação no Dashboard apenas após fechamento do caixa', async () => {
+        const {
+            ALLOWED_PAYMENT_METHODS,
+            ALLOWED_CASH_MOVEMENT_METHODS,
+            validateCashMovementInput,
+        } = require('../src/middlewares/inputValidator.js');
+        const { computeCashRegisterSummary } = require('../src/services/CashRegisterServices.js');
+        const OrderServices = require('../src/services/OrderServices.js');
+        const StoreSettingServices = require('../src/services/StoreSettingServices.js');
+        const dataSource = require('../src/models');
+
+        // 1) Checkout de pedidos de clientes não expõe iFood; movimentação de caixa permite iFood apenas em entrada
+        assert.equal(ALLOWED_PAYMENT_METHODS.includes('iFood'), false);
+        assert.ok(Array.isArray(ALLOWED_CASH_MOVEMENT_METHODS) && ALLOWED_CASH_MOVEMENT_METHODS.includes('iFood'));
+
+        const runMw = (body) => {
+            const req = { body };
+            let nextErr = null;
+            validateCashMovementInput(req, {}, (err) => {
+                nextErr = err || null;
+            });
+            return { req, err: nextErr };
+        };
+
+        const validIfood = runMw({
+            direction: 'in',
+            amount: '240,50',
+            description: 'Fechamento iFood noite',
+            payment_method: 'ifood',
+        });
+        assert.equal(validIfood.err, null);
+        assert.equal(validIfood.req.body.payment_method, 'iFood');
+        assert.equal(validIfood.req.body.amount, 240.5);
+        assert.equal(validIfood.req.body.direction, 'in');
+
+        const invalidOutIfood = runMw({
+            direction: 'out',
+            amount: 50,
+            description: 'Saída teste',
+            payment_method: 'iFood',
+        });
+        assert.ok(invalidOutIfood.err);
+        assert.equal(invalidOutIfood.err.status, 400);
+        assert.ok(invalidOutIfood.err.message.includes('Valores do iFood só podem ser lançados como entrada no caixa.'));
+
+        // 2) Resumo do caixa isola Somente Dinheiro e soma iFood em TUDO e ifood_total
+        const cashSum = computeCashRegisterSummary(
+            { initial_balance: 100 },
+            [
+                { type: 'initial', direction: 'in', amount: 100, payment_method: 'Dinheiro', is_reversed: false },
+                { type: 'supply', direction: 'in', amount: 240.5, payment_method: 'iFood', is_reversed: false },
+            ]
+        );
+        assert.equal(cashSum.cash_balance, 100);
+        assert.equal(cashSum.total_all_in, 240.5);
+        assert.equal(cashSum.total_balance, 340.5);
+        assert.equal(cashSum.entries_by_method.iFood, 240.5);
+        assert.equal(cashSum.ifood_total, 240.5);
+
+        // 3) Dashboard contabiliza iFood apenas de caixas fechados sem distorcer pedidos/ticket médio
+        const origOrderFindAll = dataSource.Order.findAll;
+        const origMovFindAll = dataSource.Cash_movement.findAll;
+        const origGetStoreStatus = StoreSettingServices.prototype.getStoreStatus;
+        let capturedMovQuery = null;
+
+        const nowRef = new Date('2026-12-19T23:10:00.000-03:00');
+        dataSource.Order.findAll = async () => [
+            {
+                id: 501,
+                status: 'Confirmado',
+                origin: 'site',
+                order_type: 'delivery',
+                payment_method: 'Pix',
+                total_amount: 100,
+                delivery_fee: 10,
+                discount_amount: 0,
+                is_preorder: false,
+                order_date: '2026-12-19T20:00:00.000-03:00',
+                order_items: [],
+            },
+        ];
+        dataSource.Cash_movement.findAll = async (opts) => {
+            capturedMovQuery = opts;
+            return [
+                // Movimento de caixa aberto (defensivo — deve ser ignorado)
+                {
+                    id: 901,
+                    cash_register_id: 70,
+                    direction: 'in',
+                    amount: 999,
+                    payment_method: 'iFood',
+                    description: 'Caixa ainda aberto',
+                    is_reversed: false,
+                    createdAt: '2026-12-19T21:00:00.000-03:00',
+                    cashRegister: {
+                        id: 70,
+                        status: 'open',
+                        opened_at: '2026-12-19T18:30:00.000-03:00',
+                        closed_at: null,
+                        opened_by_name: 'Operador Aberto',
+                    },
+                },
+                // Dois lançamentos em caixa fechado hoje BRT
+                {
+                    id: 902,
+                    cash_register_id: 71,
+                    direction: 'in',
+                    amount: 140,
+                    payment_method: 'iFood',
+                    description: 'iFood turno 1',
+                    is_reversed: false,
+                    createdAt: '2026-12-19T21:30:00.000-03:00',
+                    cashRegister: {
+                        id: 71,
+                        status: 'closed',
+                        opened_at: '2026-12-19T18:30:00.000-03:00',
+                        closed_at: '2026-12-19T23:00:00.000-03:00',
+                        opened_by_name: 'Admin Noite',
+                    },
+                },
+                {
+                    id: 903,
+                    cash_register_id: 71,
+                    direction: 'in',
+                    amount: 100.5,
+                    payment_method: 'iFood',
+                    description: 'iFood turno 2',
+                    is_reversed: false,
+                    createdAt: '2026-12-19T22:45:00.000-03:00',
+                    cashRegister: {
+                        id: 71,
+                        status: 'closed',
+                        opened_at: '2026-12-19T18:30:00.000-03:00',
+                        closed_at: '2026-12-19T23:00:00.000-03:00',
+                        opened_by_name: 'Admin Noite',
+                    },
+                },
+            ];
+        };
+        StoreSettingServices.prototype.getStoreStatus = async () => ({ is_open: false });
+
+        try {
+            const orderServices = new OrderServices();
+            const dash = await orderServices.getDashboardMetrics({ period: 'today', now: nowRef });
+
+            assert.ok(capturedMovQuery && capturedMovQuery.include && capturedMovQuery.include[0].where.status === 'closed');
+            assert.equal(dash.today.total_revenue, 100);
+            assert.equal(dash.today.confirmed_revenue, 100);
+            assert.equal(dash.today.valid_orders, 1);
+            assert.equal(dash.today.average_ticket, 100);
+            assert.equal(dash.today.ifood_revenue, 240.5);
+            assert.equal(dash.today.ifood_entries_count, 2);
+            assert.equal(dash.today.ifood_registers_count, 1);
+            assert.equal(dash.today.consolidated_revenue, 340.5);
+            assert.equal(dash.today.consolidated_confirmed_revenue, 340.5);
+
+            assert.equal(dash.period.ifood_revenue, 240.5);
+            assert.equal(dash.period.consolidated_confirmed_revenue, 340.5);
+            assert.equal(dash.origins.ifood.total, 240.5);
+            assert.equal(dash.origins.ifood.count, 2);
+            assert.equal(dash.origins.ifood.registers_count, 1);
+            assert.equal(dash.ifood.today_total, 240.5);
+            assert.equal(dash.ifood.period_total, 240.5);
+            assert.equal(dash.ifood.closed_registers.length, 1);
+            assert.equal(dash.ifood.closed_registers[0].cash_register_id, 71);
+            assert.equal(dash.ifood.closed_registers[0].total, 240.5);
+            assert.equal(dash.ifood.closed_registers[0].entries.length, 2);
+            assert.equal(dash.daily_sales.length, 1);
+            assert.equal(dash.daily_sales[0].ifood_revenue, 240.5);
+            assert.equal(dash.daily_sales[0].consolidated_confirmed_revenue, 340.5);
+        } finally {
+            dataSource.Order.findAll = origOrderFindAll;
+            dataSource.Cash_movement.findAll = origMovFindAll;
+            StoreSettingServices.prototype.getStoreStatus = origGetStoreStatus;
+        }
+    });
 });

@@ -103,7 +103,11 @@ module.exports = {
                                 direction: { type: 'string', enum: ['in', 'out'] },
                                 amount: { type: 'number', minimum: 0, exclusiveMinimum: true, example: 20 },
                                 description: { type: 'string', maxLength: 255, example: 'Troco extra' },
-                                payment_method: { type: 'string', example: 'Dinheiro' },
+                                payment_method: {
+                                    type: 'string',
+                                    description: 'Forma de pagamento da movimentação. Aceita "iFood" exclusivamente em entradas (direction="in"), sendo consolidada no Dashboard do Admin ao fechar o caixa.',
+                                    example: 'Dinheiro',
+                                },
                             },
                         },
                     },

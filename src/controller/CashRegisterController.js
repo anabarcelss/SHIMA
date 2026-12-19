@@ -95,7 +95,9 @@ class CashRegisterController {
       });
       return res.status(201).json({
         msg: req.body.direction === 'in'
-          ? 'Suprimento lançado no caixa com sucesso.'
+          ? (req.body.payment_method === 'iFood'
+            ? 'Entrada iFood lançada no caixa com sucesso.'
+            : 'Suprimento lançado no caixa com sucesso.')
           : 'Sangria lançada no caixa com sucesso.',
         movement,
         summary: currentState.summary,

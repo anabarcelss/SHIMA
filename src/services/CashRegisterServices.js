@@ -133,6 +133,7 @@ function computeCashRegisterSummary(register, movements = []) {
     total_all_in: totalAllIn,
     total_all_out: totalAllOut,
     entries_by_method: entriesByMethod,
+    ifood_total: roundMoney(entriesByMethod.iFood || 0),
     cash_balance: roundMoney(initialBalance + totalCashIn - totalCashOut),
     total_balance: roundMoney(initialBalance + totalAllIn - totalAllOut),
   };
@@ -177,6 +178,7 @@ class CashRegisterServices {
           total_all_in: 0,
           total_all_out: 0,
           entries_by_method: {},
+          ifood_total: 0,
           cash_balance: 0,
           total_balance: 0,
         },
@@ -256,6 +258,14 @@ class CashRegisterServices {
         throw new RequisicaoIncorreta('Informe um valor maior que zero para o movimento do caixa.');
       }
       const createdByName = user && user.name ? String(user.name).slice(0, 120) : 'Admin';
+      const rawMethod = String(payment_method || 'Dinheiro').trim().slice(0, 50);
+      const isIfood = rawMethod.toLowerCase() === 'ifood';
+      if (isIfood && direction === 'out') {
+        throw new RequisicaoIncorreta('Valores do iFood só podem ser lançados como entrada no caixa.');
+      }
+      const normalizedMethod = isIfood ? 'iFood' : rawMethod;
+      const defaultDescription =
+        direction === 'out' ? 'Sangria manual' : isIfood ? 'Repasse iFood' : 'Suprimento manual';
       const movement = await this.db.Cash_movement.create(
         {
           cash_register_id: openReg.id,
@@ -263,8 +273,8 @@ class CashRegisterServices {
           type: direction === 'out' ? 'withdrawal' : 'supply',
           direction: direction === 'out' ? 'out' : 'in',
           amount: val,
-          payment_method: String(payment_method || 'Dinheiro').trim().slice(0, 50),
-          description: String(description || (direction === 'out' ? 'Sangria manual' : 'Suprimento manual'))
+          payment_method: normalizedMethod,
+          description: String(description || defaultDescription)
             .trim()
             .slice(0, 255),
           is_reversed: false,

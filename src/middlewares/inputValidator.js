@@ -27,6 +27,11 @@ const ALLOWED_PAYMENT_METHODS = [
     'Não confirmada',
 ];
 
+const ALLOWED_CASH_MOVEMENT_METHODS = [
+    ...ALLOWED_PAYMENT_METHODS,
+    'iFood',
+];
+
 const ALLOWED_ORDER_TYPES = ['delivery', 'pickup', 'dine_in'];
 const ALLOWED_ORDER_ORIGINS = ['site', 'pdv', 'whatsapp'];
 
@@ -123,6 +128,21 @@ function normalizePaymentMethod(rawValue) {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase();
+    return PAYMENT_METHOD_MAP[key] || null;
+}
+
+// Sanitiza e normaliza a forma de pagamento para movimentações manuais de caixa (inclui iFood em entradas)
+function normalizeCashMovementPaymentMethod(rawValue) {
+    if (typeof rawValue !== 'string') return null;
+    const sanitized = sanitizeText(rawValue);
+    if (!sanitized) return null;
+    const key = sanitized
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    if (key === 'ifood' || key === 'i-food' || key === 'i food') {
+        return 'iFood';
+    }
     return PAYMENT_METHOD_MAP[key] || null;
 }
 
@@ -4072,11 +4092,18 @@ function validateCashMovementInput(req, res, next) {
 
     let paymentMethod = 'Dinheiro';
     if (raw.payment_method !== undefined && raw.payment_method !== null && String(raw.payment_method).trim() !== '') {
-        const normalized = normalizePaymentMethod(raw.payment_method);
+        const normalized = normalizeCashMovementPaymentMethod(raw.payment_method);
         if (!normalized) {
             return next(
                 new RequisicaoIncorreta(
-                    `Forma de pagamento inválida. Opções permitidas: ${ALLOWED_PAYMENT_METHODS.join(', ')}`
+                    `Forma de pagamento inválida. Opções permitidas: ${ALLOWED_CASH_MOVEMENT_METHODS.join(', ')}`
+                )
+            );
+        }
+        if (normalized === 'iFood' && dir === 'out') {
+            return next(
+                new RequisicaoIncorreta(
+                    'Valores do iFood só podem ser lançados como entrada no caixa.'
                 )
             );
         }
@@ -4539,6 +4566,7 @@ function validateHighlightsConfigPreviewQuery(req, res, next) {
 
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
+    ALLOWED_CASH_MOVEMENT_METHODS,
     ALLOWED_ORDER_TYPES,
     ALLOWED_ORDER_ORIGINS,
     ALLOWED_ERROR_REPORT_TYPES,
@@ -4566,6 +4594,7 @@ module.exports = {
     formatAddressSummary,
     formatOrderDeliveryAddress,
     normalizePaymentMethod,
+    normalizeCashMovementPaymentMethod,
     normalizeOrderType,
     normalizeErrorReportType,
     normalizeConnectionType,

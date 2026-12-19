@@ -18,8 +18,10 @@
     font-size: 15px;
     font-weight: 400;
     color: rgba(247, 245, 236, 0.8);
+    margin-inline: auto;
 }
 
+.relato__main section.relato__aviso,
 .relato__aviso {
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(168, 130, 66, 0.35);

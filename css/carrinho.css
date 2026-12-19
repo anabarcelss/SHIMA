@@ -188,3 +188,9 @@
     color: #ffffff;
     font-weight: 700;
 }
+
+@media (max-width: 600px) {
+    .carrinho__main {
+        padding-bottom: 88px;
+    }
+}

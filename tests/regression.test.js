@@ -4650,4 +4650,144 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             mockServer.state.failMenuPecas = failMenuPecasOriginal
         }
     })
+
+    it('REG-081: isolamento CSS (pagina__home / pagina__auth), correções de apresentação nas telas, repaginada edge-to-edge do PDV e sincronização de lojaAbertaAtualPdv + SSE store.status', async () => {
+        const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/index.html'), 'utf8')
+        const loginHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/login.html'), 'utf8')
+        const cadastroHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/cadastro.html'), 'utf8')
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const styleCss = fs.readFileSync(path.join(ROOT_DIR, 'css/style.css'), 'utf8')
+        const loginCss = fs.readFileSync(path.join(ROOT_DIR, 'css/login.css'), 'utf8')
+        const cadastroCss = fs.readFileSync(path.join(ROOT_DIR, 'css/cadastro.css'), 'utf8')
+        const perfilCss = fs.readFileSync(path.join(ROOT_DIR, 'css/perfil.css'), 'utf8')
+        const cardapioCss = fs.readFileSync(path.join(ROOT_DIR, 'css/cardapio.css'), 'utf8')
+        const pagamentoCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pagamento.css'), 'utf8')
+        const relatoCss = fs.readFileSync(path.join(ROOT_DIR, 'css/relatar-erro.css'), 'utf8')
+        const adminCss = fs.readFileSync(path.join(ROOT_DIR, 'css/admin.css'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+
+        // 1) Escopo Home e Auth eliminando vazamento de style.css e login.css nas demais páginas
+        assert.ok(indexHtml.includes('class="pagina__home"'), 'html/index.html deve declarar body.pagina__home')
+        assert.ok(loginHtml.includes('class="pagina__auth"'), 'html/login.html deve declarar body.pagina__auth')
+        assert.ok(cadastroHtml.includes('class="pagina__auth"'), 'html/cadastro.html deve declarar body.pagina__auth')
+        assert.ok(styleCss.includes('body.pagina__home > section:first-of-type'), 'style.css deve escopar section:first-of-type em body.pagina__home')
+        assert.ok(styleCss.includes('body.pagina__home > section:nth-of-type(2)'), 'style.css deve escopar section:nth-of-type(2) em body.pagina__home')
+        assert.ok(styleCss.includes('body.pagina__home > section:nth-of-type(3)'), 'style.css deve escopar section:nth-of-type(3) em body.pagina__home')
+        assert.ok(loginCss.includes('body.pagina__auth > section:first-of-type'), 'login.css deve escopar section:first-of-type em body.pagina__auth')
+        assert.ok(styleCss.includes('color-scheme: dark'), 'style.css deve declarar color-scheme: dark')
+        assert.ok(pdvCss.includes('color-scheme: dark') && pdvCss.includes('color-scheme: light'), 'pdv.css deve declarar color-scheme dark e light')
+
+        // 2) Correções de apresentação nas páginas internas
+        assert.ok(perfilCss.includes('.perfil__main section:nth-of-type(n) article'), 'perfil.css deve proteger article contra height:150px')
+        assert.ok(perfilCss.includes('.perfil__main section.perfil__bloco .perfil__endereco__linha'), 'perfil.css deve manter display:flex em .perfil__endereco__linha')
+        assert.match(cardapioCss, /\.cardapio__busca__limpar\s*\{[^}]*padding\s*:\s*0/, 'cardapio.css deve zerar padding em .cardapio__busca__limpar')
+        assert.match(cardapioCss, /\.barra__carrinho\s*\{[^}]*margin\s*:\s*0\s+auto\s+16px/, 'cardapio.css deve centralizar .barra__carrinho')
+        assert.match(cardapioCss, /\.btn__voltar__topo\s*\{[^}]*left\s*:\s*16px/, 'cardapio.css deve posicionar .btn__voltar__topo à esquerda sem colidir com Relatar erro')
+        assert.ok(cadastroCss.includes('.campo__senha__grupo input') && cadastroCss.includes('max-width: 768px'), 'cadastro.css deve zerar margin em .campo__senha__grupo input e quebrar .rua__num em <= 768px')
+        assert.ok(pagamentoCss.includes('#btn_finalizar_pedido'), 'pagamento.css deve estilizar #btn_finalizar_pedido sem span gigante 20px')
+        assert.match(relatoCss, /\.relato__topo\s+h2\s*\{[^}]*margin-inline\s*:\s*auto/, 'relatar-erro.css deve centralizar h2')
+        assert.ok(adminCss.includes('.dashboard__painel__lista select') && adminCss.includes('.horarios__turno label'), 'admin.css deve estilizar selects do Dashboard e labels de Horários')
+
+        // 3) Repaginada edge-to-edge do PDV e correções de corte/modal/contraste
+        const extrairBloco = (css, seletor) => {
+            const idx = css.indexOf(`${seletor} {`)
+            assert.ok(idx >= 0, `CSS deve conter ${seletor}`)
+            return css.slice(idx, css.indexOf('}', idx) + 1)
+        }
+        assert.match(extrairBloco(pdvCss, '.pdv-view'), /padding\s*:\s*0/, '.pdv-view deve ter padding: 0 (edge-to-edge)')
+        assert.match(extrairBloco(pdvCss, '.pdv-card-window'), /max-width\s*:\s*none/, '.pdv-card-window deve ocupar 100% sem max-width fixo')
+        assert.match(extrairBloco(pdvCss, '.pdv-card-window'), /border-radius\s*:\s*0/, '.pdv-card-window não deve ter border-radius flutuante')
+        assert.match(extrairBloco(pdvCss, '.pdv-kpi-strip'), /gap\s*:\s*0/, '.pdv-kpi-strip deve ser faixa contínua sem gap')
+        assert.match(extrairBloco(pdvCss, '.pdv-kpi-strip'), /padding\s*:\s*0/, '.pdv-kpi-strip deve ter padding: 0')
+        assert.equal(pdvCss.includes('padding: 12px 78px 12px 6px'), false, '.order-total-row não pode manter padding torto de 78px')
+        assert.match(extrairBloco(pdvCss, '.order-window'), /display\s*:\s*flex/, '.order-window deve usar flex column suportando banner SSE sem expulsar o rodapé')
+        assert.ok(pdvCss.includes('.pdv-dialog--comandos .dialog-card-body'), 'pdv.css deve ajustar width: 100% em .pdv-dialog--comandos .dialog-card-body')
+        assert.ok(pdvCss.includes('.pdv-grupo-select'), 'pdv.css deve estilizar selects dinâmicos do modal de item')
+        assert.match(extrairBloco(pdvCss, '.pdv-modal--atalhos'), /margin\s*:\s*auto/, '.pdv-modal--atalhos deve centralizar com margin: auto')
+        assert.match(extrairBloco(pdvCss, '.pdv-ribbon-top__right'), /flex-wrap\s*:\s*wrap/, '.pdv-ribbon-top__right deve aceitar quebra em telas menores')
+        assert.equal(/\sstyle\s*=\s*["']/.test(pdvHtml), false, 'html/pdv.html não pode conter style= inline')
+
+        // 4) Sincronização de lojaAbertaAtualPdv no boot com loja fechada + reação instantânea ao SSE store.status
+        const prevStoreOpen = mockServer.state.storeOpen
+        const cpfAdmin = gerarCpfValido(81)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG081',
+            password: 'SenhaAdminReg81!',
+            cpf: cpfAdmin,
+            phone: '27988818181',
+            address: 'Rua Reg, 81',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        mockServer.state.storeOpen = false
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG081' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvStatusLojaBadge')?.textContent.includes('Restaurante Fechado'),
+                { timeoutMs: 2500 }
+            )
+            // Abre Paleta Ctrl+K: como lojaAbertaAtualPdv foi sincronizado como false no boot, deve oferecer "Abrir Loja"
+            await pdvPage.document.querySelector('#btnPdvAbrirComandos').click()
+            await pdvPage.flushAsync(40)
+            const textoPaletaFechada = pdvPage.document.querySelector('#pdvComandosLista').textContent
+            assert.ok(
+                textoPaletaFechada.includes('Abrir Loja'),
+                `Paleta Ctrl+K deve exibir "Abrir Loja" quando /store/status retorna fechada no boot; recebido: ${textoPaletaFechada}`
+            )
+
+            // Evento SSE store.status (virada automática para aberta e depois fechada) atualiza badge e paleta em tempo real
+            mockServer.state.storeOpen = true
+            mockServer.emitSseEvent('store.status', { is_open: true, action: 'schedule_transition' })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvStatusLojaBadge')?.textContent.includes('Restaurante Aberto'),
+                { timeoutMs: 2500 }
+            )
+
+            mockServer.state.storeOpen = false
+            mockServer.emitSseEvent('store.status', { is_open: false, action: 'schedule_transition' })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvStatusLojaBadge')?.textContent.includes('Restaurante Fechado'),
+                { timeoutMs: 2500 }
+            )
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            mockServer.state.storeOpen = prevStoreOpen
+            pdvPage.closeEventSources()
+        }
+    })
+
+    it('REG-082: auditoria estrutural, anti-AI Slop e tema claro do novo KDS interativo (FIFO, checklist, voltar etapa, busca, atrasados e bancada recolhível)', () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+
+        for (const idToken of [
+            'id="pdvKdsBusca"',
+            'id="btnPdvKdsFiltroAtrasados"',
+            'id="btnPdvKdsToggleBancada"',
+        ]) {
+            assert.ok(pdvHtml.includes(idToken), `html/pdv.html deve conter ${idToken}`)
+        }
+        assert.equal(/\sstyle\s*=\s*["']/.test(pdvHtml), false, 'html/pdv.html não pode conter style= inline')
+        assert.equal(/\.innerHTML\b|\.outerHTML\b|createElementNS\b|window\.confirm\b/.test(pdvJs), false, 'js/pdv.js não pode usar sinks inseguros')
+
+        const extrairBloco = (css, seletor) => {
+            const idx = css.indexOf(`${seletor} {`)
+            assert.ok(idx >= 0, `css/pdv.css deve conter ${seletor}`)
+            return css.slice(idx, css.indexOf('}', idx) + 1)
+        }
+        assert.match(extrairBloco(pdvCss, '.kds-card'), /flex-shrink\s*:\s*0/, '.kds-card deve declarar flex-shrink: 0')
+        assert.match(extrairBloco(pdvCss, '.kds-bancada'), /flex-shrink\s*:\s*0/, '.kds-bancada deve declarar flex-shrink: 0')
+        assert.ok(pdvCss.includes('.kds-item-check'), 'css/pdv.css deve estilizar .kds-item-check')
+        assert.ok(pdvCss.includes('.kds-item-check.is-checked'), 'css/pdv.css deve estilizar .kds-item-check.is-checked')
+        assert.ok(pdvCss.includes('.btn-kds-voltar'), 'css/pdv.css deve estilizar .btn-kds-voltar')
+        assert.ok(pdvCss.includes('html[data-theme="light"] .kds-card'), 'css/pdv.css deve manter cobertura do tema claro no KDS')
+    })
 })

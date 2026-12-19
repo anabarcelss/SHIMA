@@ -13,8 +13,17 @@
     --cor-de-fundo-baloes: #1B1B20;
 }
 
-section:first-of-type {
+body.pagina__auth > section:first-of-type {
+    max-width: 760px;
+    margin: 0 auto;
+    box-sizing: border-box;
     padding: 0;
+}
+
+#formCadastro {
+    max-width: 760px;
+    margin: 0 auto;
+    box-sizing: border-box;
 }
 
 p {
@@ -162,6 +171,28 @@ h3 {
     gap: 10px;
 }
 
+.bloco__um .campo__senha__grupo {
+    margin: 6px 0 12px;
+}
+
+.bloco__um .campo__senha__grupo input,
+.bloco__um .cadastro__soft__codigo input {
+    margin: 0;
+}
+
+.bloco__um .cadastro__soft__texto {
+    margin: 0;
+    font-family: Montserrat, sans-serif;
+    font-size: 13px;
+    letter-spacing: 0;
+    color: var(--branco-destaque);
+}
+
+.bloco__um .mensagem__form {
+    margin: 4px 0;
+    letter-spacing: 0;
+}
+
 .cadastro__soft__texto {
     margin: 0;
     font-family: Montserrat, sans-serif;
@@ -198,7 +229,7 @@ h3 {
     cursor: pointer;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 768px) {
     .rua__num {
         flex-wrap: wrap;
     }

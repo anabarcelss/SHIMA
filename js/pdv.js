@@ -68,11 +68,14 @@ const PDV_NAV_BADGE_KDS = document.querySelector('#pdvNavBadgeKds')
 
 const PDV_VIEW_KDS = document.querySelector('#pdvViewKds')
 const PDV_KDS_RESUMO_ATIVOS = document.querySelector('#pdvKdsResumoAtivos')
+const PDV_KDS_BUSCA = document.querySelector('#pdvKdsBusca')
 const PDV_KDS_FILTROS_TIPO = document.querySelector('#pdvKdsFiltrosTipo')
+const BTN_PDV_KDS_FILTRO_ATRASADOS = document.querySelector('#btnPdvKdsFiltroAtrasados')
 const BTN_PDV_KDS_ATUALIZAR = document.querySelector('#btnPdvKdsAtualizar')
 const BTN_PDV_KDS_TELA_CHEIA = document.querySelector('#btnPdvKdsTelaCheia')
 const PDV_KDS_BANCADA_LISTA = document.querySelector('#pdvKdsBancadaLista')
 const BTN_PDV_KDS_LIMPAR_FILTRO_BANCADA = document.querySelector('#btnPdvKdsLimparFiltroBancada')
+const BTN_PDV_KDS_TOGGLE_BANCADA = document.querySelector('#btnPdvKdsToggleBancada')
 const MENSAGEM_PDV_KDS = document.querySelector('#mensagemPdvKds')
 const PDV_KDS_COUNT_NOVOS = document.querySelector('#pdvKdsCountNovos')
 const PDV_KDS_COL_NOVOS = document.querySelector('#pdvKdsColNovos')
@@ -512,9 +515,15 @@ let buscaMesaPdv = ''
 const qrSvgDataUrlCache = new Map()
 
 let kdsFiltroTipoPdv = ''
+let kdsBuscaTermoPdv = ''
+let kdsApenasAtrasadosPdv = false
+let kdsBancadaRecolhidaPdv = false
 let kdsItemDestaquePdv = ''
 let kdsTelaCheiaAtiva = false
 let kdsAcaoEmAndamento = false
+const kdsChecklistPorPedidoPdv = new Map()
+let kdsRelogioTimerPdv = null
+let timerTransicaoLojaPdv = null
 let lojaAbertaAtualPdv = true
 let acaoLojaPendentePdv = null
 let alterandoLojaPdv = false
@@ -1518,7 +1527,7 @@ function abrirModalItemPdv(origemTipo, item) {
             const pausadosLeg = legumes.filter((l) => l.is_active === false)
             if (pausadosLeg.length > 0) {
                 PDV_ITEM_YAKISOBA.appendChild(
-                    criarTexto('p', `Indisponível hoje (vai sem): ${pausadosLeg.map((l) => l.name).join(', ')}`, 'mensagem__form erro')
+                    criarTexto('p', `Indisponível hoje (vai sem): ${pausadosLeg.map((l) => l.name).join(', ')}`, 'pdv-msg erro')
                 )
             }
             for (const leg of legumes.filter((l) => l.is_active !== false)) {
@@ -3621,10 +3630,9 @@ async function carregarCatalogoInicialPdv() {
         requisicaoApi('/catalog-options', { method: 'GET' }),
     ])
 
-    if (PDV_STATUS_LOJA_BADGE && resStatus.ok && resStatus.dados) {
+    if (resStatus.ok && resStatus.dados) {
         const aberta = resStatus.dados.is_open !== false
-        PDV_STATUS_LOJA_BADGE.textContent = aberta ? 'Restaurante Aberto' : 'Restaurante Fechado'
-        PDV_STATUS_LOJA_BADGE.classList.toggle('status-store-pill--closed', !aberta)
+        atualizarBadgeStatusLojaPdv(aberta, resStatus.dados)
     }
 
     if (resMenu.ok) {
@@ -4388,6 +4396,19 @@ function alternarVistaPdv(vista) {
     if (PDV_VIEW_COMANDA) PDV_VIEW_COMANDA.hidden = vista !== 'comanda'
     if (PDV_TOPBAR) PDV_TOPBAR.hidden = vista === 'comanda' || (vista === 'kds' && kdsTelaCheiaAtiva)
     if (PDV_MENU_DROPDOWN) PDV_MENU_DROPDOWN.hidden = true
+
+    if (vista === 'kds') {
+        if (!kdsRelogioTimerPdv) {
+            kdsRelogioTimerPdv = setInterval(() => {
+                if (vistaAtualPdv === 'kds') {
+                    renderizarKdsPdv()
+                }
+            }, 30000)
+        }
+    } else if (kdsRelogioTimerPdv) {
+        clearInterval(kdsRelogioTimerPdv)
+        kdsRelogioTimerPdv = null
+    }
 
     const mapaNav = {
         pedidos: BTN_NAV_PDV_PEDIDOS,
@@ -6651,11 +6672,59 @@ function mostrarBannerComandaAtualizadaPdv(texto) {
     PDV_BANNER_COMANDA_ATUALIZADA.hidden = false
 }
 
-function atualizarBadgeStatusLojaPdv(aberta) {
+function formatarHoraTransicaoPdv(iso) {
+    if (!iso) return ''
+    const dt = new Date(iso)
+    if (Number.isNaN(dt.getTime())) return ''
+    try {
+        return new Intl.DateTimeFormat('pt-BR', {
+            timeZone: 'America/Sao_Paulo',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+        }).format(dt)
+    } catch (_err) {
+        return ''
+    }
+}
+
+function agendarProximaTransicaoLojaPdv(nextIso) {
+    if (timerTransicaoLojaPdv !== null) {
+        clearTimeout(timerTransicaoLojaPdv)
+        timerTransicaoLojaPdv = null
+    }
+    if (!nextIso) return
+    const alvoMs = new Date(nextIso).getTime()
+    if (!Number.isFinite(alvoMs)) return
+    const delayMs = alvoMs - Date.now() + 1500
+    if (delayMs > 0 && delayMs <= 6 * 60 * 60 * 1000) {
+        timerTransicaoLojaPdv = setTimeout(() => {
+            timerTransicaoLojaPdv = null
+            sincronizarStatusLojaSsePdv()
+        }, delayMs)
+    }
+}
+
+function atualizarBadgeStatusLojaPdv(aberta, detalhes) {
     lojaAbertaAtualPdv = Boolean(aberta)
-    if (!PDV_STATUS_LOJA_BADGE) return
-    PDV_STATUS_LOJA_BADGE.textContent = lojaAbertaAtualPdv ? 'Restaurante Aberto' : 'Restaurante Fechado'
-    PDV_STATUS_LOJA_BADGE.classList.toggle('status-store-pill--closed', !lojaAbertaAtualPdv)
+    if (PDV_STATUS_LOJA_BADGE) {
+        const baseTexto = lojaAbertaAtualPdv ? 'Restaurante Aberto' : 'Restaurante Fechado'
+        let textoFinal = baseTexto
+        if (detalhes && detalhes.manual_override_active && detalhes.next_transition_at) {
+            const horaFmt = formatarHoraTransicaoPdv(detalhes.next_transition_at)
+            if (horaFmt) {
+                textoFinal = `${baseTexto} (Manual até ${horaFmt})`
+            }
+        }
+        PDV_STATUS_LOJA_BADGE.textContent = textoFinal
+        PDV_STATUS_LOJA_BADGE.classList.toggle('status-store-pill--closed', !lojaAbertaAtualPdv)
+    }
+    if (detalhes && detalhes.next_transition_at) {
+        agendarProximaTransicaoLojaPdv(detalhes.next_transition_at)
+    }
+    if (MODAL_PDV_COMANDOS && MODAL_PDV_COMANDOS.open) {
+        renderizarPaletaComandosPdv()
+    }
 }
 
 function atualizarStatusConexaoSsePdv(estado) {
@@ -6680,7 +6749,7 @@ async function sincronizarStatusLojaSsePdv() {
     try {
         const res = await requisicaoApi('/store/status', { method: 'GET' })
         if (res && res.ok && res.dados) {
-            atualizarBadgeStatusLojaPdv(res.dados.is_open !== false)
+            atualizarBadgeStatusLojaPdv(res.dados.is_open !== false, res.dados)
         }
     } catch (_erro) {
         // noop
@@ -7077,29 +7146,109 @@ function alternarTelaCheiaKdsPdv(forcarEstado) {
 
 function extrairItensProducaoPedidoKds(order) {
     const linhas = []
+    let seq = 0
     const oItems = Array.isArray(order && order.order_items) ? order.order_items : []
     for (const oi of oItems) {
         const nome = (oi.menuItem && oi.menuItem.name) || oi.name || `Item #${oi.menu_item_id || '?'}`
         const qtd = Math.max(1, Number(oi.quantity || 1))
+        const detalhesPartes = []
+        if (oi.notes && String(oi.notes).trim()) {
+            detalhesPartes.push(String(oi.notes).trim())
+        }
+        if (oi.customizations && typeof oi.customizations === 'object') {
+            if (Array.isArray(oi.customizations)) {
+                for (const c of oi.customizations) {
+                    const txt = typeof c === 'string' ? c : (c && (c.label || c.summary || c.name))
+                    if (txt && String(txt).trim()) detalhesPartes.push(String(txt).trim())
+                }
+            } else if (oi.customizations.summary && String(oi.customizations.summary).trim()) {
+                detalhesPartes.push(String(oi.customizations.summary).trim())
+            }
+        }
+        const chave = normalizarTextoPdv(nome)
         linhas.push({
+            itemKey: `menu:${seq++}:${chave}`,
             nome: String(nome),
-            chave: normalizarTextoPdv(nome),
+            chave,
             quantidade: qtd,
-            notes: oi.notes ? String(oi.notes).trim() : '',
+            notes: detalhesPartes.join(' · '),
         })
     }
     const uItems = Array.isArray(order && order.unit_items) ? order.unit_items : []
     for (const ui of uItems) {
         const nome = ui.name || (ui.unit && ui.unit.name) || 'Peça unitária'
         const qtd = Math.max(1, Number(ui.quantity || 1))
+        const chave = normalizarTextoPdv(nome)
         linhas.push({
+            itemKey: `unit:${seq++}:${chave}`,
             nome: String(nome),
-            chave: normalizarTextoPdv(nome),
+            chave,
+            quantidade: qtd,
+            notes: '',
+        })
+    }
+    const addons = Array.isArray(order && order.addons) ? order.addons : []
+    for (const ad of addons) {
+        const nome = (ad && ad.name) || 'Adicional'
+        const qtd = Math.max(1, Number((ad && ad.quantity) || 1))
+        const chave = normalizarTextoPdv(nome)
+        linhas.push({
+            itemKey: `addon:${seq++}:${chave}`,
+            nome: String(nome),
+            chave,
             quantidade: qtd,
             notes: '',
         })
     }
     return linhas
+}
+
+function alternarItemChecklistKds(orderId, itemKey) {
+    const idChave = String(orderId)
+    let marcados = kdsChecklistPorPedidoPdv.get(idChave)
+    if (!marcados) {
+        marcados = new Set()
+        kdsChecklistPorPedidoPdv.set(idChave, marcados)
+    }
+    if (marcados.has(itemKey)) {
+        marcados.delete(itemKey)
+    } else {
+        marcados.add(itemKey)
+    }
+    renderizarKdsPdv()
+}
+
+async function voltarStatusPedidoKds(order) {
+    if (!order || !order.id || kdsAcaoEmAndamento) return
+    const st = String(order.status || '')
+    let destino = null
+    if (st === 'Em preparo') {
+        destino = 'Pendente'
+    } else if (st === 'Saiu para entrega') {
+        destino = 'Em preparo'
+    }
+    if (!destino) return
+    kdsAcaoEmAndamento = true
+    mostrarMensagemElemento(MENSAGEM_PDV_KDS, '', null)
+    try {
+        const res = await requisicaoApi(`/pedidos/${order.id}`, {
+            method: 'PUT',
+            comAuth: true,
+            body: { status: destino, skip_auto_print: true },
+        })
+        if (!res || !res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_PDV_KDS,
+                (res && res.erro) || `Não foi possível retornar o pedido #${order.id}.`,
+                'erro'
+            )
+            return
+        }
+        await carregarPedidosDoDia()
+        mostrarMensagemElemento(MENSAGEM_PDV_KDS, `Pedido #${order.id} retornou para ${destino}.`, 'sucesso')
+    } finally {
+        kdsAcaoEmAndamento = false
+    }
 }
 
 async function avancarStatusPedidoKds(order) {
@@ -7178,6 +7327,8 @@ async function reimprimirPedidoKds(orderId) {
 function renderizarKdsPdv() {
     if (!PDV_VIEW_KDS || !PDV_KDS_COL_NOVOS || !PDV_KDS_COL_PREPARO || !PDV_KDS_COL_ROTA) return
 
+    const termoBusca = normalizarTextoPdv(kdsBuscaTermoPdv)
+
     // Somente pedidos reais (exclui rascunhos locais, Entregue e Cancelado)
     const ativos = (Array.isArray(pedidosListaCache) ? pedidosListaCache : []).filter((o) => {
         if (!o || o.is_draft) return false
@@ -7187,8 +7338,29 @@ function renderizarKdsPdv() {
             const tipo = String(o.order_type || 'delivery')
             if (tipo !== kdsFiltroTipoPdv) return false
         }
+        if (kdsApenasAtrasadosPdv) {
+            const mins = calcularMinutosDesde(o.order_date || o.createdAt)
+            if (mins === null || mins < 20) return false
+        }
+        if (termoBusca) {
+            const nomeCli = (o.Customer && o.Customer.name) || ''
+            const itensNomes = extrairItensProducaoPedidoKds(o)
+                .map((it) => it.nome)
+                .join(' ')
+            const mesaTxt = o.table_number ? `mesa ${o.table_number} ${String(o.table_number).padStart(2, '0')}` : ''
+            const textoCard = normalizarTextoPdv(`#${o.id} ${o.id} ${nomeCli} ${mesaTxt} ${itensNomes} ${o.notes || ''}`)
+            if (!textoCard.includes(termoBusca)) return false
+        }
         return true
     })
+
+    // Ordem FIFO real: pedido mais antigo/urgente sempre no topo da coluna
+    const ordenarFifo = (a, b) => {
+        const ta = new Date(a.order_date || a.createdAt || 0).getTime() || 0
+        const tb = new Date(b.order_date || b.createdAt || 0).getTime() || 0
+        if (ta !== tb) return ta - tb
+        return Number(a.id || 0) - Number(b.id || 0)
+    }
 
     const colNovos = []
     const colPreparo = []
@@ -7203,6 +7375,9 @@ function renderizarKdsPdv() {
             colPreparo.push(ped)
         }
     }
+    colNovos.sort(ordenarFifo)
+    colPreparo.sort(ordenarFifo)
+    colRota.sort(ordenarFifo)
 
     if (PDV_KDS_RESUMO_ATIVOS) {
         const totalProd = colNovos.length + colPreparo.length
@@ -7231,8 +7406,13 @@ function renderizarKdsPdv() {
     if (BTN_PDV_KDS_LIMPAR_FILTRO_BANCADA) {
         BTN_PDV_KDS_LIMPAR_FILTRO_BANCADA.hidden = !kdsItemDestaquePdv
     }
+    if (BTN_PDV_KDS_TOGGLE_BANCADA) {
+        BTN_PDV_KDS_TOGGLE_BANCADA.setAttribute('aria-expanded', kdsBancadaRecolhidaPdv ? 'false' : 'true')
+        BTN_PDV_KDS_TOGGLE_BANCADA.textContent = kdsBancadaRecolhidaPdv ? 'Expandir Bancada' : 'Recolher Bancada'
+    }
 
     if (PDV_KDS_BANCADA_LISTA) {
+        PDV_KDS_BANCADA_LISTA.hidden = kdsBancadaRecolhidaPdv
         PDV_KDS_BANCADA_LISTA.replaceChildren()
         const listaBancada = Array.from(mapaBancada.values()).sort(
             (a, b) => b.quantidade - a.quantidade || a.nome.localeCompare(b.nome)
@@ -7268,8 +7448,27 @@ function renderizarKdsPdv() {
         }
         for (const order of lista) {
             const itens = extrairItensProducaoPedidoKds(order)
+            const marcadosSet = kdsChecklistPorPedidoPdv.get(String(order.id))
+            const totalItens = itens.length
+            let qtdMarcados = 0
+            if (marcadosSet) {
+                for (const it of itens) {
+                    if (marcadosSet.has(it.itemKey)) qtdMarcados += 1
+                }
+            }
+            const todosProntos = totalItens > 0 && qtdMarcados === totalItens
+
+            const minutos = calcularMinutosDesde(order.order_date || order.createdAt)
+            const classeUrgencia =
+                minutos !== null && minutos >= 30
+                    ? 'is-sla-late'
+                    : minutos !== null && minutos >= 15
+                      ? 'is-sla-warn'
+                      : 'is-sla-ok'
+
             const card = document.createElement('article')
-            card.className = 'kds-card'
+            card.className = `kds-card ${classeUrgencia}`
+            if (todosProntos) card.classList.add('is-all-ready')
             card.setAttribute('data-order-id', String(order.id))
             if (kdsItemDestaquePdv) {
                 const contem = itens.some((i) => i.chave === kdsItemDestaquePdv)
@@ -7278,27 +7477,66 @@ function renderizarKdsPdv() {
 
             const top = document.createElement('div')
             top.className = 'kds-card__top'
+            const idGroup = document.createElement('div')
+            idGroup.className = 'kds-card__id-group'
+            idGroup.appendChild(criarTexto('strong', `#${order.id}`, 'order-money'))
+
+            const tipoPillClasse =
+                order.order_type === 'dine_in'
+                    ? 'kds-type-pill is-mesa'
+                    : order.order_type === 'pickup'
+                      ? 'kds-type-pill is-pickup'
+                      : 'kds-type-pill is-delivery'
             const tipoTxt =
                 order.order_type === 'dine_in' && order.table_number
                     ? `Mesa ${String(order.table_number).padStart(2, '0')}`
                     : traduzirTipoPedidoPdv(order.order_type)
-            top.appendChild(criarTexto('strong', `#${order.id} · ${tipoTxt}`, 'order-money'))
+            idGroup.appendChild(criarTexto('span', tipoTxt, tipoPillClasse))
+
+            if (minutos !== null && minutos >= 30) {
+                idGroup.appendChild(criarTexto('span', 'ATRASADO', 'kds-badge-late'))
+            }
+            if (order.is_preorder) {
+                idGroup.appendChild(criarTexto('span', 'ENCOMENDA', 'kds-badge-preorder'))
+            }
+
             const sla = calcularSlaPedido(order)
-            top.appendChild(criarTexto('span', sla.texto, sla.classe))
+            top.append(idGroup, criarTexto('span', sla.texto, sla.classe))
 
             const meta = document.createElement('div')
             meta.className = 'kds-card__meta'
             const nomeCli = (order.Customer && order.Customer.name) || 'Cliente'
-            meta.appendChild(criarTexto('span', nomeCli))
-            meta.appendChild(criarTexto('span', `· ${traduzirOrigemPedido(order.origin)}`))
+            const origemInfo = traduzirOrigemPedido(order.origin)
+            meta.appendChild(criarTexto('span', `${nomeCli} · ${origemInfo.texto}`))
+            if (totalItens > 0) {
+                const progTexto = `${qtdMarcados}/${totalItens} prontos`
+                meta.appendChild(
+                    criarTexto(
+                        'span',
+                        progTexto,
+                        todosProntos ? 'kds-card__progress is-done order-money' : 'kds-card__progress order-money'
+                    )
+                )
+            }
 
             const itensBox = document.createElement('div')
             itensBox.className = 'kds-card__items'
             for (const it of itens) {
-                itensBox.appendChild(criarTexto('div', `${it.quantidade}x ${it.nome}`))
+                const estaMarcado = Boolean(marcadosSet && marcadosSet.has(it.itemKey))
+                const itemBtn = document.createElement('button')
+                itemBtn.type = 'button'
+                itemBtn.className = estaMarcado ? 'kds-item-check is-checked' : 'kds-item-check'
+                itemBtn.setAttribute('aria-pressed', estaMarcado ? 'true' : 'false')
+                itemBtn.appendChild(criarTexto('span', estaMarcado ? '✓' : '', 'kds-item-check__box'))
+                itemBtn.appendChild(criarTexto('span', `${it.quantidade}x ${it.nome}`, 'kds-item-check__label'))
+                itemBtn.addEventListener('click', () => alternarItemChecklistKds(order.id, it.itemKey))
+                itensBox.appendChild(itemBtn)
                 if (it.notes) {
                     itensBox.appendChild(criarTexto('span', it.notes, 'kds-card__item-obs'))
                 }
+            }
+            if (order.preorder_note && String(order.preorder_note).trim()) {
+                itensBox.appendChild(criarTexto('span', `Encomenda: ${String(order.preorder_note).trim()}`, 'kds-card__obs'))
             }
             if (order.notes && String(order.notes).trim()) {
                 itensBox.appendChild(criarTexto('span', `Obs: ${String(order.notes).trim()}`, 'kds-card__obs'))
@@ -7313,15 +7551,32 @@ function renderizarKdsPdv() {
                 labelAvancar = 'Confirmar Entrega'
             }
 
-            const btnAvancar = criarTexto('button', labelAvancar, 'btn-primary-solid btn-mini btn-kds-avancar')
+            if (tipoColuna === 'preparo' || tipoColuna === 'rota') {
+                const btnVoltar = criarTexto('button', '← Voltar', 'btn-secondary-solid btn-mini btn-kds-voltar')
+                btnVoltar.type = 'button'
+                btnVoltar.addEventListener('click', () => voltarStatusPedidoKds(order))
+                acoes.appendChild(btnVoltar)
+            }
+
+            const btnAvancar = criarTexto(
+                'button',
+                labelAvancar,
+                todosProntos
+                    ? 'btn-primary-solid btn-mini btn-kds-avancar is-ready'
+                    : 'btn-primary-solid btn-mini btn-kds-avancar'
+            )
             btnAvancar.type = 'button'
             btnAvancar.addEventListener('click', () => avancarStatusPedidoKds(order))
+
+            const btnAbrir = criarTexto('button', 'Abrir', 'btn-secondary-solid btn-mini')
+            btnAbrir.type = 'button'
+            btnAbrir.addEventListener('click', () => abrirEditarPedidoPorId(order.id, 'kds'))
 
             const btnReimp = criarTexto('button', 'Reimprimir', 'btn-secondary-solid btn-mini')
             btnReimp.type = 'button'
             btnReimp.addEventListener('click', () => reimprimirPedidoKds(order.id))
 
-            acoes.append(btnAvancar, btnReimp)
+            acoes.append(btnAvancar, btnAbrir, btnReimp)
             card.append(top, meta, itensBox, acoes)
             container.appendChild(card)
         }
@@ -7330,6 +7585,27 @@ function renderizarKdsPdv() {
     montarColuna(PDV_KDS_COL_NOVOS, colNovos, 'novos')
     montarColuna(PDV_KDS_COL_PREPARO, colPreparo, 'preparo')
     montarColuna(PDV_KDS_COL_ROTA, colRota, 'rota')
+}
+
+if (PDV_KDS_BUSCA) {
+    PDV_KDS_BUSCA.addEventListener('input', () => {
+        kdsBuscaTermoPdv = lerTexto(PDV_KDS_BUSCA)
+        renderizarKdsPdv()
+    })
+}
+if (BTN_PDV_KDS_FILTRO_ATRASADOS) {
+    BTN_PDV_KDS_FILTRO_ATRASADOS.addEventListener('click', () => {
+        kdsApenasAtrasadosPdv = !kdsApenasAtrasadosPdv
+        BTN_PDV_KDS_FILTRO_ATRASADOS.classList.toggle('is-active', kdsApenasAtrasadosPdv)
+        BTN_PDV_KDS_FILTRO_ATRASADOS.setAttribute('aria-pressed', kdsApenasAtrasadosPdv ? 'true' : 'false')
+        renderizarKdsPdv()
+    })
+}
+if (BTN_PDV_KDS_TOGGLE_BANCADA) {
+    BTN_PDV_KDS_TOGGLE_BANCADA.addEventListener('click', () => {
+        kdsBancadaRecolhidaPdv = !kdsBancadaRecolhidaPdv
+        renderizarKdsPdv()
+    })
 }
 
 if (PDV_KDS_FILTROS_TIPO) {

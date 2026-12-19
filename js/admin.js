@@ -669,7 +669,42 @@ function sairDoPdv() {
     ativarAba('dashboard')
 }
 
-function atualizarUiStatusLoja(aberta) {
+let timerTransicaoLojaAdmin = null
+
+function formatarHoraTransicaoBrt(iso) {
+    if (!iso) return ''
+    const dt = new Date(iso)
+    if (Number.isNaN(dt.getTime())) return ''
+    try {
+        return new Intl.DateTimeFormat('pt-BR', {
+            timeZone: 'America/Sao_Paulo',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+        }).format(dt)
+    } catch (_err) {
+        return ''
+    }
+}
+
+function agendarProximaTransicaoLojaAdmin(nextIso) {
+    if (timerTransicaoLojaAdmin !== null) {
+        clearTimeout(timerTransicaoLojaAdmin)
+        timerTransicaoLojaAdmin = null
+    }
+    if (!nextIso) return
+    const alvoMs = new Date(nextIso).getTime()
+    if (!Number.isFinite(alvoMs)) return
+    const delayMs = alvoMs - Date.now() + 1500
+    if (delayMs > 0 && delayMs <= 6 * 60 * 60 * 1000) {
+        timerTransicaoLojaAdmin = setTimeout(() => {
+            timerTransicaoLojaAdmin = null
+            carregarStatusLoja()
+        }, delayMs)
+    }
+}
+
+function atualizarUiStatusLoja(aberta, detalhes) {
     lojaAberta = Boolean(aberta)
     const textoBadge = lojaAberta ? 'Restaurante Aberto' : 'Restaurante Fechado'
     const classeBadge = lojaAberta
@@ -684,19 +719,29 @@ function atualizarUiStatusLoja(aberta) {
         PDV_STATUS_LOJA_BADGE.className = classeBadge
     }
     if (STATUS_LOJA_TEXTO) {
-        STATUS_LOJA_TEXTO.textContent = lojaAberta
+        let baseTexto = lojaAberta
             ? 'Recebendo pedidos normalmente.'
             : 'Pedidos imediatos bloqueados; clientes podem enviar encomendas.'
+        if (detalhes && detalhes.manual_override_active && detalhes.next_transition_at) {
+            const horaFmt = formatarHoraTransicaoBrt(detalhes.next_transition_at)
+            if (horaFmt) {
+                baseTexto += ` (Sobrescrita manual ativa até ${horaFmt}.)`
+            }
+        }
+        STATUS_LOJA_TEXTO.textContent = baseTexto
     }
     if (BTN_ALTERNAR_STATUS_LOJA) {
         BTN_ALTERNAR_STATUS_LOJA.textContent = lojaAberta ? 'Fechar restaurante' : 'Abrir restaurante'
+    }
+    if (detalhes && detalhes.next_transition_at) {
+        agendarProximaTransicaoLojaAdmin(detalhes.next_transition_at)
     }
 }
 
 async function carregarStatusLoja() {
     const res = await requisicaoApi('/store/status', { method: 'GET' })
     if (!res.ok || !res.dados) return
-    atualizarUiStatusLoja(res.dados.is_open !== false)
+    atualizarUiStatusLoja(res.dados.is_open !== false, res.dados)
     if (res.dados.auto_schedule_enabled !== undefined) {
         horarioAutomaticoAtivo = Boolean(res.dados.auto_schedule_enabled)
         if (CHECK_HORARIO_AUTOMATICO) {
@@ -6389,10 +6434,13 @@ async function verificarAcessoAdmin() {
         return
     }
 
-    const resPerfil = await requisicaoApi(`/users/${Number(candidatoId)}`, {
-        method: 'GET',
-        comAuth: true,
-    })
+    const [resPerfil, configAmbiente] = await Promise.all([
+        requisicaoApi(`/users/${Number(candidatoId)}`, {
+            method: 'GET',
+            comAuth: true,
+        }),
+        buscarConfigAmbiente(),
+    ])
 
     if (!resPerfil.ok || !resPerfil.dados || resPerfil.dados.role !== 'admin') {
         bloquearPainel('Acesso exclusivo para administradores.')
@@ -6406,7 +6454,6 @@ async function verificarAcessoAdmin() {
     if (ADMIN_BLOQUEADO) ADMIN_BLOQUEADO.hidden = true
     if (ADMIN_CONTEUDO) ADMIN_CONTEUDO.hidden = false
 
-    const configAmbiente = await buscarConfigAmbiente()
     const relatosAtivos = Boolean(configAmbiente && configAmbiente.errorReportsEnabled === true)
     if (TAB_RELATOS) {
         TAB_RELATOS.hidden = !relatosAtivos

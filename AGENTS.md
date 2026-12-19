@@ -225,8 +225,8 @@ SHIMA/
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
-    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (incluindo T-FE-01..T-FE-37)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-080
+    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (incluindo T-FE-01..T-FE-38)
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-082
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-018)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (5 testes, incluindo T-LIVE-05 e fluxo T-LIVE-06)

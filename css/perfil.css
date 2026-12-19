@@ -35,6 +35,14 @@
     padding: 0;
 }
 
+.perfil__main section:nth-of-type(n) article,
+.perfil__main section:nth-of-type(n) article:first-of-type {
+    position: static;
+    height: auto;
+    overflow: visible;
+    grid-column: auto;
+}
+
 .perfil__main section:nth-of-type(n) span {
     margin: 0;
     font-weight: inherit;
@@ -279,6 +287,7 @@
     overflow-wrap: anywhere;
 }
 
+.perfil__main section.perfil__bloco .perfil__endereco__linha,
 .perfil__endereco__linha {
     display: flex;
     align-items: center;
@@ -403,6 +412,7 @@
     margin: 0;
 }
 
+.perfil__main section.perfil__bloco .perfil__vazio__box,
 .perfil__vazio__box {
     display: flex;
     flex-direction: column;

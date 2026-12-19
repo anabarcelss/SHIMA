@@ -578,12 +578,14 @@
                         <span id="pdvKdsResumoAtivos" class="pdv-tag-muted order-money">0 em produção</span>
                     </div>
                     <div class="pdv-card-filters">
+                        <input type="text" id="pdvKdsBusca" class="pdv-mesas-search" maxlength="80" placeholder="Buscar #pedido, mesa, cliente ou prato..." aria-label="Buscar pedidos no KDS">
                         <div id="pdvKdsFiltrosTipo" class="filter-pills-group" role="group" aria-label="Filtrar KDS por modalidade">
                             <button type="button" class="filter-pill is-active" data-kds-tipo="">Todos</button>
                             <button type="button" class="filter-pill" data-kds-tipo="delivery">Delivery</button>
                             <button type="button" class="filter-pill" data-kds-tipo="dine_in">Mesa</button>
                             <button type="button" class="filter-pill" data-kds-tipo="pickup">Balcão</button>
                         </div>
+                        <button type="button" id="btnPdvKdsFiltroAtrasados" class="filter-pill" aria-pressed="false">Atrasados (&ge;20m)</button>
                         <button type="button" id="btnPdvKdsAtualizar" class="btn-secondary-solid">Atualizar</button>
                         <button type="button" id="btnPdvKdsTelaCheia" class="btn-secondary-solid" aria-pressed="false">Tela Cheia Cozinha</button>
                     </div>
@@ -592,7 +594,10 @@
                 <div id="pdvKdsBancada" class="kds-bancada" aria-label="Resumo da bancada de produção">
                     <div class="kds-bancada__header">
                         <span class="kds-bancada__title">Resumo da Bancada (Produção Ativa)</span>
-                        <button type="button" id="btnPdvKdsLimparFiltroBancada" class="btn-mini" hidden>Limpar destaque</button>
+                        <div class="kds-bancada__controls">
+                            <button type="button" id="btnPdvKdsLimparFiltroBancada" class="btn-mini" hidden>Limpar destaque</button>
+                            <button type="button" id="btnPdvKdsToggleBancada" class="btn-mini" aria-expanded="true">Recolher Bancada</button>
+                        </div>
                     </div>
                     <div id="pdvKdsBancadaLista" class="kds-bancada__list"></div>
                 </div>
@@ -600,7 +605,7 @@
                 <p id="mensagemPdvKds" class="pdv-msg pdv-msg--padded" role="alert" aria-live="polite"></p>
 
                 <div class="kds-board">
-                    <div class="kds-column">
+                    <div class="kds-column kds-column--novos">
                         <div class="kds-column__header">
                             <h3>Novos</h3>
                             <span id="pdvKdsCountNovos" class="kds-column__count order-money">0</span>
@@ -608,7 +613,7 @@
                         <div id="pdvKdsColNovos" class="kds-column__list"></div>
                     </div>
 
-                    <div class="kds-column">
+                    <div class="kds-column kds-column--preparo">
                         <div class="kds-column__header">
                             <h3>Em Preparo</h3>
                             <span id="pdvKdsCountPreparo" class="kds-column__count order-money">0</span>
@@ -616,7 +621,7 @@
                         <div id="pdvKdsColPreparo" class="kds-column__list"></div>
                     </div>
 
-                    <div class="kds-column">
+                    <div class="kds-column kds-column--rota">
                         <div class="kds-column__header">
                             <h3>Em Rota</h3>
                             <span id="pdvKdsCountRota" class="kds-column__count order-money">0</span>
@@ -898,7 +903,7 @@
                     </div>
                 </div>
 
-                <p id="pdvItemErro" class="mensagem__form erro" role="alert" aria-live="polite" hidden></p>
+                <p id="pdvItemErro" class="pdv-msg erro" role="alert" aria-live="polite" hidden></p>
 
                 <div class="dialog-footer-between">
                     <button type="button" id="btnPdvItemCancelar" class="btn-secondary-solid">Cancelar (ESC)</button>
@@ -1334,7 +1339,7 @@
                                 <span><strong>Voltar</strong> (ESC)</span>
                             </button>
                             <button type="button" id="btnPdvSubmodalSalvar" class="btn-submodal-save">
-                                <svg class="icon-18 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+                                <svg class="icon-18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
                                     <path d="M5 13l4 4L19 7" />
                                 </svg>
                                 <span><strong>Salvar</strong> (ENTER)</span>

@@ -286,6 +286,24 @@ main section.pagamento__bloco:nth-of-type(n) {
     display: flex;
     gap: 10px;
     flex-wrap: wrap;
+    align-items: center;
+}
+
+.novo__endereco__acoes .container__botao_cardapio {
+    width: auto;
+    flex: 1 1 auto;
+    justify-content: center;
+    gap: 8px;
+}
+
+#btn_finalizar_pedido {
+    justify-content: center;
+    gap: 8px;
+}
+
+#btn_finalizar_pedido span {
+    font-size: 15px;
+    line-height: 1.35;
 }
 
 .pagamento__total strong {
@@ -561,6 +579,11 @@ main section.pagamento__bloco:nth-of-type(n) {
 .mesa__confirmacao__box {
     align-items: center;
     text-align: center;
+}
+
+.mesa__confirmacao__box p {
+    color: var(--branco-destaque);
+    font-size: 0.92rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

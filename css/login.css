@@ -13,11 +13,16 @@
     --cor-de-fundo-baloes: #1B1B20;
 }
 
-section:first-of-type {
+body.pagina__auth > section:first-of-type {
+    max-width: 680px;
+    margin: 0 auto;
+    box-sizing: border-box;
     padding: 0 0 1em;
 }
 
-section:first-of-type img {
+body.pagina__auth > section:first-of-type img {
+    width: 100%;
+    display: block;
     margin-top: 0;
     border-radius: 0;
     height: 200px;
@@ -25,17 +30,20 @@ section:first-of-type img {
     margin-bottom: 20px;
 }
 
-section:first-of-type p {
+body.pagina__auth > section:first-of-type p {
     margin-top: 20px;
 }
 
-section:first-of-type p,
-section:first-of-type h1,
-section:first-of-type h2 {
+body.pagina__auth > section:first-of-type p,
+body.pagina__auth > section:first-of-type h1,
+body.pagina__auth > section:first-of-type h2 {
     padding: 0 1em;
 }
 
 .login__form {
+    max-width: 680px;
+    margin: 0 auto;
+    box-sizing: border-box;
     flex-direction: column;
     display: flex;
     padding: 1em;
@@ -60,6 +68,7 @@ section:first-of-type h2 {
 
 .login__form__opcoes {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin: 4px 0 12px;
@@ -78,6 +87,8 @@ section:first-of-type h2 {
 }
 
 .login__cadastro {
+    max-width: 648px;
+    box-sizing: border-box;
     background-color: var(--cor-de-fundo-baloes);
     border-radius: 6px;
     font-family: Poppins;
@@ -85,7 +96,7 @@ section:first-of-type h2 {
     display: flex;
     flex-direction: column;
     align-items: center;
-    margin: 0 1em 24px;
+    margin: 0 auto 24px;
     gap: 12px;
     padding: 20px;
 }

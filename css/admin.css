@@ -93,6 +93,7 @@
     display: none;
 }
 
+.admin__main section.admin__estado .admin__estado__acoes,
 .admin__main .admin__estado__acoes {
     display: flex;
     flex-wrap: wrap;
@@ -606,6 +607,16 @@
 
     #adminConteudo .admin__lista > .admin__vazio {
         flex: 1 1 100%;
+    }
+
+    #adminConteudo #listaItensModalPedido,
+    #adminConteudo #listaGruposComplementoModal {
+        display: flex;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        overflow-x: visible;
+        overflow-y: visible;
+        scroll-snap-type: none;
     }
 }
 
@@ -2649,6 +2660,58 @@ body.modo-pdv-ativo #aba_pdv {
     gap: 10px;
 }
 
+#adminConteudo .admin__form .horarios__turno label {
+    width: auto;
+    flex: 0 1 auto;
+}
+
+#adminConteudo .dashboard__painel__lista select,
+#adminConteudo .dashboard__painel__lista input[type="date"] {
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    border: 1px solid rgba(244, 223, 131, 0.45);
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-family: Poppins, sans-serif;
+    font-size: 0.84rem;
+}
+
+#adminConteudo #modalPdvItem {
+    padding: 18px;
+}
+
+#adminConteudo #pdvItemObsLivre {
+    width: 100%;
+    box-sizing: border-box;
+    background-color: var(--cor-de-fundo);
+    color: var(--branco-destaque);
+    border: 1px solid rgba(244, 223, 131, 0.45);
+    border-radius: 6px;
+    padding: 9px 10px;
+    font-family: Poppins, sans-serif;
+    font-size: 0.85rem;
+}
+
+#adminConteudo .admin__modal__acoes {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+
+#adminConteudo .admin__modal__acoes .container__botao_cardapio {
+    width: auto;
+    justify-content: center;
+}
+
+#adminConteudo .order-sidebar__hint {
+    color: var(--branco-destaque);
+    opacity: 0.82;
+    font-size: 0.8rem;
+}
+
 /* Neutraliza vazamento de regras globais de header/footer do style.css dentro dos modais Consumer */
 #adminConteudo .order-window header {
     position: static;
@@ -2699,6 +2762,15 @@ body.modo-pdv-ativo #aba_pdv {
     #adminConteudo .pdv__grid__fechamento,
     #adminConteudo .pdv__grid__endereco {
         grid-template-columns: 1fr;
+    }
+
+    #adminConteudo .payment-modal .payment-split,
+    #adminConteudo .order-window .order-body {
+        overflow-y: auto;
+    }
+
+    #adminConteudo .order-window .order-header {
+        flex-wrap: wrap;
     }
 
     #adminConteudo .payment-modal .payment-methods-grid {

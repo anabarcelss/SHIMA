@@ -7244,4 +7244,215 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             pdvPage.closeEventSources()
         }
     })
+
+    it('T-FE-38: KDS Interativo (FIFO com atrasado no topo, checklist clicável preservado após SSE sem avanço automático, Voltar etapa, busca, filtro Atrasados e Bancada recolhível)', async () => {
+        const cpfAdmin = gerarCpfValido(380)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin KDS 38',
+            password: 'SenhaAdminKds38!',
+            cpf: cpfAdmin,
+            phone: '27988383838',
+            address: 'Rua KDS, 38',
+            role: 'admin',
+        })
+        const cliAId = mockServer.state.nextId++
+        const cliBId = mockServer.state.nextId++
+        mockServer.state.users.push(
+            { id: cliAId, name: 'Marcos Atrasado', password: null, cpf: null, phone: '27991110038', address: 'Rua A, 1', role: 'user' },
+            { id: cliBId, name: 'Lúcia Mesa 04', password: null, cpf: null, phone: null, address: null, role: 'user' }
+        )
+
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const itemYaki = mockServer.state.menuItems[1]
+        const itemCombo = mockServer.state.menuItems[0]
+
+        const agora = Date.now()
+        const ordAtrasadoId = mockServer.state.nextOrderId++
+        const ordRecenteId = mockServer.state.nextOrderId++
+        const ordPreparoId = mockServer.state.nextOrderId++
+
+        mockServer.state.orders.push(
+            {
+                id: ordRecenteId,
+                customer_id: cliBId,
+                order_items_id: itemYaki.id,
+                total_amount: 41.0,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'dine_in',
+                table_number: '4',
+                status: 'Pendente',
+                origin: 'pdv',
+                payment_method: 'Não confirmada',
+                paid: false,
+                notes: 'Sem cebolinha',
+                order_date: new Date(agora - 5 * 60 * 1000).toISOString(),
+                order_items: [
+                    {
+                        id: 3801,
+                        menu_item_id: itemYaki.id,
+                        quantity: 1,
+                        unit_price: 38,
+                        subtotal: 38,
+                        notes: 'Caprichar no legume',
+                        menuItem: { id: itemYaki.id, name: itemYaki.name, price: 38, category: itemYaki.category },
+                    },
+                ],
+                unit_items: [],
+                addons: [{ name: 'Molho tarê', price: 3, quantity: 1 }],
+            },
+            {
+                id: ordAtrasadoId,
+                customer_id: cliAId,
+                order_items_id: itemCombo.id,
+                total_amount: 49.9,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'delivery',
+                status: 'Pendente',
+                origin: 'site',
+                payment_method: 'Pix',
+                paid: true,
+                notes: '',
+                order_date: new Date(agora - 35 * 60 * 1000).toISOString(),
+                order_items: [
+                    {
+                        id: 3802,
+                        menu_item_id: itemCombo.id,
+                        quantity: 1,
+                        unit_price: 49.9,
+                        subtotal: 49.9,
+                        notes: '',
+                        menuItem: { id: itemCombo.id, name: itemCombo.name, price: 49.9, category: itemCombo.category },
+                    },
+                ],
+                unit_items: [],
+                addons: [],
+            },
+            {
+                id: ordPreparoId,
+                customer_id: cliAId,
+                order_items_id: itemYaki.id,
+                total_amount: 38.0,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'pickup',
+                status: 'Em preparo',
+                origin: 'pdv',
+                payment_method: 'Pix',
+                paid: true,
+                notes: '',
+                order_date: new Date(agora - 10 * 60 * 1000).toISOString(),
+                order_items: [
+                    {
+                        id: 3803,
+                        menu_item_id: itemYaki.id,
+                        quantity: 1,
+                        unit_price: 38,
+                        subtotal: 38,
+                        notes: '',
+                        menuItem: { id: itemYaki.id, name: itemYaki.name, price: 38, category: itemYaki.category },
+                    },
+                ],
+                unit_items: [],
+                addons: [],
+            }
+        )
+
+        const pdvPage = loadHtmlPage('html/pdv.html', {
+            apiUrl: mockServer.url,
+            initialCookies: { shima_access_token: tokenAdmin },
+            initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin KDS 38' }) },
+        })
+        try {
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelectorAll('#pdvPedidosTabelaBody tr[data-order-id]').length >= 3,
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.document.querySelector('#btnNavPdvKds').click()
+            await pdvPage.flushAsync(40)
+
+            // 1) Ordem FIFO em Novos: pedido atrasado (35m) vem ANTES do recente (5m), com selo ATRASADO
+            const cardsNovos = pdvPage.document.querySelectorAll('#pdvKdsColNovos .kds-card')
+            assert.ok(cardsNovos.length >= 2, 'Deve renderizar ao menos os 2 pedidos Novos')
+            const idxAtrasado = cardsNovos.findIndex((c) => c.getAttribute('data-order-id') === String(ordAtrasadoId))
+            const idxRecente = cardsNovos.findIndex((c) => c.getAttribute('data-order-id') === String(ordRecenteId))
+            assert.ok(idxAtrasado >= 0 && idxRecente >= 0 && idxAtrasado < idxRecente, 'KDS deve ordenar FIFO (pedido atrasado acima do recente)')
+            assert.ok(cardsNovos[idxAtrasado].textContent.includes('ATRASADO'), 'Pedido >= 30m deve exibir selo ATRASADO')
+
+            // 2) Card recente exibe adicional avulso (Molho tarê), observação e checklist clicável preservado após SSE
+            const cardRecente = cardsNovos[idxRecente]
+            assert.ok(cardRecente.textContent.includes('Molho tarê'), 'KDS deve exibir adicionais avulsos do pedido')
+            assert.ok(cardRecente.textContent.includes('Sem cebolinha'), 'KDS deve exibir observação geral do pedido')
+            const itensCheck = cardRecente.querySelectorAll('.kds-item-check')
+            assert.equal(itensCheck.length, 2, 'Card deve ter 2 itens clicáveis no checklist (prato + adicional)')
+
+            const putCountAntes = mockServer.state.requests.filter((r) => r.method === 'PUT' && r.path === `/pedidos/${ordRecenteId}`).length
+            await itensCheck[0].click()
+            await pdvPage.flushAsync(20)
+            const cardApos1 = pdvPage.document.querySelector(`#pdvKdsColNovos [data-order-id="${ordRecenteId}"]`)
+            assert.ok(cardApos1.textContent.includes('1/2'), 'Progresso deve mostrar 1/2 após marcar 1º item')
+            await cardApos1.querySelectorAll('.kds-item-check')[1].click()
+            await pdvPage.flushAsync(20)
+
+            const cardPronto = pdvPage.document.querySelector(`#pdvKdsColNovos [data-order-id="${ordRecenteId}"]`)
+            assert.ok(cardPronto.textContent.includes('2/2'), 'Progresso deve mostrar 2/2 após marcar todos os itens')
+            assert.ok(cardPronto.querySelector('.btn-kds-avancar').className.includes('is-ready'), 'Botão avançar deve destacar .is-ready')
+            const putCountDepois = mockServer.state.requests.filter((r) => r.method === 'PUT' && r.path === `/pedidos/${ordRecenteId}`).length
+            assert.equal(putCountDepois, putCountAntes, 'Marcar 100% do checklist não deve avançar/despachar automaticamente')
+
+            // Evento SSE order.updated preserva checklist 2/2 em memória
+            mockServer.emitSseEvent('order.updated', { orderId: ordAtrasadoId, status: 'Pendente' })
+            await pdvPage.flushAsync(120)
+            const cardAposSse = pdvPage.document.querySelector(`#pdvKdsColNovos [data-order-id="${ordRecenteId}"]`)
+            assert.ok(cardAposSse.textContent.includes('2/2'), 'Checklist 2/2 deve ser preservado após atualização SSE')
+
+            // 3) Botão "← Voltar" em Em Preparo retorna pedido para Novos (Pendente)
+            const btnVoltar = pdvPage.document.querySelector(`#pdvKdsColPreparo [data-order-id="${ordPreparoId}"] .btn-kds-voltar`)
+            assert.ok(btnVoltar, 'Card em Em Preparo deve oferecer botão .btn-kds-voltar')
+            await btnVoltar.click()
+            await pdvPage.waitFor(
+                () => mockServer.state.orders.find((o) => o.id === ordPreparoId)?.status === 'Pendente',
+                { timeoutMs: 2500 }
+            )
+            assert.ok(
+                pdvPage.document.querySelector(`#pdvKdsColNovos [data-order-id="${ordPreparoId}"]`),
+                'Pedido devolvido via Voltar deve reaparecer na coluna Novos'
+            )
+
+            // 4) Busca no KDS e filtro Atrasados
+            await pdvPage.setInput('#pdvKdsBusca', 'Lucia')
+            await pdvPage.flushAsync(30)
+            const aposBusca = pdvPage.document.querySelectorAll('#pdvKdsColNovos .kds-card')
+            assert.equal(aposBusca.length, 1)
+            assert.equal(aposBusca[0].getAttribute('data-order-id'), String(ordRecenteId))
+
+            await pdvPage.setInput('#pdvKdsBusca', '')
+            await pdvPage.flushAsync(20)
+            await pdvPage.document.querySelector('#btnPdvKdsFiltroAtrasados').click()
+            await pdvPage.flushAsync(30)
+            const aposAtrasados = pdvPage.document.querySelectorAll('#pdvKdsColNovos .kds-card')
+            assert.ok(aposAtrasados.every((c) => c.getAttribute('data-order-id') !== String(ordRecenteId)), 'Filtro Atrasados deve ocultar pedido de 5m')
+            assert.ok(aposAtrasados.some((c) => c.getAttribute('data-order-id') === String(ordAtrasadoId)), 'Filtro Atrasados deve manter pedido de 35m')
+            await pdvPage.document.querySelector('#btnPdvKdsFiltroAtrasados').click()
+            await pdvPage.flushAsync(20)
+
+            // 5) Recolher / Expandir Resumo da Bancada
+            const btnToggleBancada = pdvPage.document.querySelector('#btnPdvKdsToggleBancada')
+            await btnToggleBancada.click()
+            await pdvPage.flushAsync(20)
+            assert.equal(pdvPage.document.querySelector('#pdvKdsBancadaLista').hidden, true)
+            assert.equal(btnToggleBancada.getAttribute('aria-expanded'), 'false')
+            await btnToggleBancada.click()
+            await pdvPage.flushAsync(20)
+            assert.equal(pdvPage.document.querySelector('#pdvKdsBancadaLista').hidden, false)
+            assert.equal(btnToggleBancada.getAttribute('aria-expanded'), 'true')
+
+            assert.equal(pdvPage.document.querySelector('#pdvViewKds')._innerHTMLWrites, 0)
+        } finally {
+            pdvPage.closeEventSources()
+        }
+    })
 })

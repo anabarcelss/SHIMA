@@ -5,6 +5,7 @@
 }
 
 :root {
+    color-scheme: dark;
     --dourado-buttom: linear-gradient(90deg, #B89352 0%, #A88242 15%, #F3E2BE 50%, #C9A463 82%, #9E7A3C 100%);
     --dourado-texto: #C9A463;
     --dourado-texto-claro: #7A5C26;
@@ -49,7 +50,10 @@ header img {
     background-color: var(--cor-de-fundo-baloes);
 }
 
-section:first-of-type {
+body.pagina__home > section:first-of-type {
+    max-width: 1100px;
+    margin: 0 auto;
+    box-sizing: border-box;
     padding: 1em;
     background-color: var(--cor-de-fundo-baloes);
 }
@@ -66,7 +70,7 @@ section:first-of-type {
     box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.45);
 }
 
-section:first-of-type img {
+body.pagina__home > section:first-of-type img {
     width: 100%;
     height: 220px;
     margin-top: 24px;
@@ -143,7 +147,10 @@ h2 {
     background-color: #9E7A3C;
 }
 
-section:nth-of-type(2) {
+body.pagina__home > section:nth-of-type(2) {
+    max-width: 1100px;
+    margin: 0 auto;
+    box-sizing: border-box;
     background: var(--branco-destaque);
     padding: 24px 1em 6px;
     display: grid;
@@ -160,7 +167,7 @@ section:nth-of-type(2) {
     font-family: Poppins;
 }
 
-section:nth-of-type(2) h2 {
+body.pagina__home > section:nth-of-type(2) h2 {
     color: var(--cor-de-fundo-baloes);
     grid-column: 1 / -1;
     font-family: Montserrat;
@@ -169,12 +176,12 @@ section:nth-of-type(2) h2 {
     margin: 0;
 }
 
-section:nth-of-type(2) span {
+body.pagina__home > section:nth-of-type(2) span {
     font-weight: bold;
     margin: 0 6px;
 }
 
-section:nth-of-type(2) article:first-of-type,
+body.pagina__home > section:nth-of-type(2) article:first-of-type,
 .card__atalho--destaque {
     grid-column: 1 / -1;
 }
@@ -186,21 +193,21 @@ section:nth-of-type(2) article:first-of-type,
     cursor: pointer;
 }
 
-section:nth-of-type(2) article {
+body.pagina__home > section:nth-of-type(2) article {
     position: relative;
     border-radius: 12px;
     overflow: hidden;
     height: 150px;
 }
 
-section:nth-of-type(2) article img {
+body.pagina__home > section:nth-of-type(2) article img {
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
 }
 
-section:nth-of-type(2) article div {
+body.pagina__home > section:nth-of-type(2) article div {
     position: absolute;
     bottom: 0;
     left: 0;
@@ -211,14 +218,14 @@ section:nth-of-type(2) article div {
     font-family: Poppins;
 }
 
-section:nth-of-type(2) article h3 {
+body.pagina__home > section:nth-of-type(2) article h3 {
     margin: 0;
     font-size: 13px;
     font-weight: 500;
     font-family: Poppins;
 }
 
-section:nth-of-type(2) article p {
+body.pagina__home > section:nth-of-type(2) article p {
     margin: 0;
     font-size: 12px;
     font-weight: 500;
@@ -226,17 +233,20 @@ section:nth-of-type(2) article p {
     font-family: Montserrat;
 }
 
-section:nth-of-type(3) {
+body.pagina__home > section:nth-of-type(3) {
+    max-width: 1100px;
+    margin: 0 auto;
+    box-sizing: border-box;
     background-color: var(--branco-destaque);
     padding: 24px 1em 6px;
 }
 
-section:nth-of-type(3) span {
+body.pagina__home > section:nth-of-type(3) span {
     font-weight: bold;
     margin: 0 6px;
 }
 
-section:nth-of-type(3) p {
+body.pagina__home > section:nth-of-type(3) p {
     color: var(--dourado-texto-claro);
     font-family: Poppins;
     font-size: 18px;
@@ -244,15 +254,14 @@ section:nth-of-type(3) p {
     margin: 0;
 }
 
-section:nth-of-type(3) h2 {
+body.pagina__home > section:nth-of-type(3) h2 {
     color: var(--cor-de-fundo-baloes);
     font-family: Montserrat;
     font-weight: 400;
     font-size: 16px;
-
 }
 
-section:nth-of-type(3) div {
+body.pagina__home > section:nth-of-type(3) div {
     background-color: var(--cor-de-fundo-baloes);
     padding: 16px 20px;
     border-radius: 12px;
@@ -262,7 +271,7 @@ section:nth-of-type(3) div {
     align-items: center;
 }
 
-section:nth-of-type(3) div h3 {
+body.pagina__home > section:nth-of-type(3) div h3 {
     font-family: Poppins;
     color: var(--branco-destaque);
     font-size: 14px;
@@ -270,16 +279,26 @@ section:nth-of-type(3) div h3 {
     line-height: 1.1;
 }
 
-section:nth-of-type(3) div h3 span {
+body.pagina__home > section:nth-of-type(3) div h3 span {
     font-family: Poppins;
     font-size: 24px;
     margin: 0;
     color: var(--dourado-texto);
 }
 
-section:nth-of-type(3) div img {
+body.pagina__home > section:nth-of-type(3) div img {
     width: 56px;
     height: 56px;
+}
+
+@media (min-width: 768px) {
+    body.pagina__home > section:first-of-type img {
+        height: 340px;
+    }
+
+    body.pagina__home > section:nth-of-type(2) article {
+        height: 220px;
+    }
 }
 
 footer {

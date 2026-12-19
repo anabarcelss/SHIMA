@@ -251,6 +251,25 @@ document.addEventListener('keydown', (evento) => {
     }
 })
 
+let timerTransicaoLojaHome = null
+
+function agendarProximaTransicaoHome(nextIso) {
+    if (timerTransicaoLojaHome !== null) {
+        clearTimeout(timerTransicaoLojaHome)
+        timerTransicaoLojaHome = null
+    }
+    if (!nextIso) return
+    const alvoMs = new Date(nextIso).getTime()
+    if (!Number.isFinite(alvoMs)) return
+    const delayMs = alvoMs - Date.now() + 1500
+    if (delayMs > 0 && delayMs <= 6 * 60 * 60 * 1000) {
+        timerTransicaoLojaHome = setTimeout(() => {
+            timerTransicaoLojaHome = null
+            carregarStatusLojaHome()
+        }, delayMs)
+    }
+}
+
 async function carregarStatusLojaHome() {
     if (!STATUS_LOJA_HERO && !STATUS_LOJA_RODAPE) {
         return
@@ -289,6 +308,9 @@ async function carregarStatusLojaHome() {
             STATUS_LOJA_RODAPE.classList.remove('status__loja--aberto', 'status__loja--fechado')
             STATUS_LOJA_RODAPE.classList.add(classeEstado)
             STATUS_LOJA_RODAPE.hidden = false
+        }
+        if (res.dados.next_transition_at) {
+            agendarProximaTransicaoHome(res.dados.next_transition_at)
         }
     } catch (_erro) {
         if (BLOCO_STATUS_LOJA_HERO) BLOCO_STATUS_LOJA_HERO.hidden = true

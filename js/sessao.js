@@ -329,5 +329,53 @@ if ((STATUS_LOJA_HERO || STATUS_LOJA_RODAPE) && typeof window.addEventListener =
     }
 }
 
+function inicializarLightboxHome() {
+    const imgHero = document.querySelector('#imgHeroShima')
+    const modal = document.querySelector('#modal_imagem_expandida')
+    const imgModal = document.querySelector('#lightbox_imagem')
+    const tituloModal = document.querySelector('#lightbox_titulo')
+    const subtituloModal = document.querySelector('#lightbox_subtitulo')
+    const btnFechar = document.querySelector('#btn_fechar_lightbox')
+    if (!imgHero || !modal || !imgModal) return
+
+    function abrir() {
+        const src = imgHero.getAttribute('src') || ''
+        if (!src) return
+        imgModal.setAttribute('src', src)
+        imgModal.setAttribute('alt', 'Combinados Shima Culinária Oriental')
+        if (tituloModal) tituloModal.textContent = 'Shima Culinária Oriental'
+        if (subtituloModal) subtituloModal.textContent = 'Combinados frescos feitos na hora'
+        if (typeof modal.showModal === 'function') {
+            if (!modal.open) modal.showModal()
+        } else {
+            modal.setAttribute('open', 'open')
+        }
+    }
+
+    function fechar() {
+        if (typeof modal.close === 'function' && modal.open) {
+            modal.close()
+        } else {
+            modal.removeAttribute('open')
+        }
+    }
+
+    imgHero.addEventListener('click', abrir)
+    imgHero.addEventListener('keydown', (evento) => {
+        if (evento.key === 'Enter' || evento.key === ' ') {
+            evento.preventDefault()
+            abrir()
+        }
+    })
+    if (btnFechar) btnFechar.addEventListener('click', fechar)
+    modal.addEventListener('click', (evento) => {
+        if (evento.target === modal) fechar()
+    })
+    modal.addEventListener('keydown', (evento) => {
+        if (evento.key === 'Escape') fechar()
+    })
+}
+
+inicializarLightboxHome()
 carregarSessao()
 })();

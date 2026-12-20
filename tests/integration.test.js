@@ -3396,6 +3396,17 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.flushAsync(100)
         const printsAntesF9 = mockServer.state.sentPrints.length
         await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(40)
+        assert.equal(
+            pdvPage.document.querySelector('#menuPdvImprimirOpcoes').hidden,
+            false,
+            'F9 deve abrir o menu suspenso de escolha de comanda (#menuPdvImprimirOpcoes)'
+        )
+        assert.equal(
+            pdvPage.document.querySelector('#btnPdvImprimirF9').getAttribute('aria-expanded'),
+            'true'
+        )
+        await pdvPage.document.querySelector('#btnPdvImprimirEscolhaAmbas').click()
         await pdvPage.flushAsync(120)
         assert.equal(
             mockServer.state.sentPrints.length,
@@ -4067,6 +4078,9 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
 
         await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(40)
+        assert.equal(pdvPage.document.querySelector('#menuPdvImprimirOpcoes').hidden, false)
+        await pdvPage.document.querySelector('#btnPdvImprimirEscolhaAmbas').click()
         await pdvPage.flushAsync(140)
 
         assert.equal(mockServer.state.orders.length, 1, 'F9 antes do pagamento deve criar o pedido mesmo com caixa fechado')
@@ -4141,6 +4155,9 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
 
         await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(40)
+        assert.equal(pdvPage.document.querySelector('#menuPdvImprimirOpcoes').hidden, false)
+        await pdvPage.document.querySelector('#btnPdvImprimirEscolhaAmbas').click()
         await pdvPage.flushAsync(140)
 
         assert.equal(mockServer.state.orders[0].paid, false, 'Adicionar item sem pagar diferença deve voltar paid para false')
@@ -4366,6 +4383,9 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
 
         const printsAntesF9Edit = mockServer.state.sentPrints.filter((p) => p.orderId === pedNovo.id).length
         await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(40)
+        assert.equal(pdvPage.document.querySelector('#menuPdvImprimirOpcoes').hidden, false)
+        await pdvPage.document.querySelector('#btnPdvImprimirEscolhaAmbas').click()
         await pdvPage.flushAsync(160)
 
         const printsDeltaF9Edit = mockServer.state.sentPrints
@@ -4963,7 +4983,7 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         }
     })
 
-    it('T-FE-25: PDV pré-conta sem caixa aberto (F9 both, F6 modal, .btn-pre-conta-mesa, #btnPdvAcaoPreConta), adicionais avulsos e restauração na edição', async () => {
+    it('T-FE-25: PDV pré-conta sem caixa aberto (F9 com modal de escolha, F6 modal, .btn-pre-conta-mesa e remoção de #btnPdvAcaoPreConta), adicionais avulsos e restauração na edição', async () => {
         mockServer.state.cashRegisters.length = 0 // Caixa FECHADO de propósito!
         mockServer.state.cashMovements.length = 0
         mockServer.state.orders.length = 0
@@ -5025,9 +5045,12 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await itemTare.click()
         await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
 
-        // Imprimir (F9) sem caixa aberto -> salva unpaid (paid: false) e imprime both (kitchen + delivery)
+        // Imprimir (F9) sem caixa aberto -> abre menu suspenso -> ambas salva unpaid (paid: false) e imprime both (kitchen + delivery)
         const printsAntesF9 = mockServer.state.sentPrints.length
         await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+        await pdvPage.flushAsync(40)
+        assert.equal(pdvPage.document.querySelector('#menuPdvImprimirOpcoes').hidden, false)
+        await pdvPage.document.querySelector('#btnPdvImprimirEscolhaAmbas').click()
         await pdvPage.flushAsync(140)
 
         const pedMesa6 = mockServer.state.orders.find((o) => String(o.table_number) === '6')
@@ -5054,17 +5077,17 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(printPre.isPreBill, true)
         assert.equal(printPre.payment_display_label, 'Não pago')
 
-        // 3) Abre edição do pedido via Pedidos e confirma que Molho tarê foi restaurado na comanda + botão #btnPdvAcaoPreConta funciona
+        // 3) Abre edição do pedido via Pedidos e confirma que #btnPdvAcaoPreConta foi removido da barra de Pedidos e Molho tarê foi restaurado na comanda
         await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
         await pdvPage.flushAsync(100)
         const rowMesa6 = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedMesa6.id}"]`)
         assert.ok(rowMesa6)
         await rowMesa6.click()
-        const printsAntesBtnPre = mockServer.state.sentPrints.length
-        await pdvPage.document.querySelector('#btnPdvAcaoPreConta').click()
-        await pdvPage.flushAsync(100)
-        assert.equal(mockServer.state.sentPrints.length, printsAntesBtnPre + 1)
-        assert.equal(mockServer.state.sentPrints.at(-1).ticketType, 'delivery')
+        assert.equal(
+            pdvPage.document.querySelector('#btnPdvAcaoPreConta'),
+            null,
+            'Botão Pré-conta (c/ valores) deve ter sido removido da barra de Pedidos'
+        )
 
         await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
         await pdvPage.flushAsync(120)
@@ -5082,7 +5105,7 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         assert.equal(mockServer.state.sentPrints.at(-1).ticketType, 'delivery')
     })
 
-    it('T-FE-26: PDV permite pedido de Mesa sem cliente/nome (mantendo cliente obrigatório em Delivery) e QR Code de Mesa continua exigindo nome', async () => {
+    it('T-FE-26: PDV permite pedido de Mesa e impressão livre F9 em Delivery sem cliente/endereço (criando Cliente Avulso) e QR Code de Mesa continua exigindo nome', async () => {
         mockServer.state.orders.length = 0
         const cpfAdmin = gerarCpfValido(93)
         const adminId = mockServer.state.nextId++
@@ -5129,7 +5152,7 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         const cliMesa8 = mockServer.state.users.find((u) => u.id === pedMesa8.customer_id)
         assert.ok(cliMesa8 && cliMesa8.name === 'Mesa 08', 'Cliente padrão criado deve se chamar "Mesa 08"')
 
-        // 2) PDV Delivery sem cliente selecionado continua bloqueando
+        // 2) PDV Delivery sem cliente/endereço: Imprimir (F9) abre modal de escolha e cria pedido com "Cliente Avulso"
         await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
         await pdvPage.flushAsync(40)
         await pdvPage.setInput('#pdvModalidade', 'delivery')
@@ -5140,13 +5163,23 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
         await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
 
         const qtdAntesDelivery = mockServer.state.orders.length
+        const printsAntesDelivery = mockServer.state.sentPrints.length
         await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
-        await pdvPage.flushAsync(80)
-        assert.equal(mockServer.state.orders.length, qtdAntesDelivery)
-        assert.ok(
-            pdvPage.document.querySelector('#mensagemPdv').textContent.includes('Vincule ou cadastre um cliente'),
-            'Delivery no PDV deve continuar exigindo cliente selecionado'
+        await pdvPage.flushAsync(40)
+        assert.equal(
+            pdvPage.document.querySelector('#menuPdvImprimirOpcoes').hidden,
+            false,
+            'F9 em Delivery sem cliente deve abrir #menuPdvImprimirOpcoes'
         )
+        await pdvPage.document.querySelector('#btnPdvImprimirEscolhaCozinha').click()
+        await pdvPage.flushAsync(140)
+        assert.equal(mockServer.state.orders.length, qtdAntesDelivery + 1)
+        const pedDelivAvulso = mockServer.state.orders.at(-1)
+        assert.notEqual(pedDelivAvulso.customer_id, adminId, 'Não deve vincular o pedido à conta do admin')
+        const cliAvulso = mockServer.state.users.find((u) => u.id === pedDelivAvulso.customer_id)
+        assert.ok(cliAvulso && cliAvulso.name === 'Cliente Avulso', 'Cliente silencioso de Delivery F9 deve se chamar "Cliente Avulso"')
+        assert.equal(mockServer.state.sentPrints.length, printsAntesDelivery + 1)
+        assert.equal(mockServer.state.sentPrints.at(-1).ticketType, 'kitchen')
 
         // 3) Fluxo público QR Code de Mesa (pagamento.html) sem nome continua bloqueando e exigindo nome
         const resTables = await fetch(`${mockServer.url}/store/tables`, {
@@ -7598,6 +7631,1220 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             mockServer.state.cashMovements.push(...prevCashMovs)
             mockServer.state.orders.length = 0
             mockServer.state.orders.push(...prevOrders)
+        }
+    })
+
+    it('T-FE-40: Dashboard Taxas do Motoboy, pausa de peça unitária com cascata em combo (Admin/Cardápio/PDV), modais de edição (Unidade/Complemento/Motoboy) e seletor de motoboy padrão no PDV', async () => {
+        const cpfAdmin = gerarCpfValido(140)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin FE40',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999400040',
+            address: 'Rua Teste, 40',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const prevUnits = mockServer.state.units.map((u) => ({ ...u }))
+        const prevMenus = mockServer.state.menuItems.map((m) => ({ ...m }))
+        const prevLinks = mockServer.state.menuItemUnits.map((l) => ({ ...l }))
+        const prevCouriers = mockServer.state.couriers.map((c) => ({ ...c }))
+        const prevOrders = mockServer.state.orders.map((o) => ({ ...o }))
+        let pdvPage = null
+
+        try {
+            const sashimi = { id: 901, category: 'Sashimi', name: 'Sashimi Salmão Black', price: 4.2, is_active: true }
+            const comboBlack = {
+                id: 902,
+                name: 'Combo Shima Black (40 peças)',
+                category: 'Combos Classic',
+                ingredients: '5 Sashimi Black',
+                price: 92.0,
+                quantity: 40,
+                stock: 15,
+            }
+            mockServer.state.units.push(sashimi)
+            mockServer.state.menuItems.push(comboBlack)
+            mockServer.state.menuItemUnits.push({ menu_item_id: comboBlack.id, unit_id: sashimi.id })
+
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin FE40' }) },
+            })
+            await adminPage.waitFor(
+                () => adminPage.document.querySelector('#adminConteudo')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+
+            // 1) Aba Motoboys: cadastrar motoboy padrão + segundo motoboy e editar em modal
+            await adminPage.document.querySelector('#tabMotoboys').click()
+            await adminPage.flushAsync(80)
+            assert.equal(adminPage.document.querySelector('#gavetaFormMotoboy').open, false)
+            await adminPage.setInput('#motoboyName', 'Carlos Moto')
+            await adminPage.setInput('#motoboyPhone', '27999112233')
+            adminPage.document.querySelector('#motoboyIsDefault').checked = true
+            await adminPage.submitForm('#formMotoboy')
+            await adminPage.flushAsync(120)
+
+            const motoboy1 = mockServer.state.couriers.find((c) => c.name === 'Carlos Moto')
+            assert.ok(motoboy1, 'POST /couriers deve criar motoboy padrão')
+            assert.equal(motoboy1.is_default, true)
+            assert.ok(adminPage.document.querySelector('#listaMotoboys').textContent.includes('Padrão'))
+
+            // Clicar em Editar no card do motoboy abre #modalEditarMotoboy com histórico
+            const cardMot1 = adminPage.document
+                .querySelectorAll('#listaMotoboys .admin__card')
+                .find((c) => c.dataset.courierId === String(motoboy1.id))
+            assert.ok(cardMot1)
+            await cardMot1.click()
+            await adminPage.flushAsync(80)
+            assert.equal(adminPage.document.querySelector('#modalEditarMotoboy').open, true)
+            await adminPage.setInput('#editMotoboyNotes', 'Honda CG 160')
+            await adminPage.submitForm('#formEditarMotoboy')
+            await adminPage.flushAsync(120)
+            assert.equal(mockServer.state.couriers.find((c) => c.id === motoboy1.id).notes, 'Honda CG 160')
+
+            // 2) Pedido delivery confirmado + pedido Pendente -> Dashboard exibe Taxas do Motoboy somente confirmadas
+            mockServer.state.orders.length = 0
+            mockServer.state.orders.push(
+                {
+                    id: mockServer.state.nextOrderId++,
+                    customer_id: adminId,
+                    order_items_id: comboBlack.id,
+                    total_amount: 102.0,
+                    delivery_fee: 10.0,
+                    discount_amount: 0,
+                    order_type: 'delivery',
+                    status: 'Confirmado',
+                    origin: 'site',
+                    payment_method: 'Dinheiro',
+                    paid: true,
+                    courier_id: motoboy1.id,
+                    courier_name: motoboy1.name,
+                    order_date: new Date().toISOString(),
+                },
+                {
+                    id: mockServer.state.nextOrderId++,
+                    customer_id: adminId,
+                    order_items_id: comboBlack.id,
+                    total_amount: 104.0,
+                    delivery_fee: 12.0,
+                    discount_amount: 0,
+                    order_type: 'delivery',
+                    status: 'Pendente',
+                    origin: 'site',
+                    payment_method: 'Pix',
+                    paid: false,
+                    courier_id: motoboy1.id,
+                    courier_name: motoboy1.name,
+                    order_date: new Date().toISOString(),
+                }
+            )
+            await adminPage.document.querySelector('#btnRecarregarDashboard').click()
+            await adminPage.flushAsync(120)
+            const cardsHojeTxt = adminPage.document.querySelector('#dashboardCardsHoje').textContent
+            assert.ok(cardsHojeTxt.includes('Taxas do Motoboy'), 'Dashboard deve exibir card Taxas do Motoboy')
+            assert.ok(cardsHojeTxt.includes('10,00'), 'Deve somar apenas entregas confirmadas (10,00)')
+            assert.ok(cardsHojeTxt.includes('1 taxa(s)'), 'Deve contar apenas 1 taxa confirmada')
+            const motDashTxt = adminPage.document.querySelector('#dashboardMotoboys').textContent
+            assert.ok(motDashTxt.includes('Carlos Moto'))
+            assert.ok(motDashTxt.includes('10,00'))
+
+            // 3) Peça unitária: editar via modal #modalEditarUnidade e pausar -> cascata em Combo Shima Black
+            const cardSashimi = adminPage.document
+                .querySelectorAll('#listaUnidades .admin__card')
+                .find((c) => c.dataset.unitId === String(sashimi.id))
+            assert.ok(cardSashimi)
+            const btnEditarSashimi = Array.from(cardSashimi.querySelectorAll('button')).find((b) =>
+                b.textContent.includes('Editar')
+            )
+            await btnEditarSashimi.click()
+            await adminPage.flushAsync(60)
+            assert.equal(adminPage.document.querySelector('#modalEditarUnidade').open, true)
+            await adminPage.setInput('#editUnidadePrice', '4.50')
+            await adminPage.submitForm('#formEditarUnidade')
+            await adminPage.flushAsync(100)
+            assert.equal(Number(mockServer.state.units.find((u) => u.id === sashimi.id).price), 4.5)
+
+            const cardSashimi2 = adminPage.document
+                .querySelectorAll('#listaUnidades .admin__card')
+                .find((c) => c.dataset.unitId === String(sashimi.id))
+            const btnPausarSashimi = Array.from(cardSashimi2.querySelectorAll('button')).find((b) =>
+                b.textContent.includes('Pausar')
+            )
+            await btnPausarSashimi.click()
+            await adminPage.flushAsync(120)
+            assert.equal(mockServer.state.units.find((u) => u.id === sashimi.id).is_active, false)
+            assert.ok(adminPage.document.querySelector('#listaMenuItems').textContent.includes('Pausado por peça'))
+
+            // 4) Complemento: editar via modal #modalEditarCatalogOption
+            const firstOpt = mockServer.state.catalogOptions[0]
+            const cardOpt = adminPage.document
+                .querySelectorAll('#aba_complementos .admin__card')
+                .find((c) => c.dataset.optionId === String(firstOpt.id))
+            assert.ok(cardOpt)
+            await cardOpt.click()
+            await adminPage.flushAsync(60)
+            assert.equal(adminPage.document.querySelector('#modalEditarCatalogOption').open, true)
+            await adminPage.document.querySelector('#btnFecharModalEditarCatalogOption').click()
+
+            // 5) Cardápio público e PDV: Combo Shima Black aparece Indisponível e PDV pré-seleciona Carlos Moto
+            const cardapioPage = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url })
+            await cardapioPage.waitFor(
+                () =>
+                    cardapioPage.document
+                        .querySelectorAll('article')
+                        .some((c) => c.dataset.menuItemId === String(comboBlack.id)),
+                { timeoutMs: 2500 }
+            )
+            assert.ok(
+                cardapioPage.document
+                    .querySelectorAll('article')
+                    .find((c) => c.dataset.menuItemId === String(comboBlack.id))
+                    .classList.contains('card--indisponivel'),
+                'Combo pausado por peça deve ficar indisponível no cardápio'
+            )
+
+            pdvPage = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin FE40' }) },
+            })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvApp')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.flushAsync(150)
+            assert.equal(
+                pdvPage.document.querySelector('#pdvSelectMotoboy').value,
+                String(motoboy1.id),
+                'PDV deve pré-selecionar o motoboy padrão cadastrado'
+            )
+        } finally {
+            if (pdvPage) pdvPage.closeEventSources()
+            mockServer.state.units.length = 0
+            mockServer.state.units.push(...prevUnits)
+            mockServer.state.menuItems.length = 0
+            mockServer.state.menuItems.push(...prevMenus)
+            mockServer.state.menuItemUnits.length = 0
+            mockServer.state.menuItemUnits.push(...prevLinks)
+            mockServer.state.couriers.length = 0
+            mockServer.state.couriers.push(...prevCouriers)
+            mockServer.state.orders.length = 0
+            mockServer.state.orders.push(...prevOrders)
+        }
+    })
+
+    it('T-FE-41: PDV interativo (Catálogo Vivo +1, Pagamento 1-clique com troco, Drawer/ações inline em Pedidos, Mesas 1-clique/Drag&Drop e KDS Drag&Drop)', async () => {
+        const cpfAdmin = gerarCpfValido(141)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin FE41',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999410041',
+            address: 'Rua Teste, 41',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const prevOrders = mockServer.state.orders.map((o) => ({ ...o }))
+        const prevCashRegs = mockServer.state.cashRegisters.map((c) => ({ ...c }))
+        const prevCashMovs = mockServer.state.cashMovements.map((m) => ({ ...m }))
+        const prevCouriers = mockServer.state.couriers.map((c) => ({ ...c }))
+        const prevMenus = mockServer.state.menuItems.map((m) => ({ ...m }))
+        const prevTableCount = mockServer.state.tableCount
+        let pdvPage = null
+
+        try {
+            mockServer.state.orders.length = 0
+            mockServer.state.cashRegisters.length = 0
+            mockServer.state.cashMovements.length = 0
+            mockServer.state.couriers.length = 0
+            mockServer.state.tableCount = Math.max(6, Number(mockServer.state.tableCount || 10))
+
+            const regId = mockServer.state.nextCashRegisterId++
+            mockServer.state.cashRegisters.push({
+                id: regId,
+                opened_by: adminId,
+                opened_by_name: 'Admin FE41',
+                opening_balance: 100.0,
+                status: 'open',
+                opened_at: new Date().toISOString(),
+                closed_at: null,
+                notes: 'Turno FE41',
+            })
+
+            const moto1 = {
+                id: mockServer.state.nextCourierId++,
+                name: 'Moto 1',
+                phone: '27999110001',
+                is_active: true,
+                is_default: true,
+                total_deliveries: 0,
+                total_fees_count: 0,
+                total_received_amount: 0,
+            }
+            const moto2 = {
+                id: mockServer.state.nextCourierId++,
+                name: 'Moto 2',
+                phone: '27999110002',
+                is_active: true,
+                is_default: false,
+                total_deliveries: 0,
+                total_fees_count: 0,
+                total_received_amount: 0,
+            }
+            mockServer.state.couriers.push(moto1, moto2)
+
+            const bebida = {
+                id: 941,
+                name: 'Coca-Cola FE41',
+                category: 'Bebidas',
+                price: 7.0,
+                quantity: 1,
+                stock: 20,
+                images: [],
+            }
+            const comboPadrao = {
+                id: 942,
+                name: 'Combo Salmão FE41',
+                category: 'Combos Classic',
+                ingredients: 'Salmão, Cream cheese',
+                price: 67.0,
+                quantity: 20,
+                stock: 15,
+                images: [{ url: '/uploads/menu/combo-fe41.jpg', is_primary: true }],
+            }
+            const yakisobaUnificado = {
+                id: 943,
+                name: 'Yakisoba Médio FE41',
+                category: 'Yakisoba',
+                ingredients: 'Macarrão, Brócolis, Cenoura',
+                price: 38.0,
+                quantity: 1,
+                stock: 15,
+                images: [],
+            }
+            mockServer.state.menuItems.push(bebida, comboPadrao, yakisobaUnificado)
+
+            const pedPendenteId = mockServer.state.nextOrderId++
+            const pedPreparoId = mockServer.state.nextOrderId++
+            const pedMesa2Id = mockServer.state.nextOrderId++
+
+            mockServer.state.orders.push(
+                {
+                    id: pedPendenteId,
+                    customer_id: adminId,
+                    order_items_id: comboPadrao.id,
+                    total_amount: 77.0,
+                    delivery_fee: 10.0,
+                    discount_amount: 0,
+                    order_type: 'delivery',
+                    status: 'Pendente',
+                    origin: 'site',
+                    payment_method: 'Pix',
+                    paid: false,
+                    courier_id: moto1.id,
+                    courier_name: moto1.name,
+                    order_date: new Date().toISOString(),
+                    order_items: [{ menu_item_id: comboPadrao.id, quantity: 1, unit_price: 67.0, subtotal: 67.0 }],
+                },
+                {
+                    id: pedPreparoId,
+                    customer_id: adminId,
+                    order_items_id: bebida.id,
+                    total_amount: 17.0,
+                    delivery_fee: 10.0,
+                    discount_amount: 0,
+                    order_type: 'delivery',
+                    status: 'Em preparo',
+                    origin: 'pdv',
+                    payment_method: 'Dinheiro',
+                    paid: true,
+                    courier_id: moto1.id,
+                    courier_name: moto1.name,
+                    order_date: new Date().toISOString(),
+                    order_items: [{ menu_item_id: bebida.id, quantity: 1, unit_price: 7.0, subtotal: 7.0 }],
+                },
+                {
+                    id: pedMesa2Id,
+                    customer_id: adminId,
+                    order_items_id: comboPadrao.id,
+                    total_amount: 67.0,
+                    delivery_fee: 0,
+                    discount_amount: 0,
+                    order_type: 'dine_in',
+                    table_number: '2',
+                    status: 'Em preparo',
+                    origin: 'pdv',
+                    payment_method: 'Não confirmada',
+                    paid: false,
+                    order_date: new Date().toISOString(),
+                    order_items: [{ menu_item_id: comboPadrao.id, quantity: 1, unit_price: 67.0, subtotal: 67.0 }],
+                }
+            )
+
+            pdvPage = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin FE41' }) },
+            })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvApp')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelectorAll('#pdvPedidosTabelaBody tr').length >= 3,
+                { timeoutMs: 2500 }
+            )
+
+            // 1) KPIs clicáveis + Drawer lateral + troca de motoboy + ação inline + Cobrar direto
+            const btnKpiEmAnd = pdvPage.document.querySelector('#btnPdvKpiEmAndamento')
+            const btnKpiEmRota = pdvPage.document.querySelector('#btnPdvKpiEmRota')
+            assert.ok(btnKpiEmAnd, 'KPI Em andamento deve ser clicável (#btnPdvKpiEmAndamento)')
+            assert.ok(btnKpiEmRota, 'KPI Em rota deve ser clicável (#btnPdvKpiEmRota)')
+            await btnKpiEmAnd.click()
+            await pdvPage.flushAsync(40)
+            assert.equal(btnKpiEmAnd.getAttribute('aria-pressed'), 'true')
+            await btnKpiEmAnd.click()
+            await pdvPage.flushAsync(40)
+            assert.equal(btnKpiEmAnd.getAttribute('aria-pressed'), 'false')
+
+            const trPend = pdvPage.document
+                .querySelectorAll('#pdvPedidosTabelaBody tr')
+                .find((r) => r.dataset.orderId === String(pedPendenteId))
+            assert.ok(trPend, 'Linha do pedido pendente deve existir')
+            await trPend.click()
+            await pdvPage.flushAsync(60)
+            const drawer = pdvPage.document.querySelector('#pdvPedidoDrawer')
+            assert.ok(drawer && drawer.hidden === false, 'Clique simples na linha deve abrir #pdvPedidoDrawer')
+            await pdvPage.setInput('#pdvDrawerSelectMotoboy', String(moto2.id))
+            await pdvPage.flushAsync(120)
+            assert.equal(
+                Number(mockServer.state.orders.find((o) => o.id === pedPendenteId).courier_id),
+                Number(moto2.id),
+                'Drawer deve atualizar o motoboy do pedido via PUT /pedidos/:id'
+            )
+
+            // Botão inline na linha avança Pendente -> Em preparo
+            const trPend2 = pdvPage.document
+                .querySelectorAll('#pdvPedidosTabelaBody tr')
+                .find((r) => r.dataset.orderId === String(pedPendenteId))
+            const btnRowAvancar = trPend2.querySelector('.btn-row-avancar')
+            assert.ok(btnRowAvancar, 'Linha do pedido pendente deve exibir .btn-row-avancar')
+            await btnRowAvancar.click()
+            await pdvPage.flushAsync(150)
+            assert.equal(
+                mockServer.state.orders.find((o) => o.id === pedPendenteId).status,
+                'Em preparo',
+                'Ação inline deve avançar o status do pedido'
+            )
+
+            // Botão inline Cobrar abre comanda e modal de pagamento automaticamente
+            const trPend3 = pdvPage.document
+                .querySelectorAll('#pdvPedidosTabelaBody tr')
+                .find((r) => r.dataset.orderId === String(pedPendenteId))
+            const btnRowCobrar = trPend3.querySelector('.btn-row-cobrar')
+            assert.ok(btnRowCobrar, 'Pedido não pago deve exibir .btn-row-cobrar')
+            await btnRowCobrar.click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#modalPdvPagamento')?.open === true,
+                { timeoutMs: 2500 }
+            )
+            assert.equal(pdvPage.document.querySelector('#pdvViewComanda').hidden, false)
+            await pdvPage.document.querySelector('#btnPdvPagamentoVoltar').click()
+            await pdvPage.document.querySelector('#btnVoltarComandaTopo').click()
+            await pdvPage.flushAsync(60)
+
+            // 2) Comanda limpa (sem catálogo fixo no meio) + Segmented Modalidade + Busca destacada com miniatura + Modal F3 com fotos e +1
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(80)
+
+            assert.equal(
+                pdvPage.document.querySelector('#pdvCatalogoVivo'),
+                null,
+                'Área principal da comanda deve mostrar apenas o pedido do cliente (sem catálogo fixo no meio)'
+            )
+
+            const segPickup = pdvPage.document.querySelector('#pdvModalidadeSegmented [data-modalidade="pickup"]')
+            const segDelivery = pdvPage.document.querySelector('#pdvModalidadeSegmented [data-modalidade="delivery"]')
+            assert.ok(segPickup && segDelivery, 'Comanda deve expor #pdvModalidadeSegmented')
+            await segPickup.click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvModalidade').value, 'pickup')
+            await segDelivery.click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvModalidade').value, 'delivery')
+            await segPickup.click()
+
+            // Busca por digitação: realce <mark> no termo e miniatura à direita (omitindo foto genérica em Bebida)
+            await pdvPage.setInput('#pdvBuscaItem', 'Salmão')
+            await pdvPage.flushAsync(50)
+            const popoverEl = pdvPage.document.querySelector('#pdvPopoverProdutos')
+            assert.equal(popoverEl.hidden, false)
+            assert.equal(popoverEl.classList.contains('is-catalog-modal'), false, 'Busca por digitação deve abrir dropdown compacto, não modal')
+            const rowComboBusca = pdvPage.document
+                .querySelectorAll('#pdvDropdownItens .pdv__dropdown__row')
+                .find((r) => r.textContent.includes('Combo Salmão FE41'))
+            assert.ok(rowComboBusca, 'Busca deve listar Combo Salmão FE41')
+            const markSalmao = rowComboBusca.querySelector('mark.pdv-search-mark')
+            assert.ok(markSalmao && markSalmao.textContent.toLowerCase().includes('salmão'), 'Termo pesquisado deve ficar destacado em <mark.pdv-search-mark>')
+            const thumbCombo = rowComboBusca.querySelector('img.pdv-item-thumb')
+            assert.ok(thumbCombo && thumbCombo.src.includes('/uploads/menu/combo-fe41.jpg'), 'Item com foto deve exibir miniatura .pdv-item-thumb')
+
+            await pdvPage.setInput('#pdvBuscaItem', 'Coca-Cola')
+            await pdvPage.flushAsync(40)
+            const rowBebidaBusca = pdvPage.document
+                .querySelectorAll('#pdvDropdownItens .pdv__dropdown__row')
+                .find((r) => r.textContent.includes('Coca-Cola FE41'))
+            assert.ok(rowBebidaBusca, 'Busca deve listar Coca-Cola FE41')
+            assert.equal(rowBebidaBusca.querySelector('img.pdv-item-thumb'), null, 'Bebida sem foto própria não deve exibir foto genérica de sushi')
+
+            // Fechar dropdown e abrir Modal visual no Produtos (F3)
+            await pdvPage.document.querySelector('#btnFecharPopoverProdutos').click()
+            await pdvPage.setInput('#pdvBuscaItem', '')
+            await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvPage.flushAsync(60)
+            assert.equal(popoverEl.hidden, false)
+            assert.equal(popoverEl.classList.contains('is-catalog-modal'), true, 'Produtos (F3) deve abrir em modo modal visual')
+            assert.equal(pdvPage.document.querySelector('#pdvCatalogoBackdrop').hidden, false, 'Modal F3 deve exibir backdrop')
+
+            // Busca interna no modal F3 filtra e destaca com <mark>
+            await pdvPage.setInput('#pdvCatalogoModalBusca', 'Coca-Cola')
+            await pdvPage.flushAsync(40)
+            const rowBebidaModal = pdvPage.document
+                .querySelectorAll('#pdvDropdownItens .pdv__dropdown__row')
+                .find((r) => r.textContent.includes('Coca-Cola FE41'))
+            assert.ok(rowBebidaModal && rowBebidaModal.querySelector('mark.pdv-search-mark'))
+            const btnQuickBebida = rowBebidaModal.querySelector('.btn-dropdown-quick-add')
+            assert.ok(btnQuickBebida, 'Item deve oferecer botão rápido +1')
+            await btnQuickBebida.click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#modalPdvItem').open, false, '+1 em bebida não deve abrir modal de ficha técnica')
+
+            await pdvPage.setInput('#pdvCatalogoModalBusca', 'Combo Salmão FE41')
+            await pdvPage.flushAsync(40)
+            const rowComboModal = pdvPage.document
+                .querySelectorAll('#pdvDropdownItens .pdv__dropdown__row')
+                .find((r) => r.textContent.includes('Combo Salmão FE41'))
+            assert.ok(rowComboModal)
+            await rowComboModal.querySelector('.btn-dropdown-quick-add').click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#modalPdvItem').open, false, '+1 em combo padrão não deve abrir modal')
+            assert.ok(
+                pdvPage.document.querySelector('#pdvTotalPreview').textContent.includes('74,00'),
+                'Total deve refletir 7,00 + 67,00 = 74,00 imediatamente'
+            )
+
+            // Clicar no card do item (não no +1) abre ficha técnica
+            await rowComboModal.querySelector('.pdv__dropdown__item').click()
+            await pdvPage.flushAsync(40)
+            assert.equal(pdvPage.document.querySelector('#modalPdvItem').open, true)
+            await pdvPage.document.querySelector('#btnFecharModalPdvItem').click()
+
+            // Yakisoba unificado abre modal de sabor mesmo pelo botão +1
+            await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvPage.setInput('#pdvCatalogoModalBusca', 'Yakisoba Médio FE41')
+            await pdvPage.flushAsync(40)
+            const rowYakiModal = pdvPage.document
+                .querySelectorAll('#pdvDropdownItens .pdv__dropdown__row')
+                .find((r) => r.textContent.includes('Yakisoba Médio FE41'))
+            assert.ok(rowYakiModal)
+            await rowYakiModal.querySelector('.btn-dropdown-quick-add').click()
+            await pdvPage.flushAsync(40)
+            assert.equal(pdvPage.document.querySelector('#modalPdvItem').open, true, 'Yakisoba unificado deve abrir modal de sabor')
+            await pdvPage.document.querySelector('#btnFecharModalPdvItem').click()
+
+            // 3) Pagamento clássico (sem Quitação rápida e sem Pré-conta na barra de Pedidos; menu suspenso de impressão presente e modal removido)
+            assert.equal(pdvPage.document.querySelector('#btnPdvAcaoPreConta'), null, 'Botão Pré-conta deve ter sido removido')
+            assert.equal(pdvPage.document.querySelector('#modalPdvImprimirOpcoes'), null, 'Modal de impressão deve ter sido substituído pelo menu suspenso')
+            assert.ok(pdvPage.document.querySelector('#menuPdvImprimirOpcoes'), 'Menu suspenso de escolha de impressão (#menuPdvImprimirOpcoes) deve existir')
+            await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+            await pdvPage.flushAsync(60)
+            assert.equal(pdvPage.document.querySelector('#pdvPagamentoRapidoBox'), null, 'Quitação rápida deve ter sido removida')
+            await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+            await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+            await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+            await pdvPage.flushAsync(40)
+            assert.ok(pdvPage.document.querySelector('#modalPdvPagamento').classList.contains('is-paid'))
+            await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#modalPdvPagamento').open === false,
+                { timeoutMs: 2500 }
+            )
+
+            // 4) Mesas: 1-clique em Mesa 05 livre + Drag & Drop Mesa 02 -> Mesa 05
+            await pdvPage.document.querySelector('#btnNavPdvMesas').click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelectorAll('#pdvMesasGrid .mesa-card.is-free').length > 0,
+                { timeoutMs: 2500 }
+            )
+            const cardMesa5 = pdvPage.document
+                .querySelectorAll('#pdvMesasGrid .mesa-card.is-free')
+                .find((c) => c.dataset.mesa === '5')
+            assert.ok(cardMesa5, 'Mesa 05 livre deve existir')
+            await cardMesa5.click()
+            await pdvPage.flushAsync(60)
+            assert.equal(pdvPage.document.querySelector('#pdvViewComanda').hidden, false)
+            assert.equal(pdvPage.document.querySelector('#pdvModalidade').value, 'dine_in')
+            assert.equal(pdvPage.document.querySelector('#pdvMesa').value, '5')
+            assert.equal(pdvPage.document.querySelector('#pdvNumeroMesaHeader').textContent, '05')
+
+            await pdvPage.document.querySelector('#btnVoltarComandaTopo').click()
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelectorAll('#pdvMesasGrid .mesa-card.is-occupied').length > 0,
+                { timeoutMs: 2500 }
+            )
+            const mesa2El = pdvPage.document
+                .querySelectorAll('#pdvMesasGrid .mesa-card.is-occupied')
+                .find((c) => c.dataset.mesa === '2')
+            const mesa5El = pdvPage.document
+                .querySelectorAll('#pdvMesasGrid .mesa-card.is-free')
+                .find((c) => c.dataset.mesa === '5')
+            assert.ok(mesa2El && mesa5El)
+            const dtMesa = { data: {}, setData(k, v) { this.data[k] = v }, getData(k) { return this.data[k] || '' } }
+            await mesa2El.dispatchEvent({ type: 'dragstart', dataTransfer: dtMesa }, pdvPage.document)
+            await mesa5El.dispatchEvent({ type: 'dragover', dataTransfer: dtMesa }, pdvPage.document)
+            await mesa5El.dispatchEvent({ type: 'drop', dataTransfer: dtMesa }, pdvPage.document)
+            await pdvPage.waitFor(
+                () => String(mockServer.state.orders.find((o) => o.id === pedMesa2Id)?.table_number) === '5',
+                { timeoutMs: 2500 }
+            )
+
+            // 5) KDS Drag & Drop entre colunas Novos -> Em Preparo
+            const pedKdsNovoId = mockServer.state.nextOrderId++
+            mockServer.state.orders.push({
+                id: pedKdsNovoId,
+                customer_id: adminId,
+                order_items_id: comboPadrao.id,
+                total_amount: 67.0,
+                delivery_fee: 0,
+                discount_amount: 0,
+                order_type: 'pickup',
+                status: 'Pendente',
+                origin: 'pdv',
+                payment_method: 'Pix',
+                paid: true,
+                order_date: new Date().toISOString(),
+                order_items: [{ menu_item_id: comboPadrao.id, quantity: 1, unit_price: 67.0, subtotal: 67.0 }],
+            })
+            await pdvPage.document.querySelector('#btnNavPdvKds').click()
+            await pdvPage.waitFor(
+                () =>
+                    pdvPage.document
+                        .querySelectorAll('#pdvKdsColNovos .kds-card')
+                        .some((c) => c.getAttribute('data-order-id') === String(pedKdsNovoId)),
+                { timeoutMs: 2500 }
+            )
+            const cardKds = pdvPage.document
+                .querySelectorAll('#pdvKdsColNovos .kds-card')
+                .find((c) => c.getAttribute('data-order-id') === String(pedKdsNovoId))
+            const colPreparo = pdvPage.document.querySelector('.kds-column--preparo')
+            const dtKds = { data: {}, setData(k, v) { this.data[k] = v }, getData(k) { return this.data[k] || '' } }
+            await cardKds.dispatchEvent({ type: 'dragstart', dataTransfer: dtKds }, pdvPage.document)
+            await colPreparo.dispatchEvent({ type: 'dragover', dataTransfer: dtKds }, pdvPage.document)
+            await colPreparo.dispatchEvent({ type: 'drop', dataTransfer: dtKds }, pdvPage.document)
+            await pdvPage.waitFor(
+                () => mockServer.state.orders.find((o) => o.id === pedKdsNovoId)?.status === 'Em preparo',
+                { timeoutMs: 2500 }
+            )
+
+            // 6) Zero innerHTML
+            for (const sel of [
+                '#pdvDropdownItens',
+                '#pdvPedidoDrawer',
+                '#menuPdvImprimirOpcoes',
+                '#pdvMesasGrid',
+                '#pdvKdsColPreparo',
+            ]) {
+                assert.equal(pdvPage.document.querySelector(sel)._innerHTMLWrites, 0, `${sel} não deve usar innerHTML`)
+            }
+        } finally {
+            if (pdvPage) pdvPage.closeEventSources()
+            mockServer.state.orders.length = 0
+            mockServer.state.orders.push(...prevOrders)
+            mockServer.state.cashRegisters.length = 0
+            mockServer.state.cashRegisters.push(...prevCashRegs)
+            mockServer.state.cashMovements.length = 0
+            mockServer.state.cashMovements.push(...prevCashMovs)
+            mockServer.state.couriers.length = 0
+            mockServer.state.couriers.push(...prevCouriers)
+            mockServer.state.menuItems.length = 0
+            mockServer.state.menuItems.push(...prevMenus)
+            mockServer.state.tableCount = prevTableCount
+        }
+    })
+
+    it('T-FE-42: Yakisoba Médio Misto preserva R$ 35,00 (nunca R$ 31,00/Frango), impressão livre F9 com modal Cozinha/Motoboy/Ambas e botão verde Pedido Concluído (lote e individual)', async () => {
+        const cpfAdmin = gerarCpfValido(420)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin FE42',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999420001',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const cpfCli = gerarCpfValido(421)
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente Yakisoba FE42',
+            password: 'SenhaUser123!',
+            cpf: cpfCli,
+            phone: '27999420002',
+            address: 'Rua Aleixo Netto, 100 - Praia do Canto, Vitória/ES',
+            role: 'user',
+        })
+        mockServer.state.addresses.push({
+            id: mockServer.state.nextAddressId++,
+            customer_id: cliId,
+            name: 'Casa',
+            CEP: '29055260',
+            estado: 'ES',
+            rua: 'Rua Aleixo Netto',
+            numero_casa: '100',
+            bairro: 'Praia do Canto',
+            cidade: 'Vitória',
+            is_default: true,
+        })
+
+        const prevOrders = mockServer.state.orders.map((o) => ({ ...o }))
+        const prevCashRegs = mockServer.state.cashRegisters.map((r) => ({ ...r }))
+        const prevCashMovs = mockServer.state.cashMovements.map((m) => ({ ...m }))
+        const prevMenus = mockServer.state.menuItems.map((m) => ({ ...m }))
+        const prevPrints = mockServer.state.sentPrints.map((p) => ({ ...p }))
+        const prevRequests = mockServer.state.requests.slice()
+        let pdvPage = null
+
+        try {
+            mockServer.state.orders.length = 0
+            mockServer.state.cashRegisters.length = 0
+            mockServer.state.cashMovements.length = 0
+            mockServer.state.sentPrints.length = 0
+            mockServer.state.requests.length = 0
+
+            const regId = mockServer.state.nextCashRegisterId++
+            mockServer.state.cashRegisters.push({
+                id: regId,
+                status: 'open',
+                opened_by: adminId,
+                opening_balance: 100.0,
+                opened_at: new Date().toISOString(),
+            })
+            mockServer.state.cashMovements.push({
+                id: mockServer.state.nextCashMovementId++,
+                cash_register_id: regId,
+                type: 'initial',
+                amount: 100.0,
+                payment_method: 'Dinheiro',
+                description: 'Abertura de caixa',
+                created_by: adminId,
+                created_at: new Date().toISOString(),
+            })
+
+            const yakisobaMedio = {
+                id: 9420,
+                name: 'Yakisoba Médio FE42',
+                category: 'Yakisoba',
+                ingredients: 'Macarrão, Brócolis, Cenoura, Repolho',
+                price: 31.0,
+                quantity: 1,
+                stock: 10,
+                images: [],
+            }
+            const cocaLata = {
+                id: 9421,
+                name: 'Coca-Cola Lata FE42',
+                category: 'Bebidas',
+                ingredients: '',
+                price: 7.0,
+                quantity: 1,
+                stock: 10,
+                images: [],
+            }
+            mockServer.state.menuItems.push(yakisobaMedio, cocaLata)
+
+            pdvPage = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin FE42' }) },
+            })
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelector('#pdvApp')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.flushAsync(120)
+
+            // 1) Yakisoba Médio Misto (R$ 35,00 — nunca R$ 31,00/Frango)
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(60)
+            await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Yakisoba FE42')
+            await pdvPage.flushAsync(260)
+            await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+            await pdvPage.flushAsync(60)
+            await pdvPage.setInput('#pdvModalidade', 'pickup')
+
+            await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvPage.setInput('#pdvCatalogoModalBusca', 'Yakisoba Médio FE42')
+            await pdvPage.flushAsync(40)
+            const rowYak = pdvPage.document
+                .querySelectorAll('#pdvDropdownItens .pdv__dropdown__row')
+                .find((r) => r.textContent.includes('Yakisoba Médio FE42'))
+            assert.ok(rowYak, 'Yakisoba Médio FE42 deve aparecer no catálogo F3')
+            await rowYak.querySelector('.pdv__dropdown__item').click()
+            await pdvPage.flushAsync(40)
+            assert.equal(pdvPage.document.querySelector('#modalPdvItem').open, true)
+
+            const pillMisto = pdvPage.document.querySelector('.pdv-yakisoba-flavor-btn[data-sabor="Misto"]')
+            assert.ok(pillMisto, 'Modal do Yakisoba deve exibir pill de sabor Misto')
+            await pillMisto.click()
+            await pdvPage.flushAsync(30)
+            const selSabor = pdvPage.document.querySelector('#pdvYakisobaSaborSelect')
+            assert.equal(selSabor.value, 'Misto', 'Clicar na pill Misto deve sincronizar #pdvYakisobaSaborSelect')
+            assert.ok(
+                pdvPage.document.querySelector('#pdvItemSubtotal').textContent.includes('35,00'),
+                `Subtotal no modal deve mostrar R$ 35,00, mostrou: ${pdvPage.document.querySelector('#pdvItemSubtotal').textContent}`
+            )
+
+            // Enter dentro do <select> NÃO deve confirmar o modal prematuramente
+            await pdvPage.document.dispatchEvent(
+                { type: 'keydown', key: 'Enter', target: selSabor },
+                pdvPage.document
+            )
+            await pdvPage.flushAsync(20)
+            assert.equal(
+                pdvPage.document.querySelector('#modalPdvItem').open,
+                true,
+                'Pressionar Enter no <select> de sabor não deve confirmar/fechar o modal prematuramente'
+            )
+
+            await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+            await pdvPage.flushAsync(40)
+            const txtComanda = pdvPage.document.querySelector('#pdvListaComanda').textContent
+            assert.ok(txtComanda.includes('Sabor: Misto'), `Comanda deve exibir Sabor: Misto, mostrou: ${txtComanda}`)
+            assert.ok(txtComanda.includes('35,00'), `Comanda deve exibir R$ 35,00, mostrou: ${txtComanda}`)
+
+            // Salva como rascunho ao sair com Voltar e valida que total R$ 35,00 sobrevive
+            await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+            await pdvPage.flushAsync(80)
+            const draftRow = pdvPage.document
+                .querySelectorAll('#pdvPedidosTabelaBody tr.is-draft')
+                .find((r) => r.textContent.includes('Cliente Yakisoba FE42'))
+            assert.ok(draftRow, 'Rascunho deve aparecer na tabela de Pedidos')
+            assert.ok(
+                draftRow.textContent.includes('35,00'),
+                `Rascunho deve exibir R$ 35,00 na tabela, mostrou: ${draftRow.textContent}`
+            )
+
+            // Reabre rascunho e valida preservação de Sabor: Misto + R$ 35,00
+            await draftRow.click()
+            await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+            await pdvPage.flushAsync(80)
+            const txtComandaReab = pdvPage.document.querySelector('#pdvListaComanda').textContent
+            assert.ok(txtComandaReab.includes('Sabor: Misto'), 'Reabrir rascunho deve preservar Sabor: Misto')
+            assert.ok(txtComandaReab.includes('35,00'), 'Reabrir rascunho deve preservar R$ 35,00')
+
+            // Abre Pagamento (F5), confere Sabor: Misto + R$ 35,00 e finaliza imprimindo DIRETO (sem questionar)
+            await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+            await pdvPage.flushAsync(40)
+            assert.equal(pdvPage.document.querySelector('#modalPdvImprimirOpcoes'), null, 'Não deve existir modal de confirmação ao imprimir')
+            assert.ok(
+                pdvPage.document.querySelector('#pdvPagamentoResumoItens').textContent.includes('Sabor: Misto'),
+                'Resumo do pagamento deve exibir Sabor: Misto'
+            )
+            assert.ok(
+                pdvPage.document.querySelector('#pdvPagamentoTotalPagar').textContent.includes('35,00'),
+                'Total a pagar deve ser R$ 35,00'
+            )
+            await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+            await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+            await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+            await pdvPage.document.querySelector('#btnPdvPagamentoFinalizarImprimir').click()
+            assert.equal(pdvPage.document.querySelector('#menuPdvImprimirOpcoes').hidden, true, 'Finalizar e Imprimir não deve abrir menu suspenso nem questionar')
+            await pdvPage.waitFor(
+                () => mockServer.state.orders.length === 1 && pdvPage.document.querySelector('#modalPdvPagamento').open === false,
+                { timeoutMs: 2500 }
+            )
+
+            const pedYak = mockServer.state.orders[0]
+            assert.equal(Number(pedYak.total_amount), 35)
+            assert.equal(Number(pedYak.order_items[0].unit_price), 35)
+            const custMisto = (pedYak.order_items[0].customizations || []).find(
+                (c) => c.customization_type === 'yakisoba_flavor'
+            )
+            assert.ok(custMisto && custMisto.selected_option_name === 'Misto' && Number(custMisto.unit_price) === 4)
+            assert.deepEqual(
+                mockServer.state.sentPrints.map((p) => p.ticketType).sort(),
+                ['delivery', 'kitchen'],
+                'Finalizar e Imprimir (F9) deve imprimir diretamente as 2 vias (Cozinha + Motoboy) sem perguntar'
+            )
+
+            // Reabre pedido salvo, adiciona Coca-Cola Lata (R$ 7,00) -> total R$ 42,00 e Yakisoba segue R$ 35,00
+            await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+            await pdvPage.flushAsync(80)
+            await pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${pedYak.id}"]`).click()
+            await pdvPage.document.querySelector('#btnPdvAcaoEditar').click()
+            await pdvPage.flushAsync(100)
+            await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvPage.setInput('#pdvCatalogoModalBusca', 'Coca-Cola Lata FE42')
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelector('#pdvDropdownItens .btn-dropdown-quick-add').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelector('#btnFecharPopoverProdutos').click()
+
+            await pdvPage.document.querySelector('#btnPdvAbrirPagamento').click()
+            await pdvPage.flushAsync(40)
+            assert.ok(
+                pdvPage.document.querySelector('#pdvPagamentoTotalPagar').textContent.includes('42,00'),
+                `Total editado deve ser R$ 42,00, mostrou: ${pdvPage.document.querySelector('#pdvPagamentoTotalPagar').textContent}`
+            )
+            assert.ok(
+                pdvPage.document.querySelector('#pdvPagamentoFalta').textContent.includes('7,00'),
+                'Diferença a cobrar deve ser R$ 7,00'
+            )
+            await pdvPage.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+            await pdvPage.document.querySelector('#btnPdvSubmodalFaltando').click()
+            await pdvPage.document.querySelector('#btnPdvSubmodalSalvar').click()
+            await pdvPage.document.querySelector('#btnPdvPagamentoFinalizar').click()
+            await pdvPage.waitFor(
+                () => Number(mockServer.state.orders.find((o) => o.id === pedYak.id).total_amount) === 42,
+                { timeoutMs: 2500 }
+            )
+            const pedYakEdit = mockServer.state.orders.find((o) => o.id === pedYak.id)
+            const itemYakEdit = pedYakEdit.order_items.find((it) => Number(it.menu_item_id) === yakisobaMedio.id)
+            assert.equal(Number(itemYakEdit.unit_price), 35, 'Yakisoba Médio Misto deve permanecer R$ 35,00 após edição')
+
+            // Repetir último pedido restaura Sabor: Misto + R$ 35,00
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(60)
+            await pdvPage.setInput('#pdvBuscaCliente', 'Cliente Yakisoba FE42')
+            await pdvPage.flushAsync(260)
+            await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+            await pdvPage.waitFor(
+                () => {
+                    const box = pdvPage.document.querySelector('#pdvClienteMemoriaBox')
+                    return Boolean(box && box.hidden === false)
+                },
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.document.querySelector('#btnPdvRepetirUltimoPedido').click()
+            await pdvPage.flushAsync(80)
+            const txtRepetido = pdvPage.document.querySelector('#pdvListaComanda').textContent
+            assert.ok(txtRepetido.includes('Sabor: Misto'), 'Repetir último pedido deve restaurar Sabor: Misto')
+            assert.ok(txtRepetido.includes('35,00'), 'Repetir último pedido deve restaurar R$ 35,00')
+            await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+            await pdvPage.flushAsync(80)
+            const rowDraftRep = pdvPage.document.querySelector('#pdvPedidosTabelaBody tr.is-draft')
+            if (rowDraftRep) {
+                await rowDraftRep.click()
+                await pdvPage.document.querySelector('#btnPdvAcaoCancelarRascunho').click()
+                await pdvPage.flushAsync(40)
+            }
+
+            // 2) Impressão livre F9 sem cliente/endereço em Delivery + escolha Cozinha / Motoboy / Ambas
+            const escolhasTeste = [
+                { btn: '#btnPdvImprimirEscolhaCozinha', expected: ['kitchen'] },
+                { btn: '#btnPdvImprimirEscolhaMotoboy', expected: ['delivery'] },
+                { btn: '#btnPdvImprimirEscolhaAmbas', expected: ['delivery', 'kitchen'] },
+            ]
+            const idsLivres = []
+            for (const caso of escolhasTeste) {
+                await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+                await pdvPage.flushAsync(40)
+                await pdvPage.setInput('#pdvModalidade', 'delivery')
+                await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+                await pdvPage.setInput('#pdvCatalogoModalBusca', 'Coca-Cola Lata FE42')
+                await pdvPage.flushAsync(40)
+                await pdvPage.document.querySelector('#pdvDropdownItens .btn-dropdown-quick-add').click()
+                await pdvPage.flushAsync(40)
+                await pdvPage.document.querySelector('#btnFecharPopoverProdutos').click()
+
+                const qtdAntes = mockServer.state.orders.length
+                const printsAntes = mockServer.state.sentPrints.length
+                await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+                await pdvPage.flushAsync(40)
+                assert.equal(pdvPage.document.querySelector('#menuPdvImprimirOpcoes').hidden, false)
+                assert.equal(pdvPage.document.querySelector('#btnPdvImprimirF9').getAttribute('aria-expanded'), 'true')
+                // Testa fechar menu suspenso com ESC e reabrir antes de escolher
+                if (caso.btn === '#btnPdvImprimirEscolhaCozinha') {
+                    await pdvPage.document.dispatchEvent({ type: 'keydown', key: 'Escape' }, pdvPage.document)
+                    await pdvPage.flushAsync(20)
+                    assert.equal(pdvPage.document.querySelector('#menuPdvImprimirOpcoes').hidden, true, 'ESC deve fechar o menu suspenso de impressão')
+                    await pdvPage.document.querySelector('#btnPdvImprimirF9').click()
+                    await pdvPage.flushAsync(40)
+                    assert.equal(pdvPage.document.querySelector('#menuPdvImprimirOpcoes').hidden, false)
+                }
+                await pdvPage.document.querySelector(caso.btn).click()
+                await pdvPage.waitFor(
+                    () => mockServer.state.orders.length === qtdAntes + 1,
+                    { timeoutMs: 2500 }
+                )
+                assert.equal(
+                    mockServer.state.orders.length,
+                    qtdAntes + 1,
+                    `Pedido livre não foi criado (msg=${pdvPage.document.querySelector('#mensagemPdv').textContent})`
+                )
+                await pdvPage.flushAsync(120)
+                const novoPed = mockServer.state.orders.at(-1)
+                idsLivres.push(novoPed.id)
+                assert.notEqual(novoPed.customer_id, adminId, 'Não deve vincular pedido livre ao adminId')
+                const cli = mockServer.state.users.find((u) => u.id === novoPed.customer_id)
+                assert.equal(cli && cli.name, 'Cliente Avulso', 'Pedido livre Delivery deve usar Cliente Avulso')
+                const novosPrints = mockServer.state.sentPrints.slice(printsAntes)
+                assert.deepEqual(
+                    novosPrints.map((p) => p.ticketType).sort(),
+                    caso.expected,
+                    `Escolha ${caso.btn} deve gerar vias ${caso.expected.join(',')}`
+                )
+            }
+
+            // 3) Botão verde Pedido Concluído (#btnPdvAcaoFinalizarLote): lote (2 checkboxes) + individual + desabilitado em rascunho
+            await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+            await pdvPage.flushAsync(100)
+            const btnConcluido = pdvPage.document.querySelector('#btnPdvAcaoFinalizarLote')
+            assert.ok(btnConcluido.classList.contains('btn-success-solid'), 'Botão Pedido Concluído deve ser verde (.btn-success-solid)')
+
+            const row1 = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${idsLivres[0]}"]`)
+            const row2 = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${idsLivres[1]}"]`)
+            const chk1 = row1.querySelector('.pdv-row-check')
+            const chk2 = row2.querySelector('.pdv-row-check')
+            chk1.checked = true
+            await chk1.dispatchEvent({ type: 'change', target: chk1 })
+            chk2.checked = true
+            await chk2.dispatchEvent({ type: 'change', target: chk2 })
+            assert.equal(btnConcluido.disabled, false)
+            assert.equal(btnConcluido.textContent.trim(), 'Pedido Concluído (2)')
+
+            await btnConcluido.click()
+            await pdvPage.flushAsync(180)
+            assert.equal(mockServer.state.orders.find((o) => o.id === idsLivres[0]).status, 'Entregue')
+            assert.equal(mockServer.state.orders.find((o) => o.id === idsLivres[1]).status, 'Entregue')
+            const reqConcl1 = mockServer.state.requests
+                .filter((r) => r.method === 'PUT' && r.path === `/pedidos/${idsLivres[0]}`)
+                .at(-1)
+            assert.equal(reqConcl1 && reqConcl1.body.skip_auto_print, true)
+
+            // Individual sem checkbox
+            const row3 = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${idsLivres[2]}"]`)
+            await row3.click()
+            await pdvPage.flushAsync(40)
+            assert.equal(btnConcluido.disabled, false)
+            assert.equal(btnConcluido.textContent.trim(), 'Pedido Concluído')
+            await btnConcluido.click()
+            await pdvPage.flushAsync(180)
+            assert.equal(mockServer.state.orders.find((o) => o.id === idsLivres[2]).status, 'Entregue')
+
+            // Rascunho mantém botão desabilitado
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvPage.setInput('#pdvCatalogoModalBusca', 'Coca-Cola Lata FE42')
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelector('#pdvDropdownItens .btn-dropdown-quick-add').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelector('#btnFecharPopoverProdutos').click()
+            await pdvPage.document.querySelector('#btnVoltarAdminEsc').click()
+            await pdvPage.flushAsync(80)
+            const rowDraft = pdvPage.document.querySelector('#pdvPedidosTabelaBody tr.is-draft')
+            assert.ok(rowDraft)
+            await rowDraft.click()
+            await pdvPage.flushAsync(40)
+            assert.equal(btnConcluido.disabled, true, 'Botão Pedido Concluído deve permanecer desabilitado para rascunhos')
+        } finally {
+            if (pdvPage) pdvPage.closeEventSources()
+            mockServer.state.orders.length = 0
+            mockServer.state.orders.push(...prevOrders)
+            mockServer.state.cashRegisters.length = 0
+            mockServer.state.cashRegisters.push(...prevCashRegs)
+            mockServer.state.cashMovements.length = 0
+            mockServer.state.cashMovements.push(...prevCashMovs)
+            mockServer.state.menuItems.length = 0
+            mockServer.state.menuItems.push(...prevMenus)
+            mockServer.state.sentPrints.length = 0
+            mockServer.state.sentPrints.push(...prevPrints)
+            mockServer.state.requests.length = 0
+            mockServer.state.requests.push(...prevRequests)
+        }
+    })
+
+    it('T-FE-43: Monte seu Combo exibe miniaturas à esquerda (mockadas por categoria + foto real via upload), lightbox em todas as fotos do cardápio e Home, upload no Admin e miniatura no PDV', async () => {
+        const cpfAdmin = gerarCpfValido(430)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin FE43',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999430001',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const prevUnits = mockServer.state.units.map((u) => ({ ...u }))
+        const prevMenus = mockServer.state.menuItems.map((m) => ({ ...m }))
+        let pdvPage = null
+
+        try {
+            const unitSushi = { id: 9431, category: 'Sushi', name: 'Sushi Salmão FE43', price: 3.5, is_active: true, image_url: null }
+            const unitJoy = { id: 9432, category: 'Joy', name: 'Joy Cream FE43', price: 4.2, is_active: true, image_url: '/uploads/menu/unit-joy-fe43.jpg' }
+            const unitBad = { id: 9433, category: 'Hot', name: 'Hot SVG FE43', price: 3.1, is_active: true, image_url: 'https://evil.test/bad.svg' }
+            mockServer.state.units = [unitSushi, unitJoy, unitBad]
+            mockServer.state.menuItems = [
+                {
+                    id: 9430,
+                    name: 'Combo Shima Start FE43',
+                    category: 'Combos Simples',
+                    ingredients: 'Salmão e hot',
+                    price: 49.9,
+                    quantity: 20,
+                    stock: 10,
+                    images: [{ url: '/uploads/menu/combo-fe43.jpg', is_primary: true }],
+                },
+            ]
+
+            // 1) Cardápio: fotos à esquerda no Monte seu Combo + lightbox em peça, combo e busca
+            const cardapioPage = loadHtmlPage('html/cardapio.html', {
+                apiUrl: mockServer.url,
+                hash: '#monte_seu_combo',
+            })
+            await cardapioPage.waitFor(
+                () => cardapioPage.document.querySelectorAll('#lista_pecas_unitarias article.peca__item').length === 3,
+                { timeoutMs: 2500 }
+            )
+
+            const pecasCards = cardapioPage.document.querySelectorAll('#lista_pecas_unitarias article.peca__item')
+            const pecaSushi = pecasCards.find((el) => el.dataset.unitId === '9431')
+            assert.ok(pecaSushi, 'Card da peça Sushi deve existir')
+            assert.equal(pecaSushi.children[0].className, 'peca__thumb-btn', 'Foto deve ficar à esquerda (primeiro filho)')
+            assert.equal(pecaSushi.children[1].className, 'peca__info', 'Nome/preço devem ficar no meio (segundo filho)')
+            assert.equal(pecaSushi.children[2].className, 'contador', 'Botões -/+ devem ficar à direita (terceiro filho)')
+            const imgSushi = pecaSushi.querySelector('img.peca__thumb')
+            assert.equal(imgSushi.getAttribute('src'), '../img/pecas/sushi.jpg', 'Peça sem foto própria deve usar mock da categoria Sushi')
+
+            const pecaJoy = pecasCards.find((el) => el.dataset.unitId === '9432')
+            const imgJoy = pecaJoy.querySelector('img.peca__thumb')
+            assert.equal(imgJoy.getAttribute('src'), `${mockServer.url}/uploads/menu/unit-joy-fe43.jpg`, 'Peça com image_url válida deve carregar foto real da API')
+
+            const pecaBad = pecasCards.find((el) => el.dataset.unitId === '9433')
+            const imgBad = pecaBad.querySelector('img.peca__thumb')
+            assert.equal(imgBad.getAttribute('src'), '../img/pecas/hot.jpg', 'image_url .svg insegura deve cair no mock seguro da categoria Hot')
+
+            // Clique na miniatura da peça abre lightbox
+            const lightbox = cardapioPage.document.querySelector('#modal_imagem_expandida')
+            await pecaSushi.querySelector('.peca__thumb-btn').click()
+            assert.equal(lightbox.open, true, 'Clicar na foto da peça deve expandir no lightbox')
+            assert.equal(cardapioPage.document.querySelector('#lightbox_imagem').getAttribute('src'), '../img/pecas/sushi.jpg')
+            assert.equal(cardapioPage.document.querySelector('#lightbox_titulo').textContent, 'Sushi Salmão FE43')
+            // Fechar com Escape
+            await lightbox.dispatchEvent({ type: 'keydown', key: 'Escape' }, cardapioPage.document)
+            assert.equal(lightbox.open, false, 'Escape deve fechar o lightbox')
+
+            // Clique na foto do combo abre lightbox e fecha pelo botão X
+            const imgCombo = cardapioPage.document.querySelector('#combos_individuais article img')
+            assert.ok(imgCombo && imgCombo.classList.contains('card__imagem--ampliavel'), 'Foto do combo deve ter classe .card__imagem--ampliavel')
+            await imgCombo.click()
+            assert.equal(lightbox.open, true)
+            assert.equal(cardapioPage.document.querySelector('#lightbox_imagem').getAttribute('src'), `${mockServer.url}/uploads/menu/combo-fe43.jpg`)
+            await cardapioPage.document.querySelector('#btn_fechar_lightbox').click()
+            assert.equal(lightbox.open, false)
+
+            // Busca: foto do resultado também expande no lightbox
+            await cardapioPage.setInput('#buscaCardapio', 'Combo Shima Start FE43')
+            await cardapioPage.waitFor(
+                () => Boolean(cardapioPage.document.querySelector('#listaResultadosBusca article img')),
+                { timeoutMs: 2500 }
+            )
+            const imgBusca = cardapioPage.document.querySelector('#listaResultadosBusca article img')
+            assert.ok(imgBusca && imgBusca.classList.contains('card__imagem--ampliavel'))
+            await imgBusca.click()
+            assert.equal(lightbox.open, true)
+            await lightbox.dispatchEvent({ type: 'click', target: lightbox }, cardapioPage.document)
+            assert.equal(lightbox.open, false, 'Clique no fundo do lightbox deve fechá-lo')
+            assert.equal(cardapioPage.document.querySelector('#lista_pecas_unitarias')._innerHTMLWrites, 0)
+
+            // 2) Home (index.html): foto principal expande no lightbox sem quebrar cards de atalho
+            const indexPage = loadHtmlPage('html/index.html', { apiUrl: mockServer.url })
+            await indexPage.flushAsync(40)
+            const imgHero = indexPage.document.querySelector('#imgHeroShima')
+            const lbHome = indexPage.document.querySelector('#modal_imagem_expandida')
+            assert.ok(imgHero && lbHome, 'Home deve expor #imgHeroShima e #modal_imagem_expandida')
+            await imgHero.click()
+            assert.equal(lbHome.open, true, 'Clique na foto principal da Home deve expandir no lightbox')
+            await indexPage.document.querySelector('#btn_fechar_lightbox').click()
+            assert.equal(lbHome.open, false)
+            assert.equal(indexPage.document.querySelector('#cardCombinados').getAttribute('href'), 'cardapio.html#combos_individuais')
+
+            // 3) Admin: upload de foto na edição de peça unitária (POST /units/:id/image/upload)
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin FE43' }) },
+            })
+            await adminPage.waitFor(
+                () => adminPage.document.querySelector('#adminConteudo')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+            const tabUnidades = adminPage.document
+                .querySelectorAll('.admin__tab')
+                .find((el) => el.dataset.aba === 'unidades')
+            assert.ok(tabUnidades, 'Aba Peças Unitárias deve existir')
+            await tabUnidades.click()
+            await adminPage.waitFor(
+                () => adminPage.document.querySelectorAll('#listaUnidades article').length === 3,
+                { timeoutMs: 2500 }
+            )
+            const cardAdminSushi = adminPage.document
+                .querySelectorAll('#listaUnidades article')
+                .find((el) => el.dataset.unitId === '9431')
+            assert.ok(cardAdminSushi, 'Card da peça no Admin deve existir')
+            await cardAdminSushi.click()
+            await adminPage.flushAsync(30)
+            assert.equal(adminPage.document.querySelector('#modalEditarUnidade').open, true)
+            const fakeFileInput = adminPage.document.querySelector('#editUnidadeImageFile')
+            fakeFileInput.files = [{ name: 'sushi.jpg', type: 'image/jpeg', size: 1200, arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer }]
+            await adminPage.submitForm('#formEditarUnidade')
+            await adminPage.waitFor(
+                () => mockServer.state.units.find((u) => u.id === 9431)?.image_url === '/uploads/menu/mock-unit-9431.jpg',
+                { timeoutMs: 2500 }
+            )
+            assert.equal(
+                mockServer.state.units.find((u) => u.id === 9431).image_url,
+                '/uploads/menu/mock-unit-9431.jpg',
+                'Upload de foto no modal de edição da peça deve salvar image_url no backend'
+            )
+
+            // 4) PDV: exibe miniatura da peça que possui foto real cadastrada (e omite para peça sem foto)
+            mockServer.state.units.find((u) => u.id === 9433).image_url = null
+            pdvPage = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin FE43' }) },
+            })
+            await pdvPage.waitFor(() => pdvPage.document.querySelector('#pdvApp')?.hidden === false, { timeoutMs: 2500 })
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvPage.setInput('#pdvCatalogoModalBusca', 'Sushi Salmão FE43')
+            await pdvPage.flushAsync(50)
+            const rowPdvSushi = pdvPage.document
+                .querySelectorAll('#pdvDropdownItens .pdv__dropdown__row')
+                .find((r) => r.textContent.includes('Sushi Salmão FE43'))
+            assert.ok(rowPdvSushi, 'Peça deve aparecer no catálogo F3 do PDV')
+            const imgPdvSushi = rowPdvSushi.querySelector('img.pdv-item-thumb')
+            assert.ok(imgPdvSushi && imgPdvSushi.getAttribute('src').includes('/uploads/menu/mock-unit-9431.jpg'), 'PDV deve exibir a foto real cadastrada na peça')
+            assert.equal(pdvPage.document.querySelector('#pdvDropdownItens')._innerHTMLWrites, 0)
+        } finally {
+            if (pdvPage) pdvPage.closeEventSources()
+            mockServer.state.units = prevUnits
+            mockServer.state.menuItems = prevMenus
         }
     })
 })

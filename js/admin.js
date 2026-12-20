@@ -188,6 +188,8 @@ const DASHBOARD_MODALIDADES = document.querySelector('#dashboardModalidades')
 const SECAO_IFOOD_DASHBOARD = document.querySelector('#secaoIfoodDashboard')
 const BADGE_IFOOD_DASHBOARD = document.querySelector('#badgeIfoodDashboard')
 const DASHBOARD_IFOOD_CAIXAS = document.querySelector('#dashboardIfoodCaixas')
+const BADGE_MOTOBOYS_DASHBOARD = document.querySelector('#badgeMotoboysDashboard')
+const DASHBOARD_MOTOBOYS = document.querySelector('#dashboardMotoboys')
 const FILTRO_CATEGORIA_POPULARES_DASHBOARD = document.querySelector('#filtroCategoriaPopularesDashboard')
 const DASHBOARD_COMBOS_POPULARES = document.querySelector('#dashboardCombosPopulares')
 const SECAO_RESUMO_DIARIO_DASHBOARD = document.querySelector('#secaoResumoDiarioDashboard')
@@ -246,6 +248,7 @@ const INPUT_PEDIDO_TABLE_NUMBER = document.querySelector('#pedidoTableNumber')
 const INPUT_PEDIDO_DELIVERY_FEE = document.querySelector('#pedidoDeliveryFee')
 const BTN_RETIRAR_TAXA_ENTREGA = document.querySelector('#btnRetirarTaxaEntrega')
 const INPUT_PEDIDO_TOTAL = document.querySelector('#pedidoTotalAmount')
+const SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN = document.querySelector('#selectMotoboyModalPedidoAdmin')
 const INPUT_PEDIDO_COURIER = document.querySelector('#pedidoCourierName')
 const INPUT_PEDIDO_ESTIMATED = document.querySelector('#pedidoEstimatedDeliveryAt')
 const INPUT_PEDIDO_NOTES = document.querySelector('#pedidoNotes')
@@ -293,18 +296,28 @@ const INPUT_MENU_FEATURED_ORDER = document.querySelector('#menuFeaturedOrder')
 const CHECK_EDIT_MENU_IS_FEATURED = document.querySelector('#editMenuIsFeatured')
 const INPUT_EDIT_MENU_FEATURED_ORDER = document.querySelector('#editMenuFeaturedOrder')
 const LISTA_GRUPOS_COMPLEMENTO_MODAL = document.querySelector('#listaGruposComplementoModal')
+const LISTA_PECAS_COMBO_MODAL = document.querySelector('#listaPecasComboModal')
 const BTN_ADICIONAR_GRUPO_COMPLEMENTO_MODAL = document.querySelector('#btnAdicionarGrupoComplementoModal')
 const BTN_FECHAR_MODAL_EDITAR_MENU_ITEM = document.querySelector('#btnFecharModalEditarMenuItem')
 
 const BTN_RECARREGAR_COMPLEMENTOS = document.querySelector('#btnRecarregarComplementos')
 const GAVETA_FORM_CATALOG_OPTION = document.querySelector('#gavetaFormCatalogOption')
 const FORM_CATALOG_OPTION = document.querySelector('#formCatalogOption')
-const INPUT_CATALOG_OPTION_ID = document.querySelector('#catalogOptionId')
 const INPUT_CATALOG_OPTION_NAME = document.querySelector('#catalogOptionName')
 const SELECT_CATALOG_OPTION_TYPE = document.querySelector('#catalogOptionType')
 const INPUT_CATALOG_OPTION_PRICE = document.querySelector('#catalogOptionPrice')
 const INPUT_CATALOG_OPTION_SORT = document.querySelector('#catalogOptionSortOrder')
 const BTN_LIMPAR_CATALOG_OPTION = document.querySelector('#btnLimparCatalogOption')
+const MODAL_EDITAR_CATALOG_OPTION = document.querySelector('#modalEditarCatalogOption')
+const TITULO_MODAL_EDITAR_CATALOG_OPTION = document.querySelector('#tituloModalEditarCatalogOption')
+const MENSAGEM_MODAL_EDITAR_CATALOG_OPTION = document.querySelector('#mensagemModalEditarCatalogOption')
+const FORM_EDITAR_CATALOG_OPTION = document.querySelector('#formEditarCatalogOption')
+const INPUT_EDIT_CATALOG_OPTION_ID = document.querySelector('#editCatalogOptionId')
+const INPUT_EDIT_CATALOG_OPTION_NAME = document.querySelector('#editCatalogOptionName')
+const SELECT_EDIT_CATALOG_OPTION_TYPE = document.querySelector('#editCatalogOptionType')
+const INPUT_EDIT_CATALOG_OPTION_PRICE = document.querySelector('#editCatalogOptionPrice')
+const INPUT_EDIT_CATALOG_OPTION_SORT = document.querySelector('#editCatalogOptionSortOrder')
+const BTN_FECHAR_MODAL_EDITAR_CATALOG_OPTION = document.querySelector('#btnFecharModalEditarCatalogOption')
 const AVISO_CONFLITO_EXCLUSAO_OPTION = document.querySelector('#avisoConflitoExclusaoOption')
 const TEXTO_CONFLITO_EXCLUSAO_OPTION = document.querySelector('#textoConflitoExclusaoOption')
 const BTN_CONFIRMAR_EXCLUSAO_FORCADA_OPTION = document.querySelector('#btnConfirmarExclusaoForcadaOption')
@@ -328,12 +341,49 @@ const LISTA_MENU_IMAGES = document.querySelector('#listaMenuImages')
 const BTN_RECARREGAR_UNIDADES = document.querySelector('#btnRecarregarUnidades')
 const GAVETA_FORM_UNIDADE = document.querySelector('#gavetaFormUnidade')
 const FORM_UNIDADE = document.querySelector('#formUnidade')
-const INPUT_UNIDADE_ID = document.querySelector('#unidadeId')
 const INPUT_UNIDADE_NAME = document.querySelector('#unidadeName')
 const INPUT_UNIDADE_CATEGORY = document.querySelector('#unidadeCategory')
 const INPUT_UNIDADE_PRICE = document.querySelector('#unidadePrice')
+const INPUT_UNIDADE_IMAGE_URL = document.querySelector('#unidadeImageUrl')
+const INPUT_UNIDADE_IMAGE_FILE = document.querySelector('#unidadeImageFile')
 const BTN_LIMPAR_UNIDADE = document.querySelector('#btnLimparUnidade')
+const MODAL_EDITAR_UNIDADE = document.querySelector('#modalEditarUnidade')
+const TITULO_MODAL_EDITAR_UNIDADE = document.querySelector('#tituloModalEditarUnidade')
+const MENSAGEM_MODAL_EDITAR_UNIDADE = document.querySelector('#mensagemModalEditarUnidade')
+const FORM_EDITAR_UNIDADE = document.querySelector('#formEditarUnidade')
+const INPUT_EDIT_UNIDADE_ID = document.querySelector('#editUnidadeId')
+const INPUT_EDIT_UNIDADE_NAME = document.querySelector('#editUnidadeName')
+const INPUT_EDIT_UNIDADE_CATEGORY = document.querySelector('#editUnidadeCategory')
+const INPUT_EDIT_UNIDADE_PRICE = document.querySelector('#editUnidadePrice')
+const INPUT_EDIT_UNIDADE_IMAGE_URL = document.querySelector('#editUnidadeImageUrl')
+const INPUT_EDIT_UNIDADE_IMAGE_FILE = document.querySelector('#editUnidadeImageFile')
+const CHECK_EDIT_UNIDADE_REMOVER_FOTO = document.querySelector('#editUnidadeRemoverFoto')
+const EDIT_UNIDADE_FOTO_PREVIEW_BOX = document.querySelector('#editUnidadeFotoPreviewBox')
+const BTN_FECHAR_MODAL_EDITAR_UNIDADE = document.querySelector('#btnFecharModalEditarUnidade')
 const LISTA_UNIDADES = document.querySelector('#listaUnidades')
+
+const BTN_RECARREGAR_MOTOBOYS = document.querySelector('#btnRecarregarMotoboys')
+const GAVETA_FORM_MOTOBOY = document.querySelector('#gavetaFormMotoboy')
+const FORM_MOTOBOY = document.querySelector('#formMotoboy')
+const INPUT_MOTOBOY_NAME = document.querySelector('#motoboyName')
+const INPUT_MOTOBOY_PHONE = document.querySelector('#motoboyPhone')
+const INPUT_MOTOBOY_NOTES = document.querySelector('#motoboyNotes')
+const CHECK_MOTOBOY_IS_DEFAULT = document.querySelector('#motoboyIsDefault')
+const BTN_LIMPAR_MOTOBOY = document.querySelector('#btnLimparMotoboy')
+const MODAL_EDITAR_MOTOBOY = document.querySelector('#modalEditarMotoboy')
+const TITULO_MODAL_EDITAR_MOTOBOY = document.querySelector('#tituloModalEditarMotoboy')
+const MENSAGEM_MODAL_EDITAR_MOTOBOY = document.querySelector('#mensagemModalEditarMotoboy')
+const FORM_EDITAR_MOTOBOY = document.querySelector('#formEditarMotoboy')
+const INPUT_EDIT_MOTOBOY_ID = document.querySelector('#editMotoboyId')
+const INPUT_EDIT_MOTOBOY_NAME = document.querySelector('#editMotoboyName')
+const INPUT_EDIT_MOTOBOY_PHONE = document.querySelector('#editMotoboyPhone')
+const INPUT_EDIT_MOTOBOY_NOTES = document.querySelector('#editMotoboyNotes')
+const CHECK_EDIT_MOTOBOY_IS_ACTIVE = document.querySelector('#editMotoboyIsActive')
+const CHECK_EDIT_MOTOBOY_IS_DEFAULT = document.querySelector('#editMotoboyIsDefault')
+const BTN_FECHAR_MODAL_EDITAR_MOTOBOY = document.querySelector('#btnFecharModalEditarMotoboy')
+const RESUMO_HISTORICO_MOTOBOY_MODAL = document.querySelector('#resumoHistoricoMotoboyModal')
+const LISTA_ENTREGAS_MOTOBOY_MODAL = document.querySelector('#listaEntregasMotoboyModal')
+const LISTA_MOTOBOYS = document.querySelector('#listaMotoboys')
 
 const FORM_BUSCA_CLIENTES = document.querySelector('#formBuscaClientes')
 const INPUT_BUSCA_CLIENTES = document.querySelector('#buscaClientes')
@@ -459,6 +509,8 @@ let pedidosEmCache = []
 let menuItemsEmCache = []
 let unidadesEmCache = []
 let catalogOptionsEmCache = []
+let motoboysEmCache = []
+let pecasSelecionadasComboModal = new Set()
 let conflitoExclusaoOptionId = null
 let gruposEdicaoMenu = []
 let relatosEmCache = []
@@ -1090,6 +1142,33 @@ function renderizarDashboard(dados) {
                 Number(hoje.pending_orders || 0) > 0 ? 'warn' : ''
             )
         )
+        const motoboyDados = dados.motoboy_fees || {}
+        const hojeTaxasQtd = Number(
+            hoje.confirmed_delivery_fees_count !== undefined
+                ? hoje.confirmed_delivery_fees_count
+                : (motoboyDados.today_fees_count || 0)
+        )
+        const hojeTaxasTotal = Number(
+            hoje.confirmed_delivery_fees !== undefined
+                ? hoje.confirmed_delivery_fees
+                : (motoboyDados.today_total_amount || 0)
+        )
+        const hojeTaxasTba = Number(
+            hoje.confirmed_delivery_tba_count !== undefined
+                ? hoje.confirmed_delivery_tba_count
+                : (motoboyDados.today_tba_count || 0)
+        )
+        const detalheMotoboyHoje = hojeTaxasTba > 0
+            ? `${hojeTaxasQtd} taxa(s) confirmada(s) · ${hojeTaxasTba} a combinar`
+            : `${hojeTaxasQtd} taxa(s) confirmada(s)`
+        DASHBOARD_CARDS_HOJE.appendChild(
+            criarCardMetricaDashboard(
+                'Taxas do Motoboy (Hoje)',
+                formatarMoeda(hojeTaxasTotal),
+                detalheMotoboyHoje,
+                'motoboy'
+            )
+        )
     }
 
     if (TITULO_PERIODO_DASHBOARD) {
@@ -1167,6 +1246,80 @@ function renderizarDashboard(dados) {
                 Number(periodo.pending_orders || 0) > 0 ? 'warn' : ''
             )
         )
+        const motoboyDadosPer = dados.motoboy_fees || {}
+        const perTaxasQtd = Number(
+            periodo.confirmed_delivery_fees_count !== undefined
+                ? periodo.confirmed_delivery_fees_count
+                : (motoboyDadosPer.period_fees_count || 0)
+        )
+        const perTaxasTotal = Number(
+            periodo.confirmed_delivery_fees !== undefined
+                ? periodo.confirmed_delivery_fees
+                : (motoboyDadosPer.period_total_amount || 0)
+        )
+        const perTaxasTba = Number(
+            periodo.confirmed_delivery_tba_count !== undefined
+                ? periodo.confirmed_delivery_tba_count
+                : (motoboyDadosPer.period_tba_count || 0)
+        )
+        const detalheMotoboyPer = perTaxasTba > 0
+            ? `${perTaxasQtd} taxa(s) confirmada(s) · ${perTaxasTba} a combinar`
+            : `${perTaxasQtd} taxa(s) confirmada(s)`
+        DASHBOARD_CARDS_PERIODO.appendChild(
+            criarCardMetricaDashboard(
+                'Taxas do Motoboy (Período)',
+                formatarMoeda(perTaxasTotal),
+                detalheMotoboyPer,
+                'motoboy'
+            )
+        )
+    }
+
+    if (DASHBOARD_MOTOBOYS) {
+        DASHBOARD_MOTOBOYS.replaceChildren()
+        const motoboyInfo = dados.motoboy_fees || {}
+        const listaMotoboysPer = Array.isArray(motoboyInfo.by_courier) ? motoboyInfo.by_courier : []
+        if (BADGE_MOTOBOYS_DASHBOARD) {
+            if (listaMotoboysPer.length > 0) {
+                const totalQtdMot = Number(motoboyInfo.period_fees_count || 0)
+                const totalValMot = Number(motoboyInfo.period_total_amount || 0)
+                BADGE_MOTOBOYS_DASHBOARD.textContent = `${totalQtdMot} taxa(s) · ${formatarMoeda(totalValMot)}`
+                BADGE_MOTOBOYS_DASHBOARD.hidden = false
+            } else {
+                BADGE_MOTOBOYS_DASHBOARD.hidden = true
+            }
+        }
+        if (listaMotoboysPer.length === 0) {
+            DASHBOARD_MOTOBOYS.appendChild(
+                criarTexto('p', 'Nenhuma entrega confirmada no período.', 'admin__vazio')
+            )
+        } else {
+            for (const entry of listaMotoboysPer) {
+                const linha = document.createElement('div')
+                linha.className = 'dashboard__linha'
+                const topo = document.createElement('div')
+                topo.className = 'dashboard__linha__topo'
+                const nomeWrap = document.createElement('div')
+                nomeWrap.className = 'dashboard__linha__titulo'
+                nomeWrap.appendChild(criarTexto('strong', String(entry.name || 'Sem motoboy atribuído')))
+                if (entry.is_default) {
+                    nomeWrap.appendChild(criarTexto('span', 'Padrão', 'admin__badge admin__badge--confirmado'))
+                }
+                topo.appendChild(nomeWrap)
+                const tbaSufixo = Number(entry.tba_count || 0) > 0
+                    ? ` · ${Number(entry.tba_count)} a combinar`
+                    : ''
+                topo.appendChild(
+                    criarTexto(
+                        'span',
+                        `${Number(entry.fees_count || 0)} taxa(s) · ${Number(entry.deliveries_count || 0)} entrega(s)${tbaSufixo} — ${formatarMoeda(entry.total_fees || 0)}`,
+                        'dashboard__metrica__num'
+                    )
+                )
+                linha.appendChild(topo)
+                DASHBOARD_MOTOBOYS.appendChild(linha)
+            }
+        }
     }
 
     if (DASHBOARD_PAGAMENTOS) {
@@ -1841,6 +1994,20 @@ function preencherFormularioPedido(pedido) {
             quantity: Number(oi.quantity) || 1,
             notes: oi.notes ? String(oi.notes) : '',
             name: oi.menuItem && oi.menuItem.name ? String(oi.menuItem.name) : '',
+            customizations: Array.isArray(oi.customizations)
+                ? oi.customizations
+                    .filter((c) => c && c.customization_type)
+                    .map((c) => ({
+                        ...(c.group_id ? { group_id: Number(c.group_id) } : {}),
+                        customization_type: String(c.customization_type),
+                        ...(c.selected_option_id ? { option_id: Number(c.selected_option_id) } : {}),
+                        ...(c.selected_option_name ? { option_name: String(c.selected_option_name) } : {}),
+                        ...(c.customization_type === 'yakisoba_flavor' && c.selected_option_name
+                            ? { value: String(c.selected_option_name) }
+                            : {}),
+                        ...(c.quantity ? { quantity: Number(c.quantity) } : {}),
+                    }))
+                : [],
         }))
         : []
     itensModalPedidoModificados = false
@@ -1861,6 +2028,10 @@ function preencherFormularioPedido(pedido) {
         ? Number(pedido.delivery_fee)
         : 0
     if (INPUT_PEDIDO_COURIER) INPUT_PEDIDO_COURIER.value = pedido.courier_name || ''
+    preencherSelectMotoboyAdmin(
+        SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN,
+        pedido.courier_id ? String(pedido.courier_id) : ''
+    )
     if (INPUT_PEDIDO_ESTIMATED) {
         INPUT_PEDIDO_ESTIMATED.value = pedido.estimated_delivery_at
             ? formatarParaInputDatetimeLocal(pedido.estimated_delivery_at)
@@ -1947,6 +2118,10 @@ function limparFormularioPedido(ehNovoPedido) {
     if (INPUT_PEDIDO_TABLE_NUMBER) INPUT_PEDIDO_TABLE_NUMBER.value = ''
     if (INPUT_PEDIDO_DELIVERY_FEE) INPUT_PEDIDO_DELIVERY_FEE.value = ''
     if (INPUT_PEDIDO_COURIER) INPUT_PEDIDO_COURIER.value = ''
+    preencherSelectMotoboyAdmin(
+        SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN,
+        ehNovoPedido ? obterIdMotoboyPadraoAdmin() : ''
+    )
     if (INPUT_PEDIDO_ESTIMATED) INPUT_PEDIDO_ESTIMATED.value = ''
     if (INPUT_BUSCA_ITEM_PEDIDO) INPUT_BUSCA_ITEM_PEDIDO.value = ''
     if (ITEM_PEDIDO_SELECIONADO) ITEM_PEDIDO_SELECIONADO.textContent = ''
@@ -2164,16 +2339,29 @@ function renderizarPedidos() {
         }
 
         let inputMotoboyRapido = null
+        let selectMotoboyRapido = null
         if (ehEntrega && pedido.status !== 'Cancelado') {
             const blocoMotoboy = document.createElement('div')
             blocoMotoboy.className = 'admin__pedido__motoboy'
-            inputMotoboyRapido = document.createElement('input')
-            inputMotoboyRapido.type = 'text'
-            inputMotoboyRapido.maxLength = 100
-            inputMotoboyRapido.placeholder = 'Nome do motoboy (opcional)'
-            inputMotoboyRapido.value = pedido.courier_name ? String(pedido.courier_name) : ''
-            inputMotoboyRapido.setAttribute('aria-label', `Motoboy do pedido #${pedido.id}`)
-            blocoMotoboy.appendChild(inputMotoboyRapido)
+            const motoboysAtivos = motoboysEmCache.filter((m) => m.is_active !== false)
+            if (motoboysAtivos.length > 0) {
+                selectMotoboyRapido = document.createElement('select')
+                selectMotoboyRapido.className = 'admin__motoboy__select'
+                selectMotoboyRapido.setAttribute('aria-label', `Selecionar motoboy do pedido #${pedido.id}`)
+                preencherSelectMotoboyAdmin(
+                    selectMotoboyRapido,
+                    pedido.courier_id ? String(pedido.courier_id) : obterIdMotoboyPadraoAdmin()
+                )
+                blocoMotoboy.appendChild(selectMotoboyRapido)
+            } else {
+                inputMotoboyRapido = document.createElement('input')
+                inputMotoboyRapido.type = 'text'
+                inputMotoboyRapido.maxLength = 100
+                inputMotoboyRapido.placeholder = 'Nome do motoboy (opcional)'
+                inputMotoboyRapido.value = pedido.courier_name ? String(pedido.courier_name) : ''
+                inputMotoboyRapido.setAttribute('aria-label', `Motoboy do pedido #${pedido.id}`)
+                blocoMotoboy.appendChild(inputMotoboyRapido)
+            }
             card.appendChild(blocoMotoboy)
         }
 
@@ -2202,14 +2390,19 @@ function renderizarPedidos() {
             acoes.appendChild(
                 criarBotaoAcao(rotuloBtn2aVia, '', () => {
                     const corpoImpressao = { ticketType: 'delivery' }
-                    if (inputMotoboyRapido && inputMotoboyRapido.value.trim()) {
+                    if (selectMotoboyRapido && selectMotoboyRapido.value) {
+                        corpoImpressao.courier_id = Number(selectMotoboyRapido.value)
+                    } else if (inputMotoboyRapido && inputMotoboyRapido.value.trim()) {
                         corpoImpressao.courier_name = inputMotoboyRapido.value.trim()
                     }
                     executarAcaoAdmin(
                         `/pedidos/${pedido.id}/imprimir`,
                         { method: 'POST', body: corpoImpressao },
                         msgBtn2aVia,
-                        recarregarPedidosEDashboard
+                        async () => {
+                            await recarregarPedidosEDashboard()
+                            await carregarMotoboys()
+                        }
                     )
                 })
             )
@@ -2432,6 +2625,39 @@ function renderizarGruposComplementoModal() {
     })
 }
 
+function renderizarPecasComboModal() {
+    if (!LISTA_PECAS_COMBO_MODAL) return
+    LISTA_PECAS_COMBO_MODAL.replaceChildren()
+    if (!Array.isArray(unidadesEmCache) || unidadesEmCache.length === 0) {
+        LISTA_PECAS_COMBO_MODAL.appendChild(
+            criarTexto('p', 'Nenhuma peça unitária cadastrada ainda.', 'admin__vazio')
+        )
+        return
+    }
+    for (const unit of unidadesEmCache) {
+        const uid = Number(unit.id)
+        const label = document.createElement('label')
+        label.className = unit.is_active === false
+            ? 'admin__pecas__item admin__pecas__item--pausada'
+            : 'admin__pecas__item'
+        const checkbox = document.createElement('input')
+        checkbox.type = 'checkbox'
+        checkbox.value = String(uid)
+        checkbox.checked = pecasSelecionadasComboModal.has(uid)
+        checkbox.addEventListener('change', () => {
+            if (checkbox.checked) {
+                pecasSelecionadasComboModal.add(uid)
+            } else {
+                pecasSelecionadasComboModal.delete(uid)
+            }
+        })
+        label.appendChild(checkbox)
+        const sufixoPausa = unit.is_active === false ? ' (pausada)' : ''
+        label.appendChild(criarTexto('span', `${unit.name || `Peça #${uid}`}${sufixoPausa}`))
+        LISTA_PECAS_COMBO_MODAL.appendChild(label)
+    }
+}
+
 function abrirModalEditarMenuItem(item) {
     if (INPUT_EDIT_MENU_ID) INPUT_EDIT_MENU_ID.value = String(item.id || '')
     if (INPUT_EDIT_MENU_NAME) INPUT_EDIT_MENU_NAME.value = item.name || ''
@@ -2458,6 +2684,10 @@ function abrirModalEditarMenuItem(item) {
         }))
         : []
     renderizarGruposComplementoModal()
+    pecasSelecionadasComboModal = new Set(
+        Array.isArray(item.linked_unit_ids) ? item.linked_unit_ids.map((id) => Number(id)) : []
+    )
+    renderizarPecasComboModal()
     if (TITULO_MODAL_EDITAR_MENU_ITEM) {
         TITULO_MODAL_EDITAR_MENU_ITEM.textContent = `Editar prato #${item.id}`
     }
@@ -2498,7 +2728,9 @@ function renderizarMenuItems(itens) {
         const topo = document.createElement('div')
         topo.className = 'admin__card__topo'
         topo.appendChild(criarTexto('h4', `#${item.id} — ${item.name}`, 'admin__card__titulo'))
-        if (semEstoque) {
+        if (item.is_paused_by_unit) {
+            topo.appendChild(criarTexto('span', 'Pausado por peça', 'admin__badge admin__badge--cancelado'))
+        } else if (semEstoque) {
             topo.appendChild(criarTexto('span', 'Indisponível', 'admin__badge admin__badge--cancelado'))
         }
         card.appendChild(topo)
@@ -2510,6 +2742,15 @@ function renderizarMenuItems(itens) {
                 'admin__card__texto'
             )
         )
+        if (item.is_paused_by_unit && Array.isArray(item.paused_unit_names) && item.paused_unit_names.length > 0) {
+            card.appendChild(
+                criarTexto(
+                    'p',
+                    `Peça(s) pausada(s): ${item.paused_unit_names.join(', ')}`,
+                    'admin__card__erro'
+                )
+            )
+        }
         if (item.ingredients) {
             card.appendChild(criarTexto('p', `Ingredientes: ${item.ingredients}`, 'admin__card__texto'))
         }
@@ -2673,6 +2914,41 @@ async function carregarMenuImages() {
     renderizarMenuImages(extrairLista(res.dados))
 }
 
+function abrirModalEditarUnidade(unit) {
+    if (INPUT_EDIT_UNIDADE_ID) INPUT_EDIT_UNIDADE_ID.value = String(unit.id || '')
+    if (INPUT_EDIT_UNIDADE_NAME) INPUT_EDIT_UNIDADE_NAME.value = unit.name || ''
+    if (INPUT_EDIT_UNIDADE_CATEGORY) INPUT_EDIT_UNIDADE_CATEGORY.value = unit.category || ''
+    if (INPUT_EDIT_UNIDADE_PRICE) INPUT_EDIT_UNIDADE_PRICE.value = unit.price != null ? String(unit.price) : ''
+    if (INPUT_EDIT_UNIDADE_IMAGE_URL) INPUT_EDIT_UNIDADE_IMAGE_URL.value = unit.image_url || ''
+    if (INPUT_EDIT_UNIDADE_IMAGE_FILE) INPUT_EDIT_UNIDADE_IMAGE_FILE.value = ''
+    if (CHECK_EDIT_UNIDADE_REMOVER_FOTO) CHECK_EDIT_UNIDADE_REMOVER_FOTO.checked = false
+    if (EDIT_UNIDADE_FOTO_PREVIEW_BOX) {
+        EDIT_UNIDADE_FOTO_PREVIEW_BOX.replaceChildren()
+        if (unit.image_url) {
+            const urlSegura = resolverUrlImagemSegura(unit.image_url, '')
+            if (urlSegura) {
+                const imgPrev = document.createElement('img')
+                imgPrev.className = 'admin__unit-thumb'
+                imgPrev.setAttribute('src', urlSegura)
+                imgPrev.setAttribute('alt', String(unit.name || 'Foto da peça'))
+                EDIT_UNIDADE_FOTO_PREVIEW_BOX.appendChild(imgPrev)
+                EDIT_UNIDADE_FOTO_PREVIEW_BOX.appendChild(
+                    criarTexto('span', 'Foto atual cadastrada para esta peça', 'admin__card__texto')
+                )
+                EDIT_UNIDADE_FOTO_PREVIEW_BOX.hidden = false
+            } else {
+                EDIT_UNIDADE_FOTO_PREVIEW_BOX.hidden = true
+            }
+        } else {
+            EDIT_UNIDADE_FOTO_PREVIEW_BOX.hidden = true
+        }
+    }
+    if (TITULO_MODAL_EDITAR_UNIDADE) {
+        TITULO_MODAL_EDITAR_UNIDADE.textContent = `Editar peça #${unit.id}`
+    }
+    abrirModalAdmin(MODAL_EDITAR_UNIDADE, MENSAGEM_MODAL_EDITAR_UNIDADE)
+}
+
 function renderizarUnidades(unidades) {
     if (!LISTA_UNIDADES) return
     LISTA_UNIDADES.replaceChildren()
@@ -2684,11 +2960,33 @@ function renderizarUnidades(unidades) {
 
     for (const unit of unidades) {
         const card = document.createElement('article')
-        card.className = 'admin__card'
+        card.className = 'admin__card admin__card--clicavel'
+        card.dataset.unitId = String(unit.id)
+        card.addEventListener('click', (evento) => {
+            if (eventoVeioDeAcaoCard(evento, card)) return
+            abrirModalEditarUnidade(unit)
+        })
+
+        const ativoDireto = unit.is_active !== false
         const topo = document.createElement('div')
         topo.className = 'admin__card__topo'
-        topo.appendChild(criarTexto('h4', `#${unit.id} — ${unit.name}`, 'admin__card__titulo'))
-        if (unit.is_paused_by_option) {
+        const ident = document.createElement('div')
+        ident.className = 'admin__card__ident'
+        if (unit.image_url) {
+            const urlThumb = resolverUrlImagemSegura(unit.image_url, '')
+            if (urlThumb) {
+                const imgUnit = document.createElement('img')
+                imgUnit.className = 'admin__unit-thumb'
+                imgUnit.setAttribute('src', urlThumb)
+                imgUnit.setAttribute('alt', String(unit.name || 'Peça'))
+                ident.appendChild(imgUnit)
+            }
+        }
+        ident.appendChild(criarTexto('h4', `#${unit.id} — ${unit.name}`, 'admin__card__titulo'))
+        topo.appendChild(ident)
+        if (!ativoDireto) {
+            topo.appendChild(criarTexto('span', 'Pausada', 'admin__badge admin__badge--cancelado'))
+        } else if (unit.is_paused_by_option) {
             topo.appendChild(
                 criarTexto(
                     'span',
@@ -2696,6 +2994,8 @@ function renderizarUnidades(unidades) {
                     'admin__badge admin__badge--cancelado'
                 )
             )
+        } else {
+            topo.appendChild(criarTexto('span', 'Ativa', 'admin__badge admin__badge--confirmado'))
         }
         card.appendChild(topo)
         card.appendChild(
@@ -2705,16 +3005,48 @@ function renderizarUnidades(unidades) {
                 'admin__card__texto'
             )
         )
+        if (Array.isArray(unit.linked_combos) && unit.linked_combos.length > 0) {
+            card.appendChild(
+                criarTexto(
+                    'p',
+                    `Combos vinculados: ${unit.linked_combos.map((c) => c.name).join(', ')}`,
+                    'admin__card__texto'
+                )
+            )
+        }
 
         const acoes = document.createElement('div')
         acoes.className = 'admin__card__acoes'
         acoes.appendChild(
+            criarBotaoAcao(ativoDireto ? 'Pausar' : 'Reativar', ativoDireto ? '' : 'admin__btn--destaque', async () => {
+                const resToggle = await requisicaoApi(`/units/${unit.id}/toggle`, {
+                    method: 'PATCH',
+                    body: { is_active: !ativoDireto },
+                    comAuth: true,
+                })
+                if (!resToggle.ok) {
+                    mostrarMensagemAdmin(resToggle.erro || 'Não foi possível alterar o status da peça.', 'erro')
+                    return
+                }
+                const afetados = resToggle.dados && Array.isArray(resToggle.dados.affected_combos)
+                    ? resToggle.dados.affected_combos
+                    : []
+                let sufixoCombos = ''
+                if (!ativoDireto && afetados.length > 0) {
+                    sufixoCombos = ` Combos atualizados: ${afetados.map((c) => c.name).join(', ')}.`
+                } else if (ativoDireto && afetados.length > 0) {
+                    sufixoCombos = ` Combos pausados automaticamente: ${afetados.map((c) => c.name).join(', ')}.`
+                }
+                mostrarMensagemAdmin(
+                    `Peça "${unit.name}" ${ativoDireto ? 'pausada' : 'reativada'}.${sufixoCombos}`,
+                    'sucesso'
+                )
+                await Promise.all([carregarUnidades(), carregarMenuItems()])
+            })
+        )
+        acoes.appendChild(
             criarBotaoAcao('Editar', 'admin__btn--destaque', () => {
-                if (INPUT_UNIDADE_ID) INPUT_UNIDADE_ID.value = String(unit.id)
-                if (INPUT_UNIDADE_NAME) INPUT_UNIDADE_NAME.value = unit.name || ''
-                if (INPUT_UNIDADE_CATEGORY) INPUT_UNIDADE_CATEGORY.value = unit.category || ''
-                if (INPUT_UNIDADE_PRICE) INPUT_UNIDADE_PRICE.value = unit.price != null ? String(unit.price) : ''
-                if (GAVETA_FORM_UNIDADE) GAVETA_FORM_UNIDADE.open = true
+                abrirModalEditarUnidade(unit)
             })
         )
         acoes.appendChild(
@@ -2723,7 +3055,9 @@ function renderizarUnidades(unidades) {
                     `/units/${unit.id}`,
                     { method: 'DELETE' },
                     `Peça #${unit.id} removida.`,
-                    carregarUnidades
+                    async () => {
+                        await Promise.all([carregarUnidades(), carregarMenuItems()])
+                    }
                 )
             })
         )
@@ -2747,9 +3081,20 @@ function limparFormularioCatalogOption() {
     if (FORM_CATALOG_OPTION && typeof FORM_CATALOG_OPTION.reset === 'function') {
         FORM_CATALOG_OPTION.reset()
     }
-    if (INPUT_CATALOG_OPTION_ID) INPUT_CATALOG_OPTION_ID.value = ''
     if (AVISO_CONFLITO_EXCLUSAO_OPTION) AVISO_CONFLITO_EXCLUSAO_OPTION.hidden = true
     conflitoExclusaoOptionId = null
+}
+
+function abrirModalEditarCatalogOption(opt) {
+    if (INPUT_EDIT_CATALOG_OPTION_ID) INPUT_EDIT_CATALOG_OPTION_ID.value = String(opt.id || '')
+    if (INPUT_EDIT_CATALOG_OPTION_NAME) INPUT_EDIT_CATALOG_OPTION_NAME.value = opt.name || ''
+    if (SELECT_EDIT_CATALOG_OPTION_TYPE) SELECT_EDIT_CATALOG_OPTION_TYPE.value = opt.type || 'piece_complement'
+    if (INPUT_EDIT_CATALOG_OPTION_PRICE) INPUT_EDIT_CATALOG_OPTION_PRICE.value = opt.price != null ? String(opt.price) : '0'
+    if (INPUT_EDIT_CATALOG_OPTION_SORT) INPUT_EDIT_CATALOG_OPTION_SORT.value = opt.sort_order != null ? String(opt.sort_order) : '0'
+    if (TITULO_MODAL_EDITAR_CATALOG_OPTION) {
+        TITULO_MODAL_EDITAR_CATALOG_OPTION.textContent = `Editar opção #${opt.id}`
+    }
+    abrirModalAdmin(MODAL_EDITAR_CATALOG_OPTION, MENSAGEM_MODAL_EDITAR_CATALOG_OPTION)
 }
 
 function renderizarGrupoCatalogOptions(container, opcoes, mostrarSubtipoYakisoba) {
@@ -2762,8 +3107,12 @@ function renderizarGrupoCatalogOptions(container, opcoes, mostrarSubtipoYakisoba
 
     for (const opt of opcoes) {
         const card = document.createElement('article')
-        card.className = 'admin__card'
+        card.className = 'admin__card admin__card--clicavel'
         card.dataset.optionId = String(opt.id)
+        card.addEventListener('click', (evento) => {
+            if (eventoVeioDeAcaoCard(evento, card)) return
+            abrirModalEditarCatalogOption(opt)
+        })
 
         const topo = document.createElement('div')
         topo.className = 'admin__card__topo'
@@ -2809,12 +3158,7 @@ function renderizarGrupoCatalogOptions(container, opcoes, mostrarSubtipoYakisoba
         )
         acoes.appendChild(
             criarBotaoAcao('Editar', 'admin__btn--destaque', () => {
-                if (INPUT_CATALOG_OPTION_ID) INPUT_CATALOG_OPTION_ID.value = String(opt.id)
-                if (INPUT_CATALOG_OPTION_NAME) INPUT_CATALOG_OPTION_NAME.value = opt.name || ''
-                if (SELECT_CATALOG_OPTION_TYPE) SELECT_CATALOG_OPTION_TYPE.value = opt.type || 'piece_complement'
-                if (INPUT_CATALOG_OPTION_PRICE) INPUT_CATALOG_OPTION_PRICE.value = opt.price != null ? String(opt.price) : '0'
-                if (INPUT_CATALOG_OPTION_SORT) INPUT_CATALOG_OPTION_SORT.value = opt.sort_order != null ? String(opt.sort_order) : '0'
-                if (GAVETA_FORM_CATALOG_OPTION) GAVETA_FORM_CATALOG_OPTION.open = true
+                abrirModalEditarCatalogOption(opt)
             })
         )
         acoes.appendChild(
@@ -3690,6 +4034,9 @@ if (FORM_PEDIDO) {
         const itensPayload = itensModalPedido.map((item) => {
             const payloadItem = { menu_item_id: item.menu_item_id, quantity: item.quantity }
             if (item.notes) payloadItem.notes = item.notes
+            if (Array.isArray(item.customizations) && item.customizations.length > 0) {
+                payloadItem.customizations = item.customizations
+            }
             return payloadItem
         })
 
@@ -3704,6 +4051,14 @@ if (FORM_PEDIDO) {
             corpo.delivery_fee = taxaEntrega
         }
         adicionarSeDefinido(corpo, 'courier_name', lerTexto(INPUT_PEDIDO_COURIER))
+        if (SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN) {
+            const cidVal = String(SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN.value || '').trim()
+            if (cidVal && /^\d+$/.test(cidVal)) {
+                corpo.courier_id = Number(cidVal)
+            } else if (idEdicao && ehIdPositivo(idEdicao)) {
+                corpo.courier_id = null
+            }
+        }
         const estimadoTexto = lerTexto(INPUT_PEDIDO_ESTIMATED)
         if (estimadoTexto) {
             const dtEstimado = new Date(`${estimadoTexto}:00-03:00`)
@@ -3904,9 +4259,25 @@ if (FORM_EDITAR_MENU_ITEM) {
             }
         }
 
+        if (LISTA_PECAS_COMBO_MODAL) {
+            const resPecas = await requisicaoApi(`/menu/${Number(idEdicao)}/units`, {
+                method: 'PUT',
+                body: { unit_ids: Array.from(pecasSelecionadasComboModal) },
+                comAuth: true,
+            })
+            if (!resPecas.ok && resPecas.status !== 404) {
+                mostrarMensagemElemento(
+                    MENSAGEM_MODAL_EDITAR_MENU_ITEM,
+                    resPecas.erro || 'Prato salvo, mas houve erro ao salvar peças vinculadas.',
+                    'erro'
+                )
+                return
+            }
+        }
+
         fecharModalAdmin(MODAL_EDITAR_MENU_ITEM)
         mostrarMensagemAdmin(`Prato #${Number(idEdicao)} atualizado.`, 'sucesso')
-        await carregarMenuItems()
+        await Promise.all([carregarMenuItems(), carregarUnidades()])
     })
 }
 
@@ -3941,7 +4312,6 @@ if (BTN_CONFIRMAR_EXCLUSAO_FORCADA_OPTION) {
 if (FORM_CATALOG_OPTION) {
     FORM_CATALOG_OPTION.addEventListener('submit', async (evento) => {
         evento.preventDefault()
-        const idOpt = lerTexto(INPUT_CATALOG_OPTION_ID)
         const tipo = SELECT_CATALOG_OPTION_TYPE ? SELECT_CATALOG_OPTION_TYPE.value : 'piece_complement'
         const nome = lerTexto(INPUT_CATALOG_OPTION_NAME)
         if (!nome) {
@@ -3954,27 +4324,59 @@ if (FORM_CATALOG_OPTION) {
             price: lerValorDecimal(INPUT_CATALOG_OPTION_PRICE) ?? 0,
             sort_order: lerValorInteiro(INPUT_CATALOG_OPTION_SORT) ?? 0,
         }
-        if (ehIdPositivo(idOpt)) {
-            await executarAcaoAdmin(
-                `/catalog-options/${Number(idOpt)}`,
-                { method: 'PUT', body: corpo },
-                `Opção #${Number(idOpt)} atualizada.`,
-                async () => {
-                    limparFormularioCatalogOption()
-                    await Promise.all([carregarCatalogOptions(), carregarUnidades(), carregarMenuItems()])
-                }
-            )
-        } else {
-            await executarAcaoAdmin(
-                '/catalog-options',
-                { method: 'POST', body: corpo },
-                `Opção "${nome}" cadastrada com sucesso!`,
-                async () => {
-                    limparFormularioCatalogOption()
-                    await Promise.all([carregarCatalogOptions(), carregarUnidades(), carregarMenuItems()])
-                }
-            )
+        await executarAcaoAdmin(
+            '/catalog-options',
+            { method: 'POST', body: corpo },
+            `Opção "${nome}" cadastrada com sucesso!`,
+            async () => {
+                limparFormularioCatalogOption()
+                if (GAVETA_FORM_CATALOG_OPTION) GAVETA_FORM_CATALOG_OPTION.open = false
+                await Promise.all([carregarCatalogOptions(), carregarUnidades(), carregarMenuItems()])
+            }
+        )
+    })
+}
+if (BTN_FECHAR_MODAL_EDITAR_CATALOG_OPTION) {
+    BTN_FECHAR_MODAL_EDITAR_CATALOG_OPTION.addEventListener('click', () => {
+        fecharModalAdmin(MODAL_EDITAR_CATALOG_OPTION)
+    })
+}
+if (FORM_EDITAR_CATALOG_OPTION) {
+    FORM_EDITAR_CATALOG_OPTION.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_CATALOG_OPTION, '', null)
+        const idOpt = lerTexto(INPUT_EDIT_CATALOG_OPTION_ID)
+        if (!ehIdPositivo(idOpt)) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_CATALOG_OPTION, 'Opção inválida para edição.', 'erro')
+            return
         }
+        const nome = lerTexto(INPUT_EDIT_CATALOG_OPTION_NAME)
+        if (!nome) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_CATALOG_OPTION, 'Informe o nome da opção.', 'erro')
+            return
+        }
+        const corpo = {
+            type: SELECT_EDIT_CATALOG_OPTION_TYPE ? SELECT_EDIT_CATALOG_OPTION_TYPE.value : 'piece_complement',
+            name: nome,
+            price: lerValorDecimal(INPUT_EDIT_CATALOG_OPTION_PRICE) ?? 0,
+            sort_order: lerValorInteiro(INPUT_EDIT_CATALOG_OPTION_SORT) ?? 0,
+        }
+        const res = await requisicaoApi(`/catalog-options/${Number(idOpt)}`, {
+            method: 'PUT',
+            body: corpo,
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_EDITAR_CATALOG_OPTION,
+                res.erro || 'Não foi possível atualizar a opção.',
+                'erro'
+            )
+            return
+        }
+        fecharModalAdmin(MODAL_EDITAR_CATALOG_OPTION)
+        mostrarMensagemAdmin(`Opção #${Number(idOpt)} atualizada.`, 'sucesso')
+        await Promise.all([carregarCatalogOptions(), carregarUnidades(), carregarMenuItems()])
     })
 }
 
@@ -4072,43 +4474,409 @@ if (BTN_RECARREGAR_UNIDADES) BTN_RECARREGAR_UNIDADES.addEventListener('click', c
 if (BTN_LIMPAR_UNIDADE) {
     BTN_LIMPAR_UNIDADE.addEventListener('click', () => {
         if (FORM_UNIDADE && typeof FORM_UNIDADE.reset === 'function') FORM_UNIDADE.reset()
-        if (INPUT_UNIDADE_ID) INPUT_UNIDADE_ID.value = ''
     })
 }
 
 if (FORM_UNIDADE) {
     FORM_UNIDADE.addEventListener('submit', async (evento) => {
         evento.preventDefault()
-        const idEdicao = lerTexto(INPUT_UNIDADE_ID)
         const corpo = {}
 
         adicionarSeDefinido(corpo, 'name', lerTexto(INPUT_UNIDADE_NAME))
         adicionarSeDefinido(corpo, 'category', lerTexto(INPUT_UNIDADE_CATEGORY))
         adicionarSeDefinido(corpo, 'price', lerValorDecimal(INPUT_UNIDADE_PRICE))
+        const urlFoto = lerTexto(INPUT_UNIDADE_IMAGE_URL)
+        if (urlFoto) {
+            corpo.image_url = urlFoto
+        }
+        const arquivoFoto =
+            INPUT_UNIDADE_IMAGE_FILE && INPUT_UNIDADE_IMAGE_FILE.files && INPUT_UNIDADE_IMAGE_FILE.files[0]
+                ? INPUT_UNIDADE_IMAGE_FILE.files[0]
+                : null
 
-        if (idEdicao && ehIdPositivo(idEdicao)) {
-            await executarAcaoAdmin(
-                `/units/${Number(idEdicao)}`,
-                { method: 'PUT', body: corpo },
-                `Peça #${Number(idEdicao)} atualizada.`,
-                async () => {
-                    if (typeof FORM_UNIDADE.reset === 'function') FORM_UNIDADE.reset()
-                    if (INPUT_UNIDADE_ID) INPUT_UNIDADE_ID.value = ''
-                    await carregarUnidades()
-                }
+        const res = await requisicaoApi('/units', {
+            method: 'POST',
+            body: corpo,
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemAdmin(res.erro || 'Não foi possível cadastrar a peça unitária.', 'erro')
+            return
+        }
+        const novaId = res.dados && res.dados.id ? Number(res.dados.id) : 0
+        let msgFinal = 'Peça unitária cadastrada!'
+        if (arquivoFoto && novaId > 0) {
+            const resUp = await enviarArquivoImagemApi(`/units/${novaId}/image/upload`, arquivoFoto)
+            if (!resUp.ok) {
+                msgFinal = `Peça cadastrada, mas a foto não pôde ser enviada: ${resUp.erro || 'tente novamente na edição.'}`
+            } else {
+                msgFinal = 'Peça unitária cadastrada com foto!'
+            }
+        }
+        if (typeof FORM_UNIDADE.reset === 'function') FORM_UNIDADE.reset()
+        if (INPUT_UNIDADE_IMAGE_FILE) INPUT_UNIDADE_IMAGE_FILE.value = ''
+        if (GAVETA_FORM_UNIDADE) GAVETA_FORM_UNIDADE.open = false
+        mostrarMensagemAdmin(msgFinal, arquivoFoto && msgFinal.includes('não pôde') ? 'erro' : 'sucesso')
+        await Promise.all([carregarUnidades(), carregarMenuItems()])
+    })
+}
+if (BTN_FECHAR_MODAL_EDITAR_UNIDADE) {
+    BTN_FECHAR_MODAL_EDITAR_UNIDADE.addEventListener('click', () => {
+        fecharModalAdmin(MODAL_EDITAR_UNIDADE)
+    })
+}
+if (FORM_EDITAR_UNIDADE) {
+    FORM_EDITAR_UNIDADE.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_UNIDADE, '', null)
+        const idEdicao = lerTexto(INPUT_EDIT_UNIDADE_ID)
+        if (!ehIdPositivo(idEdicao)) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_UNIDADE, 'Peça inválida para edição.', 'erro')
+            return
+        }
+        const corpo = {}
+        adicionarSeDefinido(corpo, 'name', lerTexto(INPUT_EDIT_UNIDADE_NAME))
+        adicionarSeDefinido(corpo, 'category', lerTexto(INPUT_EDIT_UNIDADE_CATEGORY))
+        adicionarSeDefinido(corpo, 'price', lerValorDecimal(INPUT_EDIT_UNIDADE_PRICE))
+
+        const removerFoto = Boolean(CHECK_EDIT_UNIDADE_REMOVER_FOTO && CHECK_EDIT_UNIDADE_REMOVER_FOTO.checked)
+        const urlFotoEdit = lerTexto(INPUT_EDIT_UNIDADE_IMAGE_URL)
+        const arquivoFotoEdit =
+            INPUT_EDIT_UNIDADE_IMAGE_FILE && INPUT_EDIT_UNIDADE_IMAGE_FILE.files && INPUT_EDIT_UNIDADE_IMAGE_FILE.files[0]
+                ? INPUT_EDIT_UNIDADE_IMAGE_FILE.files[0]
+                : null
+
+        if (removerFoto && !arquivoFotoEdit) {
+            corpo.image_url = null
+        } else if (urlFotoEdit) {
+            corpo.image_url = urlFotoEdit
+        }
+
+        const res = await requisicaoApi(`/units/${Number(idEdicao)}`, {
+            method: 'PUT',
+            body: corpo,
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_EDITAR_UNIDADE,
+                res.erro || 'Não foi possível atualizar a peça.',
+                'erro'
             )
             return
         }
 
+        if (arquivoFotoEdit) {
+            const resUpload = await enviarArquivoImagemApi(
+                `/units/${Number(idEdicao)}/image/upload`,
+                arquivoFotoEdit
+            )
+            if (!resUpload.ok) {
+                mostrarMensagemElemento(
+                    MENSAGEM_MODAL_EDITAR_UNIDADE,
+                    resUpload.erro || 'Dados atualizados, mas não foi possível enviar a foto.',
+                    'erro'
+                )
+                await Promise.all([carregarUnidades(), carregarMenuItems()])
+                return
+            }
+        }
+
+        if (INPUT_EDIT_UNIDADE_IMAGE_FILE) INPUT_EDIT_UNIDADE_IMAGE_FILE.value = ''
+        fecharModalAdmin(MODAL_EDITAR_UNIDADE)
+        mostrarMensagemAdmin(`Peça #${Number(idEdicao)} atualizada.`, 'sucesso')
+        await Promise.all([carregarUnidades(), carregarMenuItems()])
+    })
+}
+
+function obterIdMotoboyPadraoAdmin() {
+    const padrao = motoboysEmCache.find((m) => m && m.is_default === true && m.is_active !== false)
+    return padrao ? String(padrao.id) : ''
+}
+
+function preencherSelectMotoboyAdmin(selectEl, courierIdPreferido) {
+    if (!selectEl) return
+    const ativos = motoboysEmCache.filter((m) => m.is_active !== false)
+    const valorAlvo = courierIdPreferido !== undefined ? String(courierIdPreferido || '') : String(selectEl.value || '')
+    selectEl.replaceChildren()
+
+    const optVazio = document.createElement('option')
+    optVazio.value = ''
+    optVazio.textContent = 'Sem motoboy atribuído'
+    selectEl.appendChild(optVazio)
+
+    let achou = false
+    for (const m of ativos) {
+        const opt = document.createElement('option')
+        opt.value = String(m.id)
+        opt.textContent = m.is_default ? `${m.name} (Padrão)` : String(m.name || `Motoboy #${m.id}`)
+        if (valorAlvo && String(m.id) === valorAlvo) {
+            achou = true
+        }
+        selectEl.appendChild(opt)
+    }
+    selectEl.value = valorAlvo && achou ? valorAlvo : ''
+}
+
+async function abrirModalEditarMotoboy(motoboy) {
+    if (INPUT_EDIT_MOTOBOY_ID) INPUT_EDIT_MOTOBOY_ID.value = String(motoboy.id || '')
+    if (INPUT_EDIT_MOTOBOY_NAME) INPUT_EDIT_MOTOBOY_NAME.value = motoboy.name || ''
+    if (INPUT_EDIT_MOTOBOY_PHONE) INPUT_EDIT_MOTOBOY_PHONE.value = motoboy.phone || ''
+    if (INPUT_EDIT_MOTOBOY_NOTES) INPUT_EDIT_MOTOBOY_NOTES.value = motoboy.notes || ''
+    if (CHECK_EDIT_MOTOBOY_IS_ACTIVE) CHECK_EDIT_MOTOBOY_IS_ACTIVE.checked = motoboy.is_active !== false
+    if (CHECK_EDIT_MOTOBOY_IS_DEFAULT) CHECK_EDIT_MOTOBOY_IS_DEFAULT.checked = Boolean(motoboy.is_default)
+    if (TITULO_MODAL_EDITAR_MOTOBOY) {
+        TITULO_MODAL_EDITAR_MOTOBOY.textContent = `Editar motoboy #${motoboy.id}`
+    }
+    if (RESUMO_HISTORICO_MOTOBOY_MODAL) {
+        RESUMO_HISTORICO_MOTOBOY_MODAL.textContent =
+            `Total histórico: ${Number(motoboy.total_deliveries || 0)} entrega(s) · ${Number(motoboy.total_fees_count || 0)} taxa(s) · ${formatarMoeda(motoboy.total_received_amount || 0)} recebido do SHIMA`
+    }
+    if (LISTA_ENTREGAS_MOTOBOY_MODAL) {
+        LISTA_ENTREGAS_MOTOBOY_MODAL.replaceChildren(
+            criarTexto('p', 'Carregando entregas...', 'admin__vazio')
+        )
+    }
+    abrirModalAdmin(MODAL_EDITAR_MOTOBOY, MENSAGEM_MODAL_EDITAR_MOTOBOY)
+
+    const res = await requisicaoApi(`/couriers/${Number(motoboy.id)}`, { method: 'GET', comAuth: true })
+    if (!LISTA_ENTREGAS_MOTOBOY_MODAL) return
+    LISTA_ENTREGAS_MOTOBOY_MODAL.replaceChildren()
+    if (!res.ok || !res.dados) {
+        LISTA_ENTREGAS_MOTOBOY_MODAL.appendChild(
+            criarTexto('p', 'Não foi possível carregar o histórico de entregas.', 'admin__vazio')
+        )
+        return
+    }
+    const entregas = Array.isArray(res.dados.deliveries) ? res.dados.deliveries : []
+    if (entregas.length === 0) {
+        LISTA_ENTREGAS_MOTOBOY_MODAL.appendChild(
+            criarTexto('p', 'Nenhuma entrega vinculada a este motoboy ainda.', 'admin__vazio')
+        )
+        return
+    }
+    for (const ent of entregas) {
+        const cardEnt = document.createElement('article')
+        cardEnt.className = 'admin__card'
+        const topoEnt = document.createElement('div')
+        topoEnt.className = 'admin__card__topo'
+        topoEnt.appendChild(criarTexto('strong', `Pedido #${ent.id}`))
+        topoEnt.appendChild(criarTexto('span', String(ent.status || ''), 'admin__badge'))
+        cardEnt.appendChild(topoEnt)
+        const dataFmt = ent.order_date ? formatarDataHoraCurtaBrt(ent.order_date) : '-'
+        const taxaTxt = ent.delivery_fee_to_be_arranged && Number(ent.delivery_fee || 0) <= 0
+            ? 'A combinar'
+            : formatarMoeda(ent.delivery_fee || 0)
+        cardEnt.appendChild(
+            criarTexto(
+                'p',
+                `${dataFmt} · ${ent.neighborhood || ent.delivery_address || 'Endereço não informado'} · Taxa: ${taxaTxt}`,
+                'admin__card__texto'
+            )
+        )
+        LISTA_ENTREGAS_MOTOBOY_MODAL.appendChild(cardEnt)
+    }
+}
+
+function renderizarMotoboys(lista) {
+    if (!LISTA_MOTOBOYS) return
+    LISTA_MOTOBOYS.replaceChildren()
+
+    if (!Array.isArray(lista) || lista.length === 0) {
+        LISTA_MOTOBOYS.appendChild(
+            criarTexto(
+                'p',
+                'Nenhum motoboy cadastrado. Use "+ Cadastrar novo motoboy" acima para adicionar.',
+                'admin__vazio'
+            )
+        )
+        return
+    }
+
+    for (const m of lista) {
+        const ativo = m.is_active !== false
+        const card = document.createElement('article')
+        card.className = 'admin__card admin__card--clicavel'
+        card.dataset.courierId = String(m.id)
+        card.addEventListener('click', (evento) => {
+            if (eventoVeioDeAcaoCard(evento, card)) return
+            abrirModalEditarMotoboy(m)
+        })
+
+        const topo = document.createElement('div')
+        topo.className = 'admin__card__topo'
+        topo.appendChild(criarTexto('h4', `#${m.id} — ${m.name}`, 'admin__card__titulo'))
+        if (m.is_default) {
+            topo.appendChild(criarTexto('span', 'Padrão', 'admin__badge admin__badge--confirmado'))
+        }
+        topo.appendChild(
+            criarTexto(
+                'span',
+                ativo ? 'Ativo' : 'Inativo',
+                ativo ? 'admin__badge admin__badge--confirmado' : 'admin__badge admin__badge--cancelado'
+            )
+        )
+        card.appendChild(topo)
+
+        card.appendChild(
+            criarTexto(
+                'p',
+                `Entregas: ${Number(m.total_deliveries || 0)} | Taxas: ${Number(m.total_fees_count || 0)} | Total recebido do SHIMA: ${formatarMoeda(m.total_received_amount || 0)}`,
+                'admin__card__texto'
+            )
+        )
+        if (m.phone || m.notes) {
+            const detalhes = []
+            if (m.phone) detalhes.push(`Tel: ${m.phone}`)
+            if (m.notes) detalhes.push(m.notes)
+            card.appendChild(criarTexto('p', detalhes.join(' · '), 'admin__card__texto'))
+        }
+
+        const acoes = document.createElement('div')
+        acoes.className = 'admin__card__acoes'
+        acoes.appendChild(
+            criarBotaoAcao('Editar / Entregas', 'admin__btn--destaque', () => {
+                abrirModalEditarMotoboy(m)
+            })
+        )
+        if (ativo && !m.is_default) {
+            acoes.appendChild(
+                criarBotaoAcao('Definir como padrão', '', () => {
+                    executarAcaoAdmin(
+                        `/couriers/${m.id}/default`,
+                        { method: 'PATCH', body: { is_default: true } },
+                        `"${m.name}" definido como motoboy padrão.`,
+                        async () => {
+                            await Promise.all([carregarMotoboys(), carregarPedidos()])
+                        }
+                    )
+                })
+            )
+        }
+        acoes.appendChild(
+            criarBotaoAcao(ativo ? 'Pausar' : 'Reativar', '', () => {
+                executarAcaoAdmin(
+                    `/couriers/${m.id}/toggle`,
+                    { method: 'PATCH', body: { is_active: !ativo } },
+                    `Motoboy "${m.name}" ${ativo ? 'pausado' : 'reativado'}.`,
+                    async () => {
+                        await Promise.all([carregarMotoboys(), carregarPedidos()])
+                    }
+                )
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Excluir', 'admin__btn--perigo', () => {
+                executarAcaoAdmin(
+                    `/couriers/${m.id}`,
+                    { method: 'DELETE' },
+                    `Motoboy #${m.id} removido. Histórico de pedidos preservado.`,
+                    async () => {
+                        await Promise.all([carregarMotoboys(), carregarPedidos(), carregarDashboard()])
+                    }
+                )
+            })
+        )
+        card.appendChild(acoes)
+        LISTA_MOTOBOYS.appendChild(card)
+    }
+}
+
+async function carregarMotoboys() {
+    const res = await requisicaoApi('/couriers', { method: 'GET', comAuth: true })
+    if (!res.ok) {
+        return
+    }
+    motoboysEmCache = extrairLista(res.dados)
+    renderizarMotoboys(motoboysEmCache)
+    preencherSelectMotoboyAdmin(
+        SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN,
+        SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN && SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN.value
+            ? SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN.value
+            : obterIdMotoboyPadraoAdmin()
+    )
+    if (pedidosEmCache.length > 0) {
+        renderizarPedidos(pedidosEmCache)
+    }
+}
+
+if (BTN_RECARREGAR_MOTOBOYS) {
+    BTN_RECARREGAR_MOTOBOYS.addEventListener('click', carregarMotoboys)
+}
+if (BTN_LIMPAR_MOTOBOY) {
+    BTN_LIMPAR_MOTOBOY.addEventListener('click', () => {
+        if (FORM_MOTOBOY && typeof FORM_MOTOBOY.reset === 'function') FORM_MOTOBOY.reset()
+    })
+}
+if (FORM_MOTOBOY) {
+    FORM_MOTOBOY.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        const nome = lerTexto(INPUT_MOTOBOY_NAME)
+        if (!nome) {
+            mostrarMensagemAdmin('Informe o nome do motoboy.', 'erro')
+            return
+        }
+        const corpo = {
+            name: nome,
+            is_default: Boolean(CHECK_MOTOBOY_IS_DEFAULT && CHECK_MOTOBOY_IS_DEFAULT.checked),
+        }
+        adicionarSeDefinido(corpo, 'phone', lerTexto(INPUT_MOTOBOY_PHONE))
+        adicionarSeDefinido(corpo, 'notes', lerTexto(INPUT_MOTOBOY_NOTES))
+
         await executarAcaoAdmin(
-            '/units',
+            '/couriers',
             { method: 'POST', body: corpo },
-            'Peça unitária cadastrada!',
+            `Motoboy "${nome}" cadastrado com sucesso!`,
             async () => {
-                if (typeof FORM_UNIDADE.reset === 'function') FORM_UNIDADE.reset()
-                await carregarUnidades()
+                if (typeof FORM_MOTOBOY.reset === 'function') FORM_MOTOBOY.reset()
+                if (GAVETA_FORM_MOTOBOY) GAVETA_FORM_MOTOBOY.open = false
+                await Promise.all([carregarMotoboys(), carregarPedidos()])
             }
         )
+    })
+}
+if (BTN_FECHAR_MODAL_EDITAR_MOTOBOY) {
+    BTN_FECHAR_MODAL_EDITAR_MOTOBOY.addEventListener('click', () => {
+        fecharModalAdmin(MODAL_EDITAR_MOTOBOY)
+    })
+}
+if (FORM_EDITAR_MOTOBOY) {
+    FORM_EDITAR_MOTOBOY.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MOTOBOY, '', null)
+        const idEdicao = lerTexto(INPUT_EDIT_MOTOBOY_ID)
+        if (!ehIdPositivo(idEdicao)) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MOTOBOY, 'Motoboy inválido para edição.', 'erro')
+            return
+        }
+        const nome = lerTexto(INPUT_EDIT_MOTOBOY_NAME)
+        if (!nome) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MOTOBOY, 'Informe o nome do motoboy.', 'erro')
+            return
+        }
+        const corpo = {
+            name: nome,
+            phone: lerTexto(INPUT_EDIT_MOTOBOY_PHONE) || null,
+            notes: lerTexto(INPUT_EDIT_MOTOBOY_NOTES) || null,
+            is_active: Boolean(CHECK_EDIT_MOTOBOY_IS_ACTIVE && CHECK_EDIT_MOTOBOY_IS_ACTIVE.checked),
+            is_default: Boolean(CHECK_EDIT_MOTOBOY_IS_DEFAULT && CHECK_EDIT_MOTOBOY_IS_DEFAULT.checked),
+        }
+        const res = await requisicaoApi(`/couriers/${Number(idEdicao)}`, {
+            method: 'PUT',
+            body: corpo,
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(
+                MENSAGEM_MODAL_EDITAR_MOTOBOY,
+                res.erro || 'Não foi possível atualizar o motoboy.',
+                'erro'
+            )
+            return
+        }
+        fecharModalAdmin(MODAL_EDITAR_MOTOBOY)
+        mostrarMensagemAdmin(`Motoboy #${Number(idEdicao)} atualizado.`, 'sucesso')
+        await Promise.all([carregarMotoboys(), carregarPedidos(), carregarDashboard()])
     })
 }
 
@@ -6670,6 +7438,7 @@ async function verificarAcessoAdmin() {
         carregarMenuImages(),
         carregarUnidades(),
         carregarCatalogOptions(),
+        carregarMotoboys(),
         carregarClientes(),
         carregarEnderecos(),
     ]

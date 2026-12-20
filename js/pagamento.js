@@ -660,7 +660,11 @@ function montarResumoPixWhatsapp(pedidoCriado) {
             const qtd = Number(oi.quantity || 1)
             const menu = oi.menuItem || oi.Menu_item || {}
             const nome = String(oi.name || menu.name || `Item #${oi.menu_item_id || ''}`)
-            linhasItens.push(`- ${qtd}x ${nome}`)
+            const saborYak = Array.isArray(oi.customizations)
+                ? oi.customizations.find((c) => c && c.customization_type === 'yakisoba_flavor' && (c.selected_option_name || c.option_name || c.value))
+                : null
+            const sufixoSabor = saborYak ? ` (Sabor: ${String(saborYak.selected_option_name || saborYak.option_name || saborYak.value).trim()})` : ''
+            linhasItens.push(`- ${qtd}x ${nome}${sufixoSabor}`)
         }
     }
 

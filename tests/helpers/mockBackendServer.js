@@ -391,8 +391,15 @@ async function createMockBackendServer(initialOptions = {}) {
             ? initialOptions.menuItems
             : MENU_PADRAO.map((item) => ({ ...item, images: [...(item.images || [])] })),
         units: Array.isArray(initialOptions.units)
-            ? initialOptions.units
-            : UNITS_PADRAO.map((unit) => ({ ...unit })),
+            ? initialOptions.units.map((unit) => ({ is_active: true, ...unit }))
+            : UNITS_PADRAO.map((unit) => ({ is_active: true, ...unit })),
+        menuItemUnits: Array.isArray(initialOptions.menuItemUnits)
+            ? initialOptions.menuItemUnits.map((l) => ({ ...l }))
+            : [],
+        couriers: Array.isArray(initialOptions.couriers)
+            ? initialOptions.couriers.map((c) => ({ ...c }))
+            : [],
+        nextCourierId: 1,
         catalogOptions: Array.isArray(initialOptions.catalogOptions)
             ? initialOptions.catalogOptions.map((o) => ({ ...o }))
             : DEFAULT_MOCK_CATALOG_OPTIONS.map((o) => ({ ...o })),
@@ -624,7 +631,10 @@ async function createMockBackendServer(initialOptions = {}) {
         }
 
         const cleanPathEarly = (req.url || '/').split('?')[0].replace(/\/+$/, '') || '/'
-        const isImageUploadReq = req.method === 'POST' && /^\/menu\/\d+\/images\/upload$/.test(cleanPathEarly)
+        const isImageUploadReq =
+            req.method === 'POST' &&
+            (/^\/menu\/\d+\/images\/upload$/.test(cleanPathEarly) ||
+                /^\/(?:units|menu\/pecas)\/\d+\/image\/upload$/.test(cleanPathEarly))
         const maxAllowedBytes = isImageUploadReq ? 5 * 1024 * 1024 : MAX_BODY_BYTES
 
         const chunks = []
@@ -1067,6 +1077,29 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
             }
 
+            const recalculateMockCourierTotals = () => {
+                for (const courier of state.couriers) {
+                    const deliveries = state.orders.filter(
+                        (o) =>
+                            Number(o.courier_id) === Number(courier.id) &&
+                            (o.order_type || 'delivery') === 'delivery' &&
+                            !['Cancelado', 'Pendente'].includes(o.status)
+                    )
+                    courier.total_deliveries = deliveries.length
+                    let feesCount = 0
+                    let totalReceived = 0
+                    for (const d of deliveries) {
+                        const fee = Number(d.delivery_fee || 0)
+                        if (fee > 0) {
+                            feesCount += 1
+                            totalReceived = Number((totalReceived + fee).toFixed(2))
+                        }
+                    }
+                    courier.total_fees_count = feesCount
+                    courier.total_received_amount = totalReceived
+                }
+            }
+
             const enrichMenuItemWithGroups = (item) => {
                 const extras = state.menuImages
                     .filter((img) => img.menu_item_id === item.id)
@@ -1082,11 +1115,28 @@ async function createMockBackendServer(initialOptions = {}) {
                           }
                       })
                     : []
+                const linkedUnitRows = state.menuItemUnits
+                    .filter((l) => Number(l.menu_item_id) === Number(item.id))
+                    .map((l) => state.units.find((u) => Number(u.id) === Number(l.unit_id)))
+                    .filter(Boolean)
+                    .map((u) => ({
+                        id: Number(u.id),
+                        name: u.name,
+                        category: u.category || '',
+                        is_active: u.is_active !== false,
+                    }))
+                const pausedUnits = linkedUnitRows.filter((u) => u.is_active === false)
+                const hasStock = item.stock === null || item.stock === undefined ? true : Number(item.stock) > 0
                 return {
                     is_featured: false,
                     featured_order: null,
                     ...item,
                     complement_groups: groups,
+                    linked_units: linkedUnitRows,
+                    linked_unit_ids: linkedUnitRows.map((u) => u.id),
+                    is_paused_by_unit: pausedUnits.length > 0,
+                    paused_unit_names: pausedUnits.map((u) => u.name),
+                    is_available: hasStock && pausedUnits.length === 0,
                     images: extras.length > 0 ? extras : [...(item.images || [])],
                 }
             }
@@ -1727,12 +1777,23 @@ async function createMockBackendServer(initialOptions = {}) {
                     const listUnits = []
                     for (const unit of state.units) {
                         const linkedOpt = inferMockUnitOptionName(unit.name, state.catalogOptions)
+                        const isActive = unit.is_active !== false
                         const isPausedByOption = Boolean(linkedOpt && linkedOpt.is_active === false)
-                        if (isPausedByOption && !includePaused) continue
+                        const isPaused = !isActive || isPausedByOption
+                        if (isPaused && !includePaused) continue
+                        const linkedCombos = state.menuItemUnits
+                            .filter((l) => Number(l.unit_id) === Number(unit.id))
+                            .map((l) => state.menuItems.find((m) => Number(m.id) === Number(l.menu_item_id)))
+                            .filter(Boolean)
+                            .map((m) => ({ id: Number(m.id), name: m.name }))
                         listUnits.push({
                             ...enriquecerUnidade(unit),
+                            is_active: isActive,
                             is_paused_by_option: isPausedByOption,
+                            is_paused: isPaused,
                             paused_option_name: isPausedByOption ? linkedOpt.name : null,
+                            linked_option_name: linkedOpt ? linkedOpt.name : null,
+                            linked_combos: linkedCombos,
                         })
                     }
                     sendJson(res, 200, listUnits)
@@ -1749,9 +1810,233 @@ async function createMockBackendServer(initialOptions = {}) {
                         name: String(body.name).trim(),
                         category: String(body.category).trim(),
                         price: Number(Number(body.price).toFixed(2)),
+                        is_active: body.is_active !== false,
+                        image_url: body.image_url ? String(body.image_url).trim() : null,
                     }
                     state.units.push(novaUnit)
                     sendJson(res, 201, enriquecerUnidade(novaUnit))
+                    return
+                }
+            }
+
+            const unitUploadImgMatch = cleanPath.match(/^\/(?:units|menu\/pecas)\/(\d+)\/image\/upload$/)
+            if (req.method === 'POST' && unitUploadImgMatch) {
+                if (!requireAdmin()) return
+                const unitId = Number(unitUploadImgMatch[1])
+                const unit = state.units.find((u) => Number(u.id) === unitId)
+                if (!unit) {
+                    sendJson(res, 404, { msg: 'Peça unitária não encontrada', status: 404 })
+                    return
+                }
+                const rawBuf = Buffer.concat(chunks)
+                if (rawBuf.length === 0) {
+                    sendJson(res, 400, { msg: 'Arquivo de imagem inválido: envie JPG, PNG, WEBP ou AVIF de até 5MB', status: 400 })
+                    return
+                }
+                unit.image_url = `/uploads/menu/mock-unit-${unitId}.jpg`
+                emitSseEvent('menu.updated', { unitId, action: 'unit_updated' })
+                sendJson(res, 200, {
+                    msg: 'Foto da peça atualizada com sucesso',
+                    unit: enriquecerUnidade(unit),
+                })
+                return
+            }
+
+            const unitToggleMatch = cleanPath.match(/^\/(?:units|menu\/pecas)\/(\d+)\/toggle$/)
+            if (req.method === 'PATCH' && unitToggleMatch) {
+                if (!requireAdmin()) return
+                const unitId = Number(unitToggleMatch[1])
+                const unit = state.units.find((u) => Number(u.id) === unitId)
+                if (!unit) {
+                    sendJson(res, 404, { msg: 'Peça unitária não encontrada', status: 404 })
+                    return
+                }
+                const nextActive = typeof body?.is_active === 'boolean' ? body.is_active : !(unit.is_active !== false)
+                unit.is_active = nextActive
+                const affectedCombos = state.menuItemUnits
+                    .filter((l) => Number(l.unit_id) === unitId)
+                    .map((l) => state.menuItems.find((m) => Number(m.id) === Number(l.menu_item_id)))
+                    .filter(Boolean)
+                    .map((m) => {
+                        const enriched = enrichMenuItemWithGroups(m)
+                        return {
+                            id: Number(enriched.id),
+                            name: enriched.name,
+                            stock: enriched.stock,
+                            is_paused_by_unit: enriched.is_paused_by_unit,
+                            paused_unit_names: enriched.paused_unit_names,
+                        }
+                    })
+                emitSseEvent('menu.updated', {
+                    unitId,
+                    isActive: nextActive,
+                    affectedMenuItemIds: affectedCombos.map((c) => c.id),
+                    action: 'unit_toggled',
+                })
+                sendJson(res, 200, {
+                    unit: { ...enriquecerUnidade(unit), is_active: nextActive, is_paused: !nextActive },
+                    affected_combos: affectedCombos,
+                })
+                return
+            }
+
+            const menuUnitsMatch = cleanPath.match(/^\/menu\/(\d+)\/units$/)
+            if (req.method === 'PUT' && menuUnitsMatch) {
+                if (!requireAdmin()) return
+                const menuId = Number(menuUnitsMatch[1])
+                const menuItem = state.menuItems.find((m) => Number(m.id) === menuId)
+                if (!menuItem) {
+                    sendJson(res, 404, { msg: 'Item do cardápio não encontrado', status: 404 })
+                    return
+                }
+                const rawUnitIds = Array.isArray(body?.unit_ids) ? body.unit_ids : []
+                state.menuItemUnits = state.menuItemUnits.filter((l) => Number(l.menu_item_id) !== menuId)
+                for (const uid of [...new Set(rawUnitIds.map(Number).filter((n) => n > 0))]) {
+                    state.menuItemUnits.push({ menu_item_id: menuId, unit_id: uid })
+                }
+                emitSseEvent('menu.updated', { menuItemId: menuId, action: 'units_updated' })
+                sendJson(res, 200, enrichMenuItemWithGroups(menuItem))
+                return
+            }
+
+            // /couriers CRUD + toggle + default
+            if (cleanPath === '/couriers') {
+                if (!requireAdmin()) return
+                if (req.method === 'GET') {
+                    const parsedUrl = new URL(req.url || '/couriers', 'http://localhost')
+                    const activeOnly = parsedUrl.searchParams.get('active_only') === 'true'
+                    recalculateMockCourierTotals()
+                    let list = [...state.couriers]
+                    if (activeOnly) list = list.filter((c) => c.is_active !== false)
+                    list.sort((a, b) => Number(Boolean(b.is_default)) - Number(Boolean(a.is_default)) || a.id - b.id)
+                    sendJson(res, 200, list)
+                    return
+                }
+                if (req.method === 'POST') {
+                    const name = body && typeof body.name === 'string' ? body.name.trim() : ''
+                    if (name.length < 2) {
+                        sendJson(res, 400, { msg: 'Nome do motoboy é obrigatório', status: 400 })
+                        return
+                    }
+                    const isActive = body.is_active !== false
+                    const wantsDefault = body.is_default === true
+                    if (wantsDefault && !isActive) {
+                        sendJson(res, 400, { msg: 'Não é possível definir um motoboy inativo como padrão', status: 400 })
+                        return
+                    }
+                    if (wantsDefault) {
+                        for (const c of state.couriers) c.is_default = false
+                    }
+                    const created = {
+                        id: state.nextCourierId++,
+                        name,
+                        phone: body.phone || null,
+                        notes: body.notes || null,
+                        is_active: isActive,
+                        is_default: wantsDefault,
+                        total_deliveries: 0,
+                        total_fees_count: 0,
+                        total_received_amount: 0,
+                    }
+                    state.couriers.push(created)
+                    sendJson(res, 201, created)
+                    return
+                }
+            }
+
+            const courierToggleMatch = cleanPath.match(/^\/couriers\/(\d+)\/toggle$/)
+            if (req.method === 'PATCH' && courierToggleMatch) {
+                if (!requireAdmin()) return
+                const cid = Number(courierToggleMatch[1])
+                const c = state.couriers.find((x) => Number(x.id) === cid)
+                if (!c) {
+                    sendJson(res, 404, { msg: 'Motoboy não encontrado', status: 404 })
+                    return
+                }
+                const nextActive = typeof body?.is_active === 'boolean' ? body.is_active : !(c.is_active !== false)
+                c.is_active = nextActive
+                if (!nextActive) c.is_default = false
+                sendJson(res, 200, c)
+                return
+            }
+
+            const courierDefaultMatch = cleanPath.match(/^\/couriers\/(\d+)\/default$/)
+            if (req.method === 'PATCH' && courierDefaultMatch) {
+                if (!requireAdmin()) return
+                const cid = Number(courierDefaultMatch[1])
+                const c = state.couriers.find((x) => Number(x.id) === cid)
+                if (!c) {
+                    sendJson(res, 404, { msg: 'Motoboy não encontrado', status: 404 })
+                    return
+                }
+                const wantsDefault = typeof body?.is_default === 'boolean' ? body.is_default : true
+                if (wantsDefault && c.is_active === false) {
+                    sendJson(res, 400, { msg: 'Não é possível definir um motoboy inativo como padrão', status: 400 })
+                    return
+                }
+                if (wantsDefault) {
+                    for (const item of state.couriers) item.is_default = false
+                }
+                c.is_default = wantsDefault
+                sendJson(res, 200, c)
+                return
+            }
+
+            const courierMatch = cleanPath.match(/^\/couriers\/(\d+)$/)
+            if (courierMatch) {
+                if (!requireAdmin()) return
+                const cid = Number(courierMatch[1])
+                const idx = state.couriers.findIndex((x) => Number(x.id) === cid)
+                if (idx === -1) {
+                    sendJson(res, 404, { msg: 'Motoboy não encontrado', status: 404 })
+                    return
+                }
+                if (req.method === 'GET') {
+                    recalculateMockCourierTotals()
+                    const deliveries = state.orders
+                        .filter((o) => Number(o.courier_id) === cid)
+                        .map((o) => ({
+                            id: o.id,
+                            order_date: o.order_date,
+                            status: o.status,
+                            order_type: o.order_type,
+                            delivery_fee: Number(o.delivery_fee || 0),
+                            delivery_fee_to_be_arranged: Boolean(o.delivery_fee_to_be_arranged),
+                            total_amount: Number(o.total_amount || 0),
+                            delivery_address: o.delivery_address || null,
+                            neighborhood: o.deliveryAddressRecord ? o.deliveryAddressRecord.bairro : null,
+                        }))
+                    sendJson(res, 200, { ...state.couriers[idx], deliveries })
+                    return
+                }
+                if (req.method === 'PUT') {
+                    const c = state.couriers[idx]
+                    const nextActive = body.is_active !== undefined ? Boolean(body.is_active) : c.is_active !== false
+                    let nextDefault = body.is_default !== undefined ? Boolean(body.is_default) : Boolean(c.is_default)
+                    if (!nextActive && body.is_default === true) {
+                        sendJson(res, 400, { msg: 'Não é possível definir um motoboy inativo como padrão', status: 400 })
+                        return
+                    }
+                    if (!nextActive) nextDefault = false
+                    if (nextDefault) {
+                        for (const item of state.couriers) {
+                            if (Number(item.id) !== cid) item.is_default = false
+                        }
+                    }
+                    if (body.name !== undefined) c.name = String(body.name).trim()
+                    if (body.phone !== undefined) c.phone = body.phone || null
+                    if (body.notes !== undefined) c.notes = body.notes || null
+                    c.is_active = nextActive
+                    c.is_default = nextDefault
+                    sendJson(res, 200, c)
+                    return
+                }
+                if (req.method === 'DELETE') {
+                    for (const o of state.orders) {
+                        if (Number(o.courier_id) === cid) o.courier_id = null
+                    }
+                    state.couriers.splice(idx, 1)
+                    sendJson(res, 200, { msg: 'Motoboy removido com sucesso', deleted_id: cid })
                     return
                 }
             }
@@ -1963,19 +2248,22 @@ async function createMockBackendServer(initialOptions = {}) {
                 } else if (
                     authUser.role === 'admin' &&
                     body.origin === 'pdv' &&
-                    body.customer_id === undefined &&
-                    String(body.order_type || '').toLowerCase() === 'dine_in'
+                    body.customer_id === undefined
                 ) {
-                    const rawTable = body.table_number ? String(body.table_number).trim() : ''
-                    const formattedTable = /^\d+$/.test(rawTable) ? rawTable.padStart(2, '0') : rawTable
-                    const mesaName = formattedTable ? `Mesa ${formattedTable}` : 'Cliente Mesa'
-                    let mesaCustomer = state.users.find(
-                        (u) => u.name === mesaName && u.password === null && u.phone === null && u.role === 'user'
+                    const orderTypeForDefault = String(body.order_type || '').toLowerCase()
+                    let defaultPdvName = 'Cliente Avulso'
+                    if (orderTypeForDefault === 'dine_in') {
+                        const rawTable = body.table_number ? String(body.table_number).trim() : ''
+                        const formattedTable = /^\d+$/.test(rawTable) ? rawTable.padStart(2, '0') : rawTable
+                        defaultPdvName = formattedTable ? `Mesa ${formattedTable}` : 'Cliente Mesa'
+                    }
+                    let defaultCustomer = state.users.find(
+                        (u) => u.name === defaultPdvName && u.password === null && u.phone === null && u.role === 'user'
                     )
-                    if (!mesaCustomer) {
-                        mesaCustomer = {
+                    if (!defaultCustomer) {
+                        defaultCustomer = {
                             id: state.nextId++,
-                            name: mesaName,
+                            name: defaultPdvName,
                             password: null,
                             cpf: null,
                             phone: null,
@@ -1983,9 +2271,9 @@ async function createMockBackendServer(initialOptions = {}) {
                             role: 'user',
                             addresses: [],
                         }
-                        state.users.push(mesaCustomer)
+                        state.users.push(defaultCustomer)
                     }
-                    targetCustomerId = mesaCustomer.id
+                    targetCustomerId = defaultCustomer.id
                 }
                 const preResolvedPaid =
                     body.paid !== undefined
@@ -2098,7 +2386,8 @@ async function createMockBackendServer(initialOptions = {}) {
                             } else if (ctype === 'yakisoba_flavor') {
                                 const normCat = normalizarSemAcentoMock(menu.category || '')
                                 const normName = normalizarSemAcentoMock(menu.name || '')
-                                const normFlav = normalizarSemAcentoMock(c.value || c.selected_option_name || '')
+                                const rawFlav = String(c.value || c.selected_option_name || c.option_name || '').replace(/^\s*sabor\s*:\s*/i, '')
+                                const normFlav = normalizarSemAcentoMock(rawFlav)
                                 if ((normCat === 'yakisoba' || normCat === 'yakisobas') && !normName.includes('familia')) {
                                     if (normName.includes('pequeno') && (normFlav === 'carne' || normFlav === 'misto')) {
                                         cUnit = 2.0
@@ -2117,7 +2406,7 @@ async function createMockBackendServer(initialOptions = {}) {
                                 customization_type: ctype,
                                 original_option_name: grp && grp.default_option_id ? (state.catalogOptions.find((o) => o.id === grp.default_option_id)?.name || null) : null,
                                 selected_option_id: optObj ? optObj.id : null,
-                                selected_option_name: ctype === 'yakisoba_flavor' ? (c.value || c.selected_option_name || null) : (optObj ? optObj.name : (c.selected_option_name || c.option_name || null)),
+                                selected_option_name: ctype === 'yakisoba_flavor' ? (String(c.value || c.selected_option_name || c.option_name || '').replace(/^\s*sabor\s*:\s*/i, '').trim() || null) : (optObj ? optObj.name : (c.selected_option_name || c.option_name || null)),
                                 quantity: cQty,
                                 unit_price: cUnit,
                                 subtotal: cSub,
@@ -2153,6 +2442,13 @@ async function createMockBackendServer(initialOptions = {}) {
                         const unit = state.units.find((u) => u.id === Number(unitReq.unit_id))
                         if (!unit) {
                             sendJson(res, 400, { msg: 'Peça unitária do combo não encontrada', status: 400 })
+                            return
+                        }
+                        if (unit.is_active === false) {
+                            sendJson(res, 400, {
+                                msg: `A peça "${unit.name}" está temporariamente pausada e indisponível para pedidos.`,
+                                status: 400,
+                            })
                             return
                         }
                         const qtd = Number(unitReq.quantity || 1)
@@ -2224,7 +2520,8 @@ async function createMockBackendServer(initialOptions = {}) {
 
                 const hasAddressIdInput = body.address_id !== undefined && body.address_id !== null
                 const hasInlineAddressInput = authUser.role === 'admin' && body.delivery_address_data && typeof body.delivery_address_data === 'object'
-                if (hasExplicitType && resolvedOrderType === 'delivery' && !hasAddressIdInput && !hasInlineAddressInput) {
+                const isPdvAdminOrder = authUser.role === 'admin' && body.origin === 'pdv'
+                if (hasExplicitType && resolvedOrderType === 'delivery' && !hasAddressIdInput && !hasInlineAddressInput && !isPdvAdminOrder) {
                     sendJson(res, 400, { msg: 'Selecione um endereço de entrega para pedidos de Delivery', status: 400 })
                     return
                 }
@@ -2409,6 +2706,33 @@ async function createMockBackendServer(initialOptions = {}) {
 
                 const skipAutoPrintCreate = authUser.role === 'admin' && body.skip_auto_print === true
                 const willAutoPrintCreate = statusInicial === 'Confirmado' && state.printerOnline && !skipAutoPrintCreate
+                let resolvedCourierId = null
+                let resolvedCourierName = authUser.role === 'admin' && body.courier_name ? String(body.courier_name).trim() : null
+                if (resolvedOrderType === 'delivery') {
+                    if (authUser.role === 'admin' && body.courier_id !== undefined) {
+                        if (body.courier_id !== null && body.courier_id !== '') {
+                            const cObj = state.couriers.find((c) => Number(c.id) === Number(body.courier_id))
+                            if (!cObj) {
+                                sendJson(res, 400, { msg: 'Motoboy não encontrado', status: 400 })
+                                return
+                            }
+                            resolvedCourierId = Number(cObj.id)
+                            resolvedCourierName = cObj.name
+                        } else {
+                            resolvedCourierId = null
+                        }
+                    } else if (body.courier_id === undefined) {
+                        const defCourier = state.couriers.find((c) => c.is_default === true && c.is_active !== false)
+                        if (defCourier) {
+                            resolvedCourierId = Number(defCourier.id)
+                            resolvedCourierName = defCourier.name
+                        }
+                    }
+                } else {
+                    resolvedCourierId = null
+                    resolvedCourierName = null
+                }
+
                 const novoPedido = {
                     id: state.nextOrderId++,
                     customer_id: targetCustomerId,
@@ -2432,7 +2756,8 @@ async function createMockBackendServer(initialOptions = {}) {
                     is_preorder: isPreorder,
                     preorder_note: preorderNote,
                     change_for: resolvedChangeFor,
-                    courier_name: authUser.role === 'admin' && body.courier_name ? String(body.courier_name).trim() : null,
+                    courier_id: resolvedCourierId,
+                    courier_name: resolvedCourierName,
                     estimated_delivery_at: estimatedDeliveryAt,
                     kitchen_printed_at: willAutoPrintCreate ? new Date().toISOString() : null,
                     delivery_printed_at: willAutoPrintCreate && resolvedOrderType !== 'dine_in' ? new Date().toISOString() : null,
@@ -2444,6 +2769,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     order_addons: addonsSalvos,
                 }
                 state.orders.push(novoPedido)
+                recalculateMockCourierTotals()
                 if (resolvedPaid && statusInicial !== 'Cancelado') {
                     const openReg = state.cashRegisters.find((r) => r.status === 'open')
                     registrarPagamentosCaixaMock(openReg, novoPedido.id, finalTotalAmount, metodo, body.payments, authUser.name)
@@ -2579,6 +2905,10 @@ async function createMockBackendServer(initialOptions = {}) {
                     consolidated_revenue: 0,
                     consolidated_confirmed_revenue: 0,
                     total_delivery_fees: 0,
+                    confirmed_delivery_fees: 0,
+                    confirmed_delivery_fees_count: 0,
+                    confirmed_delivery_tba_count: 0,
+                    confirmed_delivery_orders: 0,
                     total_discounts: 0,
                     confirmed_discounts: 0,
                     average_ticket: 0,
@@ -2591,6 +2921,7 @@ async function createMockBackendServer(initialOptions = {}) {
                 const todaySum = mkBucket()
                 const periodSum = mkBucket()
                 const payMap = new Map()
+                const courierMapDash = new Map()
                 const itemMap = new Map()
                 const dailyMap = new Map()
                 const originSummary = {
@@ -2623,6 +2954,15 @@ async function createMockBackendServer(initialOptions = {}) {
                         b.confirmed_orders += 1
                         b.confirmed_revenue = roundMoneyMock(b.confirmed_revenue + amt)
                         b.confirmed_discounts = roundMoneyMock(b.confirmed_discounts + disc)
+                        if ((order.order_type || 'delivery') === 'delivery') {
+                            b.confirmed_delivery_orders += 1
+                            if (fee > 0) {
+                                b.confirmed_delivery_fees_count += 1
+                                b.confirmed_delivery_fees = roundMoneyMock(b.confirmed_delivery_fees + fee)
+                            } else if (order.delivery_fee_to_be_arranged) {
+                                b.confirmed_delivery_tba_count += 1
+                            }
+                        }
                     }
                     if (order.is_preorder) b.preorder_count += 1
                     return true
@@ -2671,6 +3011,30 @@ async function createMockBackendServer(initialOptions = {}) {
                     if (!isPending) {
                         orderTypeSummary[typeKey].confirmed_count += 1
                         orderTypeSummary[typeKey].confirmed_total = roundMoneyMock(orderTypeSummary[typeKey].confirmed_total + amt)
+                    }
+
+                    if (!isPending && typeKey === 'delivery') {
+                        const cid = order.courier_id ? Number(order.courier_id) : null
+                        const cObj = cid ? state.couriers.find((c) => Number(c.id) === cid) : null
+                        const cKey = cid ? `id:${cid}` : 'unassigned'
+                        const cEntry = courierMapDash.get(cKey) || {
+                            courier_id: cid,
+                            name: (cObj && cObj.name) || order.courier_name || 'Sem motoboy atribuído',
+                            is_default: Boolean(cObj && cObj.is_default),
+                            deliveries_count: 0,
+                            fees_count: 0,
+                            total_fees: 0,
+                            tba_count: 0,
+                        }
+                        cEntry.deliveries_count += 1
+                        const feeVal = Math.max(0, Number(order.delivery_fee || 0))
+                        if (feeVal > 0) {
+                            cEntry.fees_count += 1
+                            cEntry.total_fees = roundMoneyMock(cEntry.total_fees + feeVal)
+                        } else if (order.delivery_fee_to_be_arranged) {
+                            cEntry.tba_count += 1
+                        }
+                        courierMapDash.set(cKey, cEntry)
                     }
 
                     const isRecent = ordDateStr >= recentStartStr && ordDateStr <= todayStr
@@ -2866,6 +3230,17 @@ async function createMockBackendServer(initialOptions = {}) {
                         period_registers_count: periodSum.ifood_registers_count,
                         closed_registers: closedIfoodRegisters,
                     },
+                    motoboy_fees: {
+                        today_fees_count: todaySum.confirmed_delivery_fees_count,
+                        today_total_amount: todaySum.confirmed_delivery_fees,
+                        today_tba_count: todaySum.confirmed_delivery_tba_count,
+                        today_deliveries_count: todaySum.confirmed_delivery_orders,
+                        period_fees_count: periodSum.confirmed_delivery_fees_count,
+                        period_total_amount: periodSum.confirmed_delivery_fees,
+                        period_tba_count: periodSum.confirmed_delivery_tba_count,
+                        period_deliveries_count: periodSum.confirmed_delivery_orders,
+                        by_courier: Array.from(courierMapDash.values()),
+                    },
                 })
                 return
             }
@@ -3052,13 +3427,31 @@ async function createMockBackendServer(initialOptions = {}) {
                                         cUnit = Number(optObj.price || 1)
                                         cSub = Number((cUnit * cQty).toFixed(2))
                                         extraCustPut = Number((extraCustPut + cSub).toFixed(2))
+                                    } else if (ctype === 'yakisoba_flavor') {
+                                        const normCat = normalizarSemAcentoMock(menu.category || '')
+                                        const normName = normalizarSemAcentoMock(menu.name || '')
+                                        const rawFlav = String(c.value || c.selected_option_name || c.option_name || '').replace(/^\s*sabor\s*:\s*/i, '')
+                                        const normFlav = normalizarSemAcentoMock(rawFlav)
+                                        if ((normCat === 'yakisoba' || normCat === 'yakisobas') && !normName.includes('familia')) {
+                                            if (normName.includes('pequeno') && (normFlav === 'carne' || normFlav === 'misto')) {
+                                                cUnit = 2.0
+                                            } else if ((normName.includes('medio') || normName.includes('grande')) && normFlav === 'carne') {
+                                                cUnit = 2.0
+                                            } else if ((normName.includes('medio') || normName.includes('grande')) && normFlav === 'misto') {
+                                                cUnit = 4.0
+                                            }
+                                            cSub = Number(cUnit.toFixed(2))
+                                            extraCustPut = Number((extraCustPut + cSub).toFixed(2))
+                                        }
                                     }
                                     custsPut.push({
                                         group_id: grp ? grp.id : null,
                                         group_label: grp ? grp.label : null,
                                         customization_type: ctype,
                                         selected_option_id: optObj ? optObj.id : null,
-                                        selected_option_name: optObj ? optObj.name : (c.selected_option_name || c.option_name || c.value || null),
+                                        selected_option_name: ctype === 'yakisoba_flavor'
+                                            ? String(c.value || c.selected_option_name || c.option_name || '').replace(/^\s*sabor\s*:\s*/i, '').trim() || null
+                                            : (optObj ? optObj.name : (c.selected_option_name || c.option_name || null)),
                                         quantity: cQty,
                                         unit_price: cUnit,
                                         subtotal: cSub,

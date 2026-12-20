@@ -1346,7 +1346,7 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
         await adminPage.flushAsync(60)
         assert.equal(adminPage.document.querySelector('#adminConteudo').hidden, false)
         assert.equal(adminPage.document.querySelector('#nomeUsuario').textContent, nomeLongo)
-        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 10)
+        assert.equal(adminPage.document.querySelectorAll('.admin__tab').length, 11)
         const cardsMenuAdmin = adminPage.document.querySelectorAll('#listaMenuItems .admin__card')
         assert.ok(cardsMenuAdmin.length > 0)
         assert.equal(cardsMenuAdmin[0]._innerHTMLWrites, 0)
@@ -4885,6 +4885,764 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             mockServer.state.cashRegisters.push(...prevCashRegs)
             mockServer.state.cashMovements.length = 0
             mockServer.state.cashMovements.push(...prevCashMovs)
+        }
+    })
+
+    it('REG-084: Admin expõe modais de edição (#modalEditarUnidade, #modalEditarCatalogOption, #modalEditarMotoboy), aba #aba_motoboys, card Taxas do Motoboy e protege contra XSS no nome/observações do motoboy', async () => {
+        const cpfAdmin = gerarCpfValido(840)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG084',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999840084',
+            address: 'Rua Teste, 84',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const prevCouriers = mockServer.state.couriers.map((c) => ({ ...c }))
+        const prevOrders = mockServer.state.orders.map((o) => ({ ...o }))
+        const xssName = 'Moto <img src=x onerror="window.pwn84=1">'
+        try {
+            const courierId = mockServer.state.nextCourierId++
+            mockServer.state.couriers.push({
+                id: courierId,
+                name: xssName,
+                phone: '27999887766',
+                notes: '<script>window.pwn84=2</script>',
+                is_active: true,
+                is_default: true,
+                total_deliveries: 0,
+                total_fees_count: 0,
+                total_received_amount: 0,
+            })
+            mockServer.state.orders.push(
+                {
+                    id: mockServer.state.nextOrderId++,
+                    customer_id: adminId,
+                    order_items_id: 1,
+                    total_amount: 60,
+                    delivery_fee: 10.0,
+                    order_type: 'delivery',
+                    status: 'Confirmado',
+                    payment_method: 'Dinheiro',
+                    courier_id: courierId,
+                    courier_name: xssName,
+                    order_date: new Date().toISOString(),
+                },
+                {
+                    id: mockServer.state.nextOrderId++,
+                    customer_id: adminId,
+                    order_items_id: 1,
+                    total_amount: 72.5,
+                    delivery_fee: 22.5,
+                    order_type: 'delivery',
+                    status: 'Entregue',
+                    payment_method: 'Pix',
+                    courier_id: courierId,
+                    courier_name: xssName,
+                    order_date: new Date().toISOString(),
+                }
+            )
+
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG084' }) },
+            })
+            await adminPage.waitFor(
+                () => adminPage.document.querySelector('#adminConteudo')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+            await adminPage.flushAsync(120)
+
+            assert.ok(adminPage.document.querySelector('#modalEditarUnidade'))
+            assert.ok(adminPage.document.querySelector('#modalEditarCatalogOption'))
+            assert.ok(adminPage.document.querySelector('#modalEditarMotoboy'))
+            assert.ok(adminPage.document.querySelector('#tabMotoboys'))
+            assert.ok(adminPage.document.querySelector('#aba_motoboys'))
+            assert.ok(adminPage.document.querySelector('#secaoMotoboysDashboard'))
+            assert.equal(adminPage.document.querySelector('#gavetaFormUnidade').open, false)
+            assert.equal(adminPage.document.querySelector('#gavetaFormCatalogOption').open, false)
+            assert.equal(adminPage.document.querySelector('#gavetaFormMotoboy').open, false)
+            assert.equal(adminPage.document.querySelector('#unidadeId'), null, 'Criação de peça não deve ter input hidden de edição')
+            assert.equal(adminPage.document.querySelector('#catalogOptionId'), null, 'Criação de complemento não deve ter input hidden de edição')
+
+            const listaMot = adminPage.document.querySelector('#listaMotoboys')
+            assert.equal(listaMot._innerHTMLWrites, 0)
+            assert.ok(listaMot.textContent.includes(xssName))
+            assert.ok(listaMot.textContent.includes('32,50'))
+            assert.equal(adminPage.context.window.pwn84, undefined)
+        } finally {
+            mockServer.state.couriers.length = 0
+            mockServer.state.couriers.push(...prevCouriers)
+            mockServer.state.orders.length = 0
+            mockServer.state.orders.push(...prevOrders)
+        }
+    })
+
+    it('REG-085: limpeza visual SKILL.md no PDV (comanda limpa sem catálogo fixo, modal F3 com fotos, busca destacada com miniatura, tipografia >= 13px) e proteção anti-XSS/anti-SVG', async () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+
+        // 1) Preconnect e novos controles em html/pdv.html
+        assert.ok(pdvHtml.includes('rel="preconnect" href="https://fonts.googleapis.com"'))
+        assert.ok(pdvHtml.includes('rel="preconnect" href="https://fonts.gstatic.com"'))
+        assert.equal(pdvHtml.includes('id="pdvCatalogoVivo"'), false, 'Catálogo fixo no meio da comanda deve ser removido')
+        for (const token of [
+            'id="pdvCatalogoBackdrop"',
+            'id="pdvCatalogoModalBusca"',
+            'id="pdvModalidadeSegmented"',
+            'id="pdvPedidoDrawer"',
+            'id="pdvDrawerSelectMotoboy"',
+            'id="pdvPrintDropup"',
+            'id="menuPdvImprimirOpcoes"',
+            'id="btnPdvKpiEmAndamento"',
+            'id="btnPdvKpiEmRota"',
+            // Contratos legados preservados
+            'id="pdvPopoverProdutos"',
+            'id="btnPdvProdutosF3"',
+            'id="pdvSubmodalPagamento"',
+            'id="btnNavPdvQr"',
+        ]) {
+            assert.ok(pdvHtml.includes(token), `html/pdv.html deve conter ${token}`)
+        }
+        assert.equal(pdvHtml.includes('id="pdvPagamentoRapidoBox"'), false, 'Quitação rápida deve ser removida de html/pdv.html')
+        assert.equal(pdvHtml.includes('id="pdvPagamentoTrocoSugestoes"'), false, 'Sugestões de troco da Quitação rápida devem ser removidas de html/pdv.html')
+        assert.equal(pdvHtml.includes('id="btnPdvAcaoPreConta"'), false, 'Botão Pré-conta (c/ valores) deve ser removido da barra de Pedidos em html/pdv.html')
+        assert.equal(pdvHtml.includes('id="btnVoltarAdminTopo"'), false, 'Botão duplicado #btnVoltarAdminTopo deve ser removido')
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false, 'html/pdv.html não pode conter style= inline')
+        const pdvHtmlSemComentarios = pdvHtml.replace(/<!--[\s\S]*?-->/g, '')
+        assert.equal(pdvHtmlSemComentarios.includes('—'), false, 'html/pdv.html não deve conter travessão (—) na interface')
+
+        // 2) Escala tipográfica >= 13px, tabular-nums sem 3ª fonte mono nos preços e estilos do modal/busca/miniaturas
+        for (const tok of ['--text-xs:', '--text-sm:', '--text-md:', '--text-lg:', '--font-mono:']) {
+            assert.ok(pdvCss.includes(tok), `css/pdv.css deve definir ${tok}`)
+        }
+        const orderMoneyBlock = (pdvCss.match(/\.order-money\s*\{[^}]*\}/) || [''])[0]
+        assert.ok(orderMoneyBlock.includes('var(--font-ui)'), '.order-money deve usar var(--font-ui)')
+        assert.ok(orderMoneyBlock.includes('tabular-nums'), '.order-money deve manter tabular-nums')
+        assert.equal(/text-transform:\s*uppercase/i.test(pdvCss), false, 'css/pdv.css não deve usar text-transform: uppercase')
+        for (const cls of [
+            '.pdv-search-mark',
+            '.pdv-item-thumb',
+            '.products-popover.is-catalog-modal',
+            '.pdv-catalog-backdrop',
+            '.btn-dropdown-quick-add',
+            'html[data-theme="light"] .products-popover.is-catalog-modal',
+            'html[data-theme="light"] .pdv-order-drawer',
+            'html[data-theme="light"] .pdv-print-dropup__menu',
+            '.btn-success-solid',
+            'grid-auto-rows: max-content',
+            '.is-no-thumb',
+            '.is-unit-card',
+        ]) {
+            assert.ok(pdvCss.includes(cls), `css/pdv.css deve conter ${cls}`)
+        }
+        assert.ok(pdvCss.includes('@media (prefers-reduced-motion: reduce)'))
+
+        // 3) Segurança estática em js/pdv.js
+        assert.equal(/\.innerHTML\b/.test(pdvJs), false)
+        assert.equal(pdvJs.includes('createElementNS'), false)
+        assert.equal(/\bconfirm\s*\(/.test(pdvJs), false)
+
+        // 4) XSS dinâmico no Drawer de Pedidos e na busca destacada + bloqueio de URL .svg insegura
+        const cpfAdmin = gerarCpfValido(850)
+        const adminId = mockServer.state.nextId++
+        const xssCust = 'Cliente <img src=x onerror="window.pwn85=1">'
+        const xssItem = 'Combo <script>window.pwn85=2</script>'
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG085',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999850085',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const prevOrders = mockServer.state.orders.map((o) => ({ ...o }))
+        const prevMenus = mockServer.state.menuItems.map((m) => ({ ...m }))
+        let pdvPage = null
+
+        try {
+            mockServer.state.orders.length = 0
+            const menuId = 985
+            mockServer.state.menuItems.push({
+                id: menuId,
+                name: xssItem,
+                category: 'Combos Classic',
+                price: 55.0,
+                quantity: 12,
+                stock: 10,
+                images: [{ url: 'https://evil.test/x.svg', is_primary: true }],
+            })
+            const cliXssId = mockServer.state.nextId++
+            mockServer.state.users.push({
+                id: cliXssId,
+                name: xssCust,
+                password: 'SenhaUser123!',
+                cpf: gerarCpfValido(851),
+                phone: '27999850086',
+                role: 'user',
+            })
+            const pedXssId = mockServer.state.nextOrderId++
+            mockServer.state.orders.push({
+                id: pedXssId,
+                customer_id: cliXssId,
+                order_items_id: menuId,
+                total_amount: 55.0,
+                delivery_fee: 0,
+                order_type: 'pickup',
+                status: 'Pendente',
+                origin: 'pdv',
+                payment_method: 'Pix',
+                paid: false,
+                order_date: new Date().toISOString(),
+                order_items: [{ menu_item_id: menuId, quantity: 1, unit_price: 55.0, subtotal: 55.0 }],
+            })
+
+            pdvPage = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG085' }) },
+            })
+            await pdvPage.waitFor(
+                () =>
+                    pdvPage.document
+                        .querySelectorAll('#pdvPedidosTabelaBody tr')
+                        .some((r) => r.dataset.orderId === String(pedXssId)),
+                { timeoutMs: 2500 }
+            )
+            const tr = pdvPage.document
+                .querySelectorAll('#pdvPedidosTabelaBody tr')
+                .find((r) => r.dataset.orderId === String(pedXssId))
+            await tr.click()
+            await pdvPage.flushAsync(60)
+            const drawer = pdvPage.document.querySelector('#pdvPedidoDrawer')
+            assert.equal(drawer._innerHTMLWrites, 0)
+            assert.ok(drawer.textContent.includes(xssCust), 'Nome XSS deve ser renderizado literalmente no Drawer')
+
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.setInput('#pdvBuscaItem', 'Combo')
+            await pdvPage.flushAsync(80)
+            const lista = pdvPage.document.querySelector('#pdvDropdownItens')
+            assert.equal(lista._innerHTMLWrites, 0)
+            const rowXss = lista
+                .querySelectorAll('.pdv__dropdown__row')
+                .find((r) => r.textContent.includes(xssItem))
+            assert.ok(rowXss, 'Nome XSS do item deve ser renderizado literalmente na busca destacada')
+            const thumb = rowXss.querySelector('img.pdv-item-thumb')
+            assert.ok(thumb && !thumb.src.includes('.svg'), 'Miniatura não pode aceitar URL .svg insegura')
+            assert.equal(pdvPage.context.window.pwn85, undefined)
+        } finally {
+            if (pdvPage) pdvPage.closeEventSources()
+            mockServer.state.orders.length = 0
+            mockServer.state.orders.push(...prevOrders)
+            mockServer.state.menuItems.length = 0
+            mockServer.state.menuItems.push(...prevMenus)
+        }
+    })
+
+    it('REG-086: blindagem das correções PDV (menu suspenso de impressão Cozinha/Motoboy/Ambas, impressão direta em Finalizar e Imprimir, remoção de Quitação rápida e Pré-conta, botão verde Pedido Concluído, grade catálogo/peças, status Caixa fechado vermelho e preservação de sabor Yakisoba)', () => {
+        const pdvHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/pdv.html'), 'utf8')
+        const pdvCss = fs.readFileSync(path.join(ROOT_DIR, 'css/pdv.css'), 'utf8')
+        const cardapioCss = fs.readFileSync(path.join(ROOT_DIR, 'css/cardapio.css'), 'utf8')
+        const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+        const cardapioJs = fs.readFileSync(path.join(ROOT_DIR, 'js/cardapio.js'), 'utf8')
+        const adminJs = fs.readFileSync(path.join(ROOT_DIR, 'js/admin.js'), 'utf8')
+        const pagamentoJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pagamento.js'), 'utf8')
+        const perfilJs = fs.readFileSync(path.join(ROOT_DIR, 'js/perfil.js'), 'utf8')
+
+        // 1) html/pdv.html
+        for (const tok of [
+            'id="pdvPrintDropup"',
+            'id="menuPdvImprimirOpcoes"',
+            'id="btnPdvImprimirEscolhaCozinha"',
+            'id="btnPdvImprimirEscolhaMotoboy"',
+            'id="btnPdvImprimirEscolhaAmbas"',
+            'id="btnPdvAcaoFinalizarLote" class="btn-success-solid"',
+            'Pedido Concluído',
+        ]) {
+            assert.ok(pdvHtml.includes(tok), `html/pdv.html deve conter ${tok}`)
+        }
+        for (const removed of [
+            'id="modalPdvImprimirOpcoes"',
+            'id="pdvPagamentoRapidoBox"',
+            'id="pdvPagamentoTrocoSugestoes"',
+            'id="btnPdvAcaoPreConta"',
+        ]) {
+            assert.equal(pdvHtml.includes(removed), false, `html/pdv.html não deve mais conter ${removed}`)
+        }
+        assert.equal(/\sstyle\s*=/i.test(pdvHtml), false, 'html/pdv.html não pode conter style= inline')
+        const pdvHtmlSemComentarios = pdvHtml.replace(/<!--[\s\S]*?-->/g, '')
+        assert.equal(pdvHtmlSemComentarios.includes('—'), false, 'html/pdv.html não deve conter travessão (—) fora de comentários')
+
+        // 2) css/pdv.css
+        for (const cls of [
+            'grid-auto-rows: max-content',
+            '.is-no-thumb',
+            '.is-unit-card',
+            '.btn-success-solid',
+            '.payment-cash-status.is-closed',
+            '.pdv-print-dropup__menu',
+            '.pdv-print-dropup__item',
+            'html[data-theme="light"] .pdv-print-dropup__menu',
+            '.pdv-yakisoba-flavor-pills',
+            '.pdv-yakisoba-flavor-btn.is-active',
+        ]) {
+            assert.ok(pdvCss.includes(cls), `css/pdv.css deve conter ${cls}`)
+        }
+        assert.equal(pdvCss.includes('.payment-quick-box'), false, 'css/pdv.css não deve mais conter .payment-quick-box')
+        assert.equal(/text-transform:\s*uppercase/i.test(pdvCss), false, 'css/pdv.css não deve usar text-transform: uppercase')
+
+        // 3) css/cardapio.css (grade 2 colunas desktop para Monte seu Combo)
+        assert.ok(cardapioCss.includes('grid-template-columns: repeat(2, minmax(0, 1fr))'), 'css/cardapio.css deve organizar #lista_pecas_unitarias em 2 colunas no desktop')
+        assert.ok(cardapioCss.includes('#lista_pecas_unitarias'), 'css/cardapio.css deve estilizar #lista_pecas_unitarias')
+
+        // 4) Segurança e preservação em js/pdv.js
+        assert.equal(/\.innerHTML\b/.test(pdvJs), false, 'js/pdv.js não pode usar innerHTML')
+        assert.equal(/\.outerHTML\b/.test(pdvJs), false, 'js/pdv.js não pode usar outerHTML')
+        assert.equal(pdvJs.includes('createElementNS'), false, 'js/pdv.js não pode usar createElementNS')
+        assert.equal(/\bconfirm\s*\(/.test(pdvJs), false, 'js/pdv.js não pode usar window.confirm')
+        assert.ok(pdvJs.includes('extrairCustomizacoesEResumoDeOrderItemPdv'), 'js/pdv.js deve usar extrairCustomizacoesEResumoDeOrderItemPdv')
+        assert.ok(pdvJs.includes('alternarMenuImpressaoPdv'), 'js/pdv.js deve usar alternarMenuImpressaoPdv')
+
+        // 5) Preservação do sabor Yakisoba / customizations em outros módulos
+        assert.ok(/replace\(\/\^\\s\*sabor\\s\*:\\s\*\/i,\s*['"]{2}\)/.test(cardapioJs), 'js/cardapio.js deve remover prefixo "Sabor:" ao normalizar sabor do Yakisoba')
+        assert.ok(adminJs.includes('customizations'), 'js/admin.js deve preservar customizations ao editar pedidos')
+        assert.ok(pagamentoJs.includes('Sabor:'), 'js/pagamento.js deve exibir Sabor: no resumo do pedido')
+        assert.ok(perfilJs.includes('Sabor:'), 'js/perfil.js deve exibir Sabor: no histórico/resumo do cliente')
+    })
+
+    it('REG-087: fotos mockadas em img/pecas/, miniaturas à esquerda no Monte seu Combo, lightbox acessível no Cardápio e Home e blindagem XSS/SVG', async () => {
+        const cardapioHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/cardapio.html'), 'utf8')
+        const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/index.html'), 'utf8')
+        const adminHtml = fs.readFileSync(path.join(ROOT_DIR, 'html/admin.html'), 'utf8')
+        const cardapioCss = fs.readFileSync(path.join(ROOT_DIR, 'css/cardapio.css'), 'utf8')
+        const styleCss = fs.readFileSync(path.join(ROOT_DIR, 'css/style.css'), 'utf8')
+        const cardapioJs = fs.readFileSync(path.join(ROOT_DIR, 'js/cardapio.js'), 'utf8')
+        const sessaoJs = fs.readFileSync(path.join(ROOT_DIR, 'js/sessao.js'), 'utf8')
+
+        // 1) Todas as 7 fotos mockadas existem em disco
+        for (const arquivo of [
+            'sushi.jpg',
+            'joy.jpg',
+            'maki.jpg',
+            'uramaki.jpg',
+            'sashimi.jpg',
+            'hot.jpg',
+            'hot_especial.jpg',
+        ]) {
+            const caminho = path.join(ROOT_DIR, 'img/pecas', arquivo)
+            assert.equal(fs.existsSync(caminho), true, `Foto mockada ausente: img/pecas/${arquivo}`)
+            assert.ok(fs.statSync(caminho).size > 1000, `Foto mockada inválida/vazia: img/pecas/${arquivo}`)
+        }
+
+        // 2) Estrutura HTML/CSS/JS e segurança estática
+        for (const html of [cardapioHtml, indexHtml, adminHtml]) {
+            assert.equal(/\sstyle\s*=/i.test(html), false, 'HTML não deve conter style= inline')
+        }
+        assert.ok(cardapioHtml.includes('id="modal_imagem_expandida"'))
+        assert.ok(indexHtml.includes('id="modal_imagem_expandida"'))
+        assert.ok(indexHtml.includes('id="imgHeroShima"'))
+        assert.ok(adminHtml.includes('id="unidadeImageFile"'))
+        assert.ok(adminHtml.includes('id="editUnidadeImageFile"'))
+        assert.ok(cardapioCss.includes('.peca__thumb-btn'))
+        assert.ok(cardapioCss.includes('img.peca__thumb'))
+        assert.ok(cardapioCss.includes('dialog.lightbox__modal'))
+        assert.ok(cardapioCss.includes('@media (prefers-reduced-motion: reduce)'))
+        assert.ok(styleCss.includes('dialog.lightbox__modal'))
+        assert.equal(/\.innerHTML\b/.test(cardapioJs), false)
+        assert.equal(/\.innerHTML\b/.test(sessaoJs), false)
+        assert.equal(/\bconfirm\s*\(/.test(cardapioJs), false)
+
+        // 3) XSS + URL .svg insegura em peça unitária no cardápio e no lightbox
+        const prevUnits = mockServer.state.units.slice()
+        const xssName = 'Peça <img src=x onerror="window.pwn87=1">'
+        mockServer.state.units = [
+            {
+                id: 9871,
+                category: 'Sushi',
+                name: xssName,
+                price: 3.0,
+                is_active: true,
+                image_url: 'https://evil.test/x.svg',
+            },
+        ]
+        try {
+            const page = loadHtmlPage('html/cardapio.html', {
+                apiUrl: mockServer.url,
+                hash: '#monte_seu_combo',
+            })
+            await page.waitFor(
+                () => page.document.querySelectorAll('#lista_pecas_unitarias article.peca__item').length === 1,
+                { timeoutMs: 2500 }
+            )
+            const card = page.document.querySelector('#lista_pecas_unitarias article.peca__item')
+            const img = card.querySelector('img.peca__thumb')
+            assert.equal(img.getAttribute('src'), '../img/pecas/sushi.jpg', 'SVG inseguro deve cair no mock seguro')
+            assert.ok(card.textContent.includes(xssName))
+            await card.querySelector('.peca__thumb-btn').click()
+            assert.equal(page.document.querySelector('#modal_imagem_expandida').open, true)
+            assert.equal(page.document.querySelector('#lightbox_titulo').textContent, xssName)
+            assert.equal(page.document.querySelector('#lista_pecas_unitarias')._innerHTMLWrites, 0)
+            assert.equal(page.context.window.pwn87, undefined)
+        } finally {
+            mockServer.state.units = prevUnits
+        }
+    })
+
+    it('REG-088: adicional avulso (Gengibre id=11) em rascunho legado ou novo pedido nunca colide com menu_item_id=11 nem dispara erro de soma de pagamentos no PDV', async () => {
+        const cpfAdmin = gerarCpfValido(488)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG88',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999488001',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const prevMenus = mockServer.state.menuItems.map((m) => ({ ...m }))
+        const prevOrders = mockServer.state.orders.map((o) => ({ ...o }))
+        const prevCashRegs = mockServer.state.cashRegisters.map((r) => ({ ...r }))
+        const prevCashMovs = mockServer.state.cashMovements.map((m) => ({ ...m }))
+        const prevRequests = mockServer.state.requests.slice()
+
+        try {
+            mockServer.state.orders.length = 0
+            mockServer.state.cashRegisters.length = 0
+            mockServer.state.cashMovements.length = 0
+            mockServer.state.requests.length = 0
+
+            const regId = mockServer.state.nextCashRegisterId++
+            mockServer.state.cashRegisters.push({
+                id: regId,
+                status: 'open',
+                opened_by: adminId,
+                opening_balance: 100.0,
+                opened_at: new Date().toISOString(),
+            })
+            mockServer.state.cashMovements.push({
+                id: mockServer.state.nextCashMovementId++,
+                cash_register_id: regId,
+                type: 'initial',
+                amount: 100.0,
+                payment_method: 'Dinheiro',
+                description: 'Abertura de caixa REG-088',
+                created_by: adminId,
+                created_at: new Date().toISOString(),
+            })
+
+            const comboId11 = {
+                id: 11,
+                name: 'Combo Shima Família (70 peças)',
+                category: 'Combos Premium',
+                quantity: 70,
+                stock: 25,
+                price: 130.0,
+                ingredients: '6 Sashimi, 8 Sushi Salmão',
+                images: [],
+            }
+            const yakisoba453 = {
+                id: 453,
+                name: 'Yakisoba Médio',
+                category: 'Yakisoba',
+                quantity: 1,
+                stock: 43,
+                price: 31.0,
+                ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura',
+                images: [],
+            }
+            mockServer.state.menuItems = mockServer.state.menuItems.filter((m) => m.id !== 11 && m.id !== 453)
+            mockServer.state.menuItems.push(comboId11, yakisoba453)
+
+            // Subteste A: Rascunho legado corrompido (Gengibre salvo com tipo: 'menu', id: 11)
+            const legadoDraft = [
+                {
+                    draft_id: 'draft_legacy_88',
+                    draft_seq: 1,
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                    order_type: 'dine_in',
+                    table_number: '01',
+                    customer: null,
+                    address_id: null,
+                    delivery_fee: 0,
+                    delivery_fee_to_be_arranged: false,
+                    notes: '',
+                    discount_type: 'amount',
+                    discount_value: 0,
+                    items: [
+                        {
+                            tipo: 'menu',
+                            id: 11,
+                            name: 'Gengibre',
+                            price: 4,
+                            unitExtraPrice: 0,
+                            step: 1,
+                            stock: null,
+                            quantity: 1,
+                            notes: '',
+                            customizations: [],
+                            customizationsResumo: [],
+                            addons: [],
+                        },
+                        {
+                            tipo: 'menu',
+                            id: 453,
+                            name: 'Yakisoba Médio',
+                            price: 31,
+                            unitExtraPrice: 4,
+                            step: 1,
+                            stock: 43,
+                            quantity: 1,
+                            notes: '',
+                            customizations: [
+                                { customization_type: 'yakisoba_flavor', value: 'Misto', option_name: 'Misto' },
+                            ],
+                            customizationsResumo: ['Sabor: Misto (+R$ 4,00)'],
+                            addons: [],
+                        },
+                    ],
+                },
+            ]
+
+            const pageA = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: {
+                    shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG88' }),
+                    shima_pdv_rascunhos: JSON.stringify(legadoDraft),
+                },
+            })
+            await pageA.waitFor(() => pageA.document.querySelector('#pdvApp')?.hidden === false, { timeoutMs: 2500 })
+            await pageA.flushAsync(120)
+
+            const draftRowA = pageA.document
+                .querySelectorAll('#pdvPedidosTabelaBody tr')
+                .find((tr) => tr.textContent.includes('Rascunho #1'))
+            assert.ok(draftRowA, 'Rascunho #1 legado deve aparecer na tabela')
+            await draftRowA.click()
+            await pageA.document.querySelector('#btnPdvAcaoEditar').click()
+            await pageA.flushAsync(60)
+
+            const draftsCurados = JSON.parse(pageA.localStorage.getItem('shima_pdv_rascunhos') || '[]')
+            const gengibreCurado = draftsCurados[0]?.items?.find((it) => it.name === 'Gengibre')
+            assert.ok(gengibreCurado, 'Rascunho curado deve manter o item Gengibre')
+            assert.equal(gengibreCurado.tipo, 'addon', 'Rascunho legado deve ser autocurado para tipo: addon')
+            assert.equal(gengibreCurado.catalog_option_id, 11, 'Rascunho legado deve gravar catalog_option_id: 11')
+
+            await pageA.document.querySelector('#btnPdvAbrirPagamento').click()
+            await pageA.flushAsync(40)
+            assert.ok(
+                pageA.document.querySelector('#pdvPagamentoTotalPagar').textContent.includes('39,00'),
+                `Total a pagar no subteste A deve ser R$ 39,00, recebeu: ${pageA.document.querySelector('#pdvPagamentoTotalPagar').textContent}`
+            )
+            await pageA.document.querySelector('#pdvMetodosGrid [data-metodo="credito"]').click()
+            await pageA.document.querySelector('#btnPdvSubmodalFaltando').click()
+            await pageA.document.querySelector('#btnPdvSubmodalSalvar').click()
+            assert.ok(pageA.document.querySelector('#pdvPagamentoFalta').textContent.includes('0,00'))
+
+            const ordersAntesA = mockServer.state.orders.length
+            await pageA.document.querySelector('#btnPdvPagamentoFinalizar').click()
+            await pageA.flushAsync(150)
+
+            const msgErroA = pageA.document.querySelector('#mensagemModalPdvPagamento').textContent || ''
+            assert.equal(
+                msgErroA.toLowerCase().includes('inferior ao valor total'),
+                false,
+                `Não deve retornar erro de soma inferior no subteste A: ${msgErroA}`
+            )
+            assert.equal(mockServer.state.orders.length, ordersAntesA + 1, 'Pedido do rascunho legado deve ser criado')
+            const orderA = mockServer.state.orders.at(-1)
+            assert.equal(Number(orderA.total_amount), 39, 'Total do pedido deve ser R$ 39,00')
+            assert.equal(orderA.order_items.length, 1, 'Apenas o Yakisoba deve ir em order_items')
+            assert.equal(Number(orderA.order_items[0].menu_item_id), 453, 'menu_item_id=11 nunca deve ser enviado para Gengibre')
+            assert.ok(
+                Array.isArray(orderA.addons) &&
+                    orderA.addons.some((a) => Number(a.catalog_option_id) === 11 && a.name === 'Gengibre' && Number(a.quantity) === 1),
+                `Gengibre deve ser enviado em addons: ${JSON.stringify(orderA.addons)}`
+            )
+            assert.equal(
+                mockServer.state.menuItems.find((m) => m.id === 11).stock,
+                25,
+                'Estoque do Combo Shima Família (id=11) não deve ser descontado'
+            )
+
+            // Subteste B: Fluxo novo (+1 rápido em Gengibre + Yakisoba Médio Misto + salvar/reabrir rascunho + pagamento)
+            const pageB1 = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG88' }) },
+            })
+            await pageB1.waitFor(() => pageB1.document.querySelector('#pdvApp')?.hidden === false, { timeoutMs: 2500 })
+            await pageB1.flushAsync(120)
+
+            await pageB1.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pageB1.flushAsync(40)
+            await pageB1.setInput('#pdvModalidade', 'dine_in')
+            await pageB1.setInput('#pdvMesa', '01')
+
+            await pageB1.document.querySelector('#btnPdvProdutosF3').click()
+            await pageB1.flushAsync(40)
+            const tabMolhos = pageB1.document
+                .querySelectorAll('#pdvCategorias button')
+                .find((btn) => btn.textContent.includes('Molhos e Adicionais'))
+            assert.ok(tabMolhos, 'Categoria Molhos e Adicionais deve existir no catálogo F3')
+            await tabMolhos.click()
+            await pageB1.flushAsync(30)
+            const rowGengibre = pageB1.document
+                .querySelectorAll('#pdvDropdownItens .pdv__dropdown__row')
+                .find((r) => r.textContent.includes('Gengibre'))
+            assert.ok(rowGengibre, 'Gengibre deve aparecer em Molhos e Adicionais')
+            await rowGengibre.querySelector('.btn-dropdown-quick-add').click()
+            await pageB1.flushAsync(30)
+
+            await pageB1.setInput('#pdvCatalogoModalBusca', 'Yakisoba Médio')
+            await pageB1.flushAsync(30)
+            const rowYak = pageB1.document
+                .querySelectorAll('#pdvDropdownItens .pdv__dropdown__row')
+                .find((r) => r.textContent.includes('Yakisoba Médio'))
+            assert.ok(rowYak, 'Yakisoba Médio deve aparecer na busca F3')
+            await rowYak.querySelector('.pdv__dropdown__item').click()
+            await pageB1.flushAsync(30)
+            const pillMisto = pageB1.document.querySelector('.pdv-yakisoba-flavor-btn[data-sabor="Misto"]')
+            assert.ok(pillMisto, 'Pill Misto deve aparecer no modal de Yakisoba')
+            await pillMisto.click()
+            await pageB1.document.querySelector('#btnPdvItemConfirmar').click()
+            await pageB1.flushAsync(40)
+
+            const rascunhosBJson = pageB1.localStorage.getItem('shima_pdv_rascunhos')
+            const rascunhosB = JSON.parse(rascunhosBJson || '[]')
+            const gengibreB = rascunhosB[0]?.items?.find((it) => it.name === 'Gengibre')
+            assert.ok(gengibreB, 'Rascunho salvo deve conter Gengibre')
+            assert.equal(gengibreB.tipo, 'addon', 'Quick-add +1 de Gengibre deve gravar tipo: addon')
+            assert.equal(gengibreB.catalog_option_id, 11, 'Quick-add +1 de Gengibre deve gravar catalog_option_id: 11')
+
+            // Reabre o snapshot em uma nova instância do PDV e finaliza o pagamento
+            const pageB2 = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: {
+                    shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG88' }),
+                    shima_pdv_rascunhos: rascunhosBJson,
+                },
+            })
+            await pageB2.waitFor(() => pageB2.document.querySelector('#pdvApp')?.hidden === false, { timeoutMs: 2500 })
+            await pageB2.flushAsync(120)
+            const draftRowB = pageB2.document
+                .querySelectorAll('#pdvPedidosTabelaBody tr')
+                .find((tr) => tr.textContent.includes('Rascunho #1'))
+            assert.ok(draftRowB, 'Rascunho salvo no fluxo novo deve reaparecer na tabela')
+            await draftRowB.click()
+            await pageB2.document.querySelector('#btnPdvAcaoEditar').click()
+            await pageB2.flushAsync(40)
+
+            await pageB2.document.querySelector('#btnPdvAbrirPagamento').click()
+            await pageB2.flushAsync(30)
+            assert.ok(pageB2.document.querySelector('#pdvPagamentoTotalPagar').textContent.includes('39,00'))
+            await pageB2.document.querySelector('#pdvMetodosGrid [data-metodo="credito"]').click()
+            await pageB2.document.querySelector('#btnPdvSubmodalFaltando').click()
+            await pageB2.document.querySelector('#btnPdvSubmodalSalvar').click()
+
+            const ordersAntesB = mockServer.state.orders.length
+            await pageB2.document.querySelector('#btnPdvPagamentoFinalizar').click()
+            await pageB2.flushAsync(150)
+
+            assert.equal(mockServer.state.orders.length, ordersAntesB + 1, 'Pedido do fluxo novo deve ser criado')
+            const orderB = mockServer.state.orders.at(-1)
+            assert.equal(Number(orderB.total_amount), 39)
+            assert.equal(orderB.order_items.length, 1)
+            assert.equal(Number(orderB.order_items[0].menu_item_id), 453)
+            assert.ok(
+                Array.isArray(orderB.addons) &&
+                    orderB.addons.some((a) => Number(a.catalog_option_id) === 11 && a.name === 'Gengibre' && Number(a.quantity) === 1)
+            )
+
+            // Subteste C: Combo Shima Família genuíno (menu_item_id=11, R$ 130,00) não é reclassificado como addon
+            const comboDraft = [
+                {
+                    draft_id: 'draft_combo_11',
+                    draft_seq: 1,
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                    order_type: 'dine_in',
+                    table_number: '02',
+                    customer: null,
+                    address_id: null,
+                    delivery_fee: 0,
+                    delivery_fee_to_be_arranged: false,
+                    notes: '',
+                    discount_type: 'amount',
+                    discount_value: 0,
+                    items: [
+                        {
+                            tipo: 'menu',
+                            id: 11,
+                            name: 'Combo Shima Família (70 peças)',
+                            price: 130,
+                            unitExtraPrice: 0,
+                            step: 1,
+                            stock: 25,
+                            quantity: 1,
+                            notes: '',
+                            customizations: [],
+                            customizationsResumo: [],
+                            addons: [],
+                        },
+                    ],
+                },
+            ]
+            const pageC = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: {
+                    shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG88' }),
+                    shima_pdv_rascunhos: JSON.stringify(comboDraft),
+                },
+            })
+            await pageC.waitFor(() => pageC.document.querySelector('#pdvApp')?.hidden === false, { timeoutMs: 2500 })
+            await pageC.flushAsync(120)
+            const draftRowC = pageC.document
+                .querySelectorAll('#pdvPedidosTabelaBody tr')
+                .find((tr) => tr.textContent.includes('Rascunho #1'))
+            assert.ok(draftRowC, 'Rascunho do Combo Shima Família deve aparecer na tabela')
+            await draftRowC.click()
+            await pageC.document.querySelector('#btnPdvAcaoEditar').click()
+            await pageC.flushAsync(40)
+
+            await pageC.document.querySelector('#btnPdvAbrirPagamento').click()
+            await pageC.flushAsync(30)
+            assert.ok(pageC.document.querySelector('#pdvPagamentoTotalPagar').textContent.includes('130,00'))
+            await pageC.document.querySelector('#pdvMetodosGrid [data-metodo="pix"]').click()
+            await pageC.document.querySelector('#btnPdvSubmodalFaltando').click()
+            await pageC.document.querySelector('#btnPdvSubmodalSalvar').click()
+
+            const ordersAntesC = mockServer.state.orders.length
+            await pageC.document.querySelector('#btnPdvPagamentoFinalizar').click()
+            await pageC.flushAsync(150)
+
+            assert.equal(mockServer.state.orders.length, ordersAntesC + 1, 'Pedido do Combo Shima Família deve ser criado')
+            const orderC = mockServer.state.orders.at(-1)
+            assert.equal(Number(orderC.total_amount), 130)
+            assert.equal(orderC.order_items.length, 1)
+            assert.equal(Number(orderC.order_items[0].menu_item_id), 11, 'Combo genuíno deve manter menu_item_id=11')
+            assert.equal(
+                Array.isArray(orderC.addons) && orderC.addons.some((a) => a.name === 'Gengibre'),
+                false,
+                'Combo genuíno nunca deve virar addon Gengibre'
+            )
+        } finally {
+            mockServer.state.menuItems = prevMenus
+            mockServer.state.orders = prevOrders
+            mockServer.state.cashRegisters = prevCashRegs
+            mockServer.state.cashMovements = prevCashMovs
+            mockServer.state.requests = prevRequests
         }
     })
 })

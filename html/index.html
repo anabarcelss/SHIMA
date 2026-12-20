@@ -46,7 +46,7 @@
         <h1>Bateu a fome?<br>Vai de SHIMA!</h1>
         <h2>O melhor da culinária oriental pertinho de você. Peça agora online e receba fresquinho em casa.</h2>
         <a href="cardapio.html" class="container__botao_cardapio" id="btnAcessarCardapio" data-destino-cardapio="cardapio.html">Acesse o cardápio<span>&rarr;</span></a>
-        <img src="../img/image_inicial_sushi.jpg" alt="imagem inicial">
+        <img id="imgHeroShima" class="imagem--ampliavel" src="../img/image_inicial_sushi.jpg" alt="imagem inicial" tabindex="0" role="button" aria-label="Ampliar foto dos combinados Shima">
     </section>
     <section>
         <p class="cards"><span>&mdash;</span>SABORES DA CASA</p>
@@ -87,6 +87,16 @@
             <img src="../img/shima_selo_transparente.png" alt="selo_shima">
         </div>
     </section>
+    <dialog id="modal_imagem_expandida" class="lightbox__modal" aria-labelledby="lightbox_titulo">
+        <button type="button" id="btn_fechar_lightbox" class="lightbox__fechar" aria-label="Fechar foto ampliada">&times;</button>
+        <figure class="lightbox__figura">
+            <img id="lightbox_imagem" class="lightbox__img" alt="">
+            <figcaption class="lightbox__legenda">
+                <strong id="lightbox_titulo"></strong>
+                <span id="lightbox_subtitulo"></span>
+            </figcaption>
+        </figure>
+    </dialog>
     <footer>
         <div class="footer__topo">
             <img src="../img/logo_horizontal_fundo_transparente_para_TE.png" alt="Logo Shima">

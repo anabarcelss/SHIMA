@@ -82,6 +82,7 @@
                 <button type="button" class="admin__tab" data-aba="cardapio">Cardápio e Imagens</button>
                 <button type="button" class="admin__tab" data-aba="unidades">Peças Unitárias</button>
                 <button type="button" class="admin__tab" data-aba="complementos" id="tabComplementos">Complementos e Ingredientes</button>
+                <button type="button" class="admin__tab" data-aba="motoboys" id="tabMotoboys">Motoboys</button>
                 <button type="button" class="admin__tab" data-aba="clientes">Clientes</button>
                 <button type="button" class="admin__tab" data-aba="enderecos">Endereços</button>
                 <button type="button" class="admin__tab" data-aba="horarios" id="tabHorarios">Horários</button>
@@ -160,6 +161,17 @@
                         <span id="badgeIfoodDashboard" class="dashboard__badge__dias dashboard__badge__ifood">Nenhum caixa fechado com iFood</span>
                     </div>
                     <div id="dashboardIfoodCaixas" class="dashboard__lista"></div>
+                </div>
+
+                <div id="secaoMotoboysDashboard" class="dashboard__painel__lista dashboard__painel__bloco">
+                    <div class="dashboard__painel__cabecalho">
+                        <div>
+                            <h4 class="admin__subsecao">Entregas por Motoboy no Período</h4>
+                            <p class="dashboard__painel__subtitulo">Taxas de entregas confirmadas atribuídas a cada motoboy no intervalo selecionado.</p>
+                        </div>
+                        <span id="badgeMotoboysDashboard" class="dashboard__badge__dias" hidden></span>
+                    </div>
+                    <div id="dashboardMotoboys" class="dashboard__lista"></div>
                 </div>
 
                 <div class="dashboard__painel__lista dashboard__painel__bloco">
@@ -419,6 +431,12 @@
                                 <input type="text" id="pedidoTotalAmount" inputmode="decimal" placeholder="Ex: 64.90">
                             </label>
                             <label>
+                                Motoboy cadastrado (Entrega)
+                                <select id="selectMotoboyModalPedidoAdmin">
+                                    <option value="">Sem motoboy atribuído</option>
+                                </select>
+                            </label>
+                            <label>
                                 Nome do Motoboy (opcional)
                                 <input type="text" id="pedidoCourierName" maxlength="100" placeholder="Ex: Carlos">
                             </label>
@@ -596,6 +614,13 @@
                             Descrição
                             <textarea id="editMenuDescription" rows="2" placeholder="Descrição do prato"></textarea>
                         </label>
+                        <div class="admin__campo__largo" id="blocoPecasComboModal">
+                            <div class="admin__barra">
+                                <h5>Peças unitárias que compõem este combo</h5>
+                            </div>
+                            <p class="admin__card__texto">Pausar qualquer peça marcada abaixo pausa este combo automaticamente, preservando o estoque original.</p>
+                            <div id="listaPecasComboModal" class="admin__pecas__checklist"></div>
+                        </div>
                         <div class="admin__campo__largo" id="blocoGruposComplementoModal">
                             <div class="admin__barra">
                                 <h5>Grupos de Complementos Personalizáveis do Combo</h5>
@@ -666,10 +691,9 @@
                 </div>
 
                 <details id="gavetaFormUnidade" class="admin__gaveta">
-                    <summary class="admin__gaveta__resumo">+ Cadastrar ou editar peça unitária</summary>
+                    <summary class="admin__gaveta__resumo">+ Cadastrar nova peça</summary>
                 <form id="formUnidade" class="admin__form">
-                    <h4>Cadastrar ou editar peça</h4>
-                    <input type="hidden" id="unidadeId">
+                    <h4>Cadastrar nova peça</h4>
                     <div class="admin__grid">
                         <label>
                             Nome da Peça
@@ -683,13 +707,62 @@
                             Preço Unitário (R$)
                             <input type="text" id="unidadePrice" inputmode="decimal" placeholder="Ex: 7.50">
                         </label>
+                        <label>
+                            URL da Foto (opcional)
+                            <input type="text" id="unidadeImageUrl" placeholder="Ex: https://... ou /uploads/menu/...">
+                        </label>
+                        <label>
+                            Enviar Foto (JPG/PNG/WEBP)
+                            <input type="file" id="unidadeImageFile" accept="image/jpeg,image/png,image/webp,image/avif">
+                        </label>
                     </div>
                     <div class="admin__form__acoes">
-                        <button type="submit" class="container__botao_cardapio" id="btnSalvarUnidade">Salvar peça</button>
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarUnidade">Cadastrar peça</button>
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparUnidade">Limpar formulário</button>
                     </div>
                 </form>
                 </details>
+
+                <dialog id="modalEditarUnidade" class="admin__modal" aria-labelledby="tituloModalEditarUnidade">
+                    <form id="formEditarUnidade" class="admin__form">
+                        <div class="admin__modal__topo">
+                            <h4 id="tituloModalEditarUnidade">Editar peça unitária</h4>
+                        </div>
+                        <p id="mensagemModalEditarUnidade" class="mensagem__form" role="alert" aria-live="polite"></p>
+                        <input type="hidden" id="editUnidadeId">
+                        <div class="admin__grid">
+                            <label>
+                                Nome da Peça
+                                <input type="text" id="editUnidadeName" placeholder="Ex: Niguiri Salmão">
+                            </label>
+                            <label>
+                                Categoria
+                                <input type="text" id="editUnidadeCategory" placeholder="Ex: Sushi">
+                            </label>
+                            <label>
+                                Preço Unitário (R$)
+                                <input type="text" id="editUnidadePrice" inputmode="decimal" placeholder="Ex: 7.50">
+                            </label>
+                            <label>
+                                URL da Foto (opcional)
+                                <input type="text" id="editUnidadeImageUrl" placeholder="Ex: https://... ou /uploads/menu/...">
+                            </label>
+                            <label>
+                                Trocar / Enviar Foto (JPG/PNG/WEBP)
+                                <input type="file" id="editUnidadeImageFile" accept="image/jpeg,image/png,image/webp,image/avif">
+                            </label>
+                            <label class="admin__check">
+                                <input type="checkbox" id="editUnidadeRemoverFoto">
+                                Remover foto cadastrada
+                            </label>
+                        </div>
+                        <div id="editUnidadeFotoPreviewBox" class="admin__unit-foto-box" hidden></div>
+                        <div class="admin__form__acoes">
+                            <button type="submit" class="container__botao_cardapio" id="btnSalvarEditarUnidade">Salvar alterações</button>
+                            <button type="button" class="container__botao container__botao--secundario" id="btnFecharModalEditarUnidade">Cancelar</button>
+                        </div>
+                    </form>
+                </dialog>
 
                 <div id="listaUnidades" class="admin__lista"></div>
             </section>
@@ -702,10 +775,9 @@
                 </div>
 
                 <details id="gavetaFormCatalogOption" class="admin__gaveta">
-                    <summary class="admin__gaveta__resumo">+ Cadastrar ou editar complemento / ingrediente</summary>
+                    <summary class="admin__gaveta__resumo">+ Cadastrar novo complemento / ingrediente</summary>
                 <form id="formCatalogOption" class="admin__form">
-                    <h4>Cadastrar ou editar opção</h4>
-                    <input type="hidden" id="catalogOptionId">
+                    <h4>Cadastrar nova opção</h4>
                     <div class="admin__grid">
                         <label>
                             Nome
@@ -730,11 +802,48 @@
                         </label>
                     </div>
                     <div class="admin__form__acoes">
-                        <button type="submit" class="container__botao_cardapio" id="btnSalvarCatalogOption">Salvar opção</button>
+                        <button type="submit" class="container__botao_cardapio" id="btnSalvarCatalogOption">Cadastrar opção</button>
                         <button type="button" class="container__botao container__botao--secundario" id="btnLimparCatalogOption">Limpar</button>
                     </div>
                 </form>
                 </details>
+
+                <dialog id="modalEditarCatalogOption" class="admin__modal" aria-labelledby="tituloModalEditarCatalogOption">
+                    <form id="formEditarCatalogOption" class="admin__form">
+                        <div class="admin__modal__topo">
+                            <h4 id="tituloModalEditarCatalogOption">Editar complemento / ingrediente</h4>
+                        </div>
+                        <p id="mensagemModalEditarCatalogOption" class="mensagem__form" role="alert" aria-live="polite"></p>
+                        <input type="hidden" id="editCatalogOptionId">
+                        <div class="admin__grid">
+                            <label>
+                                Nome
+                                <input type="text" id="editCatalogOptionName" maxlength="120" placeholder="Ex: Doritos, Molho tarê, Brócolis">
+                            </label>
+                            <label>
+                                Grupo / Categoria
+                                <select id="editCatalogOptionType">
+                                    <option value="piece_complement">Complemento de peça (Combos / Monte seu Combo)</option>
+                                    <option value="standalone_addon">Adicional avulso / Molho</option>
+                                    <option value="yakisoba_vegetable">Ingrediente Yakisoba — Legume</option>
+                                    <option value="yakisoba_protein">Ingrediente Yakisoba — Proteína</option>
+                                </select>
+                            </label>
+                            <label>
+                                Preço (R$)
+                                <input type="text" id="editCatalogOptionPrice" inputmode="decimal" placeholder="Ex: 1.00">
+                            </label>
+                            <label>
+                                Ordem de exibição
+                                <input type="text" id="editCatalogOptionSortOrder" inputmode="numeric" placeholder="Ex: 1">
+                            </label>
+                        </div>
+                        <div class="admin__form__acoes">
+                            <button type="submit" class="container__botao_cardapio" id="btnSalvarEditarCatalogOption">Salvar alterações</button>
+                            <button type="button" class="container__botao container__botao--secundario" id="btnFecharModalEditarCatalogOption">Cancelar</button>
+                        </div>
+                    </form>
+                </dialog>
 
                 <div id="avisoConflitoExclusaoOption" class="admin__card" hidden>
                     <p id="textoConflitoExclusaoOption" class="mensagem__form erro"></p>
@@ -752,6 +861,86 @@
 
                 <h4 class="admin__subsecao">Ingredientes do Yakisoba (Legumes e Proteínas)</h4>
                 <div id="listaOpcoesYakisoba" class="admin__lista"></div>
+            </section>
+
+            <!-- ABA MOTOBOYS -->
+            <section id="aba_motoboys" class="admin__painel" hidden>
+                <div class="admin__barra">
+                    <h3>Motoboys</h3>
+                    <button type="button" id="btnRecarregarMotoboys" class="container__botao container__botao--secundario">Atualizar</button>
+                </div>
+
+                <details id="gavetaFormMotoboy" class="admin__gaveta">
+                    <summary class="admin__gaveta__resumo">+ Cadastrar novo motoboy</summary>
+                    <form id="formMotoboy" class="admin__form">
+                        <h4>Cadastrar novo motoboy</h4>
+                        <div class="admin__grid">
+                            <label>
+                                Nome do Motoboy
+                                <input type="text" id="motoboyName" maxlength="100" placeholder="Ex: Carlos Silva">
+                            </label>
+                            <label>
+                                Telefone / WhatsApp (opcional)
+                                <input type="text" id="motoboyPhone" maxlength="20" placeholder="(27) 99999-0000">
+                            </label>
+                            <label>
+                                Observações / Placa (opcional)
+                                <input type="text" id="motoboyNotes" maxlength="255" placeholder="Ex: Moto Honda, placa ABC-1234">
+                            </label>
+                            <label class="admin__check">
+                                <input type="checkbox" id="motoboyIsDefault">
+                                Definir como motoboy padrão para entregas
+                            </label>
+                        </div>
+                        <div class="admin__form__acoes">
+                            <button type="submit" class="container__botao_cardapio" id="btnSalvarMotoboy">Cadastrar motoboy</button>
+                            <button type="button" class="container__botao container__botao--secundario" id="btnLimparMotoboy">Limpar formulário</button>
+                        </div>
+                    </form>
+                </details>
+
+                <dialog id="modalEditarMotoboy" class="admin__modal" aria-labelledby="tituloModalEditarMotoboy">
+                    <form id="formEditarMotoboy" class="admin__form">
+                        <div class="admin__modal__topo">
+                            <h4 id="tituloModalEditarMotoboy">Editar motoboy</h4>
+                        </div>
+                        <p id="mensagemModalEditarMotoboy" class="mensagem__form" role="alert" aria-live="polite"></p>
+                        <input type="hidden" id="editMotoboyId">
+                        <div class="admin__grid">
+                            <label>
+                                Nome do Motoboy
+                                <input type="text" id="editMotoboyName" maxlength="100" placeholder="Ex: Carlos Silva">
+                            </label>
+                            <label>
+                                Telefone / WhatsApp (opcional)
+                                <input type="text" id="editMotoboyPhone" maxlength="20" placeholder="(27) 99999-0000">
+                            </label>
+                            <label>
+                                Observações / Placa (opcional)
+                                <input type="text" id="editMotoboyNotes" maxlength="255" placeholder="Ex: Moto Honda, placa ABC-1234">
+                            </label>
+                            <label class="admin__check">
+                                <input type="checkbox" id="editMotoboyIsActive">
+                                Motoboy ativo
+                            </label>
+                            <label class="admin__check">
+                                <input type="checkbox" id="editMotoboyIsDefault">
+                                Motoboy padrão para novas entregas
+                            </label>
+                        </div>
+                        <div class="admin__form__acoes">
+                            <button type="submit" class="container__botao_cardapio" id="btnSalvarEditarMotoboy">Salvar alterações</button>
+                            <button type="button" class="container__botao container__botao--secundario" id="btnFecharModalEditarMotoboy">Cancelar</button>
+                        </div>
+                        <div id="blocoHistoricoMotoboyModal" class="admin__campo__largo admin__motoboy__historico">
+                            <h5>Entregas realizadas</h5>
+                            <p id="resumoHistoricoMotoboyModal" class="admin__card__texto"></p>
+                            <div id="listaEntregasMotoboyModal" class="admin__lista"></div>
+                        </div>
+                    </form>
+                </dialog>
+
+                <div id="listaMotoboys" class="admin__lista"></div>
             </section>
 
             <!-- ABA CLIENTES -->

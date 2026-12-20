@@ -441,6 +441,7 @@ class MockElement {
             shiftKey: Boolean(eventObj && eventObj.shiftKey),
             ctrlKey: Boolean(eventObj && eventObj.ctrlKey),
             metaKey: Boolean(eventObj && eventObj.metaKey),
+            dataTransfer: eventObj && eventObj.dataTransfer,
             target: eventObj.target || this,
             defaultPrevented: false,
             propagationStopped: false,

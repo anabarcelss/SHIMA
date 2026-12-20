@@ -280,7 +280,7 @@ function renderizarFavoritos(favoritos) {
         card.appendChild(topo)
 
         const estoque = combo.stock !== undefined && combo.stock !== null ? Number(combo.stock) : 1
-        const indisponivel = Number.isFinite(estoque) && estoque <= 0
+        const indisponivel = (Number.isFinite(estoque) && estoque <= 0) || Boolean(combo.is_paused_by_unit)
 
         card.appendChild(
             criarTexto(
@@ -507,8 +507,12 @@ function montarResumoItensEObservacoes(pedido) {
         for (const oi of pedido.order_items) {
             const menu = oi.menuItem || {}
             const nome = menu.name || `Item #${oi.menu_item_id}`
+            const saborYak = Array.isArray(oi.customizations)
+                ? oi.customizations.find((c) => c && c.customization_type === 'yakisoba_flavor' && (c.selected_option_name || c.option_name || c.value))
+                : null
+            const saborTexto = saborYak ? ` (Sabor: ${String(saborYak.selected_option_name || saborYak.option_name || saborYak.value).trim()})` : ''
             const obsTexto = oi.notes ? ` (${oi.notes})` : ''
-            partesItens.push(`${oi.quantity || 1}x ${nome}${obsTexto}`)
+            partesItens.push(`${oi.quantity || 1}x ${nome}${saborTexto}${obsTexto}`)
         }
     } else if (pedido.Menu_item && pedido.Menu_item.name) {
         partesItens.push(pedido.Menu_item.name)

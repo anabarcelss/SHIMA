@@ -11,6 +11,17 @@ const ERRO_MESA_QR = document.querySelector('#erroMesaQr')
 const IMAGEM_PADRAO = '../img/image_combinado_tela_inicial.png'
 const IMAGEM_YAKISOBA = '../img/image_yakisoba.jpg'
 const IMAGEM_TEMAKI = '../img/image_temaki.png'
+const IMAGEM_PECA_PADRAO = '../img/image_monte_seu_combo.png'
+
+const MAPA_IMAGENS_PECAS = {
+    sushi: '../img/pecas/sushi.jpg',
+    joy: '../img/pecas/joy.jpg',
+    maki: '../img/pecas/maki.jpg',
+    uramaki: '../img/pecas/uramaki.jpg',
+    sashimi: '../img/pecas/sashimi.jpg',
+    hot: '../img/pecas/hot.jpg',
+    'hot especial': '../img/pecas/hot_especial.jpg',
+}
 
 const MAPA_IMAGENS_COMBOS = {
     'combo shima start': '../img/imagens_combos/combo_shima_start.jpg',
@@ -104,6 +115,12 @@ const MODAL_PRECO_DINAMICO = document.querySelector('#modal_preco_dinamico')
 const BTN_FECHAR_MODAL = document.querySelector('#fechar_modal')
 const BTN_CONFIRMAR_ADICIONAIS = document.querySelector('#confirmar_adicionais')
 const CAMPO_OBSERVACAO = document.querySelector('#observacao_pedido')
+
+const MODAL_LIGHTBOX = document.querySelector('#modal_imagem_expandida')
+const LIGHTBOX_IMAGEM = document.querySelector('#lightbox_imagem')
+const LIGHTBOX_TITULO = document.querySelector('#lightbox_titulo')
+const LIGHTBOX_SUBTITULO = document.querySelector('#lightbox_subtitulo')
+const BTN_FECHAR_LIGHTBOX = document.querySelector('#btn_fechar_lightbox')
 
 const CONTAINER_UNIDADES = document.querySelector('#lista_pecas_unitarias')
 const SPAN_TOTAL_COMBO = document.querySelector('.monte__resumo span')
@@ -218,7 +235,8 @@ function ehYakisobaComSaborNoModal(item) {
 
 function obterAdicionalSaborYakisoba(item, sabor) {
     if (!ehYakisobaUnificado(item)) return 0
-    const s = normalizarTexto(sabor)
+    const saborLimpo = String(sabor || '').replace(/^\s*sabor\s*:\s*/i, '')
+    const s = normalizarTexto(saborLimpo)
     if (!s || s === 'frango') return 0
     const nome = normalizarTexto(item.name)
     if (nome.includes('familia')) return 0
@@ -416,6 +434,110 @@ function resolverUrlImagem(item, idSecao) {
     } catch (_erro) {
         return IMAGEM_PADRAO
     }
+}
+
+function obterImagemPadraoPeca(peca) {
+    const catNorm = normalizarTexto(peca && peca.category)
+    if (MAPA_IMAGENS_PECAS[catNorm]) {
+        return MAPA_IMAGENS_PECAS[catNorm]
+    }
+    const nomeNorm = normalizarTexto(peca && peca.name)
+    if (nomeNorm.includes('hot especial') || (catNorm.includes('hot') && nomeNorm.includes('especial'))) {
+        return MAPA_IMAGENS_PECAS['hot especial']
+    }
+    for (const [chave, caminho] of Object.entries(MAPA_IMAGENS_PECAS)) {
+        if (nomeNorm.startsWith(chave) || catNorm.includes(chave)) {
+            return caminho
+        }
+    }
+    return IMAGEM_PECA_PADRAO
+}
+
+function validarUrlImagemSeguraComFallback(urlBruta, fallback) {
+    if (typeof urlBruta !== 'string') return fallback
+    const limpa = urlBruta.trim()
+    if (!limpa) return fallback
+    if (/[\x00-\x1F\x7F\\]/.test(limpa) || limpa.includes('..')) {
+        return fallback
+    }
+    if (/%2e%2e|%5c/i.test(limpa)) {
+        return fallback
+    }
+    if (limpa.startsWith('/') && !limpa.startsWith('//')) {
+        const apenasCaminho = limpa.split(/[?#]/)[0]
+        try {
+            const decodificado = decodeURIComponent(apenasCaminho)
+            if (/[\x00-\x1F\x7F\\]/.test(decodificado)) return fallback
+            const segmentos = decodificado.split('/')
+            if (segmentos.includes('.') || segmentos.includes('..')) return fallback
+            if (!temExtensaoImagemSegura(decodificado)) return fallback
+            return `${API_URL}${limpa}`
+        } catch (_erro) {
+            return fallback
+        }
+    }
+    try {
+        const parsed = new URL(limpa)
+        if (parsed.username || parsed.password) return fallback
+        const ambienteLocal = estaEmAmbienteLocal()
+        if (ambienteLocal) {
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return fallback
+            if (ehHostPrivadoOuInterno(parsed.hostname, true)) return fallback
+        } else {
+            if (parsed.protocol !== 'https:') return fallback
+            if (ehHostPrivadoOuInterno(parsed.hostname, false)) return fallback
+        }
+        const caminhoDecodificado = decodeURIComponent(parsed.pathname || '')
+        if (/[\x00-\x1F\x7F\\]/.test(caminhoDecodificado)) return fallback
+        const segmentosUrl = caminhoDecodificado.split('/')
+        if (segmentosUrl.includes('.') || segmentosUrl.includes('..')) return fallback
+        if (!temExtensaoImagemSegura(caminhoDecodificado)) return fallback
+        return parsed.href
+    } catch (_erro) {
+        return fallback
+    }
+}
+
+function resolverUrlImagemPeca(peca) {
+    const fallback = obterImagemPadraoPeca(peca)
+    if (!peca || typeof peca.image_url !== 'string' || !peca.image_url.trim()) {
+        return fallback
+    }
+    return validarUrlImagemSeguraComFallback(peca.image_url, fallback)
+}
+
+function abrirLightboxImagem({ src, titulo, subtitulo }) {
+    if (!MODAL_LIGHTBOX || !LIGHTBOX_IMAGEM || !src) return
+    LIGHTBOX_IMAGEM.setAttribute('src', src)
+    LIGHTBOX_IMAGEM.setAttribute('alt', String(titulo || 'Foto ampliada'))
+    if (LIGHTBOX_TITULO) LIGHTBOX_TITULO.textContent = String(titulo || '')
+    if (LIGHTBOX_SUBTITULO) LIGHTBOX_SUBTITULO.textContent = String(subtitulo || '')
+    if (typeof MODAL_LIGHTBOX.showModal === 'function') {
+        if (!MODAL_LIGHTBOX.open) MODAL_LIGHTBOX.showModal()
+    } else {
+        MODAL_LIGHTBOX.setAttribute('open', 'open')
+    }
+}
+
+function fecharLightboxImagem() {
+    if (!MODAL_LIGHTBOX) return
+    if (typeof MODAL_LIGHTBOX.close === 'function' && MODAL_LIGHTBOX.open) {
+        MODAL_LIGHTBOX.close()
+    } else {
+        MODAL_LIGHTBOX.removeAttribute('open')
+    }
+}
+
+if (BTN_FECHAR_LIGHTBOX) {
+    BTN_FECHAR_LIGHTBOX.addEventListener('click', fecharLightboxImagem)
+}
+if (MODAL_LIGHTBOX) {
+    MODAL_LIGHTBOX.addEventListener('click', (evento) => {
+        if (evento.target === MODAL_LIGHTBOX) fecharLightboxImagem()
+    })
+    MODAL_LIGHTBOX.addEventListener('keydown', (evento) => {
+        if (evento.key === 'Escape') fecharLightboxImagem()
+    })
 }
 
 function extrairListaDados(dados) {
@@ -673,6 +795,7 @@ function renderizarModalPersonalizacao(item) {
                 }
                 selSabor.value = primeiroDisponivel
                 selSabor.addEventListener('change', atualizarPrecoDinamicoModal)
+                selSabor.addEventListener('input', atualizarPrecoDinamicoModal)
                 MODAL_YAKISOBA.appendChild(selSabor)
             }
 
@@ -895,6 +1018,7 @@ if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
                 customizations.push({
                     customization_type: 'yakisoba_flavor',
                     value: selSabor.value,
+                    option_name: selSabor.value,
                 })
                 customizationsResumo.push(
                     extraSabor > 0
@@ -1099,7 +1223,8 @@ function criarCardItem(item, idSecao, opcoesCard = {}) {
     const temEstoqueDefinido = item.stock !== null && item.stock !== undefined
     const semEstoque = temEstoqueDefinido && Number(item.stock) <= 0
     const proteinaPausada = obterProteinaPausadaYakisoba(item)
-    const indisponivel = semEstoque || Boolean(proteinaPausada)
+    const pausadoPorPeca = Boolean(item.is_paused_by_unit)
+    const indisponivel = semEstoque || Boolean(proteinaPausada) || pausadoPorPeca
 
     const imagemFallback = obterImagemPadraoItem(item, idSecao)
     const urlImagem = resolverUrlImagem(item, idSecao)
@@ -1113,8 +1238,12 @@ function criarCardItem(item, idSecao, opcoesCard = {}) {
 
     if (mostrarImagem) {
         const img = document.createElement('img')
+        img.className = 'card__imagem--ampliavel'
         img.setAttribute('src', urlImagem)
         img.setAttribute('alt', String(item.name || 'Prato Shima'))
+        img.setAttribute('tabindex', '0')
+        img.setAttribute('role', 'button')
+        img.setAttribute('aria-label', `Ampliar foto de ${String(item.name || 'prato')}`)
         let usouFallback = false
         img.addEventListener('error', () => {
             if (ehBebida) {
@@ -1124,6 +1253,21 @@ function criarCardItem(item, idSecao, opcoesCard = {}) {
             if (!usouFallback) {
                 usouFallback = true
                 img.setAttribute('src', imagemFallback)
+            }
+        })
+        const abrirFotoItem = () => {
+            if (img.hidden) return
+            abrirLightboxImagem({
+                src: img.getAttribute('src') || urlImagem,
+                titulo: `${String(item.name || '')}${sufixoQuantidade}`,
+                subtitulo: formatarMoeda(item.price),
+            })
+        }
+        img.addEventListener('click', abrirFotoItem)
+        img.addEventListener('keydown', (evento) => {
+            if (evento.key === 'Enter' || evento.key === ' ') {
+                evento.preventDefault()
+                abrirFotoItem()
             }
         })
         card.appendChild(img)
@@ -1357,8 +1501,40 @@ function criarCardPecaUnitaria(peca) {
 
     const article = document.createElement('article')
     article.className = 'peca__item'
+    article.dataset.unitId = String(peca.id || '')
+
+    const imagemFallbackPeca = obterImagemPadraoPeca(peca)
+    const urlImagemPeca = resolverUrlImagemPeca(peca)
+    const btnFoto = document.createElement('button')
+    btnFoto.type = 'button'
+    btnFoto.className = 'peca__thumb-btn'
+    btnFoto.setAttribute('aria-label', `Ampliar foto de ${String(peca.name || 'peça')}`)
+
+    const imgPeca = document.createElement('img')
+    imgPeca.className = 'peca__thumb'
+    imgPeca.setAttribute('src', urlImagemPeca)
+    imgPeca.setAttribute('alt', String(peca.name || 'Peça unitária'))
+    let etapaFallbackPeca = 0
+    imgPeca.addEventListener('error', () => {
+        if (etapaFallbackPeca === 0) {
+            etapaFallbackPeca = 1
+            imgPeca.setAttribute('src', imagemFallbackPeca)
+        } else if (etapaFallbackPeca === 1) {
+            etapaFallbackPeca = 2
+            imgPeca.setAttribute('src', IMAGEM_PECA_PADRAO)
+        }
+    })
+    btnFoto.appendChild(imgPeca)
+    btnFoto.addEventListener('click', () => {
+        abrirLightboxImagem({
+            src: imgPeca.getAttribute('src') || urlImagemPeca,
+            titulo: String(peca.name || ''),
+            subtitulo: `${formatarMoeda(peca.price)} / un.`,
+        })
+    })
 
     const infoDiv = document.createElement('div')
+    infoDiv.className = 'peca__info'
     const nomePeca = document.createElement('h4')
     nomePeca.textContent = String(peca.name || '')
     const precoPeca = document.createElement('span')
@@ -1408,6 +1584,7 @@ function criarCardPecaUnitaria(peca) {
     contadorDiv.appendChild(spanQtd)
     contadorDiv.appendChild(btnMais)
 
+    article.appendChild(btnFoto)
     article.appendChild(infoDiv)
     article.appendChild(contadorDiv)
 

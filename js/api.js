@@ -67,6 +67,14 @@
         'Nenhum dado válido informado para atualização': 'Informe ao menos um campo para atualizar.',
         'Nenhum dado válido informado para atualização do pedido': 'Informe ao menos um campo para atualizar.',
         'Nenhum dado válido informado para atualização do item': 'Informe ao menos um campo para atualizar.',
+        'Nome do motoboy é obrigatório': 'Informe o nome do motoboy.',
+        'Motoboy não encontrado': 'Motoboy não encontrado. Atualize a lista e tente novamente.',
+        'O motoboy selecionado está inativo': 'O motoboy selecionado está inativo. Selecione um motoboy ativo.',
+        'Não é possível definir um motoboy inativo como padrão': 'Ative o motoboy antes de defini-lo como padrão.',
+        'ID do motoboy inválido': 'Motoboy inválido. Selecione um motoboy da lista.',
+        'Nome do motoboy inválido: informe entre 2 e 100 caracteres': 'Informe um nome de motoboy entre 2 e 100 caracteres.',
+        'Telefone do motoboy inválido': 'Informe um telefone de motoboy válido.',
+        'Observações do motoboy inválidas: máximo de 255 caracteres': 'Observações do motoboy devem ter no máximo 255 caracteres.',
         'Nenhum dado válido informado para atualização da imagem': 'Informe ao menos um campo para atualizar.',
         'Nenhum dado válido informado para atualização do endereço': 'Informe ao menos um campo para atualizar.',
         'Nenhum dado válido informado para atualização da unidade': 'Informe ao menos um campo para atualizar.',
@@ -659,6 +667,12 @@
                     return MENSAGENS_VALIDACAO_SEGURAS[msgLimpa]
                 }
                 if (/^Estoque insuficiente para "[^<>"]{1,120}"\. Disponível: \d+, solicitado: \d+\.$/.test(msgLimpa)) {
+                    return msgLimpa
+                }
+                if (/^A peça "[^<>"]{1,120}" está temporariamente pausada e indisponível para pedidos\.$/.test(msgLimpa)) {
+                    return msgLimpa
+                }
+                if (/^O item "[^<>"]{1,160}" está temporariamente indisponível porque a\(s\) peça\(s\) [^<>"]{1,240} está\(ão\) pausada\(s\)\.$/.test(msgLimpa)) {
                     return msgLimpa
                 }
                 if (/^Peças Hot devem ser pedidas de 5 em 5 unidades\. "[^<>"]{1,120}" recebeu \d+ unidade\(s\)\.$/.test(msgLimpa)) {

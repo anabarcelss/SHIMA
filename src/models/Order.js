@@ -65,6 +65,12 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: 'address_id',
         as: 'deliveryAddressRecord'
       });
+      if (models.Courier) {
+        Order.belongsTo(models.Courier, {
+          foreignKey: 'courier_id',
+          as: 'courier'
+        });
+      }
     }
   }
   Order.init({
@@ -186,6 +192,11 @@ module.exports = (sequelize, DataTypes) => {
         const val = this.getDataValue('change_for');
         return val === null || val === undefined ? null : Number(val);
       }
+    },
+    courier_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null
     },
     courier_name: {
       type: DataTypes.STRING(100),

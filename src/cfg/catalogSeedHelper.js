@@ -5,6 +5,7 @@ const {
     DEFAULT_COMBO_GROUPS_SPEC,
     normalizeAddonKey,
 } = require('./addonCatalog.js');
+const { seedDefaultComboUnitLinks } = require('./comboUnitCatalog.js');
 
 // Popula de forma idempotente catalog_options, units de Doritos, unit_option_links e grupos padrão dos 5 combos
 async function seedDefaultCatalogAndGroups(queryInterface) {
@@ -152,6 +153,9 @@ async function seedDefaultCatalogAndGroups(queryInterface) {
     if (groupsToInsert.length > 0) {
         await queryInterface.bulkInsert('menu_item_complement_groups', groupsToInsert);
     }
+
+    // 5) menu_item_units (pré-vincula combos oficiais às peças unitárias para pausa automática em cascata)
+    await seedDefaultComboUnitLinks(queryInterface);
 }
 
 module.exports = {

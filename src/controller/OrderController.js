@@ -5,6 +5,7 @@ const CustomerServices = require("../services/CustomerServices.js");
 const AddressServices = require("../services/AddressServices.js");
 const DeliveryFeeServices = require("../services/DeliveryFeeServices.js");
 const StoreSettingServices = require("../services/StoreSettingServices.js");
+const CourierServices = require("../services/CourierServices.js");
 const {
     CashRegisterServices,
     validateAndNormalizeOrderPayments,
@@ -51,6 +52,7 @@ const customerServices = new CustomerServices();
 const addressServices = new AddressServices();
 const deliveryFeeServices = new DeliveryFeeServices();
 const storeSettingServices = new StoreSettingServices();
+const courierServices = new CourierServices();
 const cashRegisterServices = new CashRegisterServices();
 const defaultPrintServices = new PrintServices({ orderServices, storeSettingServices });
 const AUTO_ACCEPTED_PAYMENT_METHODS = new Set([
@@ -174,9 +176,18 @@ class OrderController extends Controller {
     }
 
     async _assertUnitsNotPaused(loadedUnits, transaction) {
+        if (!Array.isArray(loadedUnits) || loadedUnits.length === 0) {
+            return;
+        }
+        // 1) Verifica pausa direta da própria peça unitária (units.is_active === false)
+        for (const unit of loadedUnits) {
+            if (unit && unit.is_active === false) {
+                throw new RequisicaoIncorreta(
+                    `A peça "${unit.name}" está temporariamente pausada e indisponível para pedidos.`
+                );
+            }
+        }
         if (
-            !Array.isArray(loadedUnits) ||
-            loadedUnits.length === 0 ||
             !dataSource.Unit_option_link ||
             !dataSource.Catalog_option ||
             typeof dataSource.Unit_option_link.findAll !== 'function' ||
@@ -206,6 +217,121 @@ class OrderController extends Controller {
                 );
             }
         }
+    }
+
+    async _assertMenuItemsNotPausedByUnits(lockedMenuItems, transaction) {
+        if (
+            !Array.isArray(lockedMenuItems) ||
+            lockedMenuItems.length === 0 ||
+            !dataSource.Menu_item_unit ||
+            !dataSource.Unit ||
+            typeof dataSource.Menu_item_unit.findAll !== 'function' ||
+            isUnmockedModelUnderFakeTx(dataSource.Menu_item_unit, 'findAll', transaction)
+        ) {
+            return;
+        }
+        const menuIds = lockedMenuItems.map((m) => Number(m.id)).filter((id) => id > 0);
+        if (menuIds.length === 0) return;
+        const menuById = new Map(lockedMenuItems.map((m) => [Number(m.id), m]));
+
+        const links = await dataSource.Menu_item_unit.findAll({
+            where: { menu_item_id: menuIds },
+            include: [
+                {
+                    model: dataSource.Unit,
+                    as: 'unit',
+                    attributes: ['id', 'name', 'is_active'],
+                    required: true,
+                    where: { is_active: false },
+                },
+            ],
+            ...(transaction ? { transaction } : {}),
+        });
+        if (!Array.isArray(links) || links.length === 0) return;
+
+        const pausedByMenuId = new Map();
+        for (const link of links) {
+            const mid = Number(link.menu_item_id);
+            const unitName = link.unit && link.unit.name ? link.unit.name : `Peça #${link.unit_id}`;
+            if (!pausedByMenuId.has(mid)) {
+                pausedByMenuId.set(mid, []);
+            }
+            pausedByMenuId.get(mid).push(unitName);
+        }
+
+        const firstPausedMenuId = pausedByMenuId.keys().next().value;
+        const menuItem = menuById.get(firstPausedMenuId);
+        const unitNames = pausedByMenuId.get(firstPausedMenuId) || [];
+        throw new RequisicaoIncorreta(
+            `O item "${menuItem ? menuItem.name : `#${firstPausedMenuId}`}" está temporariamente indisponível porque a(s) peça(s) ${unitNames.join(', ')} está(ão) pausada(s).`
+        );
+    }
+
+    async _resolveCourierForOrder({
+        orderType,
+        rawCourierId,
+        rawCourierName,
+        isAdmin,
+        isCreate,
+        existingCourierId = null,
+        existingCourierName = null,
+        transaction,
+    }) {
+        if (orderType !== 'delivery') {
+            return { courier_id: null, courier_name: null };
+        }
+
+        const canQueryCourier =
+            dataSource.Courier &&
+            typeof dataSource.Courier.findByPk === 'function' &&
+            !isUnmockedModelUnderFakeTx(dataSource.Courier, 'findByPk', transaction);
+
+        if (isAdmin && rawCourierId !== undefined) {
+            if (rawCourierId === null || rawCourierId === '') {
+                return {
+                    courier_id: null,
+                    courier_name: rawCourierName !== undefined ? rawCourierName : null,
+                };
+            }
+            if (!canQueryCourier) {
+                return {
+                    courier_id: Number(rawCourierId) || null,
+                    courier_name: rawCourierName !== undefined ? rawCourierName : existingCourierName,
+                };
+            }
+            const courier = await dataSource.Courier.findByPk(Number(rawCourierId), {
+                ...(transaction ? { transaction } : {}),
+            });
+            if (!courier) {
+                throw new RequisicaoIncorreta('Motoboy não encontrado');
+            }
+            if (!courier.is_active && Number(courier.id) !== Number(existingCourierId || 0)) {
+                throw new RequisicaoIncorreta('O motoboy selecionado está inativo');
+            }
+            return {
+                courier_id: Number(courier.id),
+                courier_name: courier.name,
+            };
+        }
+
+        if (isCreate && rawCourierId === undefined) {
+            const defaultCourier = await courierServices.getActiveDefaultCourier({ transaction });
+            if (defaultCourier) {
+                return {
+                    courier_id: Number(defaultCourier.id),
+                    courier_name: defaultCourier.name,
+                };
+            }
+            return {
+                courier_id: null,
+                courier_name: isAdmin && rawCourierName !== undefined ? rawCourierName : null,
+            };
+        }
+
+        return {
+            courier_id: existingCourierId ? Number(existingCourierId) : null,
+            courier_name: isAdmin && rawCourierName !== undefined ? rawCourierName : existingCourierName,
+        };
     }
 
     _resolveOrderAddonsFromDb(rawAddons, catalogOptions = []) {
@@ -526,19 +652,22 @@ class OrderController extends Controller {
                 } else if (
                     authUser.role === 'admin' &&
                     resolvedOrigin === 'pdv' &&
-                    req.body.customer_id === undefined &&
-                    normalizeOrderType(req.body.order_type) === 'dine_in'
+                    req.body.customer_id === undefined
                 ) {
-                    const rawTable = req.body.table_number ? String(req.body.table_number).trim() : '';
-                    const formattedTable = /^\d+$/.test(rawTable)
-                        ? rawTable.padStart(2, '0')
-                        : rawTable;
-                    const defaultTableCustomerName = formattedTable
-                        ? `Mesa ${formattedTable}`
-                        : 'Cliente Mesa';
+                    const orderTypeForDefault = normalizeOrderType(req.body.order_type);
+                    let defaultPdvCustomerName = 'Cliente Avulso';
+                    if (orderTypeForDefault === 'dine_in') {
+                        const rawTable = req.body.table_number ? String(req.body.table_number).trim() : '';
+                        const formattedTable = /^\d+$/.test(rawTable)
+                            ? rawTable.padStart(2, '0')
+                            : rawTable;
+                        defaultPdvCustomerName = formattedTable
+                            ? `Mesa ${formattedTable}`
+                            : 'Cliente Mesa';
+                    }
                     customer = await dataSource.Customer.findOne({
                         where: {
-                            name: defaultTableCustomerName,
+                            name: defaultPdvCustomerName,
                             password: null,
                             phone: null,
                             cpf: null,
@@ -549,7 +678,7 @@ class OrderController extends Controller {
                     if (!customer) {
                         customer = await dataSource.Customer.create(
                             {
-                                name: defaultTableCustomerName,
+                                name: defaultPdvCustomerName,
                                 phone: null,
                                 password: null,
                                 cpf: null,
@@ -607,6 +736,7 @@ class OrderController extends Controller {
                 }
 
                 await this._assertUnitsNotPaused(loadedUnits, transaction);
+                await this._assertMenuItemsNotPausedByUnits(lockedMenuItems, transaction);
 
                 const [catalogOptions, comboGroupsByMenuId] = await Promise.all([
                     this._loadCatalogOptionsForOrder(transaction),
@@ -640,7 +770,14 @@ class OrderController extends Controller {
                     resolvedOrderType = normalizedType;
                 }
 
-                if (hasExplicitOrderType && resolvedOrderType === 'delivery' && !hasAddressIdInput && !hasInlineAddressInput) {
+                const isPdvAdminOrder = authUser.role === 'admin' && resolvedOrigin === 'pdv';
+                if (
+                    hasExplicitOrderType &&
+                    resolvedOrderType === 'delivery' &&
+                    !hasAddressIdInput &&
+                    !hasInlineAddressInput &&
+                    !isPdvAdminOrder
+                ) {
                     throw new RequisicaoIncorreta(
                         'Selecione um endereço de entrega para pedidos de Delivery'
                     );
@@ -832,10 +969,16 @@ class OrderController extends Controller {
                     resolvedChangeFor = parsedChange;
                 }
 
-                const resolvedCourierName =
-                    authUser.role === 'admin' && req.body.courier_name !== undefined
-                        ? req.body.courier_name
-                        : null;
+                const resolvedCourier = await this._resolveCourierForOrder({
+                    orderType: resolvedOrderType,
+                    rawCourierId: req.body.courier_id,
+                    rawCourierName: req.body.courier_name,
+                    isAdmin: authUser.role === 'admin',
+                    isCreate: true,
+                    transaction,
+                });
+                const resolvedCourierId = resolvedCourier.courier_id;
+                const resolvedCourierName = resolvedCourier.courier_name;
 
                 let resolvedNotes = req.body.notes ?? null;
                 if (resolvedUnitItems.length > 0 || resolvedAddons.length > 0) {
@@ -928,11 +1071,16 @@ class OrderController extends Controller {
                         is_preorder: isPreorder,
                         preorder_note: preorderNote,
                         change_for: resolvedChangeFor,
+                        courier_id: resolvedCourierId,
                         courier_name: resolvedCourierName,
                         estimated_delivery_at: resolvedEstimatedDeliveryAt,
                     },
                     { transaction }
                 );
+
+                if (resolvedCourierId && initialStatus !== 'Cancelado' && initialStatus !== 'Pendente') {
+                    await courierServices.recalculateCourierTotals([resolvedCourierId], { transaction });
+                }
 
                 if (resolvedPaid && initialStatus !== 'Cancelado') {
                     await this.cashRegisterServices.recordOrderPaymentsIfOpen({
@@ -1207,11 +1355,14 @@ class OrderController extends Controller {
                 const prevItemsBaseSubtotal = Math.max(0, Number((prevGrossTotal - prevFee).toFixed(2)));
                 let effectiveDeliveryFee = prevFee;
 
+                const prevCourierId = existing.courier_id ? Number(existing.courier_id) : null;
                 if (effectiveOrderType === 'pickup' || effectiveOrderType === 'dine_in') {
                     updatePayload.address_id = null;
                     updatePayload.delivery_address = null;
                     updatePayload.delivery_fee = 0;
                     updatePayload.delivery_fee_to_be_arranged = false;
+                    updatePayload.courier_id = null;
+                    updatePayload.courier_name = null;
                     effectiveDeliveryFee = 0;
                     if (effectiveOrderType === 'pickup') {
                         updatePayload.table_number = null;
@@ -1219,6 +1370,20 @@ class OrderController extends Controller {
                 } else if (effectiveOrderType === 'delivery') {
                     if (updatePayload.order_type !== undefined) {
                         updatePayload.table_number = null;
+                    }
+                    if (updatePayload.courier_id !== undefined) {
+                        const resolvedCourier = await this._resolveCourierForOrder({
+                            orderType: effectiveOrderType,
+                            rawCourierId: updatePayload.courier_id,
+                            rawCourierName: updatePayload.courier_name,
+                            isAdmin: true,
+                            isCreate: false,
+                            existingCourierId: prevCourierId,
+                            existingCourierName: existing.courier_name || null,
+                            transaction,
+                        });
+                        updatePayload.courier_id = resolvedCourier.courier_id;
+                        updatePayload.courier_name = resolvedCourier.courier_name;
                     }
                     if (
                         updatePayload.address_id !== undefined &&
@@ -1409,6 +1574,17 @@ class OrderController extends Controller {
                                     `Estoque insuficiente para "${menu.name}". Disponível: ${menu.stock}, solicitado: ${delta}.`
                                 );
                             }
+                        }
+
+                        const addedMenuItemsForPauseCheck = [];
+                        for (const mid of allMenuIds) {
+                            const delta = (newQtyByMenu.get(mid) || 0) - (oldQtyByMenu.get(mid) || 0);
+                            if (delta > 0 && menuById.has(mid)) {
+                                addedMenuItemsForPauseCheck.push(menuById.get(mid));
+                            }
+                        }
+                        if (addedMenuItemsForPauseCheck.length > 0) {
+                            await this._assertMenuItemsNotPausedByUnits(addedMenuItemsForPauseCheck, transaction);
                         }
 
                         for (const mid of allMenuIds) {
@@ -1886,6 +2062,27 @@ class OrderController extends Controller {
                 await this.entityService.updateRegistry(updatePayload, id, { transaction });
                 updatedTotalAmountResult = nextTotalAmountCalc;
 
+                const nextCourierId =
+                    updatePayload.courier_id !== undefined
+                        ? (updatePayload.courier_id ? Number(updatePayload.courier_id) : null)
+                        : prevCourierId;
+                const statusChangedForCourier =
+                    updatePayload.status !== undefined && updatePayload.status !== previousStatus;
+                const feeChangedForCourier =
+                    updatePayload.delivery_fee !== undefined &&
+                    Math.abs(Number(updatePayload.delivery_fee || 0) - prevFee) > 0.009;
+                const typeChangedForCourier =
+                    updatePayload.order_type !== undefined &&
+                    updatePayload.order_type !== (existing.order_type || 'delivery');
+                if (
+                    prevCourierId !== nextCourierId ||
+                    statusChangedForCourier ||
+                    feeChangedForCourier ||
+                    typeChangedForCourier
+                ) {
+                    await courierServices.recalculateCourierTotals([prevCourierId, nextCourierId], { transaction });
+                }
+
                 const totalChanged = Math.abs(updatedTotalAmountResult - previousTotalAmount) > 0.009;
                 const finalStatusTx = updatePayload.status || existing.status;
                 const isSettlingOrRechargingPaid =
@@ -2024,6 +2221,7 @@ class OrderController extends Controller {
                 }
                 deletedOrderType = existing.order_type || 'delivery';
                 deletedTableNumber = existing.table_number || null;
+                const deletedCourierId = existing.courier_id ? Number(existing.courier_id) : null;
 
                 // Estorna movimentações no Caixa antes do destroy para que order_id não vire NULL antes da atualização
                 await this.cashRegisterServices.reverseOrderMovements(id, { transaction });
@@ -2076,6 +2274,9 @@ class OrderController extends Controller {
                     where: { id },
                     transaction,
                 });
+                if (deletedCourierId) {
+                    await courierServices.recalculateCourierTotals([deletedCourierId], { transaction });
+                }
             });
 
             this._emitPdvEvent('order.deleted', {
@@ -2128,6 +2329,26 @@ class OrderController extends Controller {
                         `O pedido #${rawTargetId} está cancelado e não pode ser liberado para entrega.`
                     );
                 }
+                if (req.body && req.body.courier_id !== undefined && (existingOrder.order_type || 'delivery') === 'delivery') {
+                    const prevCid = existingOrder.courier_id ? Number(existingOrder.courier_id) : null;
+                    const resolvedDispatchCourier = await this._resolveCourierForOrder({
+                        orderType: 'delivery',
+                        rawCourierId: req.body.courier_id,
+                        rawCourierName: req.body.courier_name,
+                        isAdmin: true,
+                        isCreate: false,
+                        existingCourierId: prevCid,
+                        existingCourierName: existingOrder.courier_name || null,
+                    });
+                    await dataSource.Order.update(
+                        {
+                            courier_id: resolvedDispatchCourier.courier_id,
+                            courier_name: resolvedDispatchCourier.courier_name,
+                        },
+                        { where: { id: rawTargetId } }
+                    );
+                    await courierServices.recalculateCourierTotals([prevCid, resolvedDispatchCourier.courier_id]);
+                }
                 if (
                     (existingOrder.status === 'Saiu para entrega' ||
                         existingOrder.status === 'Entregue') &&
@@ -2161,6 +2382,14 @@ class OrderController extends Controller {
                     { whatsapp_status: 'sent', whatsapp_error: null },
                     { where: { id: resolvedOrderId } }
                 ).catch(() => {});
+                if (typeof dataSource.Order.findByPk === 'function') {
+                    const dispatchedOrder = await dataSource.Order.findByPk(resolvedOrderId, {
+                        attributes: ['id', 'courier_id'],
+                    }).catch(() => null);
+                    if (dispatchedOrder && dispatchedOrder.courier_id) {
+                        await courierServices.recalculateCourierTotals([dispatchedOrder.courier_id]).catch(() => {});
+                    }
+                }
                 this._emitPdvEvent('order.updated', {
                     orderId: Number(resolvedOrderId),
                     action: 'dispatched',
@@ -2357,6 +2586,7 @@ class OrderController extends Controller {
                 }
 
                 await this._assertUnitsNotPaused(loadedUnits, transaction);
+                await this._assertMenuItemsNotPausedByUnits(lockedMenuItems, transaction);
 
                 const [catalogOptions, comboGroupsByMenuId] = await Promise.all([
                     this._loadCatalogOptionsForOrder(transaction),

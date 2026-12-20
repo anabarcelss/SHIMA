@@ -27,6 +27,20 @@ module.exports = (sequelize, DataTypes) => {
           as: 'complement_groups'
         });
       }
+      if (models.Menu_item_unit) {
+        Menu_item.hasMany(models.Menu_item_unit, {
+          foreignKey: 'menu_item_id',
+          as: 'unitLinks'
+        });
+      }
+      if (models.Unit && models.Menu_item_unit) {
+        Menu_item.belongsToMany(models.Unit, {
+          through: models.Menu_item_unit,
+          foreignKey: 'menu_item_id',
+          otherKey: 'unit_id',
+          as: 'linkedUnits'
+        });
+      }
     }
   }
   Menu_item.init({

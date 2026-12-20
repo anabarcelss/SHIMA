@@ -45,11 +45,17 @@ class MenuItemController extends Controller {
         }
 
         try {
-            const { images, ...menuItemFields } = req.body;
+            const { images, unit_ids, ...menuItemFields } = req.body;
             const createdPayload = await dataSource.sequelize.transaction(async (transaction) => {
                 const newItem = await this.entityService.createRegistry(menuItemFields, {
                     transaction,
                 });
+
+                if (Array.isArray(unit_ids)) {
+                    await this.entityService.replaceLinkedUnits(newItem.id, unit_ids, { transaction });
+                } else {
+                    await this.entityService.autoLinkUnitsForNewCombo(newItem, transaction);
+                }
 
                 const createdImages = [];
                 if (Array.isArray(images) && images.length > 0) {
@@ -69,7 +75,8 @@ class MenuItemController extends Controller {
                 };
             });
 
-            return res.status(201).json(createdPayload);
+            const hydrated = await this.entityService.getRegistryById(createdPayload.id);
+            return res.status(201).json(hydrated || createdPayload);
         } catch (erro) {
             return next(erro);
         }
@@ -123,6 +130,23 @@ class MenuItemController extends Controller {
                 Number(req.params.id),
                 req.body.groups || []
             );
+            return res.status(200).json(updated);
+        } catch (erro) {
+            return next(erro);
+        }
+    }
+
+    async updateLinkedUnits(req, res, next) {
+        try {
+            const menuItemId = Number(req.params.id);
+            const updated = await this.entityService.replaceLinkedUnits(
+                menuItemId,
+                req.body.unit_ids || []
+            );
+            this._emitMenuEvent({
+                menuItemId,
+                action: 'units_updated',
+            });
             return res.status(200).json(updated);
         } catch (erro) {
             return next(erro);

@@ -5,12 +5,14 @@ const NotFound = require("../errors/NotFound.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const { buildFullTextBooleanQuery } = require("../middlewares/inputValidator.js");
 const {
+    isComboMenuItem,
     isEligibleHighlightCombo,
     isUnconfirmedPendingOrder,
     computeOrderQuantityWeight,
     rankHighlightCombos,
     roundMoney,
 } = require("../cfg/customizationRules.js");
+const { inferUnitIdsFromIngredients } = require("../cfg/comboUnitCatalog.js");
 const dataSource = require("../models");
 
 const storeSettingServices = new StoreSettingServices();
@@ -138,10 +140,69 @@ const MENU_COMPLEMENT_GROUPS_INCLUDE = dataSource.Menu_item_complement_group
     }
     : null;
 
+const MENU_UNITS_INCLUDE = dataSource.Menu_item_unit && dataSource.Unit
+    ? {
+        model: dataSource.Menu_item_unit,
+        as: 'unitLinks',
+        separate: true,
+        order: [['unit_id', 'ASC']],
+        include: [
+            {
+                model: dataSource.Unit,
+                as: 'unit',
+                attributes: ['id', 'name', 'category', 'is_active'],
+            },
+        ],
+    }
+    : null;
+
 function getMenuIncludes() {
-    return MENU_COMPLEMENT_GROUPS_INCLUDE
-        ? [MENU_IMAGES_INCLUDE, MENU_COMPLEMENT_GROUPS_INCLUDE]
-        : [MENU_IMAGES_INCLUDE];
+    const includes = [MENU_IMAGES_INCLUDE];
+    if (MENU_COMPLEMENT_GROUPS_INCLUDE) {
+        includes.push(MENU_COMPLEMENT_GROUPS_INCLUDE);
+    }
+    if (MENU_UNITS_INCLUDE) {
+        includes.push(MENU_UNITS_INCLUDE);
+    }
+    return includes;
+}
+
+function serializeMenuItemWithUnitStatus(instance) {
+    if (!instance) return instance;
+    const plain = typeof instance.toJSON === 'function' ? instance.toJSON() : { ...instance };
+    const rawLinks = Array.isArray(plain.unitLinks) ? plain.unitLinks : [];
+    delete plain.unitLinks;
+
+    const linkedUnits = [];
+    const seenIds = new Set();
+    for (const link of rawLinks) {
+        const unit = link && link.unit ? link.unit : null;
+        if (!unit || !unit.id) continue;
+        const uid = Number(unit.id);
+        if (seenIds.has(uid)) continue;
+        seenIds.add(uid);
+        linkedUnits.push({
+            id: uid,
+            name: unit.name || `Peça #${uid}`,
+            category: unit.category || '',
+            is_active: unit.is_active !== false,
+        });
+    }
+    linkedUnits.sort((a, b) => a.id - b.id);
+
+    // Conforme Q4/Q5: pausa em cascata apenas quando a peça unitária está diretamente pausada (is_active === false)
+    const pausedUnits = linkedUnits.filter((u) => u.is_active === false);
+    const hasStock =
+        plain.stock === null || plain.stock === undefined ? true : Number(plain.stock) > 0;
+
+    return {
+        ...plain,
+        linked_units: linkedUnits,
+        linked_unit_ids: linkedUnits.map((u) => u.id),
+        is_paused_by_unit: pausedUnits.length > 0,
+        paused_unit_names: pausedUnits.map((u) => u.name),
+        is_available: hasStock && pausedUnits.length === 0,
+    };
 }
 
 class MenuItemServices extends Services {
@@ -200,13 +261,106 @@ class MenuItemServices extends Services {
             order,
         };
 
-        return this.findPaginatedOrBounded(pagination, queryOptions);
+        const result = await this.findPaginatedOrBounded(pagination, queryOptions);
+        if (result && result.paginated && Array.isArray(result.data)) {
+            return {
+                ...result,
+                data: result.data.map(serializeMenuItemWithUnitStatus),
+            };
+        }
+        if (Array.isArray(result)) {
+            return result.map(serializeMenuItemWithUnitStatus);
+        }
+        return result;
     }
 
     async getRegistryById(id) {
-        return dataSource[this.model].findByPk(id, {
+        const record = await dataSource[this.model].findByPk(id, {
             include: getMenuIncludes(),
         });
+        return record ? serializeMenuItemWithUnitStatus(record) : null;
+    }
+
+    // Substitui atomicamente as peças unitárias vinculadas a um combo/item do cardápio
+    async replaceLinkedUnits(menuItemId, unitIds = [], options = {}) {
+        if (!dataSource.Menu_item_unit || !dataSource.Unit) {
+            return this.getRegistryById(menuItemId);
+        }
+        const runInTx = async (transaction) => {
+            const menuItem = await dataSource.Menu_item.findByPk(menuItemId, { transaction });
+            if (!menuItem) {
+                throw new NotFound('Item do cardápio não encontrado');
+            }
+
+            const cleanIds = [
+                ...new Set(
+                    (Array.isArray(unitIds) ? unitIds : [])
+                        .map((id) => Number(id))
+                        .filter((id) => Number.isInteger(id) && id > 0)
+                ),
+            ];
+
+            if (cleanIds.length > 0) {
+                const foundUnits = await dataSource.Unit.findAll({
+                    where: { id: { [Op.in]: cleanIds } },
+                    attributes: ['id'],
+                    transaction,
+                });
+                const foundSet = new Set(foundUnits.map((u) => Number(u.id)));
+                for (const reqId of cleanIds) {
+                    if (!foundSet.has(reqId)) {
+                        throw new RequisicaoIncorreta(
+                            `Peça unitária (${reqId}) não encontrada para vínculo com o combo`
+                        );
+                    }
+                }
+            }
+
+            await dataSource.Menu_item_unit.destroy({
+                where: { menu_item_id: menuItem.id },
+                transaction,
+            });
+
+            if (cleanIds.length > 0) {
+                await dataSource.Menu_item_unit.bulkCreate(
+                    cleanIds.map((unitId) => ({
+                        menu_item_id: menuItem.id,
+                        unit_id: unitId,
+                    })),
+                    { transaction }
+                );
+            }
+        };
+
+        if (options.transaction) {
+            await runInTx(options.transaction);
+            return null;
+        }
+        await dataSource.sequelize.transaction(runInTx);
+        return this.getRegistryById(menuItemId);
+    }
+
+    async autoLinkUnitsForNewCombo(menuItem, transaction) {
+        if (!menuItem || !menuItem.id || !dataSource.Menu_item_unit || !dataSource.Unit) {
+            return [];
+        }
+        if (!isComboMenuItem(menuItem) || !menuItem.ingredients) {
+            return [];
+        }
+        const allUnits = await dataSource.Unit.findAll({
+            attributes: ['id', 'name'],
+            transaction,
+        });
+        const suggestedIds = inferUnitIdsFromIngredients(menuItem.ingredients, allUnits);
+        if (suggestedIds.length === 0) return [];
+        await dataSource.Menu_item_unit.bulkCreate(
+            suggestedIds.map((unitId) => ({
+                menu_item_id: Number(menuItem.id),
+                unit_id: unitId,
+            })),
+            { transaction }
+        );
+        return suggestedIds;
     }
 
     // Substitui atomicamente os grupos de complementos personalizáveis de um combo/item do cardápio
@@ -288,7 +442,8 @@ class MenuItemServices extends Services {
             order: [['id', 'ASC']],
         });
 
-        const eligibleCombos = allItems.filter((item) => isEligibleHighlightCombo(item));
+        const serializedAll = allItems.map(serializeMenuItemWithUnitStatus);
+        const eligibleCombos = serializedAll.filter((item) => isEligibleHighlightCombo(item));
         if (eligibleCombos.length === 0) {
             if (includeMeta) {
                 return {

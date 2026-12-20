@@ -93,7 +93,8 @@ function isYakisobaMenuItem(menuItem) {
 }
 
 function normalizeYakisobaFlavor(rawFlavor) {
-    const norm = normalizeAddonKey(rawFlavor);
+    const cleaned = String(rawFlavor || '').replace(/^\s*sabor\s*:\s*/i, '');
+    const norm = normalizeAddonKey(cleaned);
     if (norm === 'frango') return 'Frango';
     if (norm === 'carne') return 'Carne';
     if (norm === 'misto') return 'Misto';
@@ -638,10 +639,13 @@ function isComboMenuItem(menuItem) {
     return false;
 }
 
-// Regra Q12: Apenas combos em estoque são elegíveis para a aba Destaques
+// Regra Q12: Apenas combos em estoque e sem peça unitária pausada são elegíveis para a aba Destaques
 function isEligibleHighlightCombo(menuItem) {
     if (!menuItem) return false;
     if (menuItem.stock !== null && menuItem.stock !== undefined && Number(menuItem.stock) <= 0) {
+        return false;
+    }
+    if (menuItem.is_paused_by_unit === true) {
         return false;
     }
 

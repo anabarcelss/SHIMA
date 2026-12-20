@@ -911,7 +911,7 @@ function buildTablePreBillPayload(
 
     for (const o of plainOrders) {
         orderIds.push(Number(o.id));
-        const items = buildItemsSection(o);
+        const items = buildItemsSection(o, { ticketType: 'delivery' });
         mergedItems.push(...items);
         totalAmount = Number((totalAmount + Number(o.total_amount || 0)).toFixed(2));
         totalDiscount = Number((totalDiscount + Number(o.discount_amount || 0)).toFixed(2));

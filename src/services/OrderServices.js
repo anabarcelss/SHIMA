@@ -135,8 +135,24 @@ const ORDER_ADDONS_INCLUDE = dataSource.Order_addon
     }
     : null;
 
+const COURIER_PUBLIC_INCLUDE = dataSource.Courier
+    ? {
+        model: dataSource.Courier,
+        as: 'courier',
+        attributes: ['id', 'name', 'phone', 'is_active', 'is_default'],
+        required: false,
+    }
+    : null;
+
 function appendOptionalOrderIncludes(baseList) {
-    return ORDER_ADDONS_INCLUDE ? [...baseList, ORDER_ADDONS_INCLUDE] : baseList;
+    const out = [...baseList];
+    if (ORDER_ADDONS_INCLUDE) {
+        out.push(ORDER_ADDONS_INCLUDE);
+    }
+    if (COURIER_PUBLIC_INCLUDE) {
+        out.push(COURIER_PUBLIC_INCLUDE);
+    }
+    return out;
 }
 
 // Resolve a janela temporal efetiva de listagem de pedidos (padrão: dia atual em BRT; janela móvel por horas atravessa meia-noite)
@@ -300,6 +316,7 @@ class OrderServices extends Services {
                 'is_preorder',
                 'preorder_note',
                 'change_for',
+                'courier_id',
                 'courier_name',
                 'estimated_delivery_at',
                 'kitchen_printed_at',
@@ -329,6 +346,7 @@ class OrderServices extends Services {
                 'is_preorder',
                 'preorder_note',
                 'change_for',
+                'courier_id',
                 'courier_name',
                 'estimated_delivery_at',
                 'kitchen_printed_at',
@@ -550,6 +568,7 @@ class OrderServices extends Services {
                         attributes: ['id', 'name', 'category', 'price', 'stock'],
                     },
                     ORDER_ITEMS_INCLUDE,
+                    ...(COURIER_PUBLIC_INCLUDE ? [COURIER_PUBLIC_INCLUDE] : []),
                 ],
                 order: [['id', 'ASC']],
             }),
@@ -588,6 +607,10 @@ class OrderServices extends Services {
             consolidated_revenue: 0,
             consolidated_confirmed_revenue: 0,
             total_delivery_fees: 0,
+            confirmed_delivery_fees: 0,
+            confirmed_delivery_fees_count: 0,
+            confirmed_delivery_tba_count: 0,
+            confirmed_delivery_orders: 0,
             total_discounts: 0,
             confirmed_discounts: 0,
             average_ticket: 0,
@@ -601,6 +624,7 @@ class OrderServices extends Services {
         const todaySummary = buildBucketSummary();
         const periodSummary = buildBucketSummary();
         const paymentMap = new Map();
+        const courierMap = new Map();
         const itemMap = new Map();
         const dailyMap = new Map();
         const originSummary = {
@@ -633,6 +657,16 @@ class OrderServices extends Services {
                 bucket.confirmed_orders += 1;
                 bucket.confirmed_revenue = roundMoney(bucket.confirmed_revenue + amount);
                 bucket.confirmed_discounts = roundMoney(bucket.confirmed_discounts + discount);
+                const resolvedType = order.order_type || 'delivery';
+                if (resolvedType === 'delivery') {
+                    bucket.confirmed_delivery_orders += 1;
+                    if (fee > 0) {
+                        bucket.confirmed_delivery_fees_count += 1;
+                        bucket.confirmed_delivery_fees = roundMoney(bucket.confirmed_delivery_fees + fee);
+                    } else if (order.delivery_fee_to_be_arranged) {
+                        bucket.confirmed_delivery_tba_count += 1;
+                    }
+                }
             }
             if (order.is_preorder) {
                 bucket.preorder_count += 1;
@@ -699,6 +733,33 @@ class OrderServices extends Services {
             if (!isPending) {
                 orderTypeSummary[typeKey].confirmed_count += 1;
                 orderTypeSummary[typeKey].confirmed_total = roundMoney(orderTypeSummary[typeKey].confirmed_total + orderAmount);
+            }
+
+            if (!isPending && typeKey === 'delivery') {
+                const courierObj = order.courier || null;
+                const courierId = order.courier_id ? Number(order.courier_id) : null;
+                const courierKey = courierId ? `id:${courierId}` : 'unassigned';
+                const courierDisplayName = courierObj && courierObj.name
+                    ? courierObj.name
+                    : (order.courier_name || 'Sem motoboy atribuído');
+                const feeVal = Math.max(0, Number(order.delivery_fee || 0));
+                const cEntry = courierMap.get(courierKey) || {
+                    courier_id: courierId,
+                    name: courierDisplayName,
+                    is_default: Boolean(courierObj && courierObj.is_default),
+                    deliveries_count: 0,
+                    fees_count: 0,
+                    total_fees: 0,
+                    tba_count: 0,
+                };
+                cEntry.deliveries_count += 1;
+                if (feeVal > 0) {
+                    cEntry.fees_count += 1;
+                    cEntry.total_fees = roundMoney(cEntry.total_fees + feeVal);
+                } else if (order.delivery_fee_to_be_arranged) {
+                    cEntry.tba_count += 1;
+                }
+                courierMap.set(courierKey, cEntry);
             }
 
             const isRecent7d =
@@ -976,6 +1037,18 @@ class OrderServices extends Services {
         const daysCount =
             startStr && endStr ? countInclusiveDays(startStr, endStr) : dailySales.length;
 
+        const byCourier = Array.from(courierMap.values()).sort((a, b) => {
+            if (Boolean(a.courier_id) !== Boolean(b.courier_id)) {
+                return a.courier_id ? -1 : 1;
+            }
+            return (
+                b.total_fees - a.total_fees ||
+                b.fees_count - a.fees_count ||
+                b.deliveries_count - a.deliveries_count ||
+                String(a.name).localeCompare(String(b.name), 'pt-BR')
+            );
+        });
+
         return {
             restaurant_open: Boolean(storeStatus.is_open),
             today: {
@@ -1005,6 +1078,17 @@ class OrderServices extends Services {
                 period_entries_count: periodSummary.ifood_entries_count,
                 period_registers_count: periodSummary.ifood_registers_count,
                 closed_registers: closedIfoodRegisters,
+            },
+            motoboy_fees: {
+                today_fees_count: todaySummary.confirmed_delivery_fees_count,
+                today_total_amount: todaySummary.confirmed_delivery_fees,
+                today_tba_count: todaySummary.confirmed_delivery_tba_count,
+                today_deliveries_count: todaySummary.confirmed_delivery_orders,
+                period_fees_count: periodSummary.confirmed_delivery_fees_count,
+                period_total_amount: periodSummary.confirmed_delivery_fees,
+                period_tba_count: periodSummary.confirmed_delivery_tba_count,
+                period_deliveries_count: periodSummary.confirmed_delivery_orders,
+                by_courier: byCourier,
             },
         };
     }

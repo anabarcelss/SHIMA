@@ -11,6 +11,7 @@ const catalogOptionPaths = require('./paths/catalogOptionPaths.js');
 const orderPaths = require('./paths/orderPaths.js');
 const errorReportPaths = require('./paths/errorReportPaths.js');
 const cashRegisterPaths = require('./paths/cashRegisterPaths.js');
+const courierPaths = require('./paths/courierPaths.js');
 
 const swaggerSpec = {
     openapi: '3.0.3',
@@ -53,6 +54,7 @@ const swaggerSpec = {
         { name: 'Unidades', description: 'Consulta pública e administração das peças unitárias (Monte seu Combo)' },
         { name: 'Complementos e Ingredientes', description: 'Gestão de complementos de peças, adicionais avulsos/molhos e ingredientes do Yakisoba' },
         { name: 'Pedidos', description: 'Criação, consulta, manutenção e despacho de pedidos com notificação no WhatsApp' },
+        { name: 'Motoboys', description: 'Cadastro de motoboys, motoboy padrão, totais históricos e entregas vinculadas' },
         { name: 'Caixa', description: 'Controle de abertura, fechamento, suprimentos, sangrias e histórico de caixa do PDV' },
         { name: 'Impressão Térmica', description: 'Integração Socket.IO e HTTP com o agente local de impressão térmica ESC/POS' },
         { name: 'Relatos de Erro', description: 'Feedback de erros e perfil de dispositivo do cliente (ativo apenas em desenvolvimento)' },
@@ -68,6 +70,7 @@ const swaggerSpec = {
         ...catalogOptionPaths,
         ...orderPaths,
         ...cashRegisterPaths,
+        ...courierPaths,
         ...errorReportPaths,
     },
     components: {

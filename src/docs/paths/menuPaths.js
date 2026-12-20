@@ -210,6 +210,49 @@ module.exports = {
             },
         },
     },
+    '/menu/{id}/units': {
+        put: {
+            tags: ['Cardápio'],
+            summary: 'Definir peças unitárias vinculadas ao combo (Admin)',
+            description:
+                'Substitui atomicamente as peças unitárias (`menu_item_units`) que compõem o combo `{id}`. Pausar qualquer uma dessas peças pausa o combo automaticamente.',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            required: ['unit_ids'],
+                            properties: {
+                                unit_ids: {
+                                    type: 'array',
+                                    items: { type: 'integer', minimum: 1 },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                200: {
+                    description: 'Vínculos de peças atualizados com sucesso.',
+                    content: {
+                        'application/json': {
+                            schema: { $ref: '#/components/schemas/MenuItem' },
+                        },
+                    },
+                },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                429: { $ref: '#/components/responses/TooManyRequests' },
+                500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
     '/menu/{id}/images': {
         get: {
             tags: ['Cardápio', 'Imagens do Cardápio'],

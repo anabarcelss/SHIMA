@@ -3,8 +3,12 @@ const NotFound = require('../errors/NotFound.js');
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
 const OrderServices = require('../services/OrderServices.js');
 const StoreSettingServices = require('../services/StoreSettingServices.js');
+const CourierServices = require('../services/CourierServices.js');
 const { PrintServices, resolvePaperConfig } = require('../services/PrintServices.js');
 const printSocketModule = require('../cfg/printSocket.js');
+const dataSource = require('../models');
+
+const courierServices = new CourierServices();
 
 const defaultOrderServices = new OrderServices();
 const defaultStoreSettingServices = new StoreSettingServices();
@@ -74,7 +78,26 @@ class PrinterController {
             }
 
             const fieldsToUpdate = {};
-            if (req.body.courier_name !== undefined) {
+            const prevCourierId = existing.courier_id ? Number(existing.courier_id) : null;
+            let nextCourierId = prevCourierId;
+            if (req.body.courier_id !== undefined) {
+                if (req.body.courier_id === null) {
+                    fieldsToUpdate.courier_id = null;
+                    fieldsToUpdate.courier_name = req.body.courier_name !== undefined ? req.body.courier_name : null;
+                    nextCourierId = null;
+                } else if (dataSource && dataSource.Courier) {
+                    const courier = await dataSource.Courier.findByPk(Number(req.body.courier_id));
+                    if (!courier) {
+                        return next(new RequisicaoIncorreta('Motoboy não encontrado'));
+                    }
+                    if (!courier.is_active && Number(courier.id) !== prevCourierId) {
+                        return next(new RequisicaoIncorreta('O motoboy selecionado está inativo'));
+                    }
+                    fieldsToUpdate.courier_id = Number(courier.id);
+                    fieldsToUpdate.courier_name = courier.name;
+                    nextCourierId = Number(courier.id);
+                }
+            } else if (req.body.courier_name !== undefined) {
                 fieldsToUpdate.courier_name = req.body.courier_name;
             }
             if (req.body.estimated_delivery_at !== undefined) {
@@ -82,6 +105,9 @@ class PrinterController {
             }
             if (Object.keys(fieldsToUpdate).length > 0) {
                 await this.orderServices.updateRegistry(fieldsToUpdate, orderId);
+                if (prevCourierId !== nextCourierId) {
+                    await courierServices.recalculateCourierTotals([prevCourierId, nextCourierId]);
+                }
             }
 
             const agentStatus = this.printSocket.getPrintAgentStatus();

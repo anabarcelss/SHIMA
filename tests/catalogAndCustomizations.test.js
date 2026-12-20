@@ -62,6 +62,7 @@ const {
     validateCreateCatalogOptionInput,
     validateComboComplementGroupsInput,
 } = require('../src/middlewares/inputValidator.js');
+const { buildPrintJobPayload } = require('../src/services/PrintServices.js');
 
 const { formatOrderMessage } = require('../src/cfg/whatsappWeb.js');
 Module._load = origModuleLoad;
@@ -918,5 +919,69 @@ describe('Catálogo Unificado, Complementos, Yakisoba, Adicionais Avulsos e Dest
             [11, 10, 12, 13]
         );
         assert.equal(rankedCustom[0].highlight_source, 'sales_window');
+    });
+
+    it('CAT-13: Yakisoba Médio Misto (incluindo prefixo "Sabor: Misto") sempre precifica R$ 35,00 e propaga sabor/valor nos cupons Cozinha e Motoboy', () => {
+        const opts = buildMockCatalog();
+        const yakMed = {
+            id: 453,
+            name: 'Yakisoba Médio',
+            category: 'Yakisoba',
+            price: 31.0,
+            ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial da casa',
+        };
+
+        for (const rawFlavor of ['Misto', 'misto', 'Sabor: Misto', '  sabor : misto  ']) {
+            const res = validateAndPriceItemCustomizations({
+                menuItem: yakMed,
+                groups: [],
+                rawCustomizations: [{ customization_type: 'yakisoba_flavor', value: rawFlavor }],
+                catalogOptions: opts,
+            });
+            assert.equal(res.unitExtraPrice, 4.0, `Sabor "${rawFlavor}" deve somar +4,00`);
+            assert.equal(Number((yakMed.price + res.unitExtraPrice).toFixed(2)), 35.0);
+            assert.equal(res.resolvedCustomizations[0].selected_option_name, 'Misto');
+            assert.equal(res.resolvedCustomizations[0].subtotal, 4.0);
+            assert.ok(res.diffLines.includes('Sabor: Misto (+R$ 4,00)'));
+
+            const orderFake = {
+                id: 999,
+                customer_id: 1,
+                status: 'Confirmado',
+                order_type: 'delivery',
+                paid: true,
+                payment_method: 'Pix',
+                total_amount: 35.0,
+                delivery_fee: 0,
+                discount_amount: 0,
+                Customer: { name: 'Cliente Teste', phone: null },
+                order_items: [
+                    {
+                        id: 1,
+                        menu_item_id: yakMed.id,
+                        quantity: 1,
+                        unit_price: 35.0,
+                        subtotal: 35.0,
+                        notes: null,
+                        menuItem: yakMed,
+                        customizations: res.resolvedCustomizations,
+                    },
+                ],
+                unit_items: [],
+                order_addons: [],
+            };
+
+            const kitchenJob = buildPrintJobPayload(orderFake, { ticketType: 'kitchen' });
+            assert.equal(kitchenJob.items[0].unit_price, 35.0);
+            assert.ok(
+                kitchenJob.items[0].kitchen_pieces.some((p) => p.text === 'Sabor: Misto [ALTERADO]'),
+                'Cupom da cozinha deve destacar Sabor: Misto'
+            );
+
+            const deliveryJob = buildPrintJobPayload(orderFake, { ticketType: 'delivery' });
+            assert.equal(deliveryJob.items[0].unit_price, 35.0);
+            assert.equal(deliveryJob.order.total_amount, 35.0);
+            assert.ok(String(deliveryJob.items[0].notes || '').includes('Sabor: Misto (+R$ 4,00)'));
+        }
     });
 });

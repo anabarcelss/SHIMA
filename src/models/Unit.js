@@ -14,6 +14,20 @@ module.exports = (sequelize, DataTypes) => {
           as: 'optionLink',
         });
       }
+      if (models.Menu_item_unit) {
+        Unit.hasMany(models.Menu_item_unit, {
+          foreignKey: 'unit_id',
+          as: 'menuItemLinks',
+        });
+      }
+      if (models.Menu_item && models.Menu_item_unit) {
+        Unit.belongsToMany(models.Menu_item, {
+          through: models.Menu_item_unit,
+          foreignKey: 'unit_id',
+          otherKey: 'menu_item_id',
+          as: 'combos',
+        });
+      }
     }
 
     // Garante serialização de quantity_step mesmo em create() com fields restritos
@@ -41,6 +55,20 @@ module.exports = (sequelize, DataTypes) => {
           const raw = this.getDataValue('price');
           return raw === null || raw === undefined ? null : Number(raw);
         },
+      },
+      is_active: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: true,
+        get() {
+          const raw = this.getDataValue('is_active');
+          return raw === undefined ? true : Boolean(raw);
+        },
+      },
+      image_url: {
+        type: DataTypes.STRING(500),
+        allowNull: true,
+        defaultValue: null,
       },
       quantity_step: {
         type: DataTypes.VIRTUAL,

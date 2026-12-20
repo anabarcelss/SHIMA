@@ -2305,7 +2305,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         const [cols] = await dataSource.sequelize.query('SHOW COLUMNS FROM units');
         assert.deepEqual(
             cols.map((c) => c.Field),
-            ['id', 'category', 'name', 'price', 'createdAt', 'updatedAt']
+            ['id', 'category', 'name', 'price', 'createdAt', 'updatedAt', 'is_active', 'image_url']
         );
 
         const [migrations] = await dataSource.sequelize.query(
@@ -5238,7 +5238,35 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             swaggerSpec.paths['/pedidos/stream']?.get,
             'OpenAPI deve documentar GET /pedidos/stream'
         );
-        assert.equal(totalOps, 103, `OpenAPI deve documentar exatamente 103 operações, encontrou ${totalOps}`);
+        assert.ok(
+            swaggerSpec.paths['/units/{id}/toggle']?.patch,
+            'OpenAPI deve documentar PATCH /units/{id}/toggle'
+        );
+        assert.ok(
+            swaggerSpec.paths['/menu/pecas/{id}/toggle']?.patch,
+            'OpenAPI deve documentar PATCH /menu/pecas/{id}/toggle'
+        );
+        assert.ok(
+            swaggerSpec.paths['/menu/{id}/units']?.put,
+            'OpenAPI deve documentar PUT /menu/{id}/units'
+        );
+        assert.ok(
+            swaggerSpec.paths['/couriers/']?.get,
+            'OpenAPI deve documentar GET /couriers/'
+        );
+        assert.ok(
+            swaggerSpec.paths['/couriers/{id}/default']?.patch,
+            'OpenAPI deve documentar PATCH /couriers/{id}/default'
+        );
+        assert.ok(
+            swaggerSpec.paths['/units/{id}/image/upload']?.post,
+            'OpenAPI deve documentar POST /units/{id}/image/upload'
+        );
+        assert.ok(
+            swaggerSpec.paths['/menu/pecas/{id}/image/upload']?.post,
+            'OpenAPI deve documentar POST /menu/pecas/{id}/image/upload'
+        );
+        assert.equal(totalOps, 115, `OpenAPI deve documentar exatamente 115 operações, encontrou ${totalOps}`);
     });
 
     it('REG-049: tabela orders persiste order_type (delivery/pickup/dine_in) e table_number, exige endereço em delivery, zera taxa em pickup/dine_in e retorna delivery em /addresses?include_delivery_fee=true', async () => {
@@ -10991,6 +11019,636 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             if (createdCustomerIds.length > 0) {
                 await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
             }
+        }
+    });
+
+    it('REG-093: pausa direta de peça unitária oculta em /units, pausa combos vinculados em cascata preservando stock, bloqueia pedidos e só restaura quando todas as peças voltam; complemento pausado mantém troca flexível', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const createdCustomerIds = [];
+        const createdUnitIds = [];
+        const createdMenuIds = [];
+        const createdOrderIds = [];
+        const origCreamActive = [];
+        let creamOption = null;
+        let sashimiBlack = null;
+        let joyCream = null;
+        let comboBlack = null;
+        let comboMix = null;
+
+        try {
+            const adminUser = await dataSource.Customer.create({
+                name: 'Admin REG093',
+                password: 'hashed-password-test',
+                cpf: '88122334455',
+                phone: '27988110093',
+                address: 'Rua Teste, 93',
+                role: 'admin',
+            });
+            const buyer = await dataSource.Customer.create({
+                name: 'Cliente REG093',
+                password: 'hashed-password-test',
+                cpf: '88122334456',
+                phone: '27988110094',
+                address: 'Rua Teste, 94',
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, buyer.id);
+
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+            const buyerJwt = await generateToken({ id: buyer.id, cpf: buyer.cpf, role: 'user' });
+
+            sashimiBlack = await dataSource.Unit.findOne({ where: { name: 'Sashimi Salmão Black' } });
+            joyCream = await dataSource.Unit.findOne({ where: { name: 'Joy Cream Cheese' } });
+            comboBlack = await dataSource.Menu_item.findOne({ where: { name: 'Combo Shima Black (40 peças)' } });
+            comboMix = await dataSource.Menu_item.findOne({ where: { name: 'Combo Shima Mix (20 peças)' } });
+            creamOption = await dataSource.Catalog_option.findOne({
+                where: { type: 'piece_complement', name: 'Cream cheese' },
+            });
+            assert.ok(sashimiBlack && joyCream && comboBlack && comboMix, 'Combos e peças oficiais devem existir');
+            const origStockBlack = Number(comboBlack.stock);
+            if (creamOption) origCreamActive.push(Boolean(creamOption.is_active));
+
+            await withEphemeralServer(async (url) => {
+                // 1) Pausar Sashimi Salmão Black -> oculta em /units, visível com ?include_paused=true, pausa Combo Shima Black
+                const pauseBlackRes = await fetch(`${url}/units/${sashimiBlack.id}/toggle`, {
+                    method: 'PATCH',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_active: false }),
+                });
+                assert.equal(pauseBlackRes.status, 200);
+                const pauseBlackBody = await pauseBlackRes.json();
+                assert.equal(pauseBlackBody.unit.is_active, false);
+                assert.ok(pauseBlackBody.affected_combos.some((c) => Number(c.id) === Number(comboBlack.id)));
+
+                const pubUnitsRes = await fetch(`${url}/units/`);
+                const pubUnits = await pubUnitsRes.json();
+                assert.equal(pubUnits.some((u) => Number(u.id) === Number(sashimiBlack.id)), false);
+
+                const admUnitsRes = await fetch(`${url}/units/?include_paused=true`);
+                const admUnits = await admUnitsRes.json();
+                const pausedSashimi = admUnits.find((u) => Number(u.id) === Number(sashimiBlack.id));
+                assert.equal(pausedSashimi.is_active, false);
+                assert.equal(pausedSashimi.is_paused, true);
+
+                const blackMenuRes = await fetch(`${url}/menu/${comboBlack.id}`);
+                const blackMenu = await blackMenuRes.json();
+                assert.equal(blackMenu.is_paused_by_unit, true);
+                assert.equal(blackMenu.is_available, false);
+                assert.equal(Number(blackMenu.stock), origStockBlack, 'Estoque original do combo deve ser preservado');
+                assert.ok(blackMenu.paused_unit_names.includes('Sashimi Salmão Black'));
+
+                // Bloqueia pedido direto da peça pausada e do combo pausado
+                const orderUnitRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${buyerJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        unit_items: [{ unit_id: sashimiBlack.id, quantity: 2 }],
+                    }),
+                });
+                assert.equal(orderUnitRes.status, 400);
+
+                const orderComboRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${buyerJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        order_items: [{ menu_item_id: comboBlack.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(orderComboRes.status, 400);
+
+                // Destaques excluem combo pausado por peça
+                const highlightsRes = await fetch(`${url}/menu/destaques?limit=20`);
+                const highlights = await highlightsRes.json();
+                assert.equal(highlights.some((h) => Number(h.id) === Number(comboBlack.id)), false);
+
+                // 2) Pausar também Joy Cream Cheese -> Combo Mix também pausa; reativar só Sashimi Black mantém Combo Black pausado
+                const pauseJoyRes = await fetch(`${url}/menu/pecas/${joyCream.id}/toggle`, {
+                    method: 'PATCH',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_active: false }),
+                });
+                assert.equal(pauseJoyRes.status, 200);
+
+                const mixPaused = await (await fetch(`${url}/menu/${comboMix.id}`)).json();
+                assert.equal(mixPaused.is_paused_by_unit, true);
+
+                await fetch(`${url}/units/${sashimiBlack.id}/toggle`, {
+                    method: 'PATCH',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_active: true }),
+                });
+                const blackStillPaused = await (await fetch(`${url}/menu/${comboBlack.id}`)).json();
+                assert.equal(blackStillPaused.is_paused_by_unit, true, 'Combo Black deve seguir pausado enquanto Joy Cream Cheese estiver pausada');
+                assert.deepEqual(blackStillPaused.paused_unit_names, ['Joy Cream Cheese']);
+
+                // Reativar Joy Cream Cheese -> todos voltam disponíveis com estoque intacto
+                await fetch(`${url}/units/${joyCream.id}/toggle`, {
+                    method: 'PATCH',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_active: true }),
+                });
+                const blackRestored = await (await fetch(`${url}/menu/${comboBlack.id}`)).json();
+                assert.equal(blackRestored.is_paused_by_unit, false);
+                assert.equal(blackRestored.is_available, true);
+                assert.equal(Number(blackRestored.stock), origStockBlack);
+
+                // 3) Pausar complemento "Cream cheese" pausa a peça por opção, MAS não pausa os combos (Q5)
+                if (creamOption) {
+                    const toggleOptRes = await fetch(`${url}/catalog-options/${creamOption.id}/toggle`, {
+                        method: 'PATCH',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({ is_active: false }),
+                    });
+                    assert.equal(toggleOptRes.status, 200);
+                    const joyByOpt = await (await fetch(`${url}/units/${joyCream.id}`)).json();
+                    assert.equal(joyByOpt.is_paused_by_option, true);
+                    assert.equal(joyByOpt.is_active, true);
+                    const mixAfterOpt = await (await fetch(`${url}/menu/${comboMix.id}`)).json();
+                    assert.equal(mixAfterOpt.is_paused_by_unit, false, 'Pausar complemento não deve pausar combo personalizável');
+
+                    await fetch(`${url}/catalog-options/${creamOption.id}/toggle`, {
+                        method: 'PATCH',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({ is_active: origCreamActive[0] }),
+                    });
+                }
+
+                // 4) Editar vínculos de combo via PUT /menu/:id/units
+                const tempUnit = await dataSource.Unit.create({
+                    category: 'Teste',
+                    name: 'Peça Temp REG093',
+                    price: 5.0,
+                    is_active: true,
+                });
+                const tempCombo = await dataSource.Menu_item.create({
+                    name: 'Combo Temp REG093',
+                    category: 'Combos Simples',
+                    ingredients: 'Teste vínculo manual',
+                    price: 40.0,
+                    description: 'Teste',
+                    quantity: 10,
+                    stock: 5,
+                });
+                createdUnitIds.push(tempUnit.id);
+                createdMenuIds.push(tempCombo.id);
+
+                const linkRes = await fetch(`${url}/menu/${tempCombo.id}/units`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ unit_ids: [tempUnit.id] }),
+                });
+                assert.equal(linkRes.status, 200);
+                const linkedBody = await linkRes.json();
+                assert.deepEqual(linkedBody.linked_unit_ids, [tempUnit.id]);
+
+                await fetch(`${url}/units/${tempUnit.id}/toggle`, {
+                    method: 'PATCH',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_active: false }),
+                });
+                const tempComboAfter = await (await fetch(`${url}/menu/${tempCombo.id}`)).json();
+                assert.equal(tempComboAfter.is_paused_by_unit, true);
+            });
+        } finally {
+            if (sashimiBlack) await sashimiBlack.update({ is_active: true }).catch(() => {});
+            if (joyCream) await joyCream.update({ is_active: true }).catch(() => {});
+            if (creamOption && origCreamActive.length > 0) {
+                await creamOption.update({ is_active: origCreamActive[0] }).catch(() => {});
+            }
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdMenuIds.length > 0) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuIds } }).catch(() => {});
+            }
+            if (createdUnitIds.length > 0) {
+                await dataSource.Unit.destroy({ where: { id: createdUnitIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-094: CRUD de motoboys, motoboy padrão único, vínculo em orders, recálculo de taxas/totais no banco, Dashboard Taxas do Motoboy e exclusão segura ON DELETE SET NULL', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const createdCustomerIds = [];
+        const createdAddrIds = [];
+        const createdOrderIds = [];
+        const createdCourierIds = [];
+        const prevDefaultCouriers = [];
+
+        try {
+            const existingDefaults = await dataSource.Courier.findAll({ where: { is_default: true } });
+            for (const ec of existingDefaults) {
+                prevDefaultCouriers.push(ec.id);
+                await ec.update({ is_default: false });
+            }
+
+            const adminUser = await dataSource.Customer.create({
+                name: 'Admin REG094',
+                password: 'hashed-password-test',
+                cpf: '88122334477',
+                phone: '27988110095',
+                address: 'Rua Teste, 95',
+                role: 'admin',
+            });
+            const buyer = await dataSource.Customer.create({
+                name: 'Cliente REG094',
+                password: 'hashed-password-test',
+                cpf: '88122334478',
+                phone: '27988110096',
+                address: 'Rua Teste, 96',
+                role: 'user',
+            });
+            createdCustomerIds.push(adminUser.id, buyer.id);
+
+            const addr = await dataSource.Address.create({
+                customer_id: buyer.id,
+                name: 'Casa',
+                CEP: '29055010',
+                estado: 'ES',
+                rua: 'Rua João da Cruz',
+                numero_casa: '100',
+                bairro: 'Praia do Canto',
+                cidade: 'Vitória',
+            });
+            createdAddrIds.push(addr.id);
+
+            const menuItem = await dataSource.Menu_item.findOne({ order: [['id', 'ASC']] });
+            assert.ok(menuItem, 'Deve existir ao menos 1 item no cardápio');
+
+            const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+            const buyerJwt = await generateToken({ id: buyer.id, cpf: buyer.cpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // 1) RBAC: não-admin e anônimo bloqueados em /couriers
+                assert.equal((await fetch(`${url}/couriers/`)).status, 401);
+                assert.equal(
+                    (await fetch(`${url}/couriers/`, { headers: { authorization: `Bearer ${buyerJwt}` } })).status,
+                    403
+                );
+
+                // 2) Criar 2 motoboys e testar unicidade de padrão + bloqueio de inativo como padrão
+                const c1Res = await fetch(`${url}/couriers/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ name: 'Carlos Moto', phone: '27999001122', is_default: true }),
+                });
+                assert.equal(c1Res.status, 201);
+                const c1 = await c1Res.json();
+                createdCourierIds.push(c1.id);
+                assert.equal(c1.is_default, true);
+
+                const c2Res = await fetch(`${url}/couriers/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ name: 'Lucas Entrega', is_active: true }),
+                });
+                assert.equal(c2Res.status, 201);
+                const c2 = await c2Res.json();
+                createdCourierIds.push(c2.id);
+
+                // Desativar c2 e tentar marcar como padrão -> 400
+                await fetch(`${url}/couriers/${c2.id}/toggle`, {
+                    method: 'PATCH',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_active: false }),
+                });
+                const badDefaultRes = await fetch(`${url}/couriers/${c2.id}/default`, {
+                    method: 'PATCH',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_default: true }),
+                });
+                assert.equal(badDefaultRes.status, 400);
+
+                // Reativar c2
+                await fetch(`${url}/couriers/${c2.id}/toggle`, {
+                    method: 'PATCH',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_active: true }),
+                });
+
+                // 3) Pedido delivery confirmado sem courier_id -> auto-atribui motoboy padrão (Carlos Moto)
+                const pedConfRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${buyerJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'delivery',
+                        address_id: addr.id,
+                        payment_method: 'Dinheiro',
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(pedConfRes.status, 201);
+                const pedConf = await pedConfRes.json();
+                createdOrderIds.push(pedConf.id);
+                assert.equal(Number(pedConf.courier_id), Number(c1.id));
+                assert.equal(pedConf.courier_name, 'Carlos Moto');
+                const fee1 = Number(pedConf.delivery_fee || 0);
+                assert.ok(fee1 > 0, 'Pedido em Praia do Canto deve possuir taxa de entrega > 0');
+
+                // Pedido Pendente (Pix) -> NÃO entra nos totais ainda
+                const pedPixRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${buyerJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'delivery',
+                        address_id: addr.id,
+                        payment_method: 'Pix',
+                        order_items: [{ menu_item_id: menuItem.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(pedPixRes.status, 201);
+                const pedPix = await pedPixRes.json();
+                createdOrderIds.push(pedPix.id);
+
+                let c1Detail = await (
+                    await fetch(`${url}/couriers/${c1.id}`, {
+                        headers: { authorization: `Bearer ${adminJwt}` },
+                    })
+                ).json();
+                assert.equal(c1Detail.total_deliveries, 1);
+                assert.equal(c1Detail.total_fees_count, 1);
+                assert.equal(Number(c1Detail.total_received_amount), fee1);
+
+                // Confirmar o Pix -> agora soma nos totais gravados no banco (2 entregas)
+                const confirmPixRes = await fetch(`${url}/pedidos/${pedPix.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ status: 'Confirmado' }),
+                });
+                assert.equal(confirmPixRes.status, 200);
+
+                c1Detail = await (
+                    await fetch(`${url}/couriers/${c1.id}`, {
+                        headers: { authorization: `Bearer ${adminJwt}` },
+                    })
+                ).json();
+                assert.equal(c1Detail.total_deliveries, 2);
+                assert.equal(c1Detail.total_fees_count, 2);
+                assert.equal(Number(c1Detail.total_received_amount), Number((fee1 * 2).toFixed(2)));
+                assert.ok(Array.isArray(c1Detail.deliveries) && c1Detail.deliveries.length === 2);
+
+                // 4) Trocar motoboy do pedido 2 para c2 -> recalcula ambos
+                const reassignRes = await fetch(`${url}/pedidos/${pedPix.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ courier_id: c2.id }),
+                });
+                assert.equal(reassignRes.status, 200);
+
+                const c1After = await (
+                    await fetch(`${url}/couriers/${c1.id}`, {
+                        headers: { authorization: `Bearer ${adminJwt}` },
+                    })
+                ).json();
+                const c2After = await (
+                    await fetch(`${url}/couriers/${c2.id}`, {
+                        headers: { authorization: `Bearer ${adminJwt}` },
+                    })
+                ).json();
+                assert.equal(c1After.total_deliveries, 1);
+                assert.equal(c2After.total_deliveries, 1);
+                assert.equal(Number(c2After.total_received_amount), fee1);
+
+                // 5) Dashboard traz taxas e breakdown por motoboy
+                const dashRes = await fetch(`${url}/pedidos/dashboard?period=today`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(dashRes.status, 200);
+                const dash = await dashRes.json();
+                assert.ok(dash.motoboy_fees, 'Dashboard deve expor motoboy_fees');
+                assert.ok(dash.today.confirmed_delivery_fees_count >= 2);
+                assert.ok(Number(dash.today.confirmed_delivery_fees) >= Number((fee1 * 2).toFixed(2)));
+                assert.ok(dash.motoboy_fees.by_courier.some((c) => Number(c.courier_id) === Number(c1.id)));
+                assert.ok(dash.motoboy_fees.by_courier.some((c) => Number(c.courier_id) === Number(c2.id)));
+
+                // 6) Excluir motoboy c2 -> pedido histórico preservado com courier_id null e courier_name mantido
+                const delRes = await fetch(`${url}/couriers/${c2.id}`, {
+                    method: 'DELETE',
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(delRes.status, 200);
+                const preservedOrder = await dataSource.Order.findByPk(pedPix.id);
+                assert.equal(preservedOrder.courier_id, null);
+                assert.equal(preservedOrder.courier_name, 'Lucas Entrega');
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdCourierIds.length > 0) {
+                await dataSource.Courier.destroy({ where: { id: createdCourierIds } }).catch(() => {});
+            }
+            for (const pcid of prevDefaultCouriers) {
+                await dataSource.Courier.update({ is_default: true }, { where: { id: pcid } }).catch(() => {});
+            }
+            if (createdAddrIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: createdAddrIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
+
+    it('REG-095: PDV permite pedido/impressão livre só com 1 item (Cliente Avulso, sem endereço no delivery) enquanto não-PDV segue exigindo endereço, e Yakisoba Médio Misto persiste unit_price R$ 35,00 no POST, PUT e GET', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const printSocketModule = require('../src/cfg/printSocket.js');
+        const origGetStatus = printSocketModule.getPrintAgentStatus;
+        const origEmitAck = printSocketModule.emitPrintJobWithResult;
+        const capturedJobs = [];
+        printSocketModule.getPrintAgentStatus = () => ({ online: true, lastSeenAt: new Date().toISOString() });
+        printSocketModule.emitPrintJobWithResult = async (job) => {
+            capturedJobs.push(job);
+            return { ok: true, ack: { ok: true, jobId: job.jobId } };
+        };
+
+        const hashedPw = await EncryptPassword('AdminReg093!');
+        const adminUser = await dataSource.Customer.create({
+            name: `Admin REG093 ${uniqueSuffix}`,
+            password: hashedPw,
+            cpf: buildValidCpf(930),
+            address: 'Rua Admin 93',
+            phone: `27993${String(Date.now()).slice(-6)}`,
+            role: 'admin',
+        });
+        const commonUser = await dataSource.Customer.create({
+            name: `User REG093 ${uniqueSuffix}`,
+            password: hashedPw,
+            cpf: buildValidCpf(931),
+            address: 'Rua User 93',
+            phone: `27994${String(Date.now()).slice(-6)}`,
+            role: 'user',
+        });
+        const adminJwt = await generateToken({
+            id: adminUser.id,
+            cpf: adminUser.cpf,
+            role: 'admin',
+            name: adminUser.name,
+        });
+        const userJwt = await generateToken({
+            id: commonUser.id,
+            cpf: commonUser.cpf,
+            role: 'user',
+            name: commonUser.name,
+        });
+
+        const createdOrderIds = [];
+        let createdYakId = null;
+        let createdAvulsoCustomerId = null;
+        const existedAvulso = await dataSource.Customer.findOne({
+            where: { name: 'Cliente Avulso', password: null, phone: null, cpf: null, role: 'user' },
+        });
+
+        try {
+            const yakMed = await dataSource.Menu_item.create({
+                name: 'Yakisoba Médio',
+                category: 'Yakisoba',
+                ingredients: 'Macarrão, brócolis, couve-flor, repolho, cenoura e molho especial',
+                price: 31.0,
+                description: 'Teste REG-093',
+                quantity: 1,
+                stock: 20,
+            });
+            createdYakId = yakMed.id;
+
+            await withEphemeralServer(async (url) => {
+                // 1) PDV Delivery só com 1 item (sem cliente, sem endereço) -> 201 com Cliente Avulso e Yakisoba Misto R$ 35,00
+                const postPdv = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        order_type: 'delivery',
+                        paid: false,
+                        payment_method: 'Não confirmada',
+                        skip_auto_print: true,
+                        order_items: [
+                            {
+                                menu_item_id: yakMed.id,
+                                quantity: 1,
+                                customizations: [{ customization_type: 'yakisoba_flavor', value: 'Misto' }],
+                            },
+                        ],
+                    }),
+                });
+                assert.equal(postPdv.status, 201, 'PDV admin deve permitir delivery só com item sem cliente/endereço');
+                const ord1 = await postPdv.json();
+                createdOrderIds.push(ord1.id);
+                assert.notEqual(Number(ord1.customer_id), Number(adminUser.id));
+                assert.equal(ord1.whatsapp_status, 'skipped');
+                assert.equal(Number(ord1.total_amount), 35.0, 'Yakisoba Médio Misto deve totalizar R$ 35,00');
+                assert.equal(Number(ord1.order_items[0].unit_price), 35.0, 'unit_price do Yakisoba Médio Misto deve ser R$ 35,00');
+                assert.equal(ord1.order_items[0].customizations[0].selected_option_name, 'Misto');
+                assert.equal(Number(ord1.order_items[0].customizations[0].subtotal), 4.0);
+
+                const avulso = await dataSource.Customer.findByPk(ord1.customer_id);
+                assert.ok(avulso && avulso.name === 'Cliente Avulso');
+                if (!existedAvulso) createdAvulsoCustomerId = avulso.id;
+
+                // 2) Impressão manual em kitchen, delivery e both
+                for (const tType of ['kitchen', 'delivery', 'both']) {
+                    const pr = await fetch(`${url}/pedidos/${ord1.id}/imprimir`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({ ticketType: tType, reprint: true }),
+                    });
+                    assert.equal(pr.status, 200, `Impressão ${tType} deve funcionar sem cliente/endereço`);
+                }
+                const lastKitchen = capturedJobs.find((j) => j.ticketType === 'kitchen');
+                const lastDelivery = capturedJobs.find((j) => j.ticketType === 'delivery');
+                assert.ok(lastKitchen && lastKitchen.items[0].unit_price === 35.0);
+                assert.ok(lastKitchen.items[0].kitchen_pieces.some((p) => p.text === 'Sabor: Misto [ALTERADO]'));
+                assert.ok(lastDelivery && lastDelivery.order.total_amount === 35.0);
+                assert.ok(String(lastDelivery.items[0].notes || '').includes('Sabor: Misto (+R$ 4,00)'));
+
+                // 3) PUT /pedidos/:id preservando Yakisoba Médio Misto (R$ 35,00)
+                const putRes = await fetch(`${url}/pedidos/${ord1.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        skip_auto_print: true,
+                        order_items: [
+                            {
+                                menu_item_id: yakMed.id,
+                                quantity: 1,
+                                customizations: [{ customization_type: 'yakisoba_flavor', value: 'Sabor: Misto' }],
+                            },
+                        ],
+                    }),
+                });
+                assert.equal(putRes.status, 200);
+                const ordAfterPut = await (
+                    await fetch(`${url}/pedidos/${ord1.id}`, {
+                        headers: { authorization: `Bearer ${adminJwt}` },
+                    })
+                ).json();
+                assert.equal(Number(ordAfterPut.total_amount), 35.0);
+                assert.equal(Number(ordAfterPut.order_items[0].unit_price), 35.0);
+                assert.equal(ordAfterPut.order_items[0].customizations[0].selected_option_name, 'Misto');
+
+                // 4) Segundo pedido PDV pickup sem cliente reutiliza o mesmo Cliente Avulso
+                const postPickup = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        order_type: 'pickup',
+                        paid: false,
+                        payment_method: 'Não confirmada',
+                        skip_auto_print: true,
+                        order_items: [
+                            {
+                                menu_item_id: yakMed.id,
+                                quantity: 1,
+                                customizations: [{ customization_type: 'yakisoba_flavor', value: 'Frango' }],
+                            },
+                        ],
+                    }),
+                });
+                assert.equal(postPickup.status, 201);
+                const ord2 = await postPickup.json();
+                createdOrderIds.push(ord2.id);
+                assert.equal(Number(ord2.customer_id), Number(ord1.customer_id));
+
+                // 5) Cliente comum (não-PDV) em delivery sem address_id continua recebendo 400 (usa is_preorder: true para validar independente do horário da loja)
+                const siteNoAddr = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'delivery',
+                        payment_method: 'Dinheiro',
+                        is_preorder: true,
+                        order_items: [
+                            {
+                                menu_item_id: yakMed.id,
+                                quantity: 1,
+                                customizations: [{ customization_type: 'yakisoba_flavor', value: 'Misto' }],
+                            },
+                        ],
+                    }),
+                });
+                assert.equal(siteNoAddr.status, 400, 'Cliente não-PDV deve continuar obrigado a informar endereço no delivery');
+            });
+        } finally {
+            printSocketModule.getPrintAgentStatus = origGetStatus;
+            printSocketModule.emitPrintJobWithResult = origEmitAck;
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdYakId) {
+                await dataSource.Menu_item.destroy({ where: { id: createdYakId } }).catch(() => {});
+            }
+            if (createdAvulsoCustomerId) {
+                await dataSource.Customer.destroy({ where: { id: createdAvulsoCustomerId } }).catch(() => {});
+            }
+            await dataSource.Customer.destroy({ where: { id: [adminUser.id, commonUser.id] } }).catch(() => {});
         }
     });
 });

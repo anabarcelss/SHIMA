@@ -13,6 +13,7 @@ const errorReportRoutes = require("./errorReportRoutes.js");
 const storeSettingRoutes = require("./storeSettingRoutes.js");
 const cashRegisterRoutes = require("./cashRegisterRoutes.js");
 const catalogOptionRoutes = require("./catalogOptionRoutes.js");
+const courierRoutes = require("./courierRoutes.js");
 const StoreSettingServices = require("../services/StoreSettingServices.js");
 const { mountSwagger } = require("../docs/mountSwagger.js");
 const { getPublicAppConfig } = require("../cfg/devFeatures.js");
@@ -105,7 +106,7 @@ const routes = (app) => {
   );
   mountSwagger(app);
   // Anexadas printerRoutes antes de orderRoutes para garantir precedência de /pedidos/pendentes-impressao sobre /pedidos/:id
-  app.use(express.json({ limit: "16kb" }), customerRoutes, printerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, catalogOptionRoutes, addressRoutes, deliveryFeeRoutes, errorReportRoutes, storeSettingRoutes, cashRegisterRoutes);
+  app.use(express.json({ limit: "16kb" }), customerRoutes, printerRoutes, orderRoutes, menuItemRoutes, menuImageRoutes, unitRoutes, catalogOptionRoutes, addressRoutes, deliveryFeeRoutes, errorReportRoutes, storeSettingRoutes, cashRegisterRoutes, courierRoutes);
 };
 
 routes.mountHealthRoute = mountHealthRoute;

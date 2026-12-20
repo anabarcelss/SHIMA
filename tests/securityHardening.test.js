@@ -4105,4 +4105,148 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
             StoreSettingServices.prototype.getStoreStatus = origGetStoreStatus;
         }
     });
+
+    it('inferUnitIdsFromIngredients mapeia aliases oficiais (Sashimi Black, Joy Cream, Hot Philadelphia) e isEligibleHighlightCombo rejeita combo pausado por peça', () => {
+        const {
+            DEFAULT_COMBO_UNIT_LINKS,
+            inferUnitIdsFromIngredients,
+        } = require('../src/cfg/comboUnitCatalog.js');
+        const { isEligibleHighlightCombo } = require('../src/cfg/customizationRules.js');
+
+        const mockUnits = [
+            { id: 1, name: 'Sushi Salmão' },
+            { id: 2, name: 'Sushi Peixe Branco' },
+            { id: 5, name: 'Joy Cream Cheese' },
+            { id: 14, name: 'Maki Salmão' },
+            { id: 24, name: 'Sashimi Salmão Black' },
+            { id: 25, name: 'Hot Salmão' },
+        ];
+
+        const inferred = inferUnitIdsFromIngredients(
+            '5 Sashimi Black, 5 Sushi Salmão, 5 Joy Cream, 10 Hot Philadelphia',
+            mockUnits
+        );
+        assert.deepEqual(inferred, [1, 5, 24, 25]);
+        assert.ok(DEFAULT_COMBO_UNIT_LINKS['Combo Shima Black (40 peças)'].includes('Sashimi Salmão Black'));
+        assert.ok(DEFAULT_COMBO_UNIT_LINKS['Combo Shima Black (40 peças)'].includes('Joy Cream Cheese'));
+
+        assert.equal(
+            isEligibleHighlightCombo({
+                id: 8,
+                name: 'Combo Shima Black (40 peças)',
+                category: 'Combos Classic',
+                stock: 35,
+                is_paused_by_unit: true,
+            }),
+            false
+        );
+        assert.equal(
+            isEligibleHighlightCombo({
+                id: 8,
+                name: 'Combo Shima Black (40 peças)',
+                category: 'Combos Classic',
+                stock: 35,
+                is_paused_by_unit: false,
+            }),
+            true
+        );
+    });
+
+    it('UNIT-IMG-01 (offline): validateCreateUnitInput/validateUpdateUnitInput validam image_url, UnitController.uploadImage valida magic bytes reais e Swagger documenta rotas de upload de peça', async () => {
+        const {
+            validateCreateUnitInput,
+            validateUpdateUnitInput,
+        } = require('../src/middlewares/inputValidator.js');
+        const UnitController = require('../src/controller/UnitController.js');
+        const dataSource = require('../src/models');
+        const { removeUploadedMenuImageIfLocal } = require('../src/cfg/imageUpload.js');
+        const swaggerSpec = require('../src/docs/swaggerSpec.js');
+
+        const runMw = (mw, body) =>
+            new Promise((resolve) => {
+                const req = { body };
+                mw(req, {}, (err) => resolve({ err: err || null, body: req.body }));
+            });
+
+        // 1) Validador aceita image_url válida e null para limpar; rejeita .svg, javascript: e traversal
+        const okCreate = await runMw(validateCreateUnitInput, {
+            name: 'Sushi Salmão',
+            category: 'Sushi',
+            price: 3.5,
+            image_url: '/uploads/menu/unit-1.jpg',
+        });
+        assert.equal(okCreate.err, null);
+        assert.equal(okCreate.body.image_url, '/uploads/menu/unit-1.jpg');
+
+        const okClear = await runMw(validateUpdateUnitInput, { image_url: null });
+        assert.equal(okClear.err, null);
+        assert.equal(okClear.body.image_url, null);
+
+        for (const badUrl of [
+            'https://evil.example/a.svg',
+            'javascript:alert(1)',
+            '/../etc/passwd.jpg',
+            '/uploads/menu/../../secret.png',
+        ]) {
+            const bad = await runMw(validateUpdateUnitInput, { image_url: badUrl });
+            assert.ok(bad.err && bad.err.status === 400, `image_url insegura deve retornar 400: ${badUrl}`);
+        }
+
+        // 2) Upload real de magic bytes PNG aceito e arquivo fake/SVG rejeitado
+        const origFindByPk = dataSource.Unit.findByPk;
+        const events = [];
+        const ctrl = new UnitController({
+            pdvEventBus: { broadcast(type, payload) { events.push({ type, payload }); } },
+        });
+        let savedUrl = null;
+        ctrl.entityService = {
+            async updateUnitImageUrl(id, url) {
+                savedUrl = url;
+                return {
+                    unit: { id, name: 'Sushi Salmão', category: 'Sushi', price: 3.5, image_url: url },
+                    previousImageUrl: null,
+                };
+            },
+        };
+        dataSource.Unit.findByPk = async (id) => ({ id: Number(id), image_url: null });
+
+        const makeRes = () => {
+            const res = {
+                statusCode: 200,
+                payload: null,
+                status(code) { this.statusCode = code; return this; },
+                json(data) { this.payload = data; return this; },
+            };
+            return res;
+        };
+
+        try {
+            const fakeSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+            let errSvg = null;
+            await ctrl.uploadImage({ params: { id: '1' }, body: fakeSvg }, makeRes(), (e) => { errSvg = e; });
+            assert.ok(errSvg && errSvg.status === 400, 'SVG disfarçado deve ser rejeitado com 400');
+
+            // Cabeçalho PNG válido (16 bytes)
+            const validPng = Buffer.from([
+                0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+                0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+            ]);
+            const resOk = makeRes();
+            let errOk = null;
+            await ctrl.uploadImage({ params: { id: '1' }, body: validPng }, resOk, (e) => { errOk = e; });
+            assert.equal(errOk, null);
+            assert.equal(resOk.statusCode, 200);
+            assert.ok(savedUrl && savedUrl.startsWith('/uploads/menu/') && savedUrl.endsWith('.png'));
+            assert.ok(events.some((e) => e.type === 'menu.updated' && e.payload.action === 'unit_updated'));
+        } finally {
+            dataSource.Unit.findByPk = origFindByPk;
+            if (savedUrl) {
+                await removeUploadedMenuImageIfLocal(savedUrl).catch(() => {});
+            }
+        }
+
+        // 3) Swagger documenta as 2 rotas de upload de foto da peça
+        assert.ok(swaggerSpec.paths['/units/{id}/image/upload']?.post, 'Swagger deve documentar POST /units/{id}/image/upload');
+        assert.ok(swaggerSpec.paths['/menu/pecas/{id}/image/upload']?.post, 'Swagger deve documentar POST /menu/pecas/{id}/image/upload');
+    });
 });

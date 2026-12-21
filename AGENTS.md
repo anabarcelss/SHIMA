@@ -99,7 +99,7 @@ tests/
   inputValidation.test.js # Suíte de sanitização e validação de input
   securityHardening.test.js # Suíte de hardening de segurança, taxas de entrega, ViaCEP, Promoções, Desconto, OTP, storeStatus e SSE offline sem dependência de MySQL
   cicd.test.js            # Suíte da esteira CI/CD (scripts/deploy-backend-vps.sh, workflow e CICD.md) sem dependência de MySQL
-  printerIntegration.test.js # Suíte offline de impressão térmica ESC/POS, adições na comanda, desconto, pagamento não confirmado e anti-duplicação (PRINT-01..07, REG-065, REG-073)
+  printerIntegration.test.js # Suíte offline de impressão térmica ESC/POS, bairro na comanda da cozinha, adições na comanda, desconto, pagamento não confirmado e anti-duplicação (PRINT-01..10, REG-065, REG-073)
   pdvSse.test.js          # Suíte offline de SSE em tempo real no PDV (SSE-01, REG-088, REG-091 e REG-092: autenticação cookie/Bearer, CORS/Helmet cross-origin, anti-PII, menu.updated, store.status automático, heartbeat, limites 10/30, rate limit skip e Caddyfile)
   sendRandomOrder.js      # CLI executável (dev local) para sortear e enviar pedido real do DB no WhatsApp
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp

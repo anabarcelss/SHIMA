@@ -59,6 +59,37 @@ function resolveOrderTypeForPrint(rawOrder) {
     return hasAddressId || addr || hasDeliveryAddressText ? 'delivery' : 'pickup';
 }
 
+// Extrai apenas o nome do bairro de snapshots no formato "[Apelido] Rua X, 123 - Bairro, Cidade/UF - CEP ..."
+function extractNeighborhoodFromAddressText(addressText) {
+    if (typeof addressText !== 'string' || !addressText.trim()) {
+        return null;
+    }
+    const withoutLabel = addressText.trim().replace(/^\s*\[[^\]]+\]\s*/, '');
+    const withoutTail = withoutLabel
+        .replace(/\s*\([^)]*\)\s*$/, '')
+        .replace(/\s*-\s*CEP\s+[\d-]+\s*$/i, '')
+        .trim();
+    if (!withoutTail) {
+        return null;
+    }
+
+    const matchWithNumber = withoutTail.match(
+        /^.+?,\s*[^,]+?\s+-\s+(.+?)\s*,\s*[^,/]+?(?:\/|\s+-\s+)[A-Za-z]{2}\s*$/
+    );
+    const matchSimple =
+        matchWithNumber ||
+        withoutTail.match(/\s-\s*([^,-]+?)\s*,\s*[^,/]+?(?:\/|\s+-\s+)[A-Za-z]{2}\s*$/);
+    if (!matchSimple || !matchSimple[1]) {
+        return null;
+    }
+
+    const candidate = matchSimple[1].trim();
+    if (candidate.length < 2 || candidate.length > 80 || candidate.includes(',')) {
+        return null;
+    }
+    return candidate;
+}
+
 function buildDeliverySection(rawOrder) {
     const orderType = resolveOrderTypeForPrint(rawOrder);
     const addr = rawOrder.deliveryAddressRecord || null;
@@ -88,6 +119,12 @@ function buildDeliverySection(rawOrder) {
         (addr ? formatOrderDeliveryAddress(addr) : null) ||
         (rawOrder.Customer && rawOrder.Customer.address ? String(rawOrder.Customer.address).trim() : null);
 
+    const explicitBairro =
+        addr && typeof addr.bairro === 'string' && addr.bairro.trim()
+            ? addr.bairro.trim()
+            : null;
+    const resolvedBairro = explicitBairro || extractNeighborhoodFromAddressText(formatted);
+
     return {
         order_type: 'delivery',
         is_delivery: true,
@@ -97,7 +134,7 @@ function buildDeliverySection(rawOrder) {
         formatted_address: formatted,
         rua: addr ? addr.rua || null : null,
         numero_casa: addr ? addr.numero_casa || null : null,
-        bairro: addr ? addr.bairro || null : null,
+        bairro: resolvedBairro,
         cidade: addr ? addr.cidade || null : null,
         estado: addr ? addr.estado || null : null,
         CEP: addr ? addr.CEP || null : null,
@@ -1012,6 +1049,7 @@ function buildTablePreBillPayload(
 module.exports = {
     PAPER_PRESETS,
     resolvePaperConfig,
+    extractNeighborhoodFromAddressText,
     buildPrintJobPayload,
     buildTablePreBillPayload,
     PrintServices,

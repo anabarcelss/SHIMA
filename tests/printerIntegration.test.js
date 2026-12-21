@@ -1810,4 +1810,116 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
         });
         assert.equal(additionJob.items[0].notes, 'obs mesa');
     });
+
+    it('PRINT-10: buildPrintJobPayload inclui delivery.bairro na cozinha (novo, reimpressão e adição), extrai bairro por fallback do snapshot delivery_address quando address_id é nulo e omite em pickup/dine_in ou texto sem bairro', () => {
+        // 1) Pedido delivery com deliveryAddressRecord completo -> inicial, reimpressão e adição
+        const deliveryOrder = {
+            ...state.orders[0],
+            id: 991,
+            order_type: 'delivery',
+            delivery_address: '[Casa] Rua das Palmeiras, 450 - Jardim da Penha, Vitória/ES - CEP 29060000',
+            deliveryAddressRecord: {
+                id: 11,
+                name: 'Casa',
+                CEP: '29060000',
+                estado: 'ES',
+                rua: 'Rua das Palmeiras',
+                numero_casa: '450',
+                bairro: 'Jardim da Penha',
+                cidade: 'Vitória',
+                referencia: 'Bloco B',
+            },
+        };
+
+        const initialKitchen = buildPrintJobPayload(deliveryOrder, { ticketType: 'kitchen', reprint: false });
+        assert.equal(initialKitchen.delivery.is_delivery, true);
+        assert.equal(initialKitchen.delivery.bairro, 'Jardim da Penha');
+
+        const reprintKitchen = buildPrintJobPayload(deliveryOrder, { ticketType: 'kitchen', reprint: true });
+        assert.equal(reprintKitchen.delivery.is_delivery, true);
+        assert.equal(reprintKitchen.delivery.bairro, 'Jardim da Penha');
+
+        const additionKitchen = buildPrintJobPayload(deliveryOrder, {
+            ticketType: 'kitchen',
+            isAddition: true,
+            addedItems: [{ name: 'Temaki Salmão', quantity: 1, unit_price: 29.5 }],
+        });
+        assert.equal(additionKitchen.isAddition, true);
+        assert.equal(additionKitchen.delivery.is_delivery, true);
+        assert.equal(additionKitchen.delivery.bairro, 'Jardim da Penha');
+
+        // 2) Fallback quando deliveryAddressRecord foi removido (address_id: null) e só restou o snapshot delivery_address
+        const fallbackWithLabel = buildPrintJobPayload(
+            {
+                ...state.orders[0],
+                id: 992,
+                order_type: 'delivery',
+                address_id: null,
+                deliveryAddressRecord: null,
+                delivery_address: '[Casa] Rua das Flores, 123 - Praia do Canto, Vitória/ES - CEP 29055-200 (Portão azul)',
+            },
+            { ticketType: 'kitchen', reprint: false }
+        );
+        assert.equal(fallbackWithLabel.delivery.is_delivery, true);
+        assert.equal(fallbackWithLabel.delivery.bairro, 'Praia do Canto');
+
+        const fallbackPlain = buildPrintJobPayload(
+            {
+                ...state.orders[0],
+                id: 993,
+                order_type: 'delivery',
+                address_id: null,
+                deliveryAddressRecord: null,
+                delivery_address: 'Av. Dante Michelini, 1000 - Mata da Praia, Vitória/ES',
+            },
+            { ticketType: 'kitchen', reprint: false }
+        );
+        assert.equal(fallbackPlain.delivery.is_delivery, true);
+        assert.equal(fallbackPlain.delivery.bairro, 'Mata da Praia');
+
+        // 3) Delivery com texto livre sem padrão de bairro identificável ou nulo -> bairro null
+        const unparseableDelivery = buildPrintJobPayload(
+            {
+                ...state.orders[0],
+                id: 994,
+                order_type: 'delivery',
+                address_id: null,
+                deliveryAddressRecord: null,
+                delivery_address: 'Entregar na portaria principal',
+            },
+            { ticketType: 'kitchen', reprint: false }
+        );
+        assert.equal(unparseableDelivery.delivery.is_delivery, true);
+        assert.equal(unparseableDelivery.delivery.bairro, null);
+
+        const nullAddressDelivery = buildPrintJobPayload(
+            {
+                ...state.orders[0],
+                id: 995,
+                order_type: 'delivery',
+                address_id: null,
+                deliveryAddressRecord: null,
+                delivery_address: null,
+                Customer: { id: 1, name: 'João', address: 'Portaria central' },
+            },
+            { ticketType: 'kitchen', reprint: false }
+        );
+        assert.equal(nullAddressDelivery.delivery.is_delivery, true);
+        assert.equal(nullAddressDelivery.delivery.bairro, null);
+
+        // 4) Retirada (pickup) e Mesa (dine_in) sempre omitem bairro mesmo havendo resquício de endereço
+        const pickupKitchen = buildPrintJobPayload(
+            { ...state.orders[0], id: 996, order_type: 'pickup' },
+            { ticketType: 'kitchen', reprint: false }
+        );
+        assert.equal(pickupKitchen.delivery.is_delivery, false);
+        assert.equal(pickupKitchen.delivery.bairro, null);
+
+        const dineInKitchen = buildPrintJobPayload(
+            { ...state.orders[0], id: 997, order_type: 'dine_in', table_number: '05' },
+            { ticketType: 'kitchen', reprint: false }
+        );
+        assert.equal(dineInKitchen.delivery.is_delivery, false);
+        assert.equal(dineInKitchen.delivery.bairro, null);
+    });
 });

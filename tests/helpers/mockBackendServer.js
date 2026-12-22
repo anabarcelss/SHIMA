@@ -2135,14 +2135,69 @@ async function createMockBackendServer(initialOptions = {}) {
                 else if (includeHistory === false || normScope === 'today') timeMode = 'today'
                 else if (parsedOrderId || searchOrderId) timeMode = 'all'
 
+                const tableFilterParam = (parsedUrl.searchParams.get('table_number') ?? parsedUrl.searchParams.get('mesa') ?? '').trim()
+                const orderTypeParam = (parsedUrl.searchParams.get('order_type') ?? '').trim().toLowerCase()
+                const paidParam = (parsedUrl.searchParams.get('paid') ?? parsedUrl.searchParams.get('pago') ?? '').trim().toLowerCase()
+                const isPreorderParam = (parsedUrl.searchParams.get('is_preorder') ?? parsedUrl.searchParams.get('encomenda') ?? '').trim().toLowerCase()
+                const preorderScopeParam = (parsedUrl.searchParams.get('preorder_scope') ?? '').trim().toLowerCase()
+
+                const ALLOWED_PREORDER_SCOPES_MOCK = ['today', 'upcoming', 'active', 'all']
+                if (preorderScopeParam && !ALLOWED_PREORDER_SCOPES_MOCK.includes(preorderScopeParam)) {
+                    sendJson(res, 400, {
+                        msg: `Parâmetro preorder_scope inválido. Opções permitidas: ${ALLOWED_PREORDER_SCOPES_MOCK.join(', ')}`,
+                        status: 400,
+                    })
+                    return
+                }
+                if (isPreorderParam && !['true', 'false', '1', '0'].includes(isPreorderParam)) {
+                    sendJson(res, 400, { msg: 'Parâmetro is_preorder inválido: informe true ou false', status: 400 })
+                    return
+                }
+
                 let list =
                     authUser.role === 'admin'
                         ? [...state.orders]
                         : state.orders.filter((o) => o.customer_id === authUser.id)
 
-                if (timeMode === 'today' || timeMode === 'date') {
+                if (isPreorderParam === 'true' || isPreorderParam === '1' || preorderScopeParam) {
+                    list = list.filter((o) => o.is_preorder === true)
+                } else if (isPreorderParam === 'false' || isPreorderParam === '0') {
+                    list = list.filter((o) => o.is_preorder !== true)
+                }
+
+                if (preorderScopeParam) {
+                    const tomorrowBrt = addDaysMock(todayBrt, 1)
+                    if (preorderScopeParam === 'today') {
+                        list = list.filter((o) => {
+                            if (o.status === 'Cancelado') return false
+                            const opDay = toBrtDateStr(o.scheduled_for || o.order_date || o.createdAt || nowRef)
+                            return opDay === todayBrt
+                        })
+                    } else if (preorderScopeParam === 'upcoming') {
+                        list = list.filter((o) => {
+                            if (o.status === 'Cancelado' || o.status === 'Entregue') return false
+                            if (!o.scheduled_for) return false
+                            return toBrtDateStr(o.scheduled_for) >= tomorrowBrt
+                        })
+                    } else if (preorderScopeParam === 'active') {
+                        list = list.filter((o) => o.status !== 'Cancelado' && o.status !== 'Entregue')
+                    }
+                    list.sort((a, b) => {
+                        const hasA = Boolean(a.scheduled_for)
+                        const hasB = Boolean(b.scheduled_for)
+                        if (hasA !== hasB) return hasA ? -1 : 1
+                        if (hasA && hasB) {
+                            const ta = new Date(a.scheduled_for).getTime()
+                            const tb = new Date(b.scheduled_for).getTime()
+                            if (ta !== tb) return ta - tb
+                        }
+                        return Number(a.id || 0) - Number(b.id || 0)
+                    })
+                } else if (timeMode === 'today' || timeMode === 'date') {
                     const targetBrt = timeMode === 'date' ? dateParam : todayBrt
-                    list = list.filter((o) => toBrtDateStr(o.order_date || o.createdAt || nowRef) === targetBrt)
+                    list = list.filter(
+                        (o) => toBrtDateStr(o.scheduled_for || o.order_date || o.createdAt || nowRef) === targetBrt
+                    )
                 } else if (timeMode === 'hours') {
                     const startMs = nowRef.getTime() - parsedHours * 60 * 60 * 1000
                     const endMs = nowRef.getTime() + 5000
@@ -2177,10 +2232,6 @@ async function createMockBackendServer(initialOptions = {}) {
                         })
                     }
                 }
-
-                const tableFilterParam = (parsedUrl.searchParams.get('table_number') ?? parsedUrl.searchParams.get('mesa') ?? '').trim()
-                const orderTypeParam = (parsedUrl.searchParams.get('order_type') ?? '').trim().toLowerCase()
-                const paidParam = (parsedUrl.searchParams.get('paid') ?? parsedUrl.searchParams.get('pago') ?? '').trim().toLowerCase()
 
                 if (tableFilterParam) {
                     list = list.filter((o) => String(o.table_number || '') === tableFilterParam)
@@ -2305,11 +2356,48 @@ async function createMockBackendServer(initialOptions = {}) {
                     typeof body.preorder_note === 'string' && body.preorder_note.trim()
                         ? body.preorder_note.trim().slice(0, 255)
                         : null
+                let scheduledForIso = null
+                if (body.scheduled_for !== undefined && body.scheduled_for !== null && body.scheduled_for !== '') {
+                    let rawSched = String(body.scheduled_for).trim()
+                    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(rawSched)) {
+                        rawSched = `${rawSched.replace(' ', 'T')}-03:00`
+                    }
+                    const dtSched = new Date(rawSched)
+                    if (Number.isNaN(dtSched.getTime())) {
+                        sendJson(res, 400, { msg: 'Data e horário da encomenda inválidos', status: 400 })
+                        return
+                    }
+                    if (!isPreorder) {
+                        sendJson(res, 400, { msg: 'Data e horário agendados só podem ser informados em pedidos de encomenda.', status: 400 })
+                        return
+                    }
+                    if (dtSched.getTime() < Date.now() - 5 * 60 * 1000) {
+                        sendJson(res, 400, { msg: 'A data e o horário da encomenda devem estar no futuro.', status: 400 })
+                        return
+                    }
+                    if (dtSched.getTime() > Date.now() + 366 * 24 * 60 * 60 * 1000) {
+                        sendJson(res, 400, { msg: 'Data da encomenda muito distante: máximo de 365 dias à frente', status: 400 })
+                        return
+                    }
+                    scheduledForIso = rawSched
+                }
+                const resolvedTypePreCheck = String(body.order_type ?? body.orderType ?? 'delivery').trim().toLowerCase()
+                if (isPreorder && resolvedTypePreCheck === 'dine_in') {
+                    sendJson(res, 400, { msg: 'Encomendas estão disponíveis apenas para Delivery ou Retirada.', status: 400 })
+                    return
+                }
+                const isPdvOriginCreate = String(body.origin || '').trim().toLowerCase() === 'pdv'
+                if (isPreorder && isPdvOriginCreate && !scheduledForIso) {
+                    sendJson(res, 400, { msg: 'Informe a data e o horário da encomenda.', status: 400 })
+                    return
+                }
                 const defaultMethodUnpaid =
-                    body.paid === false || String(body.origin || '').trim().toLowerCase() === 'pdv'
+                    body.paid === false || isPdvOriginCreate
                 const metodo = body.payment_method || body.paymentMethod || (defaultMethodUnpaid ? 'Não confirmada' : 'Pix')
                 const metodosAuto = new Set(['Dinheiro', 'Cartão Crédito', 'Cartão Débito', 'Cartão Crédito e Débito', 'Voucher'])
-                let statusInicial = isPreorder ? 'Pendente' : (metodosAuto.has(metodo) ? 'Confirmado' : 'Pendente')
+                let statusInicial = isPreorder
+                    ? (authUser.role === 'admin' && isPdvOriginCreate ? 'Confirmado' : 'Pendente')
+                    : (metodosAuto.has(metodo) ? 'Confirmado' : 'Pendente')
                 if (authUser.role === 'admin' && body.status) {
                     statusInicial = body.status
                 }
@@ -2705,7 +2793,15 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
 
                 const skipAutoPrintCreate = authUser.role === 'admin' && body.skip_auto_print === true
-                const willAutoPrintCreate = statusInicial === 'Confirmado' && state.printerOnline && !skipAutoPrintCreate
+                const preorderOutsideWindowCreate =
+                    isPreorder &&
+                    Boolean(scheduledForIso) &&
+                    new Date(scheduledForIso).getTime() - Date.now() > 60 * 60 * 1000
+                const willAutoPrintCreate =
+                    statusInicial === 'Confirmado' &&
+                    state.printerOnline &&
+                    !skipAutoPrintCreate &&
+                    !preorderOutsideWindowCreate
                 let resolvedCourierId = null
                 let resolvedCourierName = authUser.role === 'admin' && body.courier_name ? String(body.courier_name).trim() : null
                 if (resolvedOrderType === 'delivery') {
@@ -2754,6 +2850,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     paid_at: resolvedPaid ? new Date().toISOString() : null,
                     notes: body.notes ?? null,
                     is_preorder: isPreorder,
+                    scheduled_for: scheduledForIso,
                     preorder_note: preorderNote,
                     change_for: resolvedChangeFor,
                     courier_id: resolvedCourierId,
@@ -3367,6 +3464,33 @@ async function createMockBackendServer(initialOptions = {}) {
                         sendJson(res, 400, { msg: 'Tipo de pedido inválido. Opções permitidas: delivery, pickup, dine_in', status: 400 })
                         return
                     }
+                    const effectiveIsPreorderPut =
+                        nextPayload.is_preorder !== undefined ? Boolean(nextPayload.is_preorder) : Boolean(prevOrder.is_preorder)
+                    if (effectiveIsPreorderPut && effectiveType === 'dine_in') {
+                        sendJson(res, 400, { msg: 'Encomendas estão disponíveis apenas para Delivery ou Retirada.', status: 400 })
+                        return
+                    }
+                    if (nextPayload.is_preorder === false) {
+                        nextPayload.scheduled_for = null
+                        nextPayload.preorder_note = null
+                    } else if (nextPayload.scheduled_for !== undefined && nextPayload.scheduled_for !== null && nextPayload.scheduled_for !== '') {
+                        let rawPutSched = String(nextPayload.scheduled_for).trim()
+                        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(rawPutSched)) {
+                            rawPutSched = `${rawPutSched.replace(' ', 'T')}-03:00`
+                        }
+                        const dtPutSched = new Date(rawPutSched)
+                        if (Number.isNaN(dtPutSched.getTime())) {
+                            sendJson(res, 400, { msg: 'Data e horário da encomenda inválidos', status: 400 })
+                            return
+                        }
+                        const prevSchedMs = prevOrder.scheduled_for ? new Date(prevOrder.scheduled_for).getTime() : null
+                        const sameTs = prevSchedMs !== null && Math.abs(prevSchedMs - dtPutSched.getTime()) < 1000
+                        if (!sameTs && dtPutSched.getTime() < Date.now() - 5 * 60 * 1000) {
+                            sendJson(res, 400, { msg: 'A data e o horário da encomenda devem estar no futuro.', status: 400 })
+                            return
+                        }
+                        nextPayload.scheduled_for = rawPutSched
+                    }
                     if (effectiveType === 'pickup' || effectiveType === 'dine_in') {
                         nextPayload.delivery_fee = 0
                         nextPayload.delivery_fee_to_be_arranged = false
@@ -3668,7 +3792,17 @@ async function createMockBackendServer(initialOptions = {}) {
                         const payMethodPrintPut = paidAfterPut
                             ? (state.orders[idx].payment_method || 'Não confirmada')
                             : 'Não confirmada'
-                        if (nextStatus === 'Confirmado' && prevStatus !== 'Confirmado') {
+                        const holdPreorderAutoPrintPut =
+                            Boolean(state.orders[idx].is_preorder) &&
+                            finalStatusAfterPut === 'Confirmado' &&
+                            Boolean(state.orders[idx].scheduled_for) &&
+                            new Date(state.orders[idx].scheduled_for).getTime() - Date.now() > 60 * 60 * 1000
+                        const triggerPreorderPrepPrintPut =
+                            Boolean(state.orders[idx].is_preorder) &&
+                            nextStatus === 'Em preparo' &&
+                            prevStatus !== 'Em preparo' &&
+                            !prevOrder.kitchen_printed_at
+                        if (nextStatus === 'Confirmado' && prevStatus !== 'Confirmado' && !holdPreorderAutoPrintPut) {
                             const autoTypesPut = finalOrderTypeAfterPut === 'dine_in' ? ['kitchen'] : ['kitchen', 'delivery']
                             for (const t of autoTypesPut) {
                                 const lockKey = `${orderId}:print:${t}`
@@ -3685,10 +3819,25 @@ async function createMockBackendServer(initialOptions = {}) {
                                     payment_method: payMethodPrintPut,
                                 })
                             }
+                        } else if (triggerPreorderPrepPrintPut) {
+                            const lockKey = `${orderId}:print:kitchen`
+                            if (!state.dispatchLocks.has(lockKey)) {
+                                state.dispatchLocks.add(lockKey)
+                                state.orders[idx].kitchen_printed_at = nowIsoPut
+                                state.sentPrints.push({
+                                    orderId,
+                                    ticketType: 'kitchen',
+                                    reprint: false,
+                                    isAddition: false,
+                                    paid: paidAfterPut,
+                                    payment_method: payMethodPrintPut,
+                                })
+                            }
                         } else if (
                             addedItemsCountPut > 0 &&
                             finalStatusAfterPut !== 'Cancelado' &&
-                            finalStatusAfterPut !== 'Pendente'
+                            finalStatusAfterPut !== 'Pendente' &&
+                            !holdPreorderAutoPrintPut
                         ) {
                             state.sentPrints.push({
                                 orderId,

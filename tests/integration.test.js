@@ -8847,4 +8847,260 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             mockServer.state.menuItems = prevMenus
         }
     })
+
+    it('T-FE-44: Reformulação de Encomenda no PDV (toggle inline na Comanda, sem duplicata no F12, Salvar Encomenda sem caixa aberto, reset em Mesa, filtro Encomendas De Hoje/Próximas/Todas Ativas, SLA, Drawer e KDS janela 60 min)', async () => {
+        const prevOrders = [...mockServer.state.orders]
+        const prevCashRegs = [...mockServer.state.cashRegisters]
+        const prevCashMovs = [...mockServer.state.cashMovements]
+        const prevPrints = [...mockServer.state.sentPrints]
+        mockServer.state.orders.length = 0
+        mockServer.state.cashRegisters.length = 0
+        mockServer.state.cashMovements.length = 0
+        mockServer.state.sentPrints.length = 0
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(44)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin Encomenda FE44',
+            cpf: cpfAdmin,
+            phone: '5527999994444',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Carla Encomenda FE44',
+            cpf: null,
+            phone: '27999444401',
+            role: 'user',
+        })
+
+        let pdvPage = null
+        try {
+            // Semeia 3 encomendas para testar SLA, sub-filtros e KDS:
+            // (a) Encomenda em +30 min (dentro da janela KDS de 60 min -> warn SLA, aparece no KDS)
+            // (b) Encomenda em +3h (fora da janela KDS -> neutral SLA, fora do KDS)
+            // (c) Encomenda atrasada há 15 min (late SLA, dentro do KDS)
+            const nowMs = Date.now()
+            const dtPlus30m = new Date(nowMs + 30 * 60 * 1000)
+            const dtPlus3h = new Date(nowMs + 3 * 60 * 60 * 1000)
+            const dtMinus15m = new Date(nowMs - 15 * 60 * 1000)
+
+            const toBrtDate = (d) =>
+                new Intl.DateTimeFormat('en-CA', {
+                    timeZone: 'America/Sao_Paulo',
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                }).format(d)
+
+            mockServer.state.orders.push(
+                {
+                    id: 9441,
+                    customer_id: cliId,
+                    Customer: { id: cliId, name: 'Carla Encomenda FE44', phone: '27999444401' },
+                    order_type: 'pickup',
+                    status: 'Confirmado',
+                    paid: false,
+                    payment_method: 'Não confirmada',
+                    total_amount: 49.9,
+                    delivery_fee: 0,
+                    is_preorder: true,
+                    scheduled_for: dtPlus30m.toISOString(),
+                    preorder_note: 'Chega em 30 min',
+                    order_date: new Date(nowMs - 3600000).toISOString(),
+                    createdAt: new Date(nowMs - 3600000).toISOString(),
+                    order_items: [{ id: 1, menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9, menuItem: { id: 1, name: 'Combo Salmão' } }],
+                    unit_items: [],
+                },
+                {
+                    id: 9442,
+                    customer_id: cliId,
+                    Customer: { id: cliId, name: 'Carla Encomenda FE44', phone: '27999444401' },
+                    order_type: 'pickup',
+                    status: 'Confirmado',
+                    paid: false,
+                    payment_method: 'Não confirmada',
+                    total_amount: 38.0,
+                    delivery_fee: 0,
+                    is_preorder: true,
+                    scheduled_for: dtPlus3h.toISOString(),
+                    preorder_note: 'Mais tarde hoje',
+                    order_date: new Date(nowMs - 3600000).toISOString(),
+                    createdAt: new Date(nowMs - 3600000).toISOString(),
+                    order_items: [{ id: 2, menu_item_id: 2, quantity: 1, unit_price: 38.0, subtotal: 38.0, menuItem: { id: 2, name: 'Yakisoba' } }],
+                    unit_items: [],
+                },
+                {
+                    id: 9443,
+                    customer_id: cliId,
+                    Customer: { id: cliId, name: 'Carla Encomenda FE44', phone: '27999444401' },
+                    order_type: 'pickup',
+                    status: 'Confirmado',
+                    paid: false,
+                    payment_method: 'Não confirmada',
+                    total_amount: 29.5,
+                    delivery_fee: 0,
+                    is_preorder: true,
+                    scheduled_for: dtMinus15m.toISOString(),
+                    preorder_note: 'Atrasada 15 min',
+                    order_date: new Date(nowMs - 7200000).toISOString(),
+                    createdAt: new Date(nowMs - 7200000).toISOString(),
+                    order_items: [{ id: 3, menu_item_id: 3, quantity: 1, unit_price: 29.5, subtotal: 29.5, menuItem: { id: 3, name: 'Temaki' } }],
+                    unit_items: [],
+                }
+            )
+
+            pdvPage = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Encomenda FE44' }) },
+            })
+            await pdvPage.waitFor(() => pdvPage.document.querySelector('#pdvApp')?.hidden === false, { timeoutMs: 2500 })
+            await pdvPage.flushAsync(120)
+
+            // 1) Verifica que modal F12 (#modalPdvOpcoes) NÃO tem campos duplicados de encomenda
+            const modalOpcoes = pdvPage.document.querySelector('#modalPdvOpcoes')
+            assert.equal(modalOpcoes.querySelector('#pdvEncomenda'), null, 'Modal F12 não deve conter checkbox duplicado #pdvEncomenda')
+            assert.equal(modalOpcoes.querySelector('#pdvEncomendaNota'), null, 'Modal F12 não deve conter nota duplicada #pdvEncomendaNota')
+
+            // 2) Abre Comanda (F2): bloco inline existe para delivery/pickup, oculta e reseta ao mudar para dine_in (Mesa)
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(60)
+            assert.equal(pdvPage.document.querySelector('#pdvBlocoEncomendaSidebar').hidden, false)
+            assert.equal(pdvPage.document.querySelector('#pdvCamposEncomendaBox').hidden, true)
+            assert.equal(pdvPage.document.querySelector('#btnPdvSalvarEncomenda').hidden, true)
+
+            // Clica em Encomenda -> revela data/hora/recado e botão Salvar Encomenda
+            await pdvPage.document.querySelector('#btnPdvModoEncomenda').click()
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvCamposEncomendaBox').hidden, false)
+            assert.equal(pdvPage.document.querySelector('#btnPdvSalvarEncomenda').hidden, false)
+
+            // Muda para Mesa (dine_in) -> oculta bloco e volta para Para agora
+            await pdvPage.setInput('#pdvModalidade', 'dine_in')
+            await pdvPage.flushAsync(30)
+            assert.equal(pdvPage.document.querySelector('#pdvBlocoEncomendaSidebar').hidden, true)
+            assert.equal(pdvPage.document.querySelector('#pdvEncomenda').checked, false)
+            assert.equal(pdvPage.document.querySelector('#btnPdvSalvarEncomenda').hidden, true)
+
+            // Volta para Retirada (pickup), seleciona cliente, marca Encomenda para Amanhã 19:30, adiciona 1 item e salva com Caixa FECHADO
+            await pdvPage.setInput('#pdvModalidade', 'pickup')
+            await pdvPage.flushAsync(30)
+            await pdvPage.setInput('#pdvBuscaCliente', 'Carla Encomenda FE44')
+            await pdvPage.waitFor(
+                () => pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item').length > 0,
+                { timeoutMs: 2500 }
+            )
+            await pdvPage.document.querySelectorAll('#pdvResultadosCliente .admin__sugestao__item')[0].click()
+            await pdvPage.flushAsync(50)
+
+            await pdvPage.document.querySelector('#btnPdvModoEncomenda').click()
+            await pdvPage.document.querySelector('#btnPdvEncomendaAmanha').click()
+            const amanhaEsperado = toBrtDate(new Date(Date.now() + 24 * 60 * 60 * 1000))
+            assert.equal(pdvPage.document.querySelector('#pdvEncomendaData').value, amanhaEsperado)
+            await pdvPage.setInput('#pdvEncomendaHora', '19:30')
+            await pdvPage.setInput('#pdvEncomendaNota', 'Aniversário da Ana')
+
+            await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvPage.setInput('#pdvBuscaItem', 'Yakisoba')
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+            await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+
+            const qtdAntes = mockServer.state.orders.length
+            await pdvPage.document.querySelector('#btnPdvSalvarEncomenda').click()
+            await pdvPage.waitFor(() => mockServer.state.orders.length === qtdAntes + 1, { timeoutMs: 2500 })
+            await pdvPage.flushAsync(120)
+
+            const encomendaAmanha = mockServer.state.orders.at(-1)
+            assert.equal(encomendaAmanha.is_preorder, true)
+            assert.equal(encomendaAmanha.paid, false)
+            assert.equal(encomendaAmanha.status, 'Confirmado')
+            assert.equal(encomendaAmanha.preorder_note, 'Aniversário da Ana')
+            assert.ok(encomendaAmanha.scheduled_for && encomendaAmanha.scheduled_for.includes('19:30'))
+            assert.equal(
+                mockServer.state.sentPrints.filter((p) => p.orderId === encomendaAmanha.id).length,
+                0,
+                'Salvar Encomenda não deve disparar auto-print'
+            )
+
+            // 3) Volta à lista de Pedidos / Delivery: "Hoje" não mostra encomenda de amanhã
+            await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+            await pdvPage.flushAsync(120)
+            assert.equal(
+                pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${encomendaAmanha.id}"]`),
+                null,
+                'Aba Hoje não deve listar encomenda de amanhã'
+            )
+
+            // 4) Clica no KPI/botão Encomendas -> abre sub-filtro De Hoje | Próximas | Todas Ativas
+            await pdvPage.document.querySelector('#btnPdvKpiEncomendas').click()
+            await pdvPage.flushAsync(140)
+            assert.equal(pdvPage.document.querySelector('#pdvSubfiltroEncomendas').hidden, false)
+
+            // Sub-filtro Próximas -> exibe encomenda de amanhã com badge ENCOMENDA
+            const btnProximas = pdvPage.document.querySelector('#pdvSubfiltroEncomendas [data-preorder-scope="upcoming"]')
+            await btnProximas.click()
+            await pdvPage.flushAsync(140)
+            const rowAmanha = pdvPage.document.querySelector(`#pdvPedidosTabelaBody tr[data-order-id="${encomendaAmanha.id}"]`)
+            assert.ok(rowAmanha, 'Próximas deve listar encomenda de amanhã')
+            assert.ok(rowAmanha.textContent.includes('ENCOMENDA'))
+
+            // Clicar na linha abre Drawer (#pdvDrawerEncomenda) com data/hora e recado
+            await rowAmanha.click()
+            await pdvPage.flushAsync(40)
+            const drawerEnc = pdvPage.document.querySelector('#pdvDrawerEncomenda')
+            assert.equal(drawerEnc.hidden, false)
+            assert.ok(drawerEnc.textContent.includes('19:30'))
+            assert.ok(drawerEnc.textContent.includes('Aniversário da Ana'))
+
+            // Sub-filtro Todas Ativas -> confere os 3 estados de SLA (scheduled, warn, late)
+            const btnTodasAtivas = pdvPage.document.querySelector('#pdvSubfiltroEncomendas [data-preorder-scope="active"]')
+            await btnTodasAtivas.click()
+            await pdvPage.flushAsync(140)
+            const rowWarn = pdvPage.document.querySelector('#pdvPedidosTabelaBody tr[data-order-id="9441"]')
+            const rowScheduled = pdvPage.document.querySelector('#pdvPedidosTabelaBody tr[data-order-id="9442"]')
+            const rowLate = pdvPage.document.querySelector('#pdvPedidosTabelaBody tr[data-order-id="9443"]')
+            assert.ok(rowWarn && rowWarn.querySelector('.sla-badge--warn'), 'Encomenda em 30 min deve exibir sla-badge--warn')
+            assert.ok(rowScheduled && rowScheduled.querySelector('.sla-badge--scheduled'), 'Encomenda em 3h deve exibir sla-badge--scheduled')
+            assert.ok(rowLate && rowLate.querySelector('.sla-badge--late'), 'Encomenda atrasada deve exibir sla-badge--late')
+
+            // 5) KDS (Cozinha): encomenda em +30m (#9441) e atrasada (#9443) entram; +3h (#9442) e amanhã ficam de fora
+            await pdvPage.document.querySelector('#btnNavPdvKds').click()
+            await pdvPage.flushAsync(140)
+            const kdsHtmlText = pdvPage.document.querySelector('#pdvViewKds').textContent
+            assert.ok(kdsHtmlText.includes('#9441'), 'KDS deve exibir encomenda a 30 min do horário')
+            assert.ok(kdsHtmlText.includes('#9443'), 'KDS deve exibir encomenda atrasada')
+            assert.equal(kdsHtmlText.includes('#9442'), false, 'KDS deve ocultar encomenda Confirmado com > 60 min faltando')
+            assert.equal(kdsHtmlText.includes(`#${encomendaAmanha.id}`), false, 'KDS deve ocultar encomenda de amanhã')
+
+            // 6) Volta a Pedidos / Delivery -> Todas Ativas -> clica "Enviar p/ Preparo" na encomenda #9442 -> muda para Em preparo e entra no KDS
+            await pdvPage.document.querySelector('#btnNavPdvPedidos').click()
+            await pdvPage.flushAsync(120)
+            const btnEnviarPrep9442 = pdvPage.document.querySelector('#pdvPedidosTabelaBody tr[data-order-id="9442"] button[data-acao-status]')
+            assert.ok(btnEnviarPrep9442 && btnEnviarPrep9442.textContent.includes('Preparo'))
+            await btnEnviarPrep9442.click()
+            await pdvPage.flushAsync(140)
+            const ord9442Atual = mockServer.state.orders.find((o) => o.id === 9442)
+            assert.equal(ord9442Atual.status, 'Em preparo')
+
+            await pdvPage.document.querySelector('#btnNavPdvKds').click()
+            await pdvPage.flushAsync(140)
+            assert.ok(
+                pdvPage.document.querySelector('#pdvViewKds').textContent.includes('#9442'),
+                'Após clicar em Enviar p/ Preparo, encomenda #9442 deve entrar imediatamente no KDS'
+            )
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            if (pdvPage) pdvPage.closeEventSources()
+            mockServer.state.orders = prevOrders
+            mockServer.state.cashRegisters = prevCashRegs
+            mockServer.state.cashMovements = prevCashMovs
+            mockServer.state.sentPrints = prevPrints
+        }
+    })
 })

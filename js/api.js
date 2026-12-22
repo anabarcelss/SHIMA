@@ -145,6 +145,20 @@
             'Não foi possível identificar a modalidade do pedido.',
         'Observação da encomenda inválida: máximo de 255 caracteres':
             'O horário/observação da encomenda deve ter no máximo 255 caracteres.',
+        'Informe a data e o horário da encomenda.':
+            'Informe a data e o horário da encomenda.',
+        'Data e horário da encomenda inválidos':
+            'Data e horário da encomenda inválidos. Confira os campos informados.',
+        'A data e o horário da encomenda devem estar no futuro.':
+            'A data e o horário da encomenda devem estar no futuro.',
+        'Data da encomenda muito distante: máximo de 365 dias à frente':
+            'A data da encomenda deve estar dentro dos próximos 365 dias.',
+        'Encomendas estão disponíveis apenas para Delivery ou Retirada.':
+            'Encomendas estão disponíveis apenas para Delivery ou Retirada.',
+        'Data e horário agendados só podem ser informados em pedidos de encomenda.':
+            'Data e horário agendados só podem ser informados em pedidos de encomenda.',
+        'Parâmetro preorder_scope inválido. Opções permitidas: today, upcoming, active, all':
+            'Filtro de período de encomendas inválido.',
         'Campo is_open deve ser booleano (true ou false)':
             'Informe se o restaurante está aberto ou fechado.',
         'Mensagem de fechamento inválida: máximo de 255 caracteres':

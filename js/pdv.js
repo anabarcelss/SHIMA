@@ -89,15 +89,19 @@ const PDV_VIEW_PEDIDOS = document.querySelector('#pdvViewPedidos')
 const PDV_KPI_EM_ANDAMENTO = document.querySelector('#pdvKpiEmAndamento')
 const PDV_KPI_A_PAGAR = document.querySelector('#pdvKpiAPagar')
 const PDV_KPI_EM_ROTA = document.querySelector('#pdvKpiEmRota')
+const PDV_KPI_ENCOMENDAS = document.querySelector('#pdvKpiEncomendas')
 const PDV_KPI_FATURAMENTO = document.querySelector('#pdvKpiFaturamento')
 const BTN_PDV_KPI_EM_ANDAMENTO = document.querySelector('#btnPdvKpiEmAndamento')
 const BTN_PDV_KPI_EM_ROTA = document.querySelector('#btnPdvKpiEmRota')
+const BTN_PDV_KPI_ENCOMENDAS = document.querySelector('#btnPdvKpiEncomendas')
 const BTN_PDV_FILTRO_NAO_PAGOS = document.querySelector('#btnPdvFiltroNaoPagos')
+const PDV_SUBFILTRO_ENCOMENDAS = document.querySelector('#pdvSubfiltroEncomendas')
 
 const PDV_PEDIDO_DRAWER = document.querySelector('#pdvPedidoDrawer')
 const PDV_DRAWER_TITULO = document.querySelector('#pdvDrawerTitulo')
 const PDV_DRAWER_STATUS_BADGE = document.querySelector('#pdvDrawerStatusBadge')
 const BTN_FECHAR_PDV_DRAWER = document.querySelector('#btnFecharPdvDrawer')
+const PDV_DRAWER_ENCOMENDA = document.querySelector('#pdvDrawerEncomenda')
 const PDV_DRAWER_CLIENTE = document.querySelector('#pdvDrawerCliente')
 const PDV_DRAWER_ENDERECO = document.querySelector('#pdvDrawerEndereco')
 const PDV_DRAWER_MOTOBOY_BOX = document.querySelector('#pdvDrawerMotoboyBox')
@@ -261,7 +265,16 @@ const PDV_TOTAL_PREVIEW = document.querySelector('#pdvTotalPreview')
 const MENSAGEM_PDV = document.querySelector('#mensagemPdv')
 const BTN_PDV_IMPRIMIR_F9 = document.querySelector('#btnPdvImprimirF9')
 const BTN_PDV_SALVAR_MESA_ABERTO = document.querySelector('#btnPdvSalvarMesaAberto')
+const BTN_PDV_SALVAR_ENCOMENDA = document.querySelector('#btnPdvSalvarEncomenda')
 const BTN_PDV_ABRIR_PAGAMENTO = document.querySelector('#btnPdvAbrirPagamento')
+const PDV_BLOCO_ENCOMENDA_SIDEBAR = document.querySelector('#pdvBlocoEncomendaSidebar')
+const BTN_PDV_MODO_AGORA = document.querySelector('#btnPdvModoAgora')
+const BTN_PDV_MODO_ENCOMENDA = document.querySelector('#btnPdvModoEncomenda')
+const PDV_CAMPOS_ENCOMENDA_BOX = document.querySelector('#pdvCamposEncomendaBox')
+const BTN_PDV_ENCOMENDA_HOJE = document.querySelector('#btnPdvEncomendaHoje')
+const BTN_PDV_ENCOMENDA_AMANHA = document.querySelector('#btnPdvEncomendaAmanha')
+const PDV_ENCOMENDA_DATA = document.querySelector('#pdvEncomendaData')
+const PDV_ENCOMENDA_HORA = document.querySelector('#pdvEncomendaHora')
 
 const MODAL_PDV_ITEM = document.querySelector('#modalPdvItem')
 const BTN_FECHAR_MODAL_PDV_ITEM = document.querySelector('#btnFecharModalPdvItem')
@@ -546,6 +559,10 @@ let timerBuscaPedidosLista = null
 let filtroTipoPedidoPdv = ''
 let filtroStatusPedidoPdv = ''
 let filtroApenasNaoPagosPdv = false
+let filtroModoEncomendasPdv = false
+let filtroSubEscopoEncomendaPdv = 'today'
+let totalEncomendasAtivasKpiPdv = 0
+let pedidoEmEdicaoEraEncomendaPdv = false
 const pedidosSelecionadosLote = new Set()
 let acaoListaEmAndamento = false
 const imprimindoMesaIdsPdv = new Set()
@@ -792,6 +809,10 @@ function montarObjetoRascunhoAtualPdv(existente) {
         delivery_fee: taxa,
         delivery_fee_to_be_arranged: Boolean(taxaEntregaACombinarPdv),
         notes: PDV_OBSERVACOES ? lerTexto(PDV_OBSERVACOES).slice(0, 500) : '',
+        is_preorder: Boolean(PDV_ENCOMENDA && PDV_ENCOMENDA.checked && modalidade !== 'dine_in'),
+        scheduled_date: PDV_ENCOMENDA && PDV_ENCOMENDA.checked && PDV_ENCOMENDA_DATA ? String(PDV_ENCOMENDA_DATA.value || '') : '',
+        scheduled_time: PDV_ENCOMENDA && PDV_ENCOMENDA.checked && PDV_ENCOMENDA_HORA ? String(PDV_ENCOMENDA_HORA.value || '') : '',
+        preorder_note: PDV_ENCOMENDA && PDV_ENCOMENDA.checked && PDV_ENCOMENDA_NOTA ? lerTexto(PDV_ENCOMENDA_NOTA).slice(0, 255) : '',
         discount_type: descontoPagamentoPdv.tipo === 'percent' ? 'percent' : 'amount',
         discount_value: Number(descontoPagamentoPdv.valor || 0),
         items: comandaPdvItens.map((it) => {
@@ -1251,10 +1272,138 @@ function atualizarBadgeStatusComandaPdv(statusTexto) {
     PDV_STATUS_PEDIDO_HEADER.className = texto === 'Novo' ? 'badge-open' : obterClasseStatusPedido(texto)
 }
 
+function obterDataBrtIsoPdv(deltaDias = 0) {
+    const base = new Date(Date.now() + Number(deltaDias || 0) * 24 * 60 * 60 * 1000)
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(base)
+}
+
+function extrairDataHoraBrtDeIsoPdv(valorIso) {
+    if (!valorIso) return { data: '', hora: '' }
+    const dt = new Date(valorIso)
+    if (Number.isNaN(dt.getTime())) return { data: '', hora: '' }
+    const data = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(dt)
+    const hora = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+    }).format(dt)
+    return { data, hora }
+}
+
+function formatarAgendamentoCurtoBrtPdv(valorIso) {
+    if (!valorIso) return ''
+    const dt = new Date(valorIso)
+    if (Number.isNaN(dt.getTime())) return ''
+    const diaMes = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        day: '2-digit',
+        month: '2-digit',
+    }).format(dt)
+    const hora = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+    }).format(dt)
+    return `${diaMes} ${hora}`
+}
+
+function formatarHoraBrtCurtaPdv(valorIso) {
+    if (!valorIso) return ''
+    const dt = new Date(valorIso)
+    if (Number.isNaN(dt.getTime())) return ''
+    return new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+    }).format(dt)
+}
+
+function montarScheduledForBrtIsoPdv() {
+    const dataStr = PDV_ENCOMENDA_DATA ? String(PDV_ENCOMENDA_DATA.value || '').trim() : ''
+    const horaStr = PDV_ENCOMENDA_HORA ? String(PDV_ENCOMENDA_HORA.value || '').trim() : ''
+    if (!dataStr || !horaStr) return null
+    return `${dataStr}T${horaStr}:00-03:00`
+}
+
+function atualizarAtalhosDiaEncomendaPdv() {
+    const valAtual = PDV_ENCOMENDA_DATA ? String(PDV_ENCOMENDA_DATA.value || '').trim() : ''
+    const hoje = obterDataBrtIsoPdv(0)
+    const amanha = obterDataBrtIsoPdv(1)
+    if (BTN_PDV_ENCOMENDA_HOJE) {
+        BTN_PDV_ENCOMENDA_HOJE.classList.toggle('is-active', Boolean(valAtual && valAtual === hoje))
+    }
+    if (BTN_PDV_ENCOMENDA_AMANHA) {
+        BTN_PDV_ENCOMENDA_AMANHA.classList.toggle('is-active', Boolean(valAtual && valAtual === amanha))
+    }
+}
+
+function definirModoEncomendaComandaPdv(ativo, opcoes = {}) {
+    const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
+    const permitir = Boolean(ativo) && modalidade !== 'dine_in'
+    if (PDV_ENCOMENDA) {
+        PDV_ENCOMENDA.checked = permitir
+    }
+    if (BTN_PDV_MODO_AGORA) {
+        BTN_PDV_MODO_AGORA.classList.toggle('is-active', !permitir)
+        BTN_PDV_MODO_AGORA.setAttribute('aria-pressed', !permitir ? 'true' : 'false')
+    }
+    if (BTN_PDV_MODO_ENCOMENDA) {
+        BTN_PDV_MODO_ENCOMENDA.classList.toggle('is-active', permitir)
+        BTN_PDV_MODO_ENCOMENDA.setAttribute('aria-pressed', permitir ? 'true' : 'false')
+    }
+    if (PDV_CAMPOS_ENCOMENDA_BOX) {
+        PDV_CAMPOS_ENCOMENDA_BOX.hidden = !permitir
+    }
+    if (BTN_PDV_SALVAR_ENCOMENDA) {
+        BTN_PDV_SALVAR_ENCOMENDA.hidden = !permitir
+    }
+    if (!permitir && !opcoes.preservarCampos) {
+        if (PDV_ENCOMENDA_DATA) PDV_ENCOMENDA_DATA.value = ''
+        if (PDV_ENCOMENDA_HORA) PDV_ENCOMENDA_HORA.value = ''
+        if (PDV_ENCOMENDA_NOTA) PDV_ENCOMENDA_NOTA.value = ''
+    }
+    atualizarAtalhosDiaEncomendaPdv()
+    atualizarResumoEntregaSidebarPdv()
+    if (!opcoes.silencioso) {
+        sincronizarRascunhoComandaAtualPdv()
+    }
+}
+
+function encomendaDeveEntrarNoKdsPdv(order) {
+    if (!order || !order.is_preorder) return true
+    const st = String(order.status || '')
+    if (st === 'Em preparo' || st === 'Saiu para entrega') return true
+    if (st === 'Pendente' || st === 'Confirmado') {
+        if (!order.scheduled_for) return false
+        const schedMs = new Date(order.scheduled_for).getTime()
+        if (!Number.isFinite(schedMs)) return false
+        return schedMs - Date.now() <= 60 * 60 * 1000
+    }
+    return false
+}
+
 function atualizarResumoEntregaSidebarPdv() {
     const modalidade = PDV_MODALIDADE ? PDV_MODALIDADE.value : 'delivery'
     const taxa = calcularTaxaEntregaComandaPdv()
     const mesa = lerTexto(PDV_MESA)
+    const ehEncomenda = Boolean(PDV_ENCOMENDA && PDV_ENCOMENDA.checked && modalidade !== 'dine_in')
+    const agendamentoIso = ehEncomenda ? montarScheduledForBrtIsoPdv() : null
+    const sufixoEncomenda = ehEncomenda
+        ? (agendamentoIso ? ` · Encomenda ${formatarAgendamentoCurtoBrtPdv(agendamentoIso)}` : ' · Encomenda')
+        : ''
     if (PDV_RESUMO_ENTREGA_PILL) {
         if (modalidade === 'delivery') {
             let textoTaxa = taxaEntregaACombinarPdv ? 'Taxa a combinar' : formatarMoeda(taxa)
@@ -1263,9 +1412,9 @@ function atualizarResumoEntregaSidebarPdv() {
             }
             const bairro = enderecoAtualPdv && enderecoAtualPdv.bairro ? String(enderecoAtualPdv.bairro).trim() : ''
             const localTxt = bairro ? ` (${bairro})` : ''
-            PDV_RESUMO_ENTREGA_PILL.textContent = `Modalidade: Delivery${localTxt} · Frete: ${textoTaxa}`
+            PDV_RESUMO_ENTREGA_PILL.textContent = `Modalidade: Delivery${localTxt} · Frete: ${textoTaxa}${sufixoEncomenda}`
         } else if (modalidade === 'pickup') {
-            PDV_RESUMO_ENTREGA_PILL.textContent = 'Modalidade: Retirada no balcão'
+            PDV_RESUMO_ENTREGA_PILL.textContent = `Modalidade: Retirada no balcão${sufixoEncomenda}`
         } else {
             PDV_RESUMO_ENTREGA_PILL.textContent = `Modalidade: Consumo na mesa (${mesa || '01'})`
         }
@@ -3017,6 +3166,14 @@ function atualizarVisibilidadeModalidadePdv() {
     if (BTN_PDV_SALVAR_MESA_ABERTO) {
         BTN_PDV_SALVAR_MESA_ABERTO.hidden = modalidade !== 'dine_in'
     }
+    if (PDV_BLOCO_ENCOMENDA_SIDEBAR) {
+        PDV_BLOCO_ENCOMENDA_SIDEBAR.hidden = modalidade === 'dine_in'
+    }
+    if (modalidade === 'dine_in') {
+        definirModoEncomendaComandaPdv(false, { silencioso: true })
+    } else if (BTN_PDV_SALVAR_ENCOMENDA) {
+        BTN_PDV_SALVAR_ENCOMENDA.hidden = !(PDV_ENCOMENDA && PDV_ENCOMENDA.checked)
+    }
     if (PDV_BUSCA_CLIENTE) {
         PDV_BUSCA_CLIENTE.placeholder =
             modalidade === 'dine_in'
@@ -3758,8 +3915,11 @@ function resetarComandaPdv() {
         if (PDV_TAXA_INFO) PDV_TAXA_INFO.textContent = ''
         if (PDV_TAXA_MANUAL) PDV_TAXA_MANUAL.value = ''
         if (PDV_TROCO_PARA) PDV_TROCO_PARA.value = ''
-        if (PDV_ENCOMENDA) PDV_ENCOMENDA.checked = false
+        if (PDV_ENCOMENDA_DATA) PDV_ENCOMENDA_DATA.value = ''
+        if (PDV_ENCOMENDA_HORA) PDV_ENCOMENDA_HORA.value = ''
         if (PDV_ENCOMENDA_NOTA) PDV_ENCOMENDA_NOTA.value = ''
+        pedidoEmEdicaoEraEncomendaPdv = false
+        definirModoEncomendaComandaPdv(false, { silencioso: true })
         if (PDV_HORA_INICIO_COMANDA) {
             PDV_HORA_INICIO_COMANDA.textContent = `Iniciado em ${formatarDataHoraBrtPedido(new Date())}`
         }
@@ -3779,6 +3939,7 @@ async function finalizarPedidoPdv(opcoes = {}) {
         enviandoPdv ||
         (BTN_PDV_IMPRIMIR_F9 && BTN_PDV_IMPRIMIR_F9.disabled) ||
         (BTN_PDV_SALVAR_MESA_ABERTO && BTN_PDV_SALVAR_MESA_ABERTO.disabled) ||
+        (BTN_PDV_SALVAR_ENCOMENDA && BTN_PDV_SALVAR_ENCOMENDA.disabled) ||
         (BTN_PDV_PAGAMENTO_FINALIZAR && BTN_PDV_PAGAMENTO_FINALIZAR.disabled) ||
         (BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR && BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR.disabled)
     ) {
@@ -3786,6 +3947,7 @@ async function finalizarPedidoPdv(opcoes = {}) {
     }
     const viaModalPag = Boolean(opcoes && opcoes.viaModalPagamento)
     const manterEmAberto = Boolean(opcoes && opcoes.manterEmAberto)
+    const salvarEncomenda = Boolean(opcoes && opcoes.salvarEncomenda)
     const ticketTypeEscolhido = ['kitchen', 'delivery', 'both'].includes(opcoes && opcoes.ticketType)
         ? opcoes.ticketType
         : 'both'
@@ -3863,6 +4025,7 @@ async function finalizarPedidoPdv(opcoes = {}) {
     const estaEditando = Number.isInteger(pedidoEmEdicaoId) && pedidoEmEdicaoId >= 1
     const permitirSemCliente = Boolean(
         (opcoes && (opcoes.permitirSemCliente || opcoes.imprimir === true)) ||
+            salvarEncomenda ||
             estaEditando ||
             modalidade === 'dine_in' ||
             modalidade === 'pickup'
@@ -3931,19 +4094,19 @@ async function finalizarPedidoPdv(opcoes = {}) {
         )
         return
     }
-    const encomendaAtiva = Boolean(PDV_ENCOMENDA && PDV_ENCOMENDA.checked)
+    const encomendaAtiva = Boolean(PDV_ENCOMENDA && PDV_ENCOMENDA.checked && modalidade !== 'dine_in')
 
     // Pagamento só é considerado realizado quando o caixa conclui pela tela PAGAMENTO (F5)
     const consolidado = viaModalPag && pagamentosPdv.length > 0 ? consolidarPagamentoModalPdv() : null
-    const pagamentoRealizado = Boolean(viaModalPag && consolidado && !manterEmAberto)
+    const pagamentoRealizado = Boolean(viaModalPag && consolidado && !manterEmAberto && !salvarEncomenda)
     const pagamento = pagamentoRealizado ? consolidado.metodoApi : 'Não confirmada'
 
     const corpo = {
         order_type: modalidade,
         payment_method: pagamento,
         status: pagamentoRealizado
-            ? (encomendaAtiva ? (modalidade === 'dine_in' ? 'Em preparo' : 'Pendente') : 'Confirmado')
-            : (encomendaAtiva ? 'Pendente' : 'Em preparo'),
+            ? (encomendaAtiva ? 'Confirmado' : 'Confirmado')
+            : (encomendaAtiva ? 'Confirmado' : 'Em preparo'),
         paid: pagamentoRealizado,
     }
     if (!estaEditando) {
@@ -3957,7 +4120,7 @@ async function finalizarPedidoPdv(opcoes = {}) {
     }
     const somentePreConta = Boolean(opcoes && opcoes.somentePreConta)
     const imprimirCozinhaNovaMesa = Boolean(manterEmAberto && modalidade === 'dine_in' && !estaEditando)
-    if ((opcoes && opcoes.imprimir === true) || somentePreConta || imprimirCozinhaNovaMesa) {
+    if ((opcoes && opcoes.imprimir === true) || somentePreConta || imprimirCozinhaNovaMesa || salvarEncomenda) {
         corpo.skip_auto_print = true
     }
     if (viaModalPag && Array.isArray(pagamentosPdv) && pagamentosPdv.length > 0) {
@@ -4041,13 +4204,17 @@ async function finalizarPedidoPdv(opcoes = {}) {
 
     if (encomendaAtiva) {
         corpo.is_preorder = true
+        corpo.scheduled_for = montarScheduledForBrtIsoPdv()
         const notaEnc = lerTexto(PDV_ENCOMENDA_NOTA)
-        if (notaEnc) corpo.preorder_note = notaEnc
+        corpo.preorder_note = notaEnc || null
+    } else if (estaEditando && pedidoEmEdicaoEraEncomendaPdv) {
+        corpo.is_preorder = false
     }
 
     enviandoPdv = true
     if (BTN_PDV_IMPRIMIR_F9) BTN_PDV_IMPRIMIR_F9.disabled = true
     if (BTN_PDV_SALVAR_MESA_ABERTO) BTN_PDV_SALVAR_MESA_ABERTO.disabled = true
+    if (BTN_PDV_SALVAR_ENCOMENDA) BTN_PDV_SALVAR_ENCOMENDA.disabled = true
     if (BTN_PDV_PAGAMENTO_FINALIZAR) BTN_PDV_PAGAMENTO_FINALIZAR.disabled = true
     if (BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR) BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR.disabled = true
 
@@ -4128,6 +4295,9 @@ async function finalizarPedidoPdv(opcoes = {}) {
         if (vistaRetornoComandaPdv === 'mesas' && (manterEmAberto || viaModalPag)) {
             alternarVistaPdv('mesas')
             mostrarMensagemElemento(MENSAGEM_PDV_MESAS, msgSucesso, 'sucesso')
+        } else if (salvarEncomenda) {
+            alternarVistaPdv('pedidos')
+            mostrarMensagemElemento(MENSAGEM_PDV_PEDIDOS, msgSucesso, 'sucesso')
         } else {
             mostrarMensagemElemento(MENSAGEM_PDV, msgSucesso, 'sucesso')
         }
@@ -4135,6 +4305,7 @@ async function finalizarPedidoPdv(opcoes = {}) {
         enviandoPdv = false
         if (BTN_PDV_IMPRIMIR_F9) BTN_PDV_IMPRIMIR_F9.disabled = false
         if (BTN_PDV_SALVAR_MESA_ABERTO) BTN_PDV_SALVAR_MESA_ABERTO.disabled = false
+        if (BTN_PDV_SALVAR_ENCOMENDA) BTN_PDV_SALVAR_ENCOMENDA.disabled = false
         if (BTN_PDV_PAGAMENTO_FINALIZAR) BTN_PDV_PAGAMENTO_FINALIZAR.disabled = false
         if (BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR) BTN_PDV_PAGAMENTO_FINALIZAR_IMPRIMIR.disabled = false
     }
@@ -5131,6 +5302,21 @@ function calcularSlaPedido(order) {
     if (status === 'Cancelado') {
         return { texto: 'Cancelado', classe: 'sla-badge sla-badge--done' }
     }
+    if (order && order.is_preorder && order.scheduled_for) {
+        const schedMs = new Date(order.scheduled_for).getTime()
+        if (Number.isFinite(schedMs)) {
+            const diffMin = Math.round((schedMs - Date.now()) / 60000)
+            const horaCurta = formatarHoraBrtCurtaPdv(order.scheduled_for)
+            const dataHoraCurta = formatarAgendamentoCurtoBrtPdv(order.scheduled_for)
+            if (diffMin > 60) {
+                return { texto: dataHoraCurta || horaCurta, classe: 'sla-badge sla-badge--scheduled' }
+            }
+            if (diffMin >= 0) {
+                return { texto: `Em ${diffMin} min · ${horaCurta}`, classe: 'sla-badge sla-badge--warn' }
+            }
+            return { texto: `Atrasado ${Math.abs(diffMin)} min · ${horaCurta}`, classe: 'sla-badge sla-badge--late' }
+        }
+    }
     const minutos = calcularMinutosDesde(order && (order.order_date || order.createdAt))
     if (minutos === null) {
         return { texto: '—', classe: 'sla-badge sla-badge--done' }
@@ -5150,8 +5336,28 @@ function atualizarEstadoBotaoFiltroNaoPagosPdv() {
     BTN_PDV_FILTRO_NAO_PAGOS.setAttribute('aria-pressed', filtroApenasNaoPagosPdv ? 'true' : 'false')
 }
 
+function atualizarControlesFiltroEncomendasPdv() {
+    if (BTN_PDV_KPI_ENCOMENDAS) {
+        BTN_PDV_KPI_ENCOMENDAS.classList.toggle('is-active', filtroModoEncomendasPdv)
+        BTN_PDV_KPI_ENCOMENDAS.setAttribute('aria-pressed', filtroModoEncomendasPdv ? 'true' : 'false')
+    }
+    if (PDV_SUBFILTRO_ENCOMENDAS) {
+        PDV_SUBFILTRO_ENCOMENDAS.hidden = !filtroModoEncomendasPdv
+        for (const btn of PDV_SUBFILTRO_ENCOMENDAS.querySelectorAll('[data-preorder-scope]')) {
+            const sc = btn.getAttribute('data-preorder-scope') || ''
+            btn.classList.toggle('is-active', sc === filtroSubEscopoEncomendaPdv)
+        }
+    }
+}
+
 function temFiltroAtivoPedidosPdv() {
-    return Boolean(lerTexto(PDV_PEDIDOS_BUSCA) || filtroTipoPedidoPdv || filtroStatusPedidoPdv || filtroApenasNaoPagosPdv)
+    return Boolean(
+        lerTexto(PDV_PEDIDOS_BUSCA) ||
+            filtroTipoPedidoPdv ||
+            filtroStatusPedidoPdv ||
+            filtroApenasNaoPagosPdv ||
+            filtroModoEncomendasPdv
+    )
 }
 
 function limparTodosFiltrosPedidosPdv() {
@@ -5168,8 +5374,11 @@ function limparTodosFiltrosPedidosPdv() {
     filtroTipoPedidoPdv = ''
     filtroStatusPedidoPdv = ''
     filtroApenasNaoPagosPdv = false
+    filtroModoEncomendasPdv = false
+    filtroSubEscopoEncomendaPdv = 'today'
     paginaPedidosAtual = 1
     atualizarEstadoBotaoFiltroNaoPagosPdv()
+    atualizarControlesFiltroEncomendasPdv()
 
     if (PDV_FILTROS_TIPO) {
         for (const btn of PDV_FILTROS_TIPO.querySelectorAll('.filter-pill')) {
@@ -5217,6 +5426,7 @@ function atualizarIndicadoresOperacionaisPedidosPdv() {
     if (PDV_KPI_EM_ANDAMENTO) PDV_KPI_EM_ANDAMENTO.textContent = String(emAndamento)
     if (PDV_KPI_A_PAGAR) PDV_KPI_A_PAGAR.textContent = String(aPagar)
     if (PDV_KPI_EM_ROTA) PDV_KPI_EM_ROTA.textContent = String(emRota)
+    if (PDV_KPI_ENCOMENDAS) PDV_KPI_ENCOMENDAS.textContent = String(totalEncomendasAtivasKpiPdv)
     if (PDV_KPI_FATURAMENTO) PDV_KPI_FATURAMENTO.textContent = formatarMoeda(faturamentoAtivo)
 
     if (PDV_NAV_BADGE_PEDIDOS) {
@@ -5342,8 +5552,23 @@ function renderizarTabelaPedidosDoDia() {
         const boxVazio = document.createElement('div')
         boxVazio.className = 'pdv-empty-state'
         boxVazio.appendChild(
-            criarTexto('p', 'Nenhum pedido encontrado para os filtros selecionados.', 'pdv-empty-state__text')
+            criarTexto(
+                'p',
+                filtroModoEncomendasPdv
+                    ? 'Nenhuma encomenda encontrada para este período.'
+                    : 'Nenhum pedido encontrado para os filtros selecionados.',
+                'pdv-empty-state__text'
+            )
         )
+        if (filtroModoEncomendasPdv) {
+            const btnNovaEnc = criarTexto('button', '+ Nova Encomenda', 'btn-primary-solid')
+            btnNovaEnc.type = 'button'
+            btnNovaEnc.addEventListener('click', () => {
+                abrirNovaComandaPdv({ orderType: 'delivery', origem: 'pedidos' })
+                definirModoEncomendaComandaPdv(true)
+            })
+            boxVazio.appendChild(btnNovaEnc)
+        }
         if (temFiltroAtivoPedidosPdv()) {
             const btnLimpar = criarTexto('button', 'Limpar filtros', 'btn-secondary-solid btn-limpar-filtros-pdv')
             btnLimpar.type = 'button'
@@ -5430,7 +5655,13 @@ function renderizarTabelaPedidosDoDia() {
         const origInfo = traduzirOrigemPedido(order.origin)
         tdOrigem.appendChild(criarTexto('span', origInfo.texto, origInfo.classe))
 
-        const tdTipo = criarTexto('td', traduzirTipoPedidoPdv(order.order_type))
+        const tdTipo = document.createElement('td')
+        tdTipo.appendChild(criarTexto('div', traduzirTipoPedidoPdv(order.order_type)))
+        if (order.is_preorder) {
+            const horarioEnc = formatarAgendamentoCurtoBrtPdv(order.scheduled_for)
+            const textoBadgeEnc = horarioEnc ? `ENCOMENDA · ${horarioEnc}` : 'ENCOMENDA · Sem data'
+            tdTipo.appendChild(criarTexto('span', textoBadgeEnc, 'pdv-preorder-badge order-money'))
+        }
 
         const tdStatus = document.createElement('td')
         const statusTexto = String(order.status || 'Em preparo')
@@ -5448,14 +5679,19 @@ function renderizarTabelaPedidosDoDia() {
         const acoesWrap = document.createElement('div')
         acoesWrap.className = 'pdv-row-actions'
         if (!ehRascunho && order.status !== 'Cancelado' && order.status !== 'Entregue') {
-            const labelAv =
-                order.status === 'Pendente' || order.status === 'Confirmado'
-                    ? 'Iniciar'
-                    : order.status === 'Em preparo'
-                      ? (order.order_type === 'delivery' ? 'Despachar' : 'Pronto')
-                      : 'Entregue'
+            let labelAv = 'Entregue'
+            if (order.is_preorder && order.status === 'Pendente') {
+                labelAv = 'Confirmar'
+            } else if (order.is_preorder && order.status === 'Confirmado') {
+                labelAv = 'Enviar p/ Preparo'
+            } else if (order.status === 'Pendente' || order.status === 'Confirmado') {
+                labelAv = 'Iniciar'
+            } else if (order.status === 'Em preparo') {
+                labelAv = order.order_type === 'delivery' ? 'Despachar' : 'Pronto'
+            }
             const btnAv = criarTexto('button', labelAv, 'btn-row-quick btn-row-quick--primary btn-row-avancar')
             btnAv.type = 'button'
+            btnAv.setAttribute('data-acao-status', String(order.status || ''))
             btnAv.addEventListener('click', (evento) => {
                 if (evento && typeof evento.stopPropagation === 'function') evento.stopPropagation()
                 avancarStatusPedidoListaRapidoPdv(order)
@@ -5665,28 +5901,52 @@ async function carregarPedidosDoDia() {
     const busca = lerTexto(PDV_PEDIDOS_BUSCA)
     if (busca) params.set('search', busca)
 
-    const periodo = PDV_PERIODO_SELECT ? PDV_PERIODO_SELECT.value : 'today'
-    if (periodo === 'hours') {
-        const hrs = Math.min(Math.max(Number(PDV_HORAS_INPUT ? PDV_HORAS_INPUT.value : 6) || 6, 1), 72)
-        params.set('hours', String(hrs))
-        if (PDV_PEDIDOS_PERIODO_BADGE) PDV_PEDIDOS_PERIODO_BADGE.textContent = `Últimas ${hrs}h`
-    } else if (periodo === 'date') {
-        const dt = lerTexto(PDV_DATA_INPUT)
-        if (dt) {
-            params.set('date', dt)
-            if (PDV_PEDIDOS_PERIODO_BADGE) PDV_PEDIDOS_PERIODO_BADGE.textContent = dt
+    if (filtroModoEncomendasPdv) {
+        params.set('is_preorder', 'true')
+        params.set('preorder_scope', filtroSubEscopoEncomendaPdv || 'today')
+        const rotulosEscopo = {
+            today: 'Encomendas · De Hoje',
+            upcoming: 'Encomendas · Próximas',
+            active: 'Encomendas · Todas Ativas',
+        }
+        if (PDV_PEDIDOS_PERIODO_BADGE) {
+            PDV_PEDIDOS_PERIODO_BADGE.textContent = rotulosEscopo[filtroSubEscopoEncomendaPdv] || 'Encomendas'
         }
     } else {
-        params.set('scope', 'today')
-        if (PDV_PEDIDOS_PERIODO_BADGE) PDV_PEDIDOS_PERIODO_BADGE.textContent = 'Hoje'
+        const periodo = PDV_PERIODO_SELECT ? PDV_PERIODO_SELECT.value : 'today'
+        if (periodo === 'hours') {
+            const hrs = Math.min(Math.max(Number(PDV_HORAS_INPUT ? PDV_HORAS_INPUT.value : 6) || 6, 1), 72)
+            params.set('hours', String(hrs))
+            if (PDV_PEDIDOS_PERIODO_BADGE) PDV_PEDIDOS_PERIODO_BADGE.textContent = `Últimas ${hrs}h`
+        } else if (periodo === 'date') {
+            const dt = lerTexto(PDV_DATA_INPUT)
+            if (dt) {
+                params.set('date', dt)
+                if (PDV_PEDIDOS_PERIODO_BADGE) PDV_PEDIDOS_PERIODO_BADGE.textContent = dt
+            }
+        } else {
+            params.set('scope', 'today')
+            if (PDV_PEDIDOS_PERIODO_BADGE) PDV_PEDIDOS_PERIODO_BADGE.textContent = 'Hoje'
+        }
     }
+    atualizarControlesFiltroEncomendasPdv()
 
-    const res = await requisicaoApi(`/pedidos?${params.toString()}`, { method: 'GET', comAuth: true })
+    const jaCarregandoTodasEncomendas = filtroModoEncomendasPdv && filtroSubEscopoEncomendaPdv === 'active' && !busca
+    const promLista = requisicaoApi(`/pedidos?${params.toString()}`, { method: 'GET', comAuth: true })
+    const promKpiEnc = jaCarregandoTodasEncomendas
+        ? Promise.resolve(null)
+        : requisicaoApi('/pedidos?is_preorder=true&preorder_scope=active', { method: 'GET', comAuth: true })
+    const [res, resKpiEnc] = await Promise.all([promLista, promKpiEnc])
     if (!res.ok) {
         mostrarMensagemElemento(MENSAGEM_PDV_PEDIDOS, res.erro || 'Não foi possível carregar os pedidos.', 'erro')
         return
     }
     pedidosListaCache = extrairLista(res.dados)
+    if (jaCarregandoTodasEncomendas) {
+        totalEncomendasAtivasKpiPdv = pedidosListaCache.length
+    } else if (resKpiEnc && resKpiEnc.ok) {
+        totalEncomendasAtivasKpiPdv = extrairLista(resKpiEnc.dados).length
+    }
     renderizarTabelaPedidosDoDia()
     if (vistaAtualPdv === 'kds') {
         renderizarKdsPdv()
@@ -5802,6 +6062,16 @@ async function abrirEditarPedidoPorId(orderId, origem = 'pedidos', opcoes = {}) 
         }
         if (PDV_OBSERVACOES) {
             PDV_OBSERVACOES.value = order.notes || ''
+        }
+        pedidoEmEdicaoEraEncomendaPdv = Boolean(order.is_preorder)
+        if (order.is_preorder && order.order_type !== 'dine_in') {
+            const { data: dataEnc, hora: horaEnc } = extrairDataHoraBrtDeIsoPdv(order.scheduled_for)
+            if (PDV_ENCOMENDA_DATA) PDV_ENCOMENDA_DATA.value = dataEnc
+            if (PDV_ENCOMENDA_HORA) PDV_ENCOMENDA_HORA.value = horaEnc
+            if (PDV_ENCOMENDA_NOTA) PDV_ENCOMENDA_NOTA.value = String(order.preorder_note || '')
+            definirModoEncomendaComandaPdv(true, { silencioso: true, preservarCampos: true })
+        } else {
+            definirModoEncomendaComandaPdv(false, { silencioso: true })
         }
         const descontoSalvo = Number(order.discount_amount || 0)
         descontoEditadoOriginalPdv = descontoSalvo > 0 ? descontoSalvo : 0
@@ -5948,6 +6218,14 @@ function abrirRascunhoPorId(draftId) {
                     : '01'
         }
         if (PDV_OBSERVACOES) PDV_OBSERVACOES.value = String(rasc.notes || '')
+        if (rasc.is_preorder && mod !== 'dine_in') {
+            if (PDV_ENCOMENDA_DATA) PDV_ENCOMENDA_DATA.value = String(rasc.scheduled_date || '')
+            if (PDV_ENCOMENDA_HORA) PDV_ENCOMENDA_HORA.value = String(rasc.scheduled_time || '')
+            if (PDV_ENCOMENDA_NOTA) PDV_ENCOMENDA_NOTA.value = String(rasc.preorder_note || '')
+            definirModoEncomendaComandaPdv(true, { silencioso: true, preservarCampos: true })
+        } else {
+            definirModoEncomendaComandaPdv(false, { silencioso: true })
+        }
         descontoPagamentoPdv = {
             tipo: rasc.discount_type === 'percent' ? 'percent' : 'amount',
             valor: Number(rasc.discount_value || 0),
@@ -8160,11 +8438,12 @@ function renderizarKdsPdv() {
 
     const termoBusca = normalizarTextoPdv(kdsBuscaTermoPdv)
 
-    // Somente pedidos reais (exclui rascunhos locais, Entregue e Cancelado)
+    // Somente pedidos reais (exclui rascunhos locais, Entregue, Cancelado e encomendas fora da janela de 60 min)
     const ativos = (Array.isArray(pedidosListaCache) ? pedidosListaCache : []).filter((o) => {
         if (!o || o.is_draft) return false
         const st = String(o.status || '')
         if (st === 'Entregue' || st === 'Cancelado') return false
+        if (!encomendaDeveEntrarNoKdsPdv(o)) return false
         if (kdsFiltroTipoPdv) {
             const tipo = String(o.order_type || 'delivery')
             if (tipo !== kdsFiltroTipoPdv) return false
@@ -9227,6 +9506,91 @@ if (BTN_PDV_KPI_EM_ANDAMENTO) {
 if (BTN_PDV_KPI_EM_ROTA) {
     BTN_PDV_KPI_EM_ROTA.addEventListener('click', () => alternarFiltroStatusPorKpiPdv('Saiu para entrega'))
 }
+if (BTN_PDV_KPI_ENCOMENDAS) {
+    BTN_PDV_KPI_ENCOMENDAS.addEventListener('click', () => {
+        filtroModoEncomendasPdv = !filtroModoEncomendasPdv
+        if (filtroModoEncomendasPdv && !filtroSubEscopoEncomendaPdv) {
+            filtroSubEscopoEncomendaPdv = 'today'
+        }
+        paginaPedidosAtual = 1
+        atualizarControlesFiltroEncomendasPdv()
+        carregarPedidosDoDia()
+    })
+}
+if (PDV_SUBFILTRO_ENCOMENDAS) {
+    for (const btn of PDV_SUBFILTRO_ENCOMENDAS.querySelectorAll('[data-preorder-scope]')) {
+        btn.addEventListener('click', () => {
+            const escopo = btn.getAttribute('data-preorder-scope') || 'today'
+            filtroModoEncomendasPdv = true
+            filtroSubEscopoEncomendaPdv = escopo
+            paginaPedidosAtual = 1
+            atualizarControlesFiltroEncomendasPdv()
+            carregarPedidosDoDia()
+        })
+    }
+}
+if (PDV_PERIODO_SELECT) {
+    PDV_PERIODO_SELECT.addEventListener('change', () => {
+        if (filtroModoEncomendasPdv) {
+            filtroModoEncomendasPdv = false
+            atualizarControlesFiltroEncomendasPdv()
+        }
+    })
+}
+if (BTN_PDV_MODO_AGORA) {
+    BTN_PDV_MODO_AGORA.addEventListener('click', () => definirModoEncomendaComandaPdv(false))
+}
+if (BTN_PDV_MODO_ENCOMENDA) {
+    BTN_PDV_MODO_ENCOMENDA.addEventListener('click', () => definirModoEncomendaComandaPdv(true))
+}
+if (BTN_PDV_ENCOMENDA_HOJE) {
+    BTN_PDV_ENCOMENDA_HOJE.addEventListener('click', () => {
+        if (PDV_ENCOMENDA_DATA) PDV_ENCOMENDA_DATA.value = obterDataBrtIsoPdv(0)
+        atualizarAtalhosDiaEncomendaPdv()
+        atualizarResumoEntregaSidebarPdv()
+        sincronizarRascunhoComandaAtualPdv()
+    })
+}
+if (BTN_PDV_ENCOMENDA_AMANHA) {
+    BTN_PDV_ENCOMENDA_AMANHA.addEventListener('click', () => {
+        if (PDV_ENCOMENDA_DATA) PDV_ENCOMENDA_DATA.value = obterDataBrtIsoPdv(1)
+        atualizarAtalhosDiaEncomendaPdv()
+        atualizarResumoEntregaSidebarPdv()
+        sincronizarRascunhoComandaAtualPdv()
+    })
+}
+if (PDV_ENCOMENDA_DATA) {
+    PDV_ENCOMENDA_DATA.addEventListener('input', () => {
+        atualizarAtalhosDiaEncomendaPdv()
+        atualizarResumoEntregaSidebarPdv()
+        sincronizarRascunhoComandaAtualPdv()
+    })
+    PDV_ENCOMENDA_DATA.addEventListener('change', () => {
+        atualizarAtalhosDiaEncomendaPdv()
+        atualizarResumoEntregaSidebarPdv()
+        sincronizarRascunhoComandaAtualPdv()
+    })
+}
+if (PDV_ENCOMENDA_HORA) {
+    PDV_ENCOMENDA_HORA.addEventListener('input', () => {
+        atualizarResumoEntregaSidebarPdv()
+        sincronizarRascunhoComandaAtualPdv()
+    })
+    PDV_ENCOMENDA_HORA.addEventListener('change', () => {
+        atualizarResumoEntregaSidebarPdv()
+        sincronizarRascunhoComandaAtualPdv()
+    })
+}
+if (PDV_ENCOMENDA_NOTA) {
+    PDV_ENCOMENDA_NOTA.addEventListener('input', () => {
+        sincronizarRascunhoComandaAtualPdv()
+    })
+}
+if (BTN_PDV_SALVAR_ENCOMENDA) {
+    BTN_PDV_SALVAR_ENCOMENDA.addEventListener('click', () => {
+        finalizarPedidoPdv({ viaModalPagamento: false, salvarEncomenda: true, imprimir: false })
+    })
+}
 
 function adicionarItemRapidoComandaPdv(origemTipo, item) {
     if (!item || pedidoPdvBloqueado) return
@@ -9320,6 +9684,23 @@ function abrirDrawerPedidoPdv(order) {
         PDV_DRAWER_STATUS_BADGE.textContent = st
         PDV_DRAWER_STATUS_BADGE.className = obterClasseStatusPedido(st)
     }
+    if (PDV_DRAWER_ENCOMENDA) {
+        if (order.is_preorder) {
+            PDV_DRAWER_ENCOMENDA.replaceChildren()
+            const horarioEnc = formatarAgendamentoCurtoBrtPdv(order.scheduled_for)
+            const tituloEnc = horarioEnc
+                ? `Encomenda agendada · ${horarioEnc}`
+                : 'Encomenda · Horário não definido'
+            PDV_DRAWER_ENCOMENDA.appendChild(criarTexto('strong', tituloEnc, 'order-money'))
+            if (order.preorder_note && String(order.preorder_note).trim()) {
+                PDV_DRAWER_ENCOMENDA.appendChild(criarTexto('span', String(order.preorder_note).trim()))
+            }
+            PDV_DRAWER_ENCOMENDA.hidden = false
+        } else {
+            PDV_DRAWER_ENCOMENDA.replaceChildren()
+            PDV_DRAWER_ENCOMENDA.hidden = true
+        }
+    }
     if (PDV_DRAWER_CLIENTE) {
         const nome = (order.Customer && order.Customer.name) || `Cliente #${order.customer_id || '-'}`
         const fone = (order.Customer && order.Customer.phone) || 'Sem telefone'
@@ -9383,12 +9764,18 @@ function abrirDrawerPedidoPdv(order) {
             BTN_PDV_DRAWER_AVANCAR.hidden = true
         } else {
             BTN_PDV_DRAWER_AVANCAR.hidden = false
-            BTN_PDV_DRAWER_AVANCAR.textContent =
-                order.status === 'Pendente' || order.status === 'Confirmado'
-                    ? 'Iniciar preparo'
-                    : order.status === 'Em preparo'
-                      ? (order.order_type === 'delivery' ? 'Despachar' : 'Pronto / Entregar')
-                      : 'Confirmar entrega'
+            if (order.is_preorder && order.status === 'Pendente') {
+                BTN_PDV_DRAWER_AVANCAR.textContent = 'Confirmar'
+            } else if (order.is_preorder && order.status === 'Confirmado') {
+                BTN_PDV_DRAWER_AVANCAR.textContent = 'Enviar p/ Preparo'
+            } else {
+                BTN_PDV_DRAWER_AVANCAR.textContent =
+                    order.status === 'Pendente' || order.status === 'Confirmado'
+                        ? 'Iniciar preparo'
+                        : order.status === 'Em preparo'
+                          ? (order.order_type === 'delivery' ? 'Despachar' : 'Pronto / Entregar')
+                          : 'Confirmar entrega'
+            }
         }
     }
     if (BTN_PDV_DRAWER_COBRAR) {
@@ -9402,7 +9789,28 @@ async function avancarStatusPedidoListaRapidoPdv(order) {
     if (!order || !order.id) return
     const st = String(order.status || '')
     let res = null
-    if (st === 'Pendente' || st === 'Confirmado') {
+    if (order.is_preorder && st === 'Pendente') {
+        if (!order.scheduled_for) {
+            await abrirEditarPedidoPorId(order.id, 'pedidos')
+            mostrarMensagemElemento(
+                MENSAGEM_PDV,
+                'Defina a data e o horário da encomenda e clique em Salvar Encomenda para confirmar.',
+                null
+            )
+            return
+        }
+        res = await requisicaoApi(`/pedidos/${order.id}`, {
+            method: 'PUT',
+            comAuth: true,
+            body: { status: 'Confirmado' },
+        })
+    } else if (order.is_preorder && st === 'Confirmado') {
+        res = await requisicaoApi(`/pedidos/${order.id}`, {
+            method: 'PUT',
+            comAuth: true,
+            body: { status: 'Em preparo', skip_auto_print: Boolean(order.kitchen_printed_at) },
+        })
+    } else if (st === 'Pendente' || st === 'Confirmado') {
         res = await requisicaoApi(`/pedidos/${order.id}`, {
             method: 'PUT',
             comAuth: true,

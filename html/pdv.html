@@ -236,6 +236,10 @@
                         <span class="pdv-kpi-card__label">Em rota · filtrar</span>
                         <strong id="pdvKpiEmRota" class="pdv-kpi-card__value order-money">0</strong>
                     </button>
+                    <button type="button" id="btnPdvKpiEncomendas" class="pdv-kpi-card pdv-kpi-card--action" aria-pressed="false" title="Filtrar encomendas agendadas">
+                        <span class="pdv-kpi-card__label">Encomendas · filtrar</span>
+                        <strong id="pdvKpiEncomendas" class="pdv-kpi-card__value order-money">0</strong>
+                    </button>
                     <div class="pdv-kpi-card pdv-kpi-card--highlight">
                         <span class="pdv-kpi-card__label">Faturamento ativo</span>
                         <strong id="pdvKpiFaturamento" class="pdv-kpi-card__value order-money">R$ 0,00</strong>
@@ -258,6 +262,13 @@
                         <button type="button" class="filter-pill" data-status="Entregue">Entregue</button>
                         <button type="button" class="filter-pill" data-status="Cancelado">Cancelado</button>
                     </div>
+                </div>
+
+                <div id="pdvSubfiltroEncomendas" class="pdv-preorder-subfilter" role="group" aria-label="Filtrar período das encomendas" hidden>
+                    <span class="pdv-preorder-subfilter__label">Encomendas:</span>
+                    <button type="button" class="filter-pill is-active" data-preorder-scope="today">De Hoje</button>
+                    <button type="button" class="filter-pill" data-preorder-scope="upcoming">Próximas</button>
+                    <button type="button" class="filter-pill" data-preorder-scope="active">Todas Ativas</button>
                 </div>
 
                 <p id="mensagemPdvPedidos" class="pdv-msg pdv-msg--padded" role="alert" aria-live="polite"></p>
@@ -295,6 +306,7 @@
                             <button type="button" id="btnFecharPdvDrawer" class="dialog-close" aria-label="Fechar detalhes do pedido">&times;</button>
                         </div>
                         <div class="pdv-order-drawer__body">
+                            <div id="pdvDrawerEncomenda" class="pdv-drawer__preorder" hidden></div>
                             <p id="pdvDrawerCliente" class="pdv-drawer__meta"></p>
                             <p id="pdvDrawerEndereco" class="pdv-drawer__meta"></p>
                             <div id="pdvDrawerMotoboyBox" class="pdv-drawer__field" hidden>
@@ -753,6 +765,35 @@
                         <input type="text" id="pdvMesa" maxlength="20" value="01" placeholder="Ex: 04">
                     </div>
 
+                    <div id="pdvBlocoEncomendaSidebar" class="sidebar-field sidebar-preorder-box">
+                        <span class="sidebar-field__label">Agendamento</span>
+                        <div class="pdv-segmented" role="group" aria-label="Definir se o pedido é para agora ou encomenda">
+                            <button type="button" id="btnPdvModoAgora" class="pdv-segmented__btn is-active" aria-pressed="true">Para agora</button>
+                            <button type="button" id="btnPdvModoEncomenda" class="pdv-segmented__btn" aria-pressed="false">Encomenda</button>
+                        </div>
+                        <input type="checkbox" id="pdvEncomenda" hidden>
+                        <div id="pdvCamposEncomendaBox" class="sidebar-preorder-fields" hidden>
+                            <div class="preorder-day-shortcuts" role="group" aria-label="Atalhos rápidos de data da encomenda">
+                                <button type="button" id="btnPdvEncomendaHoje" class="btn-preorder-day">Hoje</button>
+                                <button type="button" id="btnPdvEncomendaAmanha" class="btn-preorder-day">Amanhã</button>
+                            </div>
+                            <div class="preorder-datetime-grid">
+                                <label class="preorder-sub-field">
+                                    <span>Data</span>
+                                    <input type="date" id="pdvEncomendaData" aria-label="Data da encomenda">
+                                </label>
+                                <label class="preorder-sub-field">
+                                    <span>Horário</span>
+                                    <input type="time" id="pdvEncomendaHora" aria-label="Horário da encomenda">
+                                </label>
+                            </div>
+                            <label class="preorder-sub-field">
+                                <span>Recado (opcional)</span>
+                                <input type="text" id="pdvEncomendaNota" maxlength="255" placeholder="Ex: festa, entregar na portaria" aria-label="Recado da encomenda">
+                            </label>
+                        </div>
+                    </div>
+
                     <div id="pdvBlocoClienteSidebar" class="sidebar-field sidebar-client-box">
                         <div id="pdvBuscaClienteBox" class="sidebar-client-search">
                             <div class="sidebar-field__header">
@@ -912,6 +953,7 @@
                     </button>
                 </div>
                 <button type="button" id="btnPdvSalvarMesaAberto" class="btn-secondary-solid" hidden>Salvar na Mesa (Em aberto)</button>
+                <button type="button" id="btnPdvSalvarEncomenda" class="btn-secondary-solid btn-save-preorder" hidden>Salvar Encomenda</button>
                 <button type="button" id="btnPdvAbrirPagamento" class="btn-payment">
                     <svg class="icon-22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                         <rect x="2" y="6" width="20" height="12" rx="1" />
@@ -1094,10 +1136,10 @@
             </form>
         </dialog>
 
-        <!-- MODAL MAIS OPÇÕES (F12): TAXA MANUAL, TROCO, ENCOMENDA E EXCLUSÃO -->
+        <!-- MODAL MAIS OPÇÕES (F12): TAXA MANUAL, TROCO E EXCLUSÃO -->
         <dialog id="modalPdvOpcoes" class="pdv-dialog" aria-labelledby="tituloModalPdvOpcoes">
             <div class="dialog-topbar">
-                <span id="tituloModalPdvOpcoes">Mais Opções (F12) · Taxa, Encomenda e Pedido</span>
+                <span id="tituloModalPdvOpcoes">Mais Opções (F12) · Taxa, Troco e Pedido</span>
                 <button type="button" id="btnFecharModalPdvOpcoes" class="dialog-close" aria-label="Fechar opções do pedido">&times;</button>
             </div>
             <div class="dialog-card-body">
@@ -1110,17 +1152,6 @@
                     <label class="field-col">
                         Troco para (opcional)
                         <input type="text" id="pdvTrocoPara" inputmode="decimal" placeholder="Ex: 100,00">
-                    </label>
-                </div>
-
-                <div class="form-grid-2">
-                    <label class="order-check-inline">
-                        <input type="checkbox" id="pdvEncomenda">
-                        <span>Registrar como encomenda agendada</span>
-                    </label>
-                    <label class="field-col">
-                        Observação / Horário da encomenda
-                        <input type="text" id="pdvEncomendaNota" maxlength="200" placeholder="Ex: Retirar às 19h30">
                     </label>
                 </div>
 

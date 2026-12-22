@@ -5309,7 +5309,217 @@ html[data-theme="light"] .pdv-order-drawer {
     border-left-color: #d6cbb6;
 }
 
+/* ENCOMENDAS NO PDV (COMANDA INLINE, FILTRO DE PEDIDOS, SLA E DRAWER) */
+.pdv-kpi-strip {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.sidebar-preorder-box {
+    gap: 8px;
+}
+
+.sidebar-preorder-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-gold);
+}
+
+.sidebar-preorder-fields[hidden] {
+    display: none;
+}
+
+.preorder-day-shortcuts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.btn-preorder-day {
+    padding: 5px 8px;
+    border: 1px solid var(--border-input);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-surface-elevated);
+    color: var(--text-primary);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.btn-preorder-day:hover {
+    border-color: var(--shima-gold);
+}
+
+.btn-preorder-day.is-active {
+    background: var(--shima-gold-gradient);
+    border-color: var(--shima-gold-deep);
+    color: var(--text-on-gold);
+    font-weight: 700;
+}
+
+.preorder-datetime-grid {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 6px;
+}
+
+.preorder-sub-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.preorder-sub-field input {
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--border-input);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: var(--text-xs);
+}
+
+.btn-save-preorder {
+    border-color: var(--shima-gold-deep);
+    color: var(--shima-gold-soft);
+}
+
+.btn-save-preorder:hover:not(:disabled) {
+    border-color: var(--shima-gold);
+}
+
+.pdv-preorder-subfilter {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 14px;
+    background-color: var(--bg-subtle);
+    border-bottom: 1px solid var(--border-light);
+}
+
+.pdv-preorder-subfilter[hidden] {
+    display: none;
+}
+
+.pdv-preorder-subfilter__label {
+    font-size: var(--text-xs);
+    font-weight: 700;
+    color: var(--shima-gold-soft);
+    margin-right: 4px;
+}
+
+.pdv-preorder-badge {
+    display: inline-block;
+    margin-top: 3px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    background-color: rgba(201, 164, 99, 0.18);
+    border: 1px solid var(--shima-gold);
+    color: #f3e0b5;
+    white-space: nowrap;
+}
+
+.sla-badge--scheduled {
+    background-color: rgba(148, 163, 184, 0.16);
+    border: 1px solid rgba(201, 164, 99, 0.45);
+    color: #e2e8f0;
+}
+
+.pdv-drawer__preorder {
+    padding: 9px 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--shima-gold-deep);
+    border-left: 3px solid var(--shima-gold);
+    background-color: rgba(201, 164, 99, 0.12);
+    color: #f7f5ec;
+    font-size: var(--text-xs);
+    line-height: 1.45;
+}
+
+.pdv-drawer__preorder[hidden] {
+    display: none;
+}
+
+.pdv-drawer__preorder strong {
+    display: block;
+    color: var(--shima-gold-soft);
+    margin-bottom: 2px;
+}
+
+html[data-theme="light"] .sidebar-preorder-fields {
+    background-color: #f9f6ee;
+    border-color: #c7b184;
+}
+
+html[data-theme="light"] .btn-preorder-day {
+    background-color: #ffffff;
+    border-color: #c7bca7;
+    color: #1b1b20;
+}
+
+html[data-theme="light"] .preorder-sub-field {
+    color: #4a453c;
+}
+
+html[data-theme="light"] .preorder-sub-field input {
+    background-color: #ffffff;
+    border-color: #c7bca7;
+    color: #1b1b20;
+}
+
+html[data-theme="light"] .btn-save-preorder {
+    border-color: #8a6427;
+    color: #5c4014;
+}
+
+html[data-theme="light"] .pdv-preorder-subfilter {
+    background-color: #f6f2e8;
+    border-bottom-color: #d6cbb6;
+}
+
+html[data-theme="light"] .pdv-preorder-subfilter__label {
+    color: #5c4014;
+}
+
+html[data-theme="light"] .pdv-preorder-badge {
+    background-color: #f5ead2;
+    border-color: #8a6427;
+    color: #5c4014;
+}
+
+html[data-theme="light"] .sla-badge--scheduled {
+    background-color: #eef2f6;
+    border-color: #94a3b8;
+    color: #1e293b;
+}
+
+html[data-theme="light"] .pdv-drawer__preorder {
+    background-color: #fbf5e6;
+    border-color: #c7b184;
+    border-left-color: #8a6427;
+    color: #1b1b20;
+}
+
+html[data-theme="light"] .pdv-drawer__preorder strong {
+    color: #5c4014;
+}
+
 @media (max-width: 1180px) {
+    .pdv-kpi-strip {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
     .pdv-order-drawer {
         width: 300px;
     }

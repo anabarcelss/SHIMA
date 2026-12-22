@@ -722,33 +722,39 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
     }
 
     const realFetch = globalThis.fetch
+    let activeFetches = 0
     async function wrappedFetch(url, init = {}) {
-        const urlStr = String(url)
-        const jsHeaders = { ...(init.headers || {}) }
-        const transportHeaders = { ...jsHeaders }
+        activeFetches += 1
+        try {
+            const urlStr = String(url)
+            const jsHeaders = { ...(init.headers || {}) }
+            const transportHeaders = { ...jsHeaders }
 
-        // Registra os headers exatamente como o JS passou ao fetch (Cookie é anexado só no transporte, como no navegador)
-        fetchCalls.push({ url: urlStr, init: { ...init, headers: jsHeaders } })
+            // Registra os headers exatamente como o JS passou ao fetch (Cookie é anexado só no transporte, como no navegador)
+            fetchCalls.push({ url: urlStr, init: { ...init, headers: jsHeaders } })
 
-        if (!urlStr.startsWith('https://viacep.com.br/') && init.credentials === 'include' && cookieJar.size > 0) {
-            const cookiePairs = Array.from(cookieJar.entries()).map(([k, v]) => `${k}=${v}`)
-            transportHeaders.Cookie = cookiePairs.join('; ')
+            if (!urlStr.startsWith('https://viacep.com.br/') && init.credentials === 'include' && cookieJar.size > 0) {
+                const cookiePairs = Array.from(cookieJar.entries()).map(([k, v]) => `${k}=${v}`)
+                transportHeaders.Cookie = cookiePairs.join('; ')
+            }
+
+            const fetchInit = { ...init, headers: transportHeaders }
+
+            if (options.viaCepHandler && urlStr.startsWith('https://viacep.com.br/')) {
+                return await options.viaCepHandler(urlStr, fetchInit)
+            }
+
+            const isLocalHttp = urlStr.startsWith('http://127.0.0.1:') || urlStr.startsWith('http://localhost:')
+            const response = isLocalHttp
+                ? await fastLocalHttpFetch(urlStr, fetchInit, realFetch)
+                : await realFetch(urlStr, fetchInit)
+            if (response && response.headers && typeof response.headers.getSetCookie === 'function') {
+                atualizarCookieJar(cookieJar, response.headers.getSetCookie())
+            }
+            return response
+        } finally {
+            activeFetches = Math.max(0, activeFetches - 1)
         }
-
-        const fetchInit = { ...init, headers: transportHeaders }
-
-        if (options.viaCepHandler && urlStr.startsWith('https://viacep.com.br/')) {
-            return options.viaCepHandler(urlStr, fetchInit)
-        }
-
-        const isLocalHttp = urlStr.startsWith('http://127.0.0.1:') || urlStr.startsWith('http://localhost:')
-        const response = isLocalHttp
-            ? await fastLocalHttpFetch(urlStr, fetchInit, realFetch)
-            : await realFetch(urlStr, fetchInit)
-        if (response && response.headers && typeof response.headers.getSetCookie === 'function') {
-            atualizarCookieJar(cookieJar, response.headers.getSetCookie())
-        }
-        return response
     }
 
     const safeSetTimeout = (fn, ms, ...args) => {
@@ -965,8 +971,19 @@ function loadHtmlPage(relativeHtmlPath, options = {}) {
     }
 
     async function flushAsync(delayMs = 25) {
-        const effectiveDelay = process.platform === 'win32' && delayMs <= 65 ? delayMs + 30 : delayMs
+        const effectiveDelay = process.platform === 'win32' ? delayMs + 35 : delayMs
         await new Promise((resolve) => setTimeout(resolve, effectiveDelay))
+        if (delayMs >= 65 && activeFetches > 0) {
+            const deadline = Date.now() + Math.max(effectiveDelay * 4, 450)
+            while (Date.now() < deadline) {
+                if (activeFetches === 0) {
+                    await new Promise((resolve) => setTimeout(resolve, 10))
+                    if (activeFetches === 0) break
+                } else {
+                    await new Promise((resolve) => setTimeout(resolve, 10))
+                }
+            }
+        }
     }
 
     async function waitFor(predicate, { timeoutMs = 2500, intervalMs = 25 } = {}) {

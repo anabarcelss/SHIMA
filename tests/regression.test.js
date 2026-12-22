@@ -5645,4 +5645,181 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             mockServer.state.requests = prevRequests
         }
     })
+
+    it('REG-089: Rascunho local (sem PII) e Editar Pedido (F6) preservam e restauram is_preorder, data/hora e preorder_note, e Confirmar encomenda Pendente do site sem data abre Comanda para agendar', async () => {
+        const prevOrders = [...mockServer.state.orders]
+        mockServer.state.orders.length = 0
+
+        const adminId = mockServer.state.nextId++
+        const cpfAdmin = gerarCpfValido(89)
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG89',
+            cpf: cpfAdmin,
+            phone: '5527999998989',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+        const cliId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: cliId,
+            name: 'Cliente Site Encomenda REG89',
+            cpf: gerarCpfValido(88),
+            phone: '27999898901',
+            role: 'user',
+        })
+
+        const amanhaDate = new Date(Date.now() + 24 * 60 * 60 * 1000)
+        const amanhaStr = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Sao_Paulo',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(amanhaDate)
+
+        // Semeia encomenda do site (Pendente, scheduled_for: null) + encomenda já agendada (Confirmado, scheduled_for definido)
+        mockServer.state.orders.push(
+            {
+                id: 9891,
+                customer_id: cliId,
+                Customer: { id: cliId, name: 'Cliente Site Encomenda REG89', phone: '27999898901' },
+                order_type: 'pickup',
+                status: 'Pendente',
+                paid: false,
+                payment_method: 'Pix',
+                total_amount: 49.9,
+                delivery_fee: 0,
+                is_preorder: true,
+                scheduled_for: null,
+                preorder_note: 'Quero retirar amanhã 19h',
+                order_date: new Date().toISOString(),
+                createdAt: new Date().toISOString(),
+                order_items: [{ id: 1, menu_item_id: 1, quantity: 1, unit_price: 49.9, subtotal: 49.9, menuItem: { id: 1, name: 'Combo Salmão' } }],
+                unit_items: [],
+            },
+            {
+                id: 9892,
+                customer_id: cliId,
+                Customer: { id: cliId, name: 'Cliente Site Encomenda REG89', phone: '27999898901' },
+                order_type: 'pickup',
+                status: 'Confirmado',
+                paid: false,
+                payment_method: 'Não confirmada',
+                total_amount: 38.0,
+                delivery_fee: 0,
+                is_preorder: true,
+                scheduled_for: `${amanhaStr}T20:15:00-03:00`,
+                preorder_note: 'Trazer hashi extra',
+                order_date: new Date().toISOString(),
+                createdAt: new Date().toISOString(),
+                order_items: [{ id: 2, menu_item_id: 2, quantity: 1, unit_price: 38.0, subtotal: 38.0, menuItem: { id: 2, name: 'Yakisoba' } }],
+                unit_items: [],
+            }
+        )
+
+        let page1 = null
+        let page2 = null
+        try {
+            // 1) Criar rascunho de encomenda, sair (ESC), checar zero PII no localStorage e reabrir após F5
+            page1 = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG89' }) },
+            })
+            await page1.waitFor(() => page1.document.querySelector('#pdvApp')?.hidden === false, { timeoutMs: 2500 })
+            await page1.flushAsync(100)
+
+            await page1.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await page1.setInput('#pdvModalidade', 'pickup')
+            await page1.document.querySelector('#btnPdvModoEncomenda').click()
+            await page1.setInput('#pdvEncomendaData', amanhaStr)
+            await page1.setInput('#pdvEncomendaHora', '18:45')
+            await page1.setInput('#pdvEncomendaNota', 'Rascunho sem pii')
+
+            await page1.document.querySelector('#btnPdvProdutosF3').click()
+            await page1.setInput('#pdvBuscaItem', 'Yakisoba')
+            await page1.flushAsync(40)
+            await page1.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+            await page1.document.querySelector('#btnPdvItemConfirmar').click()
+
+            await page1.document.querySelector('#btnVoltarAdminEsc').click()
+            await page1.flushAsync(80)
+
+            const rawDrafts = page1.localStorage.getItem('shima_pdv_rascunhos') || '[]'
+            const drafts = JSON.parse(rawDrafts)
+            assert.equal(drafts.length, 1)
+            assert.equal(drafts[0].is_preorder, true)
+            assert.equal(drafts[0].scheduled_date, amanhaStr)
+            assert.equal(drafts[0].scheduled_time, '18:45')
+            assert.equal(drafts[0].preorder_note, 'Rascunho sem pii')
+            assert.equal(rawDrafts.includes('27999898901'), false, 'Rascunho não deve gravar telefone/PII')
+
+            // Reabre após F5 e restaura todos os campos da encomenda
+            page2 = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: {
+                    shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG89' }),
+                    shima_pdv_rascunhos: rawDrafts,
+                },
+            })
+            await page2.waitFor(() => page2.document.querySelector('#pdvApp')?.hidden === false, { timeoutMs: 2500 })
+            await page2.flushAsync(120)
+
+            const rowDraft = page2.document.querySelector('#pdvPedidosTabelaBody tr.is-draft')
+            assert.ok(rowDraft, 'Rascunho deve aparecer na tabela após reload')
+            await rowDraft.click()
+            await page2.document.querySelector('#btnPdvAcaoEditar').click()
+            await page2.flushAsync(60)
+            assert.equal(page2.document.querySelector('#pdvEncomenda').checked, true)
+            assert.equal(page2.document.querySelector('#pdvCamposEncomendaBox').hidden, false)
+            assert.equal(page2.document.querySelector('#pdvEncomendaData').value, amanhaStr)
+            assert.equal(page2.document.querySelector('#pdvEncomendaHora').value, '18:45')
+            assert.equal(page2.document.querySelector('#pdvEncomendaNota').value, 'Rascunho sem pii')
+
+            // Cancela o rascunho para seguir para os testes de pedidos persistidos
+            await page2.document.querySelector('#btnPdvCancelarRascunhoComanda').click()
+            await page2.flushAsync(80)
+
+            // 2) Editar Pedido (F6) em encomenda persistida (#9892) restaura is_preorder, data, hora e preorder_note
+            await page2.document.querySelector('#btnPdvKpiEncomendas').click()
+            await page2.flushAsync(120)
+            await page2.document.querySelector('#pdvSubfiltroEncomendas [data-preorder-scope="active"]').click()
+            await page2.flushAsync(120)
+
+            const row9892 = page2.document.querySelector('#pdvPedidosTabelaBody tr[data-order-id="9892"]')
+            assert.ok(row9892)
+            await row9892.click()
+            await page2.document.querySelector('#btnPdvAcaoEditar').click()
+            await page2.flushAsync(100)
+            assert.equal(page2.document.querySelector('#pdvEncomenda').checked, true)
+            assert.equal(page2.document.querySelector('#pdvEncomendaData').value, amanhaStr)
+            assert.equal(page2.document.querySelector('#pdvEncomendaHora').value, '20:15')
+            assert.equal(page2.document.querySelector('#pdvEncomendaNota').value, 'Trazer hashi extra')
+
+            // 3) Confirmar encomenda Pendente do site sem scheduled_for (#9891) abre Comanda para definir data/hora e confirma como Confirmado
+            await page2.document.querySelector('#btnVoltarAdminEsc').click()
+            await page2.flushAsync(100)
+            const btnConf9891 = page2.document.querySelector('#pdvPedidosTabelaBody tr[data-order-id="9891"] button[data-acao-status]')
+            assert.ok(btnConf9891 && btnConf9891.textContent.includes('Confirmar'))
+            await btnConf9891.click()
+            await page2.flushAsync(100)
+            assert.equal(page2.document.querySelector('#pdvViewComanda').hidden, false, 'Confirmar encomenda Pendente sem data deve abrir Comanda')
+            assert.equal(page2.document.querySelector('#pdvEncomenda').checked, true)
+
+            await page2.setInput('#pdvEncomendaData', amanhaStr)
+            await page2.setInput('#pdvEncomendaHora', '19:00')
+            await page2.document.querySelector('#btnPdvSalvarEncomenda').click()
+            await page2.flushAsync(140)
+
+            const ord9891Final = mockServer.state.orders.find((o) => o.id === 9891)
+            assert.equal(ord9891Final.status, 'Confirmado')
+            assert.ok(ord9891Final.scheduled_for && ord9891Final.scheduled_for.includes('19:00'))
+        } finally {
+            if (page1) page1.closeEventSources()
+            if (page2) page2.closeEventSources()
+            mockServer.state.orders = prevOrders
+        }
+    })
 })

@@ -1922,4 +1922,67 @@ describe('Integração Impressão Térmica no Backend (sem dependência de MySQL
         assert.equal(dineInKitchen.delivery.is_delivery, false);
         assert.equal(dineInKitchen.delivery.bairro, null);
     });
+
+    it('PRINT-11: buildPrintJobPayload envia order.scheduled_for e getPendingPrintJobs retém encomendas Confirmado fora da janela de 60 min liberando dentro da janela ou em Em preparo', async () => {
+        const nowMs = Date.now();
+        const farFuture = new Date(nowMs + 3 * 60 * 60 * 1000); // +3h (fora da janela de 60 min)
+        const nearFuture = new Date(nowMs + 35 * 60 * 1000); // +35 min (dentro da janela de 60 min)
+
+        const basePreorder = {
+            ...state.orders[0],
+            is_preorder: true,
+            preorder_note: 'Entregar na portaria',
+            kitchen_printed_at: null,
+            delivery_printed_at: null,
+        };
+
+        // 1) Payload de impressão expõe order.scheduled_for em ISO
+        const farOrder = { ...basePreorder, id: 9981, status: 'Confirmado', scheduled_for: farFuture };
+        const nearOrder = { ...basePreorder, id: 9982, status: 'Confirmado', scheduled_for: nearFuture };
+        const prepOrder = { ...basePreorder, id: 9983, status: 'Em preparo', scheduled_for: farFuture };
+
+        const payloadFar = buildPrintJobPayload(farOrder, { ticketType: 'kitchen', reprint: false });
+        assert.equal(payloadFar.order.is_preorder, true);
+        assert.equal(payloadFar.order.scheduled_for, farFuture.toISOString());
+        assert.equal(payloadFar.order.preorder_note, 'Entregar na portaria');
+
+        const payloadNoSchedule = buildPrintJobPayload(
+            { ...basePreorder, id: 9984, scheduled_for: null },
+            { ticketType: 'kitchen', reprint: false }
+        );
+        assert.equal(payloadNoSchedule.order.scheduled_for, null);
+
+        // 2) getPendingPrintJobs pula Confirmado > 60 min e inclui Confirmado <= 60 min e Em preparo
+        const mockDb = {
+            Order: {
+                async findAll() {
+                    return [farOrder, nearOrder, prepOrder];
+                },
+            },
+            Order_dispatch_lock: {
+                async findAll() {
+                    return [];
+                },
+            },
+        };
+        const localPrintServices = new PrintServices({
+            orderServices: {
+                async getOrderWithDetailsById(id) {
+                    return [farOrder, nearOrder, prepOrder].find((o) => o.id === Number(id)) || null;
+                },
+            },
+            storeSettingServices: {
+                async getPrinterSettings() {
+                    return { default_delivery_minutes: 50, printer_paper_size_mm: '80', printer_columns: 48 };
+                },
+            },
+            db: mockDb,
+        });
+
+        const pendingJobs = await localPrintServices.getPendingPrintJobs({ hoursWindow: 12 });
+        const pendingIds = [...new Set(pendingJobs.map((j) => Number(j.order.id)))].sort((a, b) => a - b);
+        assert.equal(pendingIds.includes(9981), false, 'Encomenda Confirmado com > 60 min não deve entrar em getPendingPrintJobs');
+        assert.equal(pendingIds.includes(9982), true, 'Encomenda Confirmado dentro da janela de 60 min deve entrar em getPendingPrintJobs');
+        assert.equal(pendingIds.includes(9983), true, 'Encomenda antecipada em Em preparo deve entrar em getPendingPrintJobs');
+    });
 });

@@ -261,7 +261,21 @@ module.exports = {
                     in: 'query',
                     required: false,
                     schema: { type: 'string', enum: ['today', 'all'], default: 'today' },
-                    description: 'Define o escopo padrão (`today` para dia atual em BRT, `all` para todo o histórico).',
+                    description: 'Define o escopo padrão (`today` para dia atual em BRT usando data operacional da encomenda, `all` para todo o histórico).',
+                },
+                {
+                    name: 'is_preorder',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'boolean' },
+                    description: 'Filtra pedidos marcados como encomenda (`true` ou `false`; alias `encomenda`).',
+                },
+                {
+                    name: 'preorder_scope',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', enum: ['today', 'upcoming', 'active', 'all'] },
+                    description: 'Escopo operacional para encomendas em ordem cronológica por `scheduled_for ASC`: `today` (de hoje), `upcoming` (próximos dias ativas), `active` (todas ativas) ou `all`.',
                 },
             ],
             responses: {

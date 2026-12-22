@@ -11651,4 +11651,315 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             await dataSource.Customer.destroy({ where: { id: [adminUser.id, commonUser.id] } }).catch(() => {});
         }
     });
+
+    it('REG-096: Encomendas PDV com scheduled_for estruturado, filtros operacionais (scope=today vs preorder_scope=today|upcoming|active), estoque, confirmação de site e edição preservando horário', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const printSocketModule = require('../src/cfg/printSocket.js');
+        const hashedPw = await EncryptPassword('Reg096Senha!');
+        const phoneSuffix = String(Date.now()).slice(-6);
+
+        const toBrtDateStr = (d) =>
+            new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'America/Sao_Paulo',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+            }).format(d);
+
+        const adminUser = await dataSource.Customer.create({
+            name: `Admin REG096 ${uniqueSuffix}`,
+            password: hashedPw,
+            cpf: buildValidCpf(960),
+            address: 'Rua Adm 96, 1',
+            phone: `27996${phoneSuffix}`,
+            role: 'admin',
+        });
+        const commonUser = await dataSource.Customer.create({
+            name: `Cliente REG096 ${uniqueSuffix}`,
+            password: hashedPw,
+            cpf: buildValidCpf(961),
+            address: 'Rua Cli 96, 2',
+            phone: `27995${phoneSuffix}`,
+            role: 'user',
+        });
+
+        const adminJwt = await generateToken({ id: adminUser.id, cpf: adminUser.cpf, role: 'admin' });
+        const userJwt = await generateToken({ id: commonUser.id, cpf: commonUser.cpf, role: 'user' });
+
+        const capturedPrints = [];
+        const origGetStatus = printSocketModule.getPrintAgentStatus;
+        const origEmit = printSocketModule.emitPrintJob;
+        const origEmitAck = printSocketModule.emitPrintJobWithResult;
+        printSocketModule.getPrintAgentStatus = () => ({ online: true, connectedAt: new Date().toISOString() });
+        printSocketModule.emitPrintJob = (job) => {
+            capturedPrints.push(job);
+            return true;
+        };
+        printSocketModule.emitPrintJobWithResult = async (job) => {
+            capturedPrints.push(job);
+            return { ok: true, jobId: job.jobId, printedAt: new Date().toISOString() };
+        };
+
+        const createdOrderIds = [];
+        let createdMenuId = null;
+
+        try {
+            const item = await dataSource.Menu_item.create({
+                name: `Combo Encomenda REG096 ${uniqueSuffix}`,
+                category: 'Combos Simples',
+                ingredients: '20 peças',
+                price: 50.0,
+                description: 'Item para REG-096',
+                quantity: 20,
+                stock: 10,
+            });
+            createdMenuId = item.id;
+
+            const nowMs = Date.now();
+            const twoHoursLater = new Date(nowMs + 2 * 60 * 60 * 1000);
+            const twoDaysLater = new Date(nowMs + 2 * 24 * 60 * 60 * 1000);
+            const pastTwoHours = new Date(nowMs - 2 * 60 * 60 * 1000);
+
+            await withEphemeralServer(async (url) => {
+                // 1) POST PDV encomenda sem scheduled_for -> 400
+                const resMissingDate = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: commonUser.id,
+                        order_type: 'pickup',
+                        payment_method: 'Não confirmada',
+                        paid: false,
+                        is_preorder: true,
+                        order_items: [{ menu_item_id: item.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(resMissingDate.status, 400);
+
+                // 2) POST PDV encomenda no passado -> 400
+                const resPast = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: commonUser.id,
+                        order_type: 'pickup',
+                        payment_method: 'Não confirmada',
+                        paid: false,
+                        is_preorder: true,
+                        scheduled_for: pastTwoHours.toISOString(),
+                        order_items: [{ menu_item_id: item.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(resPast.status, 400);
+
+                // 3) POST PDV encomenda em Mesa (dine_in) -> 400
+                const resDineIn = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: commonUser.id,
+                        order_type: 'dine_in',
+                        table_number: '02',
+                        payment_method: 'Não confirmada',
+                        paid: false,
+                        is_preorder: true,
+                        scheduled_for: twoHoursLater.toISOString(),
+                        order_items: [{ menu_item_id: item.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(resDineIn.status, 400);
+
+                // 4) POST PDV encomenda para daqui a 2 dias (retirada, paid: false, sem caixa aberto) -> 201, Confirmado, estoque abatido, sem auto-print
+                const resFuture = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        origin: 'pdv',
+                        customer_id: commonUser.id,
+                        order_type: 'pickup',
+                        payment_method: 'Não confirmada',
+                        paid: false,
+                        is_preorder: true,
+                        scheduled_for: twoDaysLater.toISOString(),
+                        preorder_note: 'Evento de sábado',
+                        order_items: [{ menu_item_id: item.id, quantity: 2 }],
+                    }),
+                });
+                assert.equal(resFuture.status, 201);
+                const ordFuture = await resFuture.json();
+                createdOrderIds.push(ordFuture.id);
+                assert.equal(ordFuture.is_preorder, true);
+                assert.equal(ordFuture.status, 'Confirmado');
+                assert.equal(ordFuture.paid, false);
+                assert.equal(ordFuture.preorder_note, 'Evento de sábado');
+                assert.ok(ordFuture.scheduled_for);
+
+                const itemAfterFuture = await dataSource.Menu_item.findByPk(item.id);
+                assert.equal(Number(itemAfterFuture.stock), 8, 'Criação de encomenda deve reservar estoque imediatamente');
+                await new Promise((r) => setTimeout(r, 80));
+                assert.equal(
+                    capturedPrints.filter((j) => Number(j.order?.id) === ordFuture.id).length,
+                    0,
+                    'Encomenda agendada para > 60 min não deve auto-imprimir na criação'
+                );
+
+                // 5) POST PDV encomenda para hoje (+2h em BRT, ou se já virar dia usa fim do dia atual se possível)
+                // Para garantir teste determinístico de "hoje" vs "+2 dias", criamos uma encomenda marcada para hoje em BRT (se +30m ainda for hoje em BRT)
+                const todayBrt = toBrtDateStr(new Date(nowMs));
+                const futureDateBrt = toBrtDateStr(twoDaysLater);
+                const todayTarget = new Date(nowMs + 30 * 60 * 1000);
+                const todayOrderIsSameBrtDay = toBrtDateStr(todayTarget) === todayBrt;
+
+                let ordToday = null;
+                if (todayOrderIsSameBrtDay) {
+                    const resToday = await fetch(`${url}/pedidos/`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                        body: JSON.stringify({
+                            origin: 'pdv',
+                            customer_id: commonUser.id,
+                            order_type: 'pickup',
+                            payment_method: 'Não confirmada',
+                            paid: false,
+                            skip_auto_print: true,
+                            is_preorder: true,
+                            scheduled_for: todayTarget.toISOString(),
+                            preorder_note: 'Retirada ainda hoje',
+                            order_items: [{ menu_item_id: item.id, quantity: 1 }],
+                        }),
+                    });
+                    assert.equal(resToday.status, 201);
+                    ordToday = await resToday.json();
+                    createdOrderIds.push(ordToday.id);
+                }
+
+                // 6) GET /pedidos/?scope=today NÃO polui "Hoje" com a encomenda de +2 dias; GET /pedidos/?date=<+2d> retorna ela
+                const listTodayRes = await fetch(`${url}/pedidos/?scope=today`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(listTodayRes.status, 200);
+                const listTodayIds = (await listTodayRes.json()).map((o) => o.id);
+                assert.equal(listTodayIds.includes(ordFuture.id), false, 'Encomenda de +2 dias não deve poluir lista de Hoje');
+                if (ordToday) {
+                    assert.equal(listTodayIds.includes(ordToday.id), true, 'Encomenda agendada para hoje deve aparecer em Hoje');
+                }
+
+                const listFutureDateRes = await fetch(`${url}/pedidos/?date=${futureDateBrt}`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(listFutureDateRes.status, 200);
+                const listFutureDateIds = (await listFutureDateRes.json()).map((o) => o.id);
+                assert.equal(listFutureDateIds.includes(ordFuture.id), true, 'Filtro por data específica deve achar encomenda pelo dia de scheduled_for');
+
+                // 7) Filtros dedicados preorder_scope=upcoming e preorder_scope=active (ordem cronológica)
+                const upcomingRes = await fetch(`${url}/pedidos/?is_preorder=true&preorder_scope=upcoming`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(upcomingRes.status, 200);
+                const upcomingIds = (await upcomingRes.json()).map((o) => o.id);
+                assert.equal(upcomingIds.includes(ordFuture.id), true);
+                if (ordToday) {
+                    assert.equal(upcomingIds.includes(ordToday.id), false);
+                }
+
+                const activeRes = await fetch(`${url}/pedidos/?is_preorder=true&preorder_scope=active`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(activeRes.status, 200);
+                const activeRows = await activeRes.json();
+                const activeIds = activeRows.map((o) => o.id);
+                assert.equal(activeIds.includes(ordFuture.id), true);
+                if (ordToday) {
+                    assert.equal(activeIds.includes(ordToday.id), true);
+                    assert.ok(activeIds.indexOf(ordToday.id) < activeIds.indexOf(ordFuture.id), 'Encomendas ativas devem vir em ordem cronológica por scheduled_for ASC');
+                }
+
+                // 8) Site (cliente comum) cria encomenda sem scheduled_for -> 201 Pendente (retrocompatibilidade); admin confirma definindo scheduled_for
+                const resSitePreorder = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        is_preorder: true,
+                        preorder_note: 'Encomenda pelo site para amanhã 19h',
+                        order_items: [{ menu_item_id: item.id, quantity: 1 }],
+                    }),
+                });
+                assert.equal(resSitePreorder.status, 201);
+                const ordSite = await resSitePreorder.json();
+                createdOrderIds.push(ordSite.id);
+                assert.equal(ordSite.status, 'Pendente');
+                assert.equal(ordSite.is_preorder, true);
+                assert.equal(ordSite.scheduled_for, null);
+
+                const confirmSiteRes = await fetch(`${url}/pedidos/${ordSite.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        status: 'Confirmado',
+                        scheduled_for: new Date(nowMs + 26 * 60 * 60 * 1000).toISOString(),
+                    }),
+                });
+                assert.equal(confirmSiteRes.status, 200);
+                const ordSiteAfter = await dataSource.Order.findByPk(ordSite.id);
+                assert.equal(ordSiteAfter.status, 'Confirmado');
+                assert.ok(ordSiteAfter.scheduled_for);
+
+                // 9) Editar pedido cuja hora agendada já chegou (forçando scheduled_for no passado no BD) mantém o horário sem 400
+                const arrivedAt = new Date(nowMs - 20 * 60 * 1000);
+                await dataSource.Order.update({ scheduled_for: arrivedAt }, { where: { id: ordFuture.id } });
+                const editArrivedRes = await fetch(`${url}/pedidos/${ordFuture.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({
+                        is_preorder: true,
+                        scheduled_for: arrivedAt.toISOString(),
+                        preorder_note: 'Nota atualizada após horário chegar',
+                    }),
+                });
+                assert.equal(editArrivedRes.status, 200, 'Editar encomenda cujo horário já chegou mantendo o mesmo scheduled_for não deve dar 400');
+
+                // 10) Desmarcar is_preorder: false limpa scheduled_for e preorder_note
+                const unmarkRes = await fetch(`${url}/pedidos/${ordFuture.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ is_preorder: false }),
+                });
+                assert.equal(unmarkRes.status, 200);
+                const afterUnmark = await dataSource.Order.findByPk(ordFuture.id);
+                assert.equal(Boolean(afterUnmark.is_preorder), false);
+                assert.equal(afterUnmark.scheduled_for, null);
+                assert.equal(afterUnmark.preorder_note, null);
+
+                // 11) Enviar p/ Preparo em encomenda (Confirmado -> Em preparo com skip_auto_print: false) dispara impressão de cozinha
+                const printsBeforePrep = capturedPrints.length;
+                const sendPrepRes = await fetch(`${url}/pedidos/${ordSite.id}`, {
+                    method: 'PUT',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ status: 'Em preparo', skip_auto_print: false }),
+                });
+                assert.equal(sendPrepRes.status, 200);
+                await new Promise((r) => setTimeout(r, 120));
+                const newKitchenPrints = capturedPrints
+                    .slice(printsBeforePrep)
+                    .filter((j) => Number(j.order?.id) === ordSite.id && j.ticketType === 'kitchen');
+                assert.equal(newKitchenPrints.length, 1, 'Enviar encomenda para Em preparo deve disparar impressão de cozinha');
+            });
+        } finally {
+            printSocketModule.getPrintAgentStatus = origGetStatus;
+            printSocketModule.emitPrintJob = origEmit;
+            printSocketModule.emitPrintJobWithResult = origEmitAck;
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdMenuId) {
+                await dataSource.Menu_item.destroy({ where: { id: createdMenuId } }).catch(() => {});
+            }
+            await dataSource.Customer.destroy({ where: { id: [adminUser.id, commonUser.id] } }).catch(() => {});
+        }
+    });
 });

@@ -239,6 +239,13 @@ function buildOrderListQueryOptions({ customerId = null, filters = {}, now = new
         andConditions.push({ paid: filters.paid });
     }
 
+    const hasPreorderScope = Boolean(filters.preorderScope);
+    if (typeof filters.isPreorder === 'boolean') {
+        andConditions.push({ is_preorder: filters.isPreorder });
+    } else if (hasPreorderScope) {
+        andConditions.push({ is_preorder: true });
+    }
+
     if (filters.customerName) {
         const nameCond = buildCustomerFullTextCondition(filters.customerName);
         andConditions.push(nameCond || { id: -1 });
@@ -259,33 +266,73 @@ function buildOrderListQueryOptions({ customerId = null, filters = {}, now = new
         }
     }
 
-    const timeFilter = resolveOrderTimeFilter(filters, now);
     const effectiveDateExpr = dataSource.Sequelize.fn(
         'COALESCE',
         dataSource.Sequelize.col('Order.order_date'),
         dataSource.Sequelize.col('Order.createdAt')
     );
+    const operationalDateExpr = dataSource.Sequelize.fn(
+        'COALESCE',
+        dataSource.Sequelize.col('Order.scheduled_for'),
+        dataSource.Sequelize.col('Order.order_date'),
+        dataSource.Sequelize.col('Order.createdAt')
+    );
 
-    if (timeFilter.mode === 'date' || timeFilter.mode === 'today') {
-        andConditions.push(
-            dataSource.Sequelize.where(effectiveDateExpr, {
-                [Op.gte]: timeFilter.start,
-                [Op.lt]: timeFilter.endExclusive,
-            })
-        );
-    } else if (timeFilter.mode === 'hours') {
-        andConditions.push(
-            dataSource.Sequelize.where(effectiveDateExpr, {
-                [Op.gte]: timeFilter.start,
-                [Op.lte]: timeFilter.endInclusive,
-            })
-        );
+    if (hasPreorderScope) {
+        const effectiveNow =
+            now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+        const todayStr = toBrtDateString(effectiveNow);
+        const todayStart = new Date(`${todayStr}T00:00:00.000-03:00`);
+        const tomorrowStart = new Date(`${addDaysToDateString(todayStr, 1)}T00:00:00.000-03:00`);
+
+        if (filters.preorderScope === 'today') {
+            andConditions.push({ status: { [Op.ne]: 'Cancelado' } });
+            andConditions.push(
+                dataSource.Sequelize.where(operationalDateExpr, {
+                    [Op.gte]: todayStart,
+                    [Op.lt]: tomorrowStart,
+                })
+            );
+        } else if (filters.preorderScope === 'upcoming') {
+            andConditions.push({ status: { [Op.notIn]: ['Entregue', 'Cancelado'] } });
+            andConditions.push({
+                scheduled_for: { [Op.gte]: tomorrowStart },
+            });
+        } else if (filters.preorderScope === 'active') {
+            andConditions.push({ status: { [Op.notIn]: ['Entregue', 'Cancelado'] } });
+        }
+    } else {
+        const timeFilter = resolveOrderTimeFilter(filters, now);
+        if (timeFilter.mode === 'date' || timeFilter.mode === 'today') {
+            andConditions.push(
+                dataSource.Sequelize.where(operationalDateExpr, {
+                    [Op.gte]: timeFilter.start,
+                    [Op.lt]: timeFilter.endExclusive,
+                })
+            );
+        } else if (timeFilter.mode === 'hours') {
+            andConditions.push(
+                dataSource.Sequelize.where(effectiveDateExpr, {
+                    [Op.gte]: timeFilter.start,
+                    [Op.lte]: timeFilter.endInclusive,
+                })
+            );
+        }
     }
+
+    const orderClause =
+        hasPreorderScope || filters.isPreorder === true
+            ? [
+                  [dataSource.Sequelize.literal('CASE WHEN `Order`.`scheduled_for` IS NULL THEN 1 ELSE 0 END'), 'ASC'],
+                  ['scheduled_for', 'ASC'],
+                  ['id', 'ASC'],
+              ]
+            : [['id', 'ASC']];
 
     return {
         ...(andConditions.length > 0 ? { where: { [Op.and]: andConditions } } : {}),
         include: appendOptionalOrderIncludes([CUSTOMER_PUBLIC_INCLUDE, ADDRESS_PUBLIC_INCLUDE, ORDER_ITEMS_INCLUDE, ORDER_UNIT_ITEMS_INCLUDE]),
-        order: [['id', 'ASC']],
+        order: orderClause,
         subQuery: false,
     };
 }
@@ -314,6 +361,7 @@ class OrderServices extends Services {
                 'paid_at',
                 'notes',
                 'is_preorder',
+                'scheduled_for',
                 'preorder_note',
                 'change_for',
                 'courier_id',
@@ -344,6 +392,7 @@ class OrderServices extends Services {
                 'paid_at',
                 'notes',
                 'is_preorder',
+                'scheduled_for',
                 'preorder_note',
                 'change_for',
                 'courier_id',

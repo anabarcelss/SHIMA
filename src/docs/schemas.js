@@ -880,8 +880,15 @@ const schemas = {
             },
             is_preorder: {
                 type: 'boolean',
-                description: 'Indica se o pedido foi enviado como encomenda com o restaurante fechado (aguarda confirmação do admin).',
+                description: 'Indica se o pedido é uma encomenda agendada (Delivery ou Retirada).',
                 example: false,
+            },
+            scheduled_for: {
+                type: 'string',
+                format: 'date-time',
+                nullable: true,
+                description: 'Data e horário estruturados da encomenda (Horário de Brasília). Obrigatório em encomendas criadas no PDV e opcional em encomendas legadas do site.',
+                example: '2026-12-23T20:30:00.000-03:00',
             },
             preorder_note: {
                 type: 'string',
@@ -1019,8 +1026,15 @@ const schemas = {
             is_preorder: {
                 type: 'boolean',
                 default: false,
-                description: 'Quando `true`, registra o pedido como encomenda (obrigatório quando o restaurante está fechado; inicia como `"Pendente"` mesmo em Dinheiro ou Cartão).',
+                description: 'Quando `true`, registra o pedido como encomenda (Delivery ou Retirada; bloqueado em `dine_in`). Encomendas criadas no PDV iniciam como `"Confirmado"` e exigem `scheduled_for` futuro; encomendas pelo site iniciam como `"Pendente"`.',
                 example: false,
+            },
+            scheduled_for: {
+                type: 'string',
+                format: 'date-time',
+                nullable: true,
+                description: 'Data e horário futuros desejados para a encomenda (obrigatório quando `origin: "pdv"` e `is_preorder: true`).',
+                example: '2026-12-23T20:30:00.000-03:00',
             },
             preorder_note: {
                 type: 'string',
@@ -1240,6 +1254,23 @@ const schemas = {
                 nullable: true,
                 maxLength: 1000,
                 description: 'Observações/detalhes do pedido.',
+            },
+            is_preorder: {
+                type: 'boolean',
+                description: 'Marca/desmarca o pedido como encomenda (`false` limpa automaticamente `scheduled_for` e `preorder_note`).',
+            },
+            scheduled_for: {
+                type: 'string',
+                format: 'date-time',
+                nullable: true,
+                description: 'Data e horário agendados da encomenda (Horário de Brasília).',
+                example: '2026-12-23T20:30:00.000-03:00',
+            },
+            preorder_note: {
+                type: 'string',
+                nullable: true,
+                maxLength: 255,
+                description: 'Recado opcional da encomenda.',
             },
         },
     },

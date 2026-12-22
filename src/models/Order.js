@@ -179,6 +179,11 @@ module.exports = (sequelize, DataTypes) => {
         return Boolean(this.getDataValue('is_preorder'));
       }
     },
+    scheduled_for: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      defaultValue: null
+    },
     preorder_note: {
       type: DataTypes.STRING(255),
       allowNull: true,

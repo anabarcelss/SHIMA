@@ -451,6 +451,10 @@ function buildPrintJobPayload(
             order_type: delivery.order_type,
             table_number: delivery.table_number,
             is_preorder: Boolean(rawOrder.is_preorder),
+            scheduled_for:
+                rawOrder.scheduled_for && !Number.isNaN(new Date(rawOrder.scheduled_for).getTime())
+                    ? new Date(rawOrder.scheduled_for).toISOString()
+                    : null,
             preorder_note: rawOrder.preorder_note || null,
             paid: isPaid,
             paid_amount: resolvedPaidAmount,
@@ -750,6 +754,7 @@ class PrintServices {
                             [Op.or]: [
                                 { status: 'Confirmado' },
                                 { status: 'Em preparo', order_type: 'dine_in' },
+                                { status: 'Em preparo', is_preorder: true },
                             ],
                         },
                         {
@@ -822,8 +827,16 @@ class PrintServices {
         ]);
 
         const paperConfig = resolvePaperConfig(settings);
+        const nowMs = Date.now();
+        const preorderPrepWindowMs = 60 * 60 * 1000;
         const jobs = [];
         for (const order of orders) {
+            if (order.is_preorder && order.status === 'Confirmado' && order.scheduled_for) {
+                const schedMs = new Date(order.scheduled_for).getTime();
+                if (Number.isFinite(schedMs) && schedMs - nowMs > preorderPrepWindowMs) {
+                    continue;
+                }
+            }
             const lockedTypes = await getLockedPrintTicketTypes(order.id, { db: this.db });
             const orderType = resolveOrderTypeForPrint(order);
             if (!order.kitchen_printed_at && !lockedTypes.has('kitchen')) {

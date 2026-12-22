@@ -62,6 +62,15 @@ const AUTO_ACCEPTED_PAYMENT_METHODS = new Set([
     'Cartão Crédito e Débito',
     'Voucher',
 ]);
+const PREORDER_PREP_WINDOW_MS = 60 * 60 * 1000;
+const PREORDER_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
+
+function isPreorderOutsidePrepWindow(order, nowMs = Date.now()) {
+    if (!order || !order.is_preorder || !order.scheduled_for) return false;
+    const schedMs = new Date(order.scheduled_for).getTime();
+    if (!Number.isFinite(schedMs)) return false;
+    return schedMs - nowMs > PREORDER_PREP_WINDOW_MS;
+}
 
 // Detecta quando um teste unitário offline usa transação mockada sem substituir o model Sequelize
 function isUnmockedModelUnderFakeTx(Model, methodName, transaction) {
@@ -1000,15 +1009,28 @@ class OrderController extends Controller {
                 }
 
                 const isPreorder = Boolean(req.body.is_preorder);
+                const scheduledFor = isPreorder ? (req.body.scheduled_for || null) : null;
                 const preorderNote = isPreorder ? (req.body.preorder_note ?? null) : null;
+
+                if (isPreorder && resolvedOrderType === 'dine_in') {
+                    throw new RequisicaoIncorreta(
+                        'Encomendas estão disponíveis apenas para Delivery ou Retirada.'
+                    );
+                }
+                if (isPreorder && resolvedOrigin === 'pdv' && !scheduledFor) {
+                    throw new RequisicaoIncorreta('Informe a data e o horário da encomenda.');
+                }
 
                 let initialStatus = AUTO_ACCEPTED_PAYMENT_METHODS.has(resolvedPaymentMethod)
                     ? 'Confirmado'
                     : 'Pendente';
                 if (authUser.role === 'admin' && req.body.status) {
                     initialStatus = req.body.status;
+                } else if (isPreorder && authUser.role === 'admin' && resolvedOrigin === 'pdv') {
+                    // Encomendas criadas diretamente no PDV pelo operador já nascem confirmadas/agendadas
+                    initialStatus = 'Confirmado';
                 } else if (isPreorder) {
-                    // Encomendas passam obrigatoriamente pela avaliação/confirmação do admin
+                    // Encomendas vindas do site passam pela avaliação/confirmação do admin
                     initialStatus = 'Pendente';
                 }
 
@@ -1069,6 +1091,7 @@ class OrderController extends Controller {
                         paid_at: resolvedPaidAt,
                         notes: resolvedNotes,
                         is_preorder: isPreorder,
+                        scheduled_for: scheduledFor,
                         preorder_note: preorderNote,
                         change_for: resolvedChangeFor,
                         courier_id: resolvedCourierId,
@@ -1178,8 +1201,9 @@ class OrderController extends Controller {
 
             const skipAutoPrint =
                 authUser.role === 'admin' && req.body.skip_auto_print === true;
+            const holdPreorderAutoPrint = isPreorderOutsidePrepWindow(createdOrderPayload);
             if (createdOrderPayload.status === 'Confirmado') {
-                if (!skipAutoPrint) {
+                if (!skipAutoPrint && !holdPreorderAutoPrint) {
                     this._triggerAutoPrint(createdOrderPayload.id, {
                         orderType: createdOrderPayload.order_type,
                     });
@@ -1227,15 +1251,20 @@ class OrderController extends Controller {
     }
 
     // Dispara impressão automática (1 via Cozinha para mesa; 2 vias Cozinha + Motoboy para Delivery/Retirada)
-    _triggerAutoPrint(orderId, { orderType = null } = {}) {
+    _triggerAutoPrint(orderId, { orderType = null, ticketTypes = null } = {}) {
         if (!this.printServices || typeof this.printServices.dispatchOrderPrintJobs !== 'function') {
             return;
         }
-        const ticketTypes = orderType === 'dine_in' ? ['kitchen'] : ['kitchen', 'delivery'];
+        const resolvedTypes =
+            Array.isArray(ticketTypes) && ticketTypes.length > 0
+                ? ticketTypes
+                : orderType === 'dine_in'
+                  ? ['kitchen']
+                  : ['kitchen', 'delivery'];
         Promise.resolve()
             .then(() =>
                 this.printServices.dispatchOrderPrintJobs(orderId, {
-                    ticketTypes,
+                    ticketTypes: resolvedTypes,
                     reprint: false,
                 })
             )
@@ -1298,6 +1327,9 @@ class OrderController extends Controller {
             let finalTableNumber = null;
             let previousTableNumber = null;
             let finalPaidState = false;
+            let finalIsPreorder = false;
+            let finalScheduledFor = null;
+            let wasKitchenPrinted = false;
             let cashRegisterAffected = false;
             let updatedOrderItemsResult = null;
             let updatedUnitItemsResult = null;
@@ -1348,6 +1380,48 @@ class OrderController extends Controller {
                     effectiveOrderType = normalizedOrderType;
                 }
                 finalOrderType = effectiveOrderType;
+
+                const effectiveIsPreorder =
+                    updatePayload.is_preorder !== undefined
+                        ? Boolean(updatePayload.is_preorder)
+                        : Boolean(existing.is_preorder);
+                if (effectiveIsPreorder && effectiveOrderType === 'dine_in') {
+                    throw new RequisicaoIncorreta(
+                        'Encomendas estão disponíveis apenas para Delivery ou Retirada.'
+                    );
+                }
+                if (updatePayload.is_preorder === false) {
+                    updatePayload.scheduled_for = null;
+                    updatePayload.preorder_note = null;
+                }
+                if (updatePayload.scheduled_for !== undefined) {
+                    if (!effectiveIsPreorder && updatePayload.scheduled_for !== null) {
+                        throw new RequisicaoIncorreta(
+                            'Data e horário agendados só podem ser informados em pedidos de encomenda.'
+                        );
+                    }
+                    if (updatePayload.scheduled_for instanceof Date) {
+                        const existingSchedMs = existing.scheduled_for
+                            ? new Date(existing.scheduled_for).getTime()
+                            : null;
+                        const nextSchedMs = updatePayload.scheduled_for.getTime();
+                        const isSameTimestamp =
+                            existingSchedMs !== null &&
+                            Number.isFinite(existingSchedMs) &&
+                            Math.abs(existingSchedMs - nextSchedMs) < 1000;
+                        if (!isSameTimestamp && nextSchedMs < Date.now() - PREORDER_FUTURE_TOLERANCE_MS) {
+                            throw new RequisicaoIncorreta(
+                                'A data e o horário da encomenda devem estar no futuro.'
+                            );
+                        }
+                    }
+                }
+                finalIsPreorder = effectiveIsPreorder;
+                finalScheduledFor =
+                    updatePayload.scheduled_for !== undefined
+                        ? updatePayload.scheduled_for
+                        : existing.scheduled_for || null;
+                wasKitchenPrinted = Boolean(existing.kitchen_printed_at);
 
                 const prevFee = Number(existing.delivery_fee || 0);
                 const prevDiscount = Number(existing.discount_amount || 0);
@@ -2135,14 +2209,29 @@ class OrderController extends Controller {
                 nextStatus === 'Saiu para entrega' &&
                 previousStatus !== 'Saiu para entrega' &&
                 previousStatus !== 'Entregue';
+            const holdPreorderAutoPrint =
+                finalIsPreorder &&
+                finalOrderStatus === 'Confirmado' &&
+                isPreorderOutsidePrepWindow({
+                    is_preorder: finalIsPreorder,
+                    scheduled_for: finalScheduledFor,
+                });
+            const shouldTriggerPreorderPrepPrint =
+                finalIsPreorder &&
+                nextStatus === 'Em preparo' &&
+                previousStatus !== 'Em preparo' &&
+                !wasKitchenPrinted;
 
             if (!skipAutoPrint) {
-                if (shouldNotifyConfirmed) {
+                if (shouldNotifyConfirmed && !holdPreorderAutoPrint) {
                     this._triggerAutoPrint(id, { orderType: finalOrderType });
+                } else if (shouldTriggerPreorderPrepPrint) {
+                    this._triggerAutoPrint(id, { orderType: finalOrderType, ticketTypes: ['kitchen'] });
                 } else if (
                     addedItemsForPrint.length > 0 &&
                     finalOrderStatus !== 'Cancelado' &&
-                    finalOrderStatus !== 'Pendente'
+                    finalOrderStatus !== 'Pendente' &&
+                    !holdPreorderAutoPrint
                 ) {
                     this._triggerAdditionPrint(id, { addedItems: addedItemsForPrint });
                 }

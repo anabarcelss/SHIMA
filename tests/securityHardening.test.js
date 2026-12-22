@@ -4249,4 +4249,150 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         assert.ok(swaggerSpec.paths['/units/{id}/image/upload']?.post, 'Swagger deve documentar POST /units/{id}/image/upload');
         assert.ok(swaggerSpec.paths['/menu/pecas/{id}/image/upload']?.post, 'Swagger deve documentar POST /menu/pecas/{id}/image/upload');
     });
+
+    it('REG-096 (offline): validadores de encomenda exigem scheduled_for futuro no PDV, bloqueiam dine_in, mantêm retrocompatibilidade do site, limpam campos ao desmarcar e validam preorder_scope', async () => {
+        const {
+            validateCreateOrderInput,
+            validateUpdateOrderInput,
+            validateOrderQuery,
+        } = require('../src/middlewares/inputValidator.js');
+
+        const runMw = (mw, reqObj) =>
+            new Promise((resolve) => {
+                const req = { body: {}, query: {}, ...reqObj };
+                mw(req, {}, (err) => resolve({ err: err || null, req }));
+            });
+
+        const futureIso = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+        const pastIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+
+        // 1) POST PDV encomenda sem scheduled_for -> 400
+        const pdvMissingDate = await runMw(validateCreateOrderInput, {
+            user: { id: 1, role: 'admin' },
+            body: {
+                origin: 'pdv',
+                order_type: 'delivery',
+                payment_method: 'Não confirmada',
+                is_preorder: true,
+                order_items: [{ menu_item_id: 1, quantity: 1 }],
+            },
+        });
+        assert.equal(pdvMissingDate.err?.status, 400);
+        assert.match(pdvMissingDate.err.message, /Informe a data e o horário da encomenda/i);
+
+        // 2) POST PDV encomenda no passado -> 400
+        const pdvPastDate = await runMw(validateCreateOrderInput, {
+            user: { id: 1, role: 'admin' },
+            body: {
+                origin: 'pdv',
+                order_type: 'pickup',
+                payment_method: 'Não confirmada',
+                is_preorder: true,
+                scheduled_for: pastIso,
+                order_items: [{ menu_item_id: 1, quantity: 1 }],
+            },
+        });
+        assert.equal(pdvPastDate.err?.status, 400);
+        assert.match(pdvPastDate.err.message, /data e o horário da encomenda devem estar no futuro/i);
+
+        // 3) POST PDV encomenda em Mesa (dine_in) -> 400
+        const pdvDineIn = await runMw(validateCreateOrderInput, {
+            user: { id: 1, role: 'admin' },
+            body: {
+                origin: 'pdv',
+                order_type: 'dine_in',
+                table_number: '04',
+                payment_method: 'Não confirmada',
+                is_preorder: true,
+                scheduled_for: futureIso,
+                order_items: [{ menu_item_id: 1, quantity: 1 }],
+            },
+        });
+        assert.equal(pdvDineIn.err?.status, 400);
+        assert.match(pdvDineIn.err.message, /Encomendas estão disponíveis apenas para Delivery ou Retirada/i);
+
+        // 4) POST PDV encomenda válida (delivery + scheduled_for futuro + preorder_note opcional) -> passa e normaliza Date
+        const pdvOk = await runMw(validateCreateOrderInput, {
+            user: { id: 1, role: 'admin' },
+            body: {
+                origin: 'pdv',
+                order_type: 'delivery',
+                payment_method: 'Não confirmada',
+                is_preorder: true,
+                scheduled_for: futureIso,
+                preorder_note: '  Bolo de aniversário junto  ',
+                order_items: [{ menu_item_id: 1, quantity: 1 }],
+            },
+        });
+        assert.equal(pdvOk.err, null);
+        assert.equal(pdvOk.req.body.is_preorder, true);
+        assert.ok(pdvOk.req.body.scheduled_for instanceof Date);
+        assert.equal(pdvOk.req.body.preorder_note, 'Bolo de aniversário junto');
+
+        // 5) POST Site (pagamento.html) encomenda sem scheduled_for -> retrocompatível (aceito com scheduled_for: null)
+        const siteLegacyOk = await runMw(validateCreateOrderInput, {
+            user: { id: 2, role: 'user' },
+            body: {
+                order_type: 'pickup',
+                payment_method: 'Pix',
+                is_preorder: true,
+                preorder_note: 'Retirar às 19h',
+                order_items: [{ menu_item_id: 1, quantity: 1 }],
+            },
+        });
+        assert.equal(siteLegacyOk.err, null);
+        assert.equal(siteLegacyOk.req.body.is_preorder, true);
+        assert.equal(siteLegacyOk.req.body.scheduled_for, null);
+
+        // 6) POST não-encomenda rejeita scheduled_for preenchido -> 400
+        const nonPreorderWithDate = await runMw(validateCreateOrderInput, {
+            user: { id: 1, role: 'admin' },
+            body: {
+                origin: 'pdv',
+                order_type: 'pickup',
+                payment_method: 'Pix',
+                is_preorder: false,
+                scheduled_for: futureIso,
+                order_items: [{ menu_item_id: 1, quantity: 1 }],
+            },
+        });
+        assert.equal(nonPreorderWithDate.err?.status, 400);
+
+        // 7) PUT is_preorder: false limpa scheduled_for e preorder_note
+        const putClear = await runMw(validateUpdateOrderInput, {
+            user: { id: 1, role: 'admin' },
+            body: { is_preorder: false },
+        });
+        assert.equal(putClear.err, null);
+        assert.equal(putClear.req.body.is_preorder, false);
+        assert.equal(putClear.req.body.scheduled_for, null);
+        assert.equal(putClear.req.body.preorder_note, null);
+
+        // 8) PUT com scheduled_for inválido -> 400
+        const putBadDate = await runMw(validateUpdateOrderInput, {
+            user: { id: 1, role: 'admin' },
+            body: { scheduled_for: 'nao-e-data' },
+        });
+        assert.equal(putBadDate.err?.status, 400);
+
+        // 9) GET /pedidos query: is_preorder e preorder_scope válidos e inválidos
+        for (const scopeVal of ['today', 'upcoming', 'active', 'all']) {
+            const qOk = await runMw(validateOrderQuery, {
+                query: { is_preorder: 'true', preorder_scope: scopeVal },
+            });
+            assert.equal(qOk.err, null, `preorder_scope=${scopeVal} deve ser aceito`);
+            assert.equal(qOk.req.orderFilters.isPreorder, true);
+            assert.equal(qOk.req.orderFilters.preorderScope, scopeVal);
+        }
+
+        const qBadScope = await runMw(validateOrderQuery, {
+            query: { preorder_scope: 'invalido' },
+        });
+        assert.equal(qBadScope.err?.status, 400);
+
+        const qBadFlag = await runMw(validateOrderQuery, {
+            query: { is_preorder: 'talvez' },
+        });
+        assert.equal(qBadFlag.err?.status, 400);
+    });
 });

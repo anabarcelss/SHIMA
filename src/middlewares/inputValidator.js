@@ -1041,6 +1041,35 @@ function extractValidatedDiscountFields(raw, cleaned) {
     return null;
 }
 
+const PREORDER_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
+const PREORDER_MAX_HORIZON_MS = 366 * 24 * 60 * 60 * 1000;
+const ALLOWED_PREORDER_SCOPES = ['today', 'upcoming', 'active', 'all'];
+
+function parseScheduledForInput(rawValue) {
+    let candidate = rawValue;
+    if (typeof candidate === 'string') {
+        const trimmed = candidate.trim();
+        if (!trimmed) return { error: 'Data e horário da encomenda inválidos' };
+        // Interpreta ISO sem offset (ex.: "2026-12-23T20:30") como Horário de Brasília (-03:00)
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(trimmed)) {
+            candidate = `${trimmed.replace(' ', 'T')}-03:00`;
+        } else {
+            candidate = trimmed;
+        }
+    } else if (!(candidate instanceof Date)) {
+        return { error: 'Data e horário da encomenda inválidos' };
+    }
+
+    const parsed = candidate instanceof Date ? new Date(candidate.getTime()) : new Date(candidate);
+    if (Number.isNaN(parsed.getTime())) {
+        return { error: 'Data e horário da encomenda inválidos' };
+    }
+    if (parsed.getTime() > Date.now() + PREORDER_MAX_HORIZON_MS) {
+        return { error: 'Data da encomenda muito distante: máximo de 365 dias à frente' };
+    }
+    return { value: parsed };
+}
+
 // Sanitiza e valida os campos base do model Order (usado em criação e atualização)
 function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
     const cleaned = {};
@@ -1287,6 +1316,18 @@ function extractValidatedOrderFields(raw, { requireAllCoreFields }) {
             return { error: 'Campo is_preorder deve ser booleano (true ou false)' };
         }
         cleaned.is_preorder = raw.is_preorder;
+    }
+
+    if (raw.scheduled_for !== undefined) {
+        if (raw.scheduled_for === null || raw.scheduled_for === '') {
+            cleaned.scheduled_for = null;
+        } else {
+            const { value: parsedScheduled, error: schedErr } = parseScheduledForInput(raw.scheduled_for);
+            if (schedErr) {
+                return { error: schedErr };
+            }
+            cleaned.scheduled_for = parsedScheduled;
+        }
     }
 
     if (raw.preorder_note !== undefined) {
@@ -1629,6 +1670,41 @@ function validateCreateOrderInput(req, res, next) {
         return next(new RequisicaoIncorreta(optionalError));
     }
 
+    const isPreorder = cleaned.is_preorder === true;
+    const inferredOrderType =
+        cleaned.order_type ||
+        (cleaned.address_id !== undefined && cleaned.address_id !== null ? 'delivery' : 'pickup');
+
+    if (isPreorder && inferredOrderType === 'dine_in') {
+        return next(
+            new RequisicaoIncorreta('Encomendas estão disponíveis apenas para Delivery ou Retirada.')
+        );
+    }
+
+    if (!isPreorder && cleaned.scheduled_for !== undefined && cleaned.scheduled_for !== null) {
+        return next(
+            new RequisicaoIncorreta('Data e horário agendados só podem ser informados em pedidos de encomenda.')
+        );
+    }
+
+    if (isPreorder) {
+        const isPdvOrigin = cleaned.origin === 'pdv';
+        if (isPdvOrigin && !cleaned.scheduled_for) {
+            return next(new RequisicaoIncorreta('Informe a data e o horário da encomenda.'));
+        }
+        if (!isPdvOrigin && cleaned.scheduled_for === undefined) {
+            cleaned.scheduled_for = null;
+        }
+        if (
+            cleaned.scheduled_for instanceof Date &&
+            cleaned.scheduled_for.getTime() < Date.now() - PREORDER_FUTURE_TOLERANCE_MS
+        ) {
+            return next(
+                new RequisicaoIncorreta('A data e o horário da encomenda devem estar no futuro.')
+            );
+        }
+    }
+
     req.body = cleaned;
     return next();
 }
@@ -1643,6 +1719,17 @@ function validateUpdateOrderInput(req, res, next) {
     const { cleaned, error } = extractValidatedOrderFields(raw, { requireAllCoreFields: false });
     if (error) {
         return next(new RequisicaoIncorreta(error));
+    }
+
+    if (cleaned.is_preorder === false) {
+        cleaned.scheduled_for = null;
+        cleaned.preorder_note = null;
+    }
+
+    if (cleaned.is_preorder === true && cleaned.order_type === 'dine_in') {
+        return next(
+            new RequisicaoIncorreta('Encomendas estão disponíveis apenas para Delivery ou Retirada.')
+        );
     }
 
     const meaningfulKeys = Object.keys(cleaned).filter((k) => k !== 'skip_auto_print');
@@ -3552,6 +3639,37 @@ function validateOrderQuery(req, res, next) {
     if (paidFilterResult.error) return next(new RequisicaoIncorreta(paidFilterResult.error));
     if (paidFilterResult.present) {
         filters.paid = paidFilterResult.value;
+    }
+
+    const preorderFilterResult = resolveAliasedOptionalBoolean(
+        query,
+        ['is_preorder', 'encomenda'],
+        'is_preorder'
+    );
+    if (preorderFilterResult.error) return next(new RequisicaoIncorreta(preorderFilterResult.error));
+    if (preorderFilterResult.present) {
+        filters.isPreorder = preorderFilterResult.value;
+    }
+
+    if (query.preorder_scope !== undefined) {
+        if (typeof query.preorder_scope !== 'string') {
+            return next(
+                new RequisicaoIncorreta(
+                    `Parâmetro preorder_scope inválido. Opções permitidas: ${ALLOWED_PREORDER_SCOPES.join(', ')}`
+                )
+            );
+        }
+        if (query.preorder_scope.trim() !== '') {
+            const normScope = sanitizeText(query.preorder_scope).toLowerCase();
+            if (!ALLOWED_PREORDER_SCOPES.includes(normScope)) {
+                return next(
+                    new RequisicaoIncorreta(
+                        `Parâmetro preorder_scope inválido. Opções permitidas: ${ALLOWED_PREORDER_SCOPES.join(', ')}`
+                    )
+                );
+            }
+            filters.preorderScope = normScope;
+        }
     }
 
     req.orderFilters = filters;

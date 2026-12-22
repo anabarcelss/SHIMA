@@ -397,6 +397,39 @@ describe('Bateria de Testes — Bot do WhatsApp (whatsappWeb.js)', () => {
             assert.ok(dineInDispatch.includes('pronto para ser servido'));
             assert.ok(dineInDispatch.includes('Consumo local (Mesa 12)'));
         });
+
+        it('formatOrderMessage deve exibir 📅 *Agendado para:* DD/MM/AAAA às HH:MM em encomendas com scheduled_for e preservar fallback legado sem scheduled_for', () => {
+            const scheduledPreorder = {
+                id: 105,
+                order_type: 'delivery',
+                status: 'Confirmado',
+                order_date: new Date('2026-12-21T21:00:00Z'),
+                is_preorder: true,
+                scheduled_for: new Date('2026-12-23T20:30:00-03:00'),
+                preorder_note: 'Entregar na festa da sala 3',
+                total_amount: 95.0,
+                delivery_fee: 10.0,
+                payment_method: 'Pix',
+                delivery_address: 'Rua Aleixo Netto, 100 - Praia do Canto, Vitória/ES',
+                Customer: { name: 'Ana Encomenda', phone: '27988460599' },
+                Menu_item: { name: 'Combo Salmão', price: 85.0 },
+            };
+
+            const scheduledMsg = formatOrderMessage(scheduledPreorder);
+            assert.ok(
+                scheduledMsg.includes('📅 *Agendado para:* 23/12/2026 às 20:30'),
+                `Esperava linha de agendamento BRT na mensagem:\n${scheduledMsg}`
+            );
+
+            const legacyPreorder = {
+                ...scheduledPreorder,
+                id: 106,
+                scheduled_for: null,
+            };
+            const legacyMsg = formatOrderMessage(legacyPreorder);
+            assert.equal(legacyMsg.includes('*Agendado para:*'), false, 'Encomenda legada sem scheduled_for não deve exibir data quebrada');
+            assert.ok(legacyMsg.includes('#106'));
+        });
     });
 
     describe('2. Envio de texto e pedidos (sendTextMessage, sendCustomerOrder, sendRandomCustomerOrder)', () => {

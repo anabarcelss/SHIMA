@@ -1068,6 +1068,7 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
     const cleanedNotes = stripRedundantUnitItemsFromNotes(rawNotes, hasUnitItems, hasOrderAddons);
     const notes = sanitizeWhatsAppField(cleanedNotes);
     const isPreorder = Boolean(extraData.is_preorder ?? order.is_preorder);
+    const scheduledFor = extraData.scheduled_for ?? extraData.scheduledFor ?? order.scheduled_for ?? null;
     const preorderNote = sanitizeWhatsAppField(
         extraData.preorder_note ?? order.preorder_note ?? ''
     );
@@ -1091,6 +1092,7 @@ function extractOrderSummary(order, extraData = {}, defaultEstimatedTime = '50 a
         orderStatus,
         notes,
         isPreorder,
+        scheduledFor,
         preorderNote,
         orderType,
         tableNumber,
@@ -1147,6 +1149,7 @@ function formatOrderMessage(order, appOrderData = {}) {
         orderStatus,
         notes,
         isPreorder,
+        scheduledFor,
         preorderNote,
         orderType,
         tableNumber,
@@ -1155,8 +1158,13 @@ function formatOrderMessage(order, appOrderData = {}) {
         appOrderData.orderDate || appOrderData.order_date || order.order_date || order.createdAt
     );
     const paymentLine = paymentMethod ? `\n💳 *Forma de pagamento:* ${paymentMethod}` : '';
+    const scheduledForDate = scheduledFor ? new Date(scheduledFor) : null;
+    const scheduledForLine =
+        isPreorder && scheduledForDate && !Number.isNaN(scheduledForDate.getTime())
+            ? `\n📅 *Agendado para:* ${formatOrderDate(scheduledForDate)}`
+            : '';
     const preorderLine = isPreorder
-        ? `\n🗓️ *Modalidade:* Encomenda${preorderNote ? ` (${preorderNote})` : ''}`
+        ? `\n🗓️ *Modalidade:* Encomenda${preorderNote ? ` (${preorderNote})` : ''}${scheduledForLine}`
         : '';
     const notesSection = notes ? `\n\n📝 *Observações / Detalhes:*\n${notes}` : '';
 

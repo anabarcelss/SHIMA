@@ -9,6 +9,8 @@ const {
   createLimiter,
   createWriteLimiter,
   createAuthLimiter,
+  createLoginLimiter,
+  createSessionLimiter,
 } = require("./src/middlewares/security.js");
 
 const app = express();
@@ -26,6 +28,8 @@ app.mountHealthRoute = routes.mountHealthRoute;
 app.createLimiter = createLimiter;
 app.createWriteLimiter = createWriteLimiter;
 app.createAuthLimiter = createAuthLimiter;
+app.createLoginLimiter = createLoginLimiter;
+app.createSessionLimiter = createSessionLimiter;
 app.createCorsMiddleware = createCorsMiddleware;
 app.createHelmetMiddleware = createHelmetMiddleware;
 

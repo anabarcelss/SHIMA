@@ -11962,4 +11962,162 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             await dataSource.Customer.destroy({ where: { id: [adminUser.id, commonUser.id] } }).catch(() => {});
         }
     });
+
+    it('REG-097: Rate limit por IP, isenção /uploads/menu/*, sessionLimiter separado e zeramento do rate limit de login ao autenticar com sucesso no MySQL', async () => {
+        const express = require('express');
+        const http = require('node:http');
+        const CustomerController = require('../src/controller/CustomerController.js');
+        const { validateLoginInput } = require('../src/middlewares/inputValidator.js');
+        const errorHandler = require('../src/middlewares/errorHandler.js');
+        const {
+            createLimiter,
+            createLoginLimiter,
+            createSessionLimiter,
+        } = require('../src/middlewares/security.js');
+
+        const plainPassword = 'Reg097LoginOk!';
+        const hashedPassword = await EncryptPassword(plainPassword);
+        const phoneSuffix = String(Date.now()).slice(-6);
+        const testPhone = `27997${phoneSuffix}`;
+        const testCpf = buildValidCpf(970);
+
+        const customer = await dataSource.Customer.create({
+            name: `Cliente REG097 ${uniqueSuffix}`,
+            password: hashedPassword,
+            cpf: testCpf,
+            address: 'Rua Reg 97, 97',
+            phone: testPhone,
+            role: 'user',
+        });
+
+        try {
+            const customerController = new CustomerController();
+            const testApp = express();
+            testApp.set('trust proxy', 1);
+            testApp.use(express.json());
+            const loginLim = createLoginLimiter({ windowMs: 60000, limit: 2 });
+            const sessionLim = createSessionLimiter({ windowMs: 60000, limit: 3 });
+
+            testApp.post('/login', loginLim, validateLoginInput, (req, res, next) =>
+                customerController.customerLogin(req, res, next)
+            );
+            testApp.post('/refresh', sessionLim, (req, res, next) =>
+                customerController.refreshSession(req, res, next)
+            );
+            testApp.post('/logout', sessionLim, (req, res, next) =>
+                customerController.customerLogout(req, res, next)
+            );
+            testApp.use(errorHandler);
+
+            const srv = http.createServer(testApp);
+            await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+            try {
+                const url = `http://127.0.0.1:${srv.address().port}`;
+                const ip1 = '203.0.113.71';
+                const ip2 = '203.0.113.72';
+
+                // 1) No IP1: 1 falha (401) -> 1 sucesso (200) ZERA contador -> 2 novas falhas (401, 401) -> 3ª retorna 429
+                const fail1 = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip1 },
+                    body: JSON.stringify({ phone: testPhone, password: 'SenhaErrada1!' }),
+                });
+                assert.equal(fail1.status, 401);
+
+                const okLogin = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip1 },
+                    body: JSON.stringify({ phone: testPhone, password: plainPassword }),
+                });
+                assert.equal(okLogin.status, 200);
+                const okBody = await okLogin.json();
+                assert.ok(okBody.token, 'Login real deve emitir JWT');
+                const setCookies = typeof okLogin.headers.getSetCookie === 'function' ? okLogin.headers.getSetCookie() : [];
+                const refreshCookie = setCookies.find((c) => c.startsWith('shima_refresh_token='));
+                assert.ok(refreshCookie, 'Login real deve emitir cookie HttpOnly shima_refresh_token');
+
+                // Após sucesso, contador do login no IP1 foi zerado -> permite 2 novas tentativas falhas antes de 429
+                const failAfterReset1 = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip1 },
+                    body: JSON.stringify({ phone: testPhone, password: 'SenhaErrada2!' }),
+                });
+                assert.equal(failAfterReset1.status, 401);
+
+                const failAfterReset2 = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip1 },
+                    body: JSON.stringify({ phone: testPhone, password: 'SenhaErrada3!' }),
+                });
+                assert.equal(failAfterReset2.status, 401);
+
+                const blockedIp1 = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip1 },
+                    body: JSON.stringify({ phone: testPhone, password: plainPassword }),
+                });
+                assert.equal(blockedIp1.status, 429, '3ª tentativa após zeramento deve retornar 429 no IP1');
+
+                // 2) Novo IP (IP2) começa zerado e autentica normalmente
+                const okIp2 = await fetch(`${url}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip2 },
+                    body: JSON.stringify({ cpf: testCpf, password: plainPassword }),
+                });
+                assert.equal(okIp2.status, 200, 'Novo IP deve começar zerado e conseguir logar normalmente');
+
+                // 3) POST /refresh e POST /logout no IP1 continuam funcionando (sessionLimiter separado do loginLimiter)
+                const rawRefreshPair = refreshCookie.split(';')[0];
+                const refreshRes = await fetch(`${url}/refresh`, {
+                    method: 'POST',
+                    headers: { 'X-Forwarded-For': ip1, Cookie: rawRefreshPair },
+                });
+                assert.equal(refreshRes.status, 200, 'POST /refresh não deve ser bloqueado pelo loginLimiter');
+
+                const rotatedCookies = typeof refreshRes.headers.getSetCookie === 'function' ? refreshRes.headers.getSetCookie() : [];
+                const rotatedRefresh = (rotatedCookies.find((c) => c.startsWith('shima_refresh_token=')) || rawRefreshPair).split(';')[0];
+                const logoutRes = await fetch(`${url}/logout`, {
+                    method: 'POST',
+                    headers: { 'X-Forwarded-For': ip1, Cookie: rotatedRefresh },
+                });
+                assert.equal(logoutRes.status, 200, 'POST /logout não deve ser bloqueado pelo loginLimiter');
+            } finally {
+                await new Promise((resolve) => srv.close(resolve));
+            }
+
+            // 4) Verifica montagem real em customerRoutes.js e isenção de /uploads/menu/* no createLimiter
+            const customerRoutesSrc = fs.readFileSync(
+                path.join(rootDir, 'src/routes/customerRoutes.js'),
+                'utf8'
+            );
+            assert.ok(customerRoutesSrc.includes('createLoginLimiter'), 'customerRoutes.js deve usar createLoginLimiter');
+            assert.ok(customerRoutesSrc.includes('createSessionLimiter'), 'customerRoutes.js deve usar createSessionLimiter');
+            assert.match(customerRoutesSrc, /routes\.post\(['"]\/login['"],\s*loginLimiter/);
+            assert.match(customerRoutesSrc, /routes\.post\(['"]\/refresh['"],\s*sessionLimiter/);
+            assert.match(customerRoutesSrc, /routes\.post\(['"]\/logout['"],\s*sessionLimiter/);
+
+            const staticApp = express();
+            staticApp.set('trust proxy', 1);
+            staticApp.use(createLimiter({ windowMs: 60000, limit: 2 }));
+            staticApp.get('/uploads/menu/:file', (req, res) => res.status(200).send('ok'));
+            staticApp.get('/menu', (req, res) => res.status(200).json({ ok: true }));
+            staticApp.use(errorHandler);
+            const staticSrv = http.createServer(staticApp);
+            await new Promise((resolve) => staticSrv.listen(0, '127.0.0.1', resolve));
+            try {
+                const sUrl = `http://127.0.0.1:${staticSrv.address().port}`;
+                for (let i = 0; i < 4; i += 1) {
+                    assert.equal((await fetch(`${sUrl}/uploads/menu/foto-${i}.jpg`, { headers: { 'X-Forwarded-For': '203.0.113.75' } })).status, 200);
+                }
+                const apiAfterStatic = await fetch(`${sUrl}/menu`, { headers: { 'X-Forwarded-For': '203.0.113.75' } });
+                assert.equal(apiAfterStatic.status, 200);
+                assert.equal(apiAfterStatic.headers.get('ratelimit-remaining'), '1');
+            } finally {
+                await new Promise((resolve) => staticSrv.close(resolve));
+            }
+        } finally {
+            await dataSource.Refresh_token.destroy({ where: { customer_id: customer.id } }).catch(() => {});
+            await dataSource.Customer.destroy({ where: { id: customer.id } }).catch(() => {});
+        }
+    });
 });

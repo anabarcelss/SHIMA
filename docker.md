@@ -100,9 +100,12 @@ Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado; cons
 | `FRONTEND_ROOT` | `.` (use `/opt/Front/SHIMA` na VPS) | `compose` (`caddy`) | Diretório do frontend montado como somente-leitura (`:ro`) em `/srv/frontend` dentro do container `shima-proxy`. |
 | `TRUST_PROXY` | `1` | `api` | Número de hops confiáveis de proxy reverso para o `express-rate-limit` (`1` = Caddy direto, `2` = Cloudflare + Caddy). Bloqueia `true` irrestrito. |
 | `CORS_ORIGINS` | Origens locais em `local`; obrigatório em `APP_ENV=production` | `api` | Whitelist separada por vírgula das origens de navegador permitidas (proíbe `*`). Origens fora da lista recebem `403`. |
-| `RATE_LIMIT_MAX` | `300` (`1000` em testes) | `api` | Limite geral de leitura/navegação por IP a cada 15 minutos. |
-| `WRITE_RATE_LIMIT_MAX` | `100` (`1000` em testes) | `api` | Limite de escrita/mutações (`POST`/`PUT`/`PATCH`/`DELETE` fora do auth público) por IP a cada 15 minutos. |
-| `AUTH_RATE_LIMIT_MAX` | `15` (`1000` em testes) | `api` | Limite estrito para `POST /login`, `POST /register` e `POST /users/` por IP a cada 15 minutos. |
+| `RATE_LIMIT_MAX` | `300` (`1000` em testes) | `api` | Limite geral de leitura/navegação por IP (IPv4 exato / IPv6 `/64`) a cada 15 minutos. Isenta `/health`, `GET /pedidos/stream` e imagens estáticas `GET`/`HEAD /uploads/menu/*`; admins autenticados via JWT válido usam chave própria `admin:<id>`. |
+| `WRITE_RATE_LIMIT_MAX` | `100` (`1000` em testes) | `api` | Limite de escrita/mutações (`POST`/`PUT`/`PATCH`/`DELETE` fora do auth público) por IP (IPv4 / IPv6 `/64`) a cada 15 minutos, com isolamento `admin:<id>` para o PDV no Wi-Fi da loja. |
+| `AUTH_RATE_LIMIT_MAX` | `15` (`1000` em testes) | `api` | Limite estrito para cadastro (`/register`, `/users/`), `/auth/reset-password` e `/auth/soft-account/*` por IP a cada 15 minutos. |
+| `LOGIN_RATE_LIMIT_MAX` | Herda `AUTH_RATE_LIMIT_MAX` (`15`; `1000` em testes) | `api` | Limite dedicado de `POST /login` por `(IP, CPF/telefone normalizado)` a cada 15 minutos; **zera automaticamente para `0` ao efetuar login com sucesso (`200 OK`)** e mantém teto secundário por IP (`3×`, ignorando sucessos) contra *password spraying*. |
+| `SESSION_RATE_LIMIT_MAX` | `60` (`1000` em testes) | `api` | Limite dedicado para `POST /refresh` e `POST /logout` por IP a cada 15 minutos (isolado do login e cadastro). |
+| `OTP_RATE_LIMIT_MAX` | `5` (`1000` em testes) | `api` | Limite estrito de solicitações de código OTP no WhatsApp por IP a cada 15 minutos. |
 | `NODE_ENV` | `production` (nos containers) | `api`, `bot`, `migrate` | Define o bloco do `src/config/config.js` e suprime detalhes internos em erros `500`. |
 | `ENABLE_SWAGGER` | `false` (no Compose) | `api` | Controla exposição de `/api-docs` e `/api-docs.json` (`false` por padrão para segurança em produção). |
 | `DB_HOST` / `HOST` | `mysql` (no Compose) / `127.0.0.1` (host) | `api`, `bot`, `migrate` | Hostname do MySQL (`mysql` dentro da `shima-net`). |
@@ -141,6 +144,12 @@ Todas as variáveis são lidas do arquivo `.env` na raiz (nunca versionado; cons
 | `BACKUP_RCLONE_DEST` | Vazio (opcional) | `backup-mysql.sh` | Destino alternativo configurado no `rclone` (usado caso `BACKUP_S3_BUCKET` não esteja definido). |
 | `DB_POOL_MAX` / `DB_POOL_MIN` | `15` / `2` | `api`, `bot`, `migrate` | Limites máximo e mínimo de conexões simultâneas do pool Sequelize (`src/config/config.js`). |
 | `DB_POOL_ACQUIRE_MS` / `DB_POOL_IDLE_MS` | `30000` / `10000` | `api`, `bot`, `migrate` | Timeouts (ms) para aquisição e liberação de conexões ociosas no pool do Sequelize. |
+
+### Observação operacional sobre IP real na VPS (`RATE_LIMIT_MAX`, Docker IPv6 e Cloudflare)
+
+- **Caddy direto na VPS (`TRUST_PROXY=1`):** o container `caddy` (`shima-proxy`) encaminha `X-Forwarded-For` com `{remote_host}` real do cliente (ignorando cabeçalhos forjados) e cada IP IPv4 ou sub-rede IPv6 `/64` recebe um contador zerado e independente. Com a isenção de `GET`/`HEAD /uploads/menu/*`, o isolamento `admin:<id>` do PDV e o `sessionLimiter` separado, o `RATE_LIMIT_MAX` no `.env` da VPS pode retornar com segurança de `3000` para `300` (ou `500` se desejar folga extra).
+- **Atenção a IPv6 em Docker bridge (`docker-proxy`):** se o DNS de `api.shimaoriental.tech` possuir registro `AAAA` (IPv6) enquanto a rede Docker `shima-net` estiver apenas em IPv4, o `docker-proxy` traduz todas as conexões IPv6 móveis para o gateway da ponte Docker (`172.x.0.1`), agrupando clientes móveis no mesmo IP. Caso observe `429` indevido em celulares 4G/5G, verifique se há registro `AAAA` apontando para o Docker sem IPv6 habilitado na rede (remova o `AAAA` ou habilite IPv6 nativo no Docker).
+- **Caso ative Cloudflare (proxy laranja) no futuro:** configure `TRUST_PROXY=2` no `.env` e adicione `trusted_proxies static <faixas-cloudflare>` no bloco `servers {}` do `Caddyfile` para que o Caddy preserve o IP real enviado pela Cloudflare.
 
 ---
 

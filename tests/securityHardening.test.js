@@ -4395,4 +4395,352 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         });
         assert.equal(qBadFlag.err?.status, 400);
     });
+
+    it('REG-097 (offline): rate limit por IP (IPv4 e IPv6 /64), anti-spoofing, isenção /uploads/menu, isolamento admin:<id>, login com zeramento no sucesso 200 e sessionLimiter', async () => {
+        const jwt = require('jsonwebtoken');
+        const errorHandler = require('../src/middlewares/errorHandler.js');
+        const { validateEnv } = require('../src/cfg/validateEnv.js');
+        const {
+            resolveRateLimits,
+            resolveLoginRateLimit,
+            resolveSessionRateLimit,
+            createLimiter,
+            createWriteLimiter,
+            createAuthLimiter,
+            createLoginLimiter,
+            createSessionLimiter,
+        } = require('../src/middlewares/security.js');
+
+        assert.equal(typeof resolveLoginRateLimit, 'function', 'resolveLoginRateLimit deve ser exportado');
+        assert.equal(typeof resolveSessionRateLimit, 'function', 'resolveSessionRateLimit deve ser exportado');
+        assert.equal(typeof createLoginLimiter, 'function', 'createLoginLimiter deve ser exportado');
+        assert.equal(typeof createSessionLimiter, 'function', 'createSessionLimiter deve ser exportado');
+
+        // E) Validadores e compatibilidade estrita com REG-021
+        assert.deepEqual(resolveRateLimits({}, { isTest: false }), {
+            general: 300,
+            write: 100,
+            auth: 15,
+        });
+        assert.equal(resolveLoginRateLimit({}, { isTest: false }), 15);
+        assert.equal(resolveLoginRateLimit({ AUTH_RATE_LIMIT_MAX: '20' }, { isTest: false }), 20);
+        assert.equal(resolveLoginRateLimit({ LOGIN_RATE_LIMIT_MAX: '8', AUTH_RATE_LIMIT_MAX: '20' }, { isTest: false }), 8);
+        assert.throws(() => resolveLoginRateLimit({ LOGIN_RATE_LIMIT_MAX: '0' }, { isTest: false }));
+        assert.throws(() => resolveLoginRateLimit({ LOGIN_RATE_LIMIT_MAX: 'abc' }, { isTest: false }));
+
+        assert.equal(resolveSessionRateLimit({}, { isTest: false }), 60);
+        assert.equal(resolveSessionRateLimit({ SESSION_RATE_LIMIT_MAX: '90' }, { isTest: false }), 90);
+        assert.throws(() => resolveSessionRateLimit({ SESSION_RATE_LIMIT_MAX: '0' }, { isTest: false }));
+
+        const validEnvBase = {
+            APP_ENV: 'local',
+            JWTSECRET: '9f4d8c2a1b7e6053d4f8a2c9e1b704589f4d8c2a1b7e6053d4f8a2c9e1b70458',
+            SALTROUNDS: '4',
+        };
+        assert.throws(() => validateEnv({ ...validEnvBase, LOGIN_RATE_LIMIT_MAX: '0' }));
+        assert.throws(() => validateEnv({ ...validEnvBase, SESSION_RATE_LIMIT_MAX: '0' }));
+        assert.doesNotThrow(() =>
+            validateEnv({ ...validEnvBase, LOGIN_RATE_LIMIT_MAX: '15', SESSION_RATE_LIMIT_MAX: '60' })
+        );
+
+        const loggedErrors = [];
+        const loggedWarnings = [];
+        const testLogger = {
+            error: (err) => loggedErrors.push(err),
+            warn: (warn) => loggedWarnings.push(warn),
+        };
+
+        // A + B + C) Isolamento por IP (IPv4 + IPv6 /64), anti-spoofing, isenção /uploads/menu e isolamento admin:<id>
+        const generalApp = express();
+        generalApp.set('trust proxy', 1);
+        generalApp.use(createLimiter({ windowMs: 60000, limit: 2, logger: testLogger }));
+        generalApp.use(createWriteLimiter({ windowMs: 60000, limit: 2, logger: testLogger }));
+        generalApp.get('/menu', (req, res) => res.status(200).json({ ok: true, ip: req.ip }));
+        generalApp.get('/uploads/menu/:file', (req, res) => res.status(200).send('img-bytes'));
+        generalApp.head('/uploads/menu/:file', (req, res) => res.status(200).end());
+        generalApp.post('/uploads/menu/:file', (req, res) => res.status(201).json({ ok: true }));
+        generalApp.post('/pedidos', (req, res) => res.status(201).json({ ok: true }));
+        generalApp.use(errorHandler);
+
+        const generalSrv = http.createServer(generalApp);
+        await new Promise((resolve) => generalSrv.listen(0, '127.0.0.1', resolve));
+        try {
+            const baseUrl = `http://127.0.0.1:${generalSrv.address().port}`;
+
+            // A1) IPv4 isolamento e anti-spoofing de X-Forwarded-For
+            const ip1a = await fetch(`${baseUrl}/menu`, { headers: { 'X-Forwarded-For': '203.0.113.10' } });
+            assert.equal(ip1a.status, 200);
+            const ip1b = await fetch(`${baseUrl}/menu`, { headers: { 'X-Forwarded-For': '203.0.113.10' } });
+            assert.equal(ip1b.status, 200);
+            const ip1c = await fetch(`${baseUrl}/menu`, { headers: { 'X-Forwarded-For': '203.0.113.10' } });
+            assert.equal(ip1c.status, 429);
+
+            // Novo IP começa zerado (remaining = 1 em limit = 2)
+            const ip2a = await fetch(`${baseUrl}/menu`, { headers: { 'X-Forwarded-For': '203.0.113.20' } });
+            assert.equal(ip2a.status, 200);
+            assert.equal(ip2a.headers.get('ratelimit-remaining'), '1');
+
+            // Spoofing à esquerda com salto confiável .10 à direita continua bloqueado
+            const spoofed = await fetch(`${baseUrl}/menu`, {
+                headers: { 'X-Forwarded-For': '198.51.100.99, 203.0.113.10' },
+            });
+            assert.equal(spoofed.status, 429);
+
+            // A2) IPv6 agrupado por /64 (mesmo /64 compartilha; outro /64 começa zerado)
+            const v6a = await fetch(`${baseUrl}/menu`, {
+                headers: { 'X-Forwarded-For': '2001:db8:abcd:0001::1' },
+            });
+            assert.equal(v6a.status, 200);
+            const v6b = await fetch(`${baseUrl}/menu`, {
+                headers: { 'X-Forwarded-For': '2001:db8:abcd:0001::2' },
+            });
+            assert.equal(v6b.status, 200);
+            const v6c = await fetch(`${baseUrl}/menu`, {
+                headers: { 'X-Forwarded-For': '2001:db8:abcd:0001::3' },
+            });
+            assert.equal(v6c.status, 429);
+
+            const v6Other64 = await fetch(`${baseUrl}/menu`, {
+                headers: { 'X-Forwarded-For': '2001:db8:abcd:0002::1' },
+            });
+            assert.equal(v6Other64.status, 200);
+            assert.equal(v6Other64.headers.get('ratelimit-remaining'), '1');
+
+            // B) Isenção de imagens estáticas GET/HEAD /uploads/menu/* (POST continua limitado)
+            const ipImg = '203.0.113.30';
+            for (let i = 0; i < 4; i += 1) {
+                const imgGet = await fetch(`${baseUrl}/uploads/menu/combo-${i}.jpg`, {
+                    headers: { 'X-Forwarded-For': ipImg },
+                });
+                assert.equal(imgGet.status, 200);
+            }
+            const imgHead = await fetch(`${baseUrl}/uploads/menu/combo-head.jpg`, {
+                method: 'HEAD',
+                headers: { 'X-Forwarded-For': ipImg },
+            });
+            assert.equal(imgHead.status, 200);
+
+            // Cota da API permanece intacta para ipImg
+            const menuAfterImgs = await fetch(`${baseUrl}/menu`, { headers: { 'X-Forwarded-For': ipImg } });
+            assert.equal(menuAfterImgs.status, 200);
+            assert.equal(menuAfterImgs.headers.get('ratelimit-remaining'), '1');
+
+            // POST em /uploads/menu/* NÃO é isento
+            const ipPostImg = '203.0.113.31';
+            assert.equal(
+                (await fetch(`${baseUrl}/uploads/menu/fake`, { method: 'POST', headers: { 'X-Forwarded-For': ipPostImg } })).status,
+                201
+            );
+            assert.equal(
+                (await fetch(`${baseUrl}/uploads/menu/fake`, { method: 'POST', headers: { 'X-Forwarded-For': ipPostImg } })).status,
+                201
+            );
+            assert.equal(
+                (await fetch(`${baseUrl}/uploads/menu/fake`, { method: 'POST', headers: { 'X-Forwarded-For': ipPostImg } })).status,
+                429
+            );
+
+            // C) Isolamento do Admin/PDV (admin:<id>) no Wi-Fi compartilhado com clientes
+            const wifiIp = '203.0.113.50';
+            const adminToken = jwt.sign(
+                { user: { id: 7, role: 'admin' } },
+                process.env.JWTSECRET,
+                { algorithm: 'HS256', expiresIn: '15m', issuer: 'shima-api' }
+            );
+            const userToken = jwt.sign(
+                { user: { id: 88, role: 'user' } },
+                process.env.JWTSECRET,
+                { algorithm: 'HS256', expiresIn: '15m', issuer: 'shima-api' }
+            );
+            const forgedAdminToken = jwt.sign(
+                { user: { id: 7, role: 'admin' } },
+                'segredo-errado-para-tentativa-de-forja-1234567890',
+                { algorithm: 'HS256', expiresIn: '15m', issuer: 'shima-api' }
+            );
+
+            // Admin usa 1 via Bearer + 1 via cookie HttpOnly -> 3ª bate 429 só no admin:7
+            assert.equal(
+                (await fetch(`${baseUrl}/menu`, {
+                    headers: { 'X-Forwarded-For': wifiIp, Authorization: `Bearer ${adminToken}` },
+                })).status,
+                200
+            );
+            assert.equal(
+                (await fetch(`${baseUrl}/menu`, {
+                    headers: { 'X-Forwarded-For': wifiIp, Cookie: `shima_access_token=${adminToken}` },
+                })).status,
+                200
+            );
+            assert.equal(
+                (await fetch(`${baseUrl}/menu`, {
+                    headers: { 'X-Forwarded-For': wifiIp, Authorization: `Bearer ${adminToken}` },
+                })).status,
+                429
+            );
+
+            // Cliente anônimo e cliente comum no mesmo Wi-Fi continuam com cota intacta (1ª e 2ª passam; 3ª com JWT forjado cai no IP e bloqueia)
+            assert.equal(
+                (await fetch(`${baseUrl}/menu`, { headers: { 'X-Forwarded-For': wifiIp } })).status,
+                200
+            );
+            assert.equal(
+                (await fetch(`${baseUrl}/menu`, {
+                    headers: { 'X-Forwarded-For': wifiIp, Authorization: `Bearer ${userToken}` },
+                })).status,
+                200
+            );
+            const forgedBlocked = await fetch(`${baseUrl}/menu`, {
+                headers: { 'X-Forwarded-For': wifiIp, Authorization: `Bearer ${forgedAdminToken}` },
+            });
+            assert.equal(forgedBlocked.status, 429, 'Token adulterado com role admin não pode burlar rate limit do IP');
+
+            // Write limiter também isola admin:<id> dos clientes no mesmo Wi-Fi
+            const wifiWriteIp = '203.0.113.51';
+            const adminWriteToken = jwt.sign(
+                { user: { id: 9, role: 'admin' } },
+                process.env.JWTSECRET,
+                { algorithm: 'HS256', expiresIn: '15m', issuer: 'shima-api' }
+            );
+            assert.equal(
+                (await fetch(`${baseUrl}/pedidos`, {
+                    method: 'POST',
+                    headers: { 'X-Forwarded-For': wifiWriteIp, Authorization: `Bearer ${adminWriteToken}` },
+                })).status,
+                201
+            );
+            assert.equal(
+                (await fetch(`${baseUrl}/pedidos`, {
+                    method: 'POST',
+                    headers: { 'X-Forwarded-For': wifiWriteIp, Authorization: `Bearer ${adminWriteToken}` },
+                })).status,
+                201
+            );
+            assert.equal(
+                (await fetch(`${baseUrl}/pedidos`, {
+                    method: 'POST',
+                    headers: { 'X-Forwarded-For': wifiWriteIp, Authorization: `Bearer ${adminWriteToken}` },
+                })).status,
+                429
+            );
+            assert.equal(
+                (await fetch(`${baseUrl}/pedidos`, {
+                    method: 'POST',
+                    headers: { 'X-Forwarded-For': wifiWriteIp },
+                })).status,
+                201,
+                'Cliente no mesmo Wi-Fi não pode ser bloqueado por escritas do PDV/Admin'
+            );
+        } finally {
+            await new Promise((resolve) => generalSrv.close(resolve));
+        }
+
+        // D + E) createLoginLimiter (reset no sucesso 200, isolamento conta/IP, anti-bypass OWASP, anti-spraying) + createSessionLimiter
+        const authApp = express();
+        authApp.set('trust proxy', 1);
+        authApp.use(express.json());
+        const loginLim = createLoginLimiter({ windowMs: 60000, limit: 2, ipCeilingLimit: 5, logger: testLogger });
+        const sessionLim = createSessionLimiter({ windowMs: 60000, limit: 2, logger: testLogger });
+        const authLim = createAuthLimiter({ windowMs: 60000, limit: 2, logger: testLogger });
+
+        authApp.post('/login', loginLim, (req, res) => {
+            if (req.body && req.body.password === 'Correta123') {
+                return res.status(200).json({ ok: true });
+            }
+            return res.status(401).json({ msg: 'Credenciais inválidas', status: 401 });
+        });
+        authApp.post('/refresh', sessionLim, (req, res) => res.status(200).json({ refreshed: true }));
+        authApp.post('/register', authLim, (req, res) => res.status(201).json({ created: true }));
+        authApp.use(errorHandler);
+
+        const authSrv = http.createServer(authApp);
+        await new Promise((resolve) => authSrv.listen(0, '127.0.0.1', resolve));
+        try {
+            const authUrl = `http://127.0.0.1:${authSrv.address().port}`;
+            const postLogin = (ip, body) =>
+                fetch(`${authUrl}/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip },
+                    body: JSON.stringify(body),
+                });
+
+            // 1) Conta A no IP .10: falha 1x -> sucesso 200 ZERA contador -> permite 2 novas falhas até 429 na 3ª
+            assert.equal((await postLogin('203.0.113.10', { phone: '27999998888', password: 'err1' })).status, 401);
+            assert.equal((await postLogin('203.0.113.10', { phone: '27999998888', password: 'Correta123' })).status, 200);
+            assert.equal((await postLogin('203.0.113.10', { phone: '27999998888', password: 'err2' })).status, 401);
+            assert.equal((await postLogin('203.0.113.10', { phone: '27999998888', password: 'err3' })).status, 401);
+            assert.equal((await postLogin('203.0.113.10', { phone: '27999998888', password: 'err4' })).status, 429);
+
+            // 2) Novo IP (.20) para Conta A e Conta B no mesmo IP (.10) começam zerados
+            assert.equal((await postLogin('203.0.113.20', { phone: '27999998888', password: 'Correta123' })).status, 200);
+            assert.equal((await postLogin('203.0.113.10', { phone: '27988887777', password: 'Correta123' })).status, 200);
+
+            // 3) Normalização de telefone e CPF (máscara / +55 não burla rate limit)
+            assert.equal((await postLogin('203.0.113.11', { phone: '(27) 99999-8888', password: 'err1' })).status, 401);
+            assert.equal((await postLogin('203.0.113.11', { phone: '+55 27 99999-8888', password: 'err2' })).status, 401);
+            assert.equal((await postLogin('203.0.113.11', { phone: '27999998888', password: 'err3' })).status, 429);
+
+            assert.equal((await postLogin('203.0.113.12', { cpf: '111.222.333-44', password: 'err1' })).status, 401);
+            assert.equal((await postLogin('203.0.113.12', { cpf: '11122233344', password: 'err2' })).status, 401);
+            assert.equal((await postLogin('203.0.113.12', { cpf: '111.222.333-44', password: 'err3' })).status, 429);
+
+            // 4) Anti-bypass OWASP: logar na conta do atacante NÃO zera tentativas falhas na conta da vítima
+            const attackerIp = '198.51.100.7';
+            assert.equal((await postLogin(attackerIp, { phone: '27911112222', password: 'err1' })).status, 401);
+            assert.equal((await postLogin(attackerIp, { phone: '27977776666', password: 'Correta123' })).status, 200);
+            assert.equal((await postLogin(attackerIp, { phone: '27911112222', password: 'err2' })).status, 401);
+            assert.equal(
+                (await postLogin(attackerIp, { phone: '27911112222', password: 'err3' })).status,
+                429,
+                'Login válido na própria conta do atacante não pode zerar contador da vítima'
+            );
+
+            // 5) Anti-spraying: 5 contas distintas falhando no mesmo IP -> 6ª conta bloqueia por teto secundário de IP
+            const sprayIp = '198.51.100.8';
+            for (let i = 1; i <= 5; i += 1) {
+                assert.equal(
+                    (await postLogin(sprayIp, { phone: `2799000000${i}`, password: 'err' })).status,
+                    401
+                );
+            }
+            assert.equal(
+                (await postLogin(sprayIp, { phone: '27990000006', password: 'err' })).status,
+                429,
+                'Teto secundário por IP deve bloquear password spraying entre múltiplas contas'
+            );
+
+            // 6) 8 logins bem-sucedidos seguidos no mesmo IP nunca sofrem bloqueio
+            const legitIp = '198.51.100.9';
+            for (let i = 0; i < 8; i += 1) {
+                assert.equal(
+                    (await postLogin(legitIp, { phone: '27988001122', password: 'Correta123' })).status,
+                    200
+                );
+            }
+
+            // 7) sessionLimiter é isolado de authLimiter
+            const sessIp = '198.51.100.10';
+            assert.equal(
+                (await fetch(`${authUrl}/refresh`, { method: 'POST', headers: { 'X-Forwarded-For': sessIp } })).status,
+                200
+            );
+            assert.equal(
+                (await fetch(`${authUrl}/refresh`, { method: 'POST', headers: { 'X-Forwarded-For': sessIp } })).status,
+                200
+            );
+            assert.equal(
+                (await fetch(`${authUrl}/refresh`, { method: 'POST', headers: { 'X-Forwarded-For': sessIp } })).status,
+                429
+            );
+            assert.equal(
+                (await fetch(`${authUrl}/register`, { method: 'POST', headers: { 'X-Forwarded-For': sessIp } })).status,
+                201,
+                'Esgotar sessionLimiter (/refresh) não deve bloquear authLimiter (/register)'
+            );
+        } finally {
+            await new Promise((resolve) => authSrv.close(resolve));
+        }
+
+        assert.equal(loggedErrors.length, 0, `express-rate-limit não deve emitir ValidationError: ${loggedErrors.map((e) => e.message).join('; ')}`);
+        assert.equal(loggedWarnings.length, 0, `express-rate-limit não deve emitir warnings: ${loggedWarnings.map((w) => w.message).join('; ')}`);
+    });
 });

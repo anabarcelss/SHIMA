@@ -247,6 +247,10 @@ class CustomerController extends Controller {
             setRefreshCookie(req, res, refreshCreated.rawToken, refreshCreated.ttlMs);
             res.set("Cache-Control", "no-store");
             res.set("authorization", token);
+            // Zera o rate limit de login do par (IP, conta) imediatamente antes de responder 200
+            if (typeof req.resetLoginRateLimit === 'function') {
+                await req.resetLoginRateLimit();
+            }
             return res.status(200).json({
                 msg: "Tudo correto, Logando",
                 token,

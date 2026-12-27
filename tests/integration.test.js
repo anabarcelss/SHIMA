@@ -9103,4 +9103,78 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             mockServer.state.sentPrints = prevPrints
         }
     })
+
+    it('T-FE-45: Monte seu Combo exibe foto específica por peça (incluindo flambados, Joy Camarão R$ 4,50 e Hot Camarão R$ 4,00 de 5 em 5), prioriza image_url do Admin e faz fallback por categoria para peça customizada', async () => {
+        const prevUnits = mockServer.state.units.map((u) => ({ ...u }))
+
+        try {
+            mockServer.state.units = [
+                { id: 9451, category: 'Sushi', name: 'Sushi Salmão Flambado', price: 3.0, is_active: true, image_url: null },
+                { id: 9452, category: 'Sashimi', name: 'Sashimi Peixe Branco Flambado', price: 4.2, is_active: true, image_url: null },
+                { id: 9453, category: 'Joy', name: 'Joy Camarão', price: 4.5, is_active: true, image_url: null },
+                { id: 9454, category: 'Hot', name: 'Hot Camarão', price: 4.0, is_active: true, image_url: null },
+                { id: 9455, category: 'Maki', name: 'Maki Skin', price: 3.0, is_active: true, image_url: null },
+                { id: 9456, category: 'Hot Especial', name: 'Hot Salmão Doritos', price: 4.1, is_active: true, image_url: null },
+                { id: 9457, category: 'Sushi', name: 'Sushi Especial Sem Foto', price: 3.5, is_active: true, image_url: null },
+                { id: 9458, category: 'Joy', name: 'Joy Camarão', price: 4.5, is_active: true, image_url: '/uploads/menu/admin-joy-camarao.jpg' },
+            ]
+
+            const cardapioPage = loadHtmlPage('html/cardapio.html', {
+                apiUrl: mockServer.url,
+                hash: '#monte_seu_combo',
+            })
+            await cardapioPage.waitFor(
+                () => cardapioPage.document.querySelectorAll('#lista_pecas_unitarias article.peca__item').length === 8,
+                { timeoutMs: 2500 }
+            )
+
+            const cards = cardapioPage.document.querySelectorAll('#lista_pecas_unitarias article.peca__item')
+            const byId = (id) => cards.find((el) => el.dataset.unitId === String(id))
+
+            // 1) Fotos individuais referentes a cada peça escolhida
+            assert.equal(byId(9451).querySelector('img.peca__thumb').getAttribute('src'), '../img/pecas/sushi_salmao_flambado.jpg')
+            assert.equal(byId(9452).querySelector('img.peca__thumb').getAttribute('src'), '../img/pecas/sashimi_peixe_branco_flambado.jpg')
+            assert.equal(byId(9453).querySelector('img.peca__thumb').getAttribute('src'), '../img/pecas/joy_camarao.jpg')
+            assert.equal(byId(9454).querySelector('img.peca__thumb').getAttribute('src'), '../img/pecas/hot_camarao.jpg')
+            assert.equal(byId(9455).querySelector('img.peca__thumb').getAttribute('src'), '../img/pecas/maki_skin.jpg')
+            assert.equal(byId(9456).querySelector('img.peca__thumb').getAttribute('src'), '../img/pecas/hot_salmao_doritos.jpg')
+
+            // 2) Peça customizada sem entrada no mapa cai no fallback da categoria
+            assert.equal(byId(9457).querySelector('img.peca__thumb').getAttribute('src'), '../img/pecas/sushi.jpg')
+
+            // 3) Foto real enviada pelo Admin continua tendo prioridade sobre a foto padrão da peça
+            assert.equal(
+                byId(9458).querySelector('img.peca__thumb').getAttribute('src'),
+                `${mockServer.url}/uploads/menu/admin-joy-camarao.jpg`
+            )
+
+            // 4) Lightbox abre com a imagem específica de Joy Camarão e subtítulo R$ 4,50 / un.
+            const lightbox = cardapioPage.document.querySelector('#modal_imagem_expandida')
+            await byId(9453).querySelector('.peca__thumb-btn').click()
+            assert.equal(lightbox.open, true)
+            assert.equal(cardapioPage.document.querySelector('#lightbox_imagem').getAttribute('src'), '../img/pecas/joy_camarao.jpg')
+            assert.equal(cardapioPage.document.querySelector('#lightbox_titulo').textContent, 'Joy Camarão')
+            assert.ok(cardapioPage.document.querySelector('#lightbox_subtitulo').textContent.includes('4,50'))
+            await cardapioPage.document.querySelector('#btn_fechar_lightbox').click()
+            assert.equal(lightbox.open, false)
+
+            // 5) Hot Camarão avança de 5 em 5 (R$ 4,00 * 5 = R$ 20,00) e Joy Camarão de 1 em 1 (R$ 4,50) -> Total R$ 24,50
+            const cardHotCamarao = byId(9454)
+            const cardJoyCamarao = byId(9453)
+            assert.ok(cardHotCamarao.textContent.includes('5 em 5'), 'Hot Camarão deve exibir aviso de 5 em 5 un.')
+            assert.equal(cardJoyCamarao.textContent.includes('5 em 5'), false, 'Joy Camarão não deve exigir 5 em 5 un.')
+
+            await cardHotCamarao.querySelector('.btn-mais').click()
+            assert.equal(cardHotCamarao.querySelector('.contador span').textContent, '5')
+
+            await cardJoyCamarao.querySelector('.btn-mais').click()
+            assert.equal(cardJoyCamarao.querySelector('.contador span').textContent, '1')
+
+            const textoTotal = cardapioPage.document.querySelector('.monte__resumo span').textContent
+            assert.ok(textoTotal.includes('24,50'), `Total esperado com 24,50, recebeu: ${textoTotal}`)
+            assert.equal(cardapioPage.document.querySelector('#lista_pecas_unitarias')._innerHTMLWrites, 0)
+        } finally {
+            mockServer.state.units = prevUnits
+        }
+    })
 })

@@ -22,7 +22,7 @@ Interface web mobile-first do restaurante **Shima Culinária Oriental**, desenvo
   - Remove pontuação antes de enviar `POST /register`, faz **auto-login** em `POST /login` e redireciona para o cardápio.
 
 - **Cardápio ([html/cardapio.html](html/cardapio.html) + [js/cardapio.js](js/cardapio.js) + [css/cardapio.css](css/cardapio.css)):**
-  - Carrega os combos/pratos de `GET /menu` e as peças unitárias de `GET /units` com **skeleton loading**, **busca instantânea** (`#buscaCardapio`) filtrando nome, ingredientes e categoria em todo o cardápio sem duplicar `Destaques` (com botão limpar `×` e estado vazio amigável), **toast discreto** ao adicionar itens (`#toastCardapio`) e botão flutuante **Voltar ao topo** no mobile.
+  - Carrega os combos/pratos de `GET /menu` e as peças unitárias de `GET /units` (39 peças oficiais com **fotos específicas referentes a cada peça escolhida** em `img/pecas/<slug>.jpg` via `MAPA_IMAGENS_PECAS_INDIVIDUAIS`, mantendo prioridade máxima para foto própria enviada pelo Admin em `unit.image_url` e cascata de fallback para a categoria e imagem padrão do Monte seu Combo) com **skeleton loading**, **busca instantânea** (`#buscaCardapio`) filtrando nome, ingredientes e categoria em todo o cardápio sem duplicar `Destaques` (com botão limpar `×` e estado vazio amigável), **toast discreto** ao adicionar itens (`#toastCardapio`) e botão flutuante **Voltar ao topo** no mobile.
   - **Modo Mesa QR (`?mesa=N&token=...`):** ao escanear o QR Code da mesa, valida `GET /public/mesa/:number?token=`, grava `shima_mesa_qr` em `sessionStorage` (preservando `order_id` e `customer_name` ao voltar para novos pedidos na mesma mesa), exibe o banner dourado `#bannerMesaQr` (`MESA NN`) e permite montar o pedido sem exigir login nem telefone.
   - Inicia com a aba **Promoções** (`#promocoes`), reunindo os novos **Combo Diário de 40 Peças 1** (`R$ 76,00`), **Combo Diário de 40 Peças 2** (`R$ 76,00`), **Combo Diário de Hots (40 peças)** (`R$ 74,00`), **Combo Diário de Hots Pequeno (20 peças)** (`R$ 45,00`) e os 3 combos de **Yakisoba + 10 Hot Philadelphia**.
   - Itens sem estoque (`stock <= 0`) são destacados visualmente como **"Indisponível"** com botão desabilitado, impedindo adição ao carrinho.
@@ -134,8 +134,8 @@ Requer apenas **Node.js** nativo:
 ```bash
 npm test                  # Roda integração + não-regressão + segurança/XSS + CI/CD + lint
 npm run lint              # Valida regra de require() sem path.resolve desnecessário
-npm run test:integration  # Roda apenas testes de integração (inclui T-FE-01..T-FE-44)
-npm run test:regression   # Roda apenas casos REG-001..REG-089
+npm run test:integration  # Roda apenas testes de integração (inclui T-FE-01..T-FE-45)
+npm run test:regression   # Roda apenas casos REG-001..REG-090
 npm run test:security     # Roda auditoria e testes SEC-001..SEC-018
 npm run test:cicd         # Roda testes da esteira CI/CD e tutorial de troca dev -> prod (7 testes)
 npm run test:live         # Roda fluxo real contra o backend `shima` + MySQL (6 testes, inclui T-LIVE-05/06/07)

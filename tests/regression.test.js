@@ -2,6 +2,7 @@
 
 const { describe, it, before, after } = require('node:test')
 const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
@@ -5820,6 +5821,150 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             if (page1) page1.closeEventSources()
             if (page2) page2.closeEventSources()
             mockServer.state.orders = prevOrders
+        }
+    })
+
+    it('REG-090: todas as 39 peças oficiais do Monte seu Combo têm imagem raster própria e distinta em img/pecas/, mapeadas em js/cardapio.js com cascata limpa de fallback em caso de erro', async () => {
+        const FALLBACKS_CATEGORIA = [
+            'sushi.jpg',
+            'joy.jpg',
+            'maki.jpg',
+            'uramaki.jpg',
+            'sashimi.jpg',
+            'hot.jpg',
+            'hot_especial.jpg',
+        ]
+        const ARQUIVOS_PECAS_OFICIAIS = [
+            // Sushi (5)
+            'sushi_salmao.jpg',
+            'sushi_peixe_branco.jpg',
+            'sushi_kani.jpg',
+            'sushi_salmao_flambado.jpg',
+            'sushi_peixe_branco_flambado.jpg',
+            // Joy (11)
+            'joy_cream_cheese.jpg',
+            'joy_salmao.jpg',
+            'joy_geleia_de_morango.jpg',
+            'joy_geleia_de_pimenta.jpg',
+            'joy_cream_cheese_flambado.jpg',
+            'joy_gambei.jpg',
+            'joy_alho_poro.jpg',
+            'joy_cenoura_frita.jpg',
+            'joy_flambado_com_acucar_mascavo.jpg',
+            'joy_doritos.jpg',
+            'joy_camarao.jpg',
+            // Maki (4)
+            'maki_salmao.jpg',
+            'maki_skin.jpg',
+            'maki_peixe_branco.jpg',
+            'maki_kani.jpg',
+            // Uramaki (4)
+            'uramaki_salmao.jpg',
+            'uramaki_skin.jpg',
+            'uramaki_peixe_branco.jpg',
+            'uramaki_kani.jpg',
+            // Sashimi (5)
+            'sashimi_peixe_branco.jpg',
+            'sashimi_salmao.jpg',
+            'sashimi_salmao_black.jpg',
+            'sashimi_salmao_flambado.jpg',
+            'sashimi_peixe_branco_flambado.jpg',
+            // Hot (4)
+            'hot_salmao.jpg',
+            'hot_skin.jpg',
+            'hot_peixe_branco.jpg',
+            'hot_camarao.jpg',
+            // Hot Especial (6)
+            'hot_salmao_alho_poro.jpg',
+            'hot_salmao_cenoura_frita.jpg',
+            'hot_salmao_gambei.jpg',
+            'hot_salmao_geleia_de_morango.jpg',
+            'hot_salmao_geleia_de_pimenta.jpg',
+            'hot_salmao_doritos.jpg',
+        ]
+
+        assert.equal(ARQUIVOS_PECAS_OFICIAIS.length, 39)
+
+        function isValidRasterHeader(buf) {
+            if (!Buffer.isBuffer(buf) || buf.length < 12) return false
+            // JPEG
+            if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true
+            // PNG
+            if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true
+            // WEBP
+            if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return true
+            return false
+        }
+
+        // 1) Coleta hashes dos 7 fallbacks de categoria
+        const hashesCategoria = new Set()
+        for (const arquivo of FALLBACKS_CATEGORIA) {
+            const caminho = path.join(ROOT_DIR, 'img/pecas', arquivo)
+            assert.equal(fs.existsSync(caminho), true, `Fallback de categoria ausente: img/pecas/${arquivo}`)
+            const buf = fs.readFileSync(caminho)
+            assert.ok(buf.length > 1000 && isValidRasterHeader(buf), `Fallback inválido: img/pecas/${arquivo}`)
+            hashesCategoria.add(crypto.createHash('sha256').update(buf).digest('hex'))
+        }
+
+        // 2) Valida os 39 arquivos individuais: existem, raster válidos, únicos entre si e distintos dos fallbacks
+        const hashesIndividuais = new Map()
+        for (const arquivo of ARQUIVOS_PECAS_OFICIAIS) {
+            const caminho = path.join(ROOT_DIR, 'img/pecas', arquivo)
+            assert.equal(fs.existsSync(caminho), true, `Foto individual ausente: img/pecas/${arquivo}`)
+            const buf = fs.readFileSync(caminho)
+            assert.ok(buf.length > 1000, `Foto individual muito pequena/vazia: img/pecas/${arquivo}`)
+            assert.equal(isValidRasterHeader(buf), true, `Foto individual sem cabeçalho raster válido: img/pecas/${arquivo}`)
+            const hash = crypto.createHash('sha256').update(buf).digest('hex')
+            assert.equal(
+                hashesCategoria.has(hash),
+                false,
+                `Foto individual img/pecas/${arquivo} não deve ser cópia idêntica do fallback genérico de categoria`
+            )
+            assert.equal(
+                hashesIndividuais.has(hash),
+                false,
+                `Foto individual img/pecas/${arquivo} duplicada com img/pecas/${hashesIndividuais.get(hash)}`
+            )
+            hashesIndividuais.set(hash, arquivo)
+        }
+
+        // 3) Valida mapeamento explícito em js/cardapio.js
+        const cardapioJs = fs.readFileSync(path.join(ROOT_DIR, 'js/cardapio.js'), 'utf8')
+        assert.ok(cardapioJs.includes('MAPA_IMAGENS_PECAS_INDIVIDUAIS'), 'js/cardapio.js deve declarar MAPA_IMAGENS_PECAS_INDIVIDUAIS')
+        for (const arquivo of ARQUIVOS_PECAS_OFICIAIS) {
+            assert.ok(
+                cardapioJs.includes(`'../img/pecas/${arquivo}'`),
+                `js/cardapio.js deve mapear '../img/pecas/${arquivo}'`
+            )
+        }
+
+        // 4) Cascata de fallback ao disparar evento error na foto individual de Joy Camarão
+        const prevUnits = mockServer.state.units.slice()
+        mockServer.state.units = [
+            { id: 9901, category: 'Joy', name: 'Joy Camarão', price: 4.5, is_active: true, image_url: null },
+        ]
+        try {
+            const page = loadHtmlPage('html/cardapio.html', {
+                apiUrl: mockServer.url,
+                hash: '#monte_seu_combo',
+            })
+            await page.waitFor(
+                () => page.document.querySelectorAll('#lista_pecas_unitarias article.peca__item').length === 1,
+                { timeoutMs: 2500 }
+            )
+            const img = page.document.querySelector('#lista_pecas_unitarias img.peca__thumb')
+            assert.equal(img.getAttribute('src'), '../img/pecas/joy_camarao.jpg')
+
+            await img.dispatchEvent({ type: 'error' }, page.document)
+            assert.equal(img.getAttribute('src'), '../img/pecas/joy.jpg', '1º erro na foto individual deve cair no fallback da categoria Joy')
+
+            await img.dispatchEvent({ type: 'error' }, page.document)
+            assert.equal(img.getAttribute('src'), '../img/image_monte_seu_combo.png', '2º erro deve cair no fallback final Monte seu Combo')
+
+            await img.dispatchEvent({ type: 'error' }, page.document)
+            assert.equal(img.getAttribute('src'), '../img/image_monte_seu_combo.png', '3º erro não deve entrar em loop')
+        } finally {
+            mockServer.state.units = prevUnits
         }
     })
 })

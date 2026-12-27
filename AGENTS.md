@@ -164,7 +164,7 @@ SHIMA/
 ├── AGENTS.md                 # Guia para devs júnior/IA, regras de estilo, validações no backend, anti-AI Slop e /grill-me obrigatório
 ├── CICD.md                   # Guia da esteira CI/CD para VPS e tutorial de troca dev -> prod nas primeiras linhas
 ├── README.md                 # Documentação completa do projeto frontend
-├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-085 / SEC-001..SEC-018
+├── tests.md                  # Documentação da suíte de testes e catálogo REG-001..REG-090 / T-FE-01..T-FE-45 / SEC-001..SEC-018
 ├── .agents/
 │   └── skills/
 │       └── anti-ai-slop/
@@ -215,7 +215,7 @@ SHIMA/
 │   ├── api.js                # Config da API, máscaras, normalização +55/0055/055 (DDD 55), sessão 15 min + /refresh (com gancho aoRenovarSessao para reconectar SSE) + /logout, anti-Open Redirect, erros seguros (incluindo mapeamento específico de HTTP 409 como Caixa fechado sem mascarar como erro FK)
 │   ├── login.js              # Alternância WhatsApp/CPF, rememberMe, envio do POST /login e fluxo OTP em 2 etapas (#modalRecuperarSenha)
 │   ├── sessao.js             # Sessão no topo, Painel Admin condicional, links para perfil.html e logout
-│   ├── cardapio.js           # Consumo seguro de /menu e /units, Promoções, busca instantânea sem duplicar Destaques (#buscaCardapio), toast discreto de adição (#toastCardapio), botão Voltar ao topo, bloqueio stock <= 0, modo Mesa QR preservando order_id/customer_name em shima_mesa_qr, ativação por #hash e adicionais
+│   ├── cardapio.js           # Consumo seguro de /menu e /units (com 39 fotos individuais por peça em img/pecas/ via MAPA_IMAGENS_PECAS_INDIVIDUAIS + cascata de fallback por categoria e prioridade para image_url do Admin), Promoções, busca instantânea sem duplicar Destaques (#buscaCardapio), toast discreto de adição (#toastCardapio), botão Voltar ao topo, bloqueio stock <= 0, modo Mesa QR preservando order_id/customer_name em shima_mesa_qr, ativação por #hash e adicionais
 │   ├── carrinho.js           # Renderização segura do carrinho via createElement/textContent, stepper de etapas e confirmação em 2 cliques no "Limpar carrinho" (sem window.confirm)
 │   ├── pagamento.js          # Envio autenticado POST /pedidos, stepper de etapas, total dinâmico no botão de finalizar (#btn_finalizar_texto), fluxo Dinheiro/Cartão vs Pix, encomenda (403 RESTAURANT_CLOSED) e checkout público de Mesa enviando append_to_open_order/order_id para anexar novos itens na mesma comanda aberta
 │   ├── perfil.js             # Perfil do cliente em leitura/edição, modal de endereços ViaCEP, favoritos (Pedir novamente) e pedidos (incluindo order_items[].notes)
@@ -225,8 +225,8 @@ SHIMA/
 ├── img/                      # Imagens e logotipos do restaurante
 └── tests/
     ├── runTests.js           # Orquestrador (`npm test`, `--integration`, `--regression`, `--security`, `--live`)
-    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (incluindo T-FE-01..T-FE-44)
-    ├── regression.test.js    # Casos de não-regressão REG-001..REG-089
+    ├── integration.test.js   # Fluxos ponta a ponta contra servidor HTTP espelho do backend (incluindo T-FE-01..T-FE-45)
+    ├── regression.test.js    # Casos de não-regressão REG-001..REG-090
     ├── security.test.js      # Auditoria estática e testes dinâmicos (SEC-001..SEC-018)
     ├── cicd.test.js          # Testes da esteira CI/CD, deploy-frontend-vps.sh, workflow e CICD.md
     ├── liveBackend.test.js   # Integração ao vivo contra o projeto backend `shima` + MySQL (5 testes, incluindo T-LIVE-05 e fluxo T-LIVE-06)

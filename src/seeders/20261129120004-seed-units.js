@@ -1,11 +1,10 @@
 'use strict';
 
-// Peças unitárias para seleção individual e seção "Monte seu Combo" (32 itens em 7 categorias)
+// Peças unitárias base para seleção individual e seção "Monte seu Combo" (31 itens base preservando IDs 1..3 e 5..32; complementadas por Doritos e Flambados/Camarão totalizando 39 peças em 7 categorias)
 const UNIT_ITEMS = [
   { id: 1, category: 'Sushi', name: 'Sushi Salmão', price: 3.0 },
   { id: 2, category: 'Sushi', name: 'Sushi Peixe Branco', price: 3.0 },
   { id: 3, category: 'Sushi', name: 'Sushi Kani', price: 3.0 },
-  { id: 4, category: 'Sushi', name: 'Sushi Salmão Black', price: 3.0 },
 
   { id: 5, category: 'Joy', name: 'Joy Cream Cheese', price: 4.2 },
   { id: 6, category: 'Joy', name: 'Joy Salmão', price: 4.2 },

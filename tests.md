@@ -11,11 +11,13 @@ tests/
 ├── runTests.js              # Orquestrador principal acionado por `npm run test`
 ├── api.test.js              # Bateria automatizada dos endpoints HTTP da API
 ├── whatsappBot.test.js      # Bateria automatizada do Bot WhatsApp
-├── regression.test.js       # Suíte de não-regressão (REG-001..REG-069)
+├── regression.test.js       # Suíte de não-regressão (REG-001..REG-098)
 ├── inputValidation.test.js  # Suíte de sanitização e validação de input
-├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (29 testes: AUD-01..AUD-16, Q1-A..Q5, Promoções, Desconto e storeStatus)
+├── securityHardening.test.js# Suíte isolada de hardening de segurança sem MySQL (AUD-01..AUD-16, Q1-A..Q5, Promoções, Desconto, storeStatus, Encomendas PDV e Rate Limit)
 ├── cicd.test.js             # Suíte isolada da esteira CI/CD sem MySQL (CICD-01..CICD-12)
-├── printerIntegration.test.js # Suíte offline de impressão térmica ESC/POS, bairro na comanda da cozinha, adições na comanda, desconto e anti-duplicação (PRINT-01..10, REG-065, REG-073)
+├── printerIntegration.test.js # Suíte offline de impressão térmica ESC/POS, bairro na comanda da cozinha, adições na comanda, desconto e anti-duplicação (PRINT-01..11, REG-065, REG-073)
+├── catalogAndCustomizations.test.js # Suíte offline de catálogo, complementos, Yakisoba, destaques e sincronização do Monte seu Combo (CAT-01..CAT-14)
+├── pdvSse.test.js           # Suíte offline de SSE em tempo real no PDV (SSE-01, REG-088, REG-091, REG-092)
 ├── sendRandomOrder.js       # Utilitário CLI (dev local): sorteia um pedido real do banco e envia no WhatsApp
 └── dispatchLastOrder.js     # Utilitário CLI executável: libera pedido para entrega como admin e notifica
 ```
@@ -415,6 +417,16 @@ Descritos em linguagem natural com seus **inputs** e **retornos esperados**:
   - **`REG-091` (Evento SSE `menu.updated` no Modo "86" e Whitelist Anti-PII):**
     - *Input:* dispara `PUT /menu/:id` alterando o estoque de um prato (`stock: 0`) e transmite eventos `menu.updated` e `table.updated` (com `target_table_number`) contendo propositalmente campos sensíveis (`cpf`, `phone`, `password`, `token`) em uma conexão SSE aberta em `GET /pedidos/stream`.
     - *Retorno esperado:* `MenuItemController.updateData` retorna `200` e emite `menu.updated` (`{ menuItemId, stock, action: 'updated' }`); o stream entrega `menuItemId`, `stock` e `target_table_number` filtrando integralmente todos os campos sensíveis (zero PII).
+- **Novas Peças do Monte seu Combo (`CAT-14` em `tests/catalogAndCustomizations.test.js`, `tests/api.test.js` seção 3.1 e `REG-098` em `tests/regression.test.js`):**
+  - **`CAT-14` (Sincronização Idempotente do Catálogo `units` — offline):**
+    - *Input:* executa `syncMonteSeuComboCatalogUnits` e a migration `20261226213000-sync-monte-seu-combo-flambados-camarao-units.js` primeiro sobre uma tabela `units` vazia (cenário de CI antes dos seeders) e depois sobre uma tabela já populada contendo o registro legado `Sushi Salmão Black` (`id: 4`) junto a peças existentes (`id: 1`, `id: 5`, `id: 24`), rodando duas vezes seguidas para provar idempotência, além de auditar `UNIT_ITEMS`, `UNIT_INGREDIENT_ALIASES` e `getUnitQuantityStep`.
+    - *Retorno esperado:* em tabela vazia não insere nada (`skippedEmptyTable: true`) protegendo os IDs `1..32`; em tabela populada remove `Sushi Salmão Black`, preserva os IDs das demais peças e `Sashimi Salmão Black`, insere exatamente as 6 novas peças com preços oficiais (`Sushi Salmão Flambado` R$ 3,00, `Sushi Peixe Branco Flambado` R$ 3,00, `Sashimi Salmão Flambado` R$ 4,20, `Sashimi Peixe Branco Flambado` R$ 4,20, `Joy Camarão` R$ 4,50 e `Hot Camarão` R$ 4,00 com `quantity_step: 5`), não cria `Sushi Kani Flambado` nem `Sashimi Salmão Black Flambado`, e a segunda execução retorna `removedCount: 0` e `insertedCount: 0`.
+  - **`tests/api.test.js` (Seção 3.1 — Filtro `category=Joy` / `categoria=Joy`):**
+    - *Input:* envia `GET /units/?category=Joy` e `GET /menu/pecas?categoria=Joy`.
+    - *Retorno esperado:* retorna `200 OK` com 11 peças na categoria `Joy`, confirmando `Joy Camarão` a `R$ 4,50` (`quantity_step: 1`), `Joy Doritos` e as outras 9 peças mantendo `R$ 4,20`.
+  - **`REG-098` (Catálogo Oficial de 39 Peças e Pedidos de Flambados / Joy Camarão / Hot Camarão no MySQL real):**
+    - *Input:* consulta `GET /units/` e os filtros `?category=Sushi`, `?category=Sashimi`, `?category=Joy` e `?category=Hot`; tenta criar pedido (`POST /pedidos/`) com `Hot Camarão` em `quantity: 3` (inválido) e depois em `quantity: 5` (válido); cria outro pedido combinando `2x Joy Camarão`, `2x Sushi Salmão Flambado` e `1x Sashimi Peixe Branco Flambado`.
+    - *Retorno esperado:* `GET /units/` lista exatamente 39 peças ativas (sem `Sushi Salmão Black`, sem `Sushi Kani Flambado`, sem `Sashimi Salmão Black Flambado` e preservando `Sashimi Salmão Black`), todas as 6 novas peças vêm com `linked_option_id: null` (pausa individual); `Hot Camarão` com `3` unidades é barrado com `400` pela regra de 5 em 5 e aceito com `5` unidades (`201`, total `R$ 20,00`); e o pedido combinado retorna `201` com subtotais `R$ 9,00`, `R$ 6,00` e `R$ 4,20` totalizando `R$ 19,20` no servidor.
 
 ---
 

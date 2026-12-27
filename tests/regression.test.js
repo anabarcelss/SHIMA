@@ -2295,7 +2295,7 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         );
     });
 
-    it('REG-024: tabela units (Monte seu Combo), 32 peças seedadas, idempotência do seeder e endpoints /units/ com RBAC', async () => {
+    it('REG-024: tabela units (Monte seu Combo), 31 peças base seedadas (39 no catálogo oficial), idempotência do seeder e endpoints /units/ com RBAC', async () => {
         const { generateToken } = require('../src/middlewares/jwToken.js');
         const unitSeeder = require('../src/seeders/20261129120004-seed-units.js');
 
@@ -2318,12 +2318,12 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
         await unitSeeder.up(qi);
         await unitSeeder.up(qi);
 
-        assert.equal(unitSeeder.UNIT_ITEMS.length, 32);
+        assert.equal(unitSeeder.UNIT_ITEMS.length, 31);
         const rows = await dataSource.Unit.findAll({
             where: { id: unitSeeder.UNIT_ITEMS.map((item) => item.id) },
             order: [['id', 'ASC']],
         });
-        assert.equal(rows.length, 32);
+        assert.equal(rows.length, 31);
 
         const expectedCategories = new Set([
             'Sushi',
@@ -2353,17 +2353,19 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             const listRes = await fetch(`${url}/units/`);
             assert.equal(listRes.status, 200);
             const listBody = await listRes.json();
-            assert.ok(listBody.length >= 32);
+            assert.ok(listBody.length >= 39);
             assert.equal(typeof listBody[0].price, 'number');
 
             const joyRes = await fetch(`${url}/units/?categoria=Joy`);
             assert.equal(joyRes.status, 200);
             const joyBody = await joyRes.json();
-            assert.equal(joyBody.length, 10);
+            assert.equal(joyBody.length, 11);
             assert.ok(
                 joyBody.some((u) => u.name === 'Joy Doritos'),
                 'GET /units/?categoria=Joy deve incluir Joy Doritos'
             );
+            const joyCamarao = joyBody.find((u) => u.name === 'Joy Camarão');
+            assert.ok(joyCamarao && Number(joyCamarao.price) === 4.5, 'GET /units/?categoria=Joy deve incluir Joy Camarão a R$ 4,50');
 
             const anonPost = await fetch(`${url}/units/`, {
                 method: 'POST',
@@ -12117,6 +12119,142 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
         } finally {
             await dataSource.Refresh_token.destroy({ where: { customer_id: customer.id } }).catch(() => {});
+            await dataSource.Customer.destroy({ where: { id: customer.id } }).catch(() => {});
+        }
+    });
+
+    it('REG-098: Monte seu Combo expõe 39 peças oficiais (flambados de Sushi/Sashimi, Joy Camarão R$ 4,50, Hot Camarão R$ 4,00 de 5 em 5, sem Sushi Salmão Black) e calcula pedidos corretamente no MySQL', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const plainPassword = 'Reg098UserOk!';
+        const hashedPassword = await EncryptPassword(plainPassword);
+        const phoneSuffix = String(Date.now()).slice(-6);
+        const customer = await dataSource.Customer.create({
+            name: `Cliente REG098 ${uniqueSuffix}`,
+            password: hashedPassword,
+            cpf: buildValidCpf(980),
+            address: 'Rua Reg 98, 98',
+            phone: `27998${phoneSuffix}`,
+            role: 'user',
+        });
+        const createdOrderIds = [];
+
+        try {
+            const userJwt = await generateToken({ id: customer.id, cpf: customer.cpf, role: 'user' });
+
+            await withEphemeralServer(async (url) => {
+                // 1) Catálogo geral (39 peças oficiais)
+                const allRes = await fetch(`${url}/units/`);
+                assert.equal(allRes.status, 200);
+                const allUnits = await allRes.json();
+                assert.ok(Array.isArray(allUnits));
+                assert.equal(allUnits.length, 39, `Esperadas 39 peças unitárias ativas, recebeu ${allUnits.length}`);
+
+                // Peças que NÃO devem existir
+                assert.equal(allUnits.some((u) => u.name === 'Sushi Salmão Black'), false, 'Sushi Salmão Black deve ter sido removido');
+                assert.equal(allUnits.some((u) => u.name === 'Sushi Kani Flambado'), false, 'Kani não tem versão flambada');
+                assert.equal(allUnits.some((u) => u.name === 'Sashimi Salmão Black Flambado'), false, 'Salmão Black não tem versão flambada');
+
+                // Sashimi Salmão Black deve permanecer intacto
+                const sashimiBlack = allUnits.find((u) => u.name === 'Sashimi Salmão Black');
+                assert.ok(sashimiBlack && sashimiBlack.category === 'Sashimi' && Number(sashimiBlack.price) === 4.2);
+
+                // Filtros por categoria
+                const sushiUnits = await (await fetch(`${url}/units/?category=Sushi`)).json();
+                assert.equal(sushiUnits.length, 5);
+                assert.ok(sushiUnits.every((u) => u.category === 'Sushi' && Number(u.price) === 3.0 && u.quantity_step === 1));
+
+                const sashimiUnits = await (await fetch(`${url}/units/?category=Sashimi`)).json();
+                assert.equal(sashimiUnits.length, 5);
+                assert.ok(sashimiUnits.every((u) => u.category === 'Sashimi' && Number(u.price) === 4.2 && u.quantity_step === 1));
+
+                const joyUnits = await (await fetch(`${url}/units/?category=Joy`)).json();
+                assert.equal(joyUnits.length, 11);
+
+                const hotUnits = await (await fetch(`${url}/units/?category=Hot`)).json();
+                assert.equal(hotUnits.length, 4);
+                assert.ok(hotUnits.every((u) => u.category === 'Hot' && u.quantity_step === 5));
+
+                // Verifica exatamente as 6 novas peças (preço, passo e sem vínculo de catalog_options)
+                const expectedNew = [
+                    { name: 'Sushi Salmão Flambado', category: 'Sushi', price: 3.0, step: 1 },
+                    { name: 'Sushi Peixe Branco Flambado', category: 'Sushi', price: 3.0, step: 1 },
+                    { name: 'Sashimi Salmão Flambado', category: 'Sashimi', price: 4.2, step: 1 },
+                    { name: 'Sashimi Peixe Branco Flambado', category: 'Sashimi', price: 4.2, step: 1 },
+                    { name: 'Joy Camarão', category: 'Joy', price: 4.5, step: 1 },
+                    { name: 'Hot Camarão', category: 'Hot', price: 4.0, step: 5 },
+                ];
+                const byName = new Map();
+                for (const spec of expectedNew) {
+                    const found = allUnits.find((u) => u.name === spec.name);
+                    assert.ok(found, `Peça "${spec.name}" deve estar listada em GET /units/`);
+                    assert.equal(found.category, spec.category);
+                    assert.equal(Number(found.price), spec.price);
+                    assert.equal(found.quantity_step, spec.step);
+                    assert.equal(found.linked_option_id, null, `${spec.name} não deve vincular-se a catalog_options`);
+                    byName.set(spec.name, found);
+                }
+
+                // 2) Hot Camarão exige múltiplo de 5 (quantity: 3 -> 400; quantity: 5 -> 201 com R$ 20,00)
+                const hotCamarao = byName.get('Hot Camarão');
+                const badHotRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        unit_items: [{ unit_id: hotCamarao.id, quantity: 3 }],
+                    }),
+                });
+                assert.equal(badHotRes.status, 400, 'Hot Camarão com 3 unidades deve ser bloqueado (regra de 5 em 5)');
+                const badHotBody = await badHotRes.json();
+                assert.ok(String(badHotBody.msg || '').includes('5 em 5'));
+
+                const okHotRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Dinheiro',
+                        unit_items: [{ unit_id: hotCamarao.id, quantity: 5 }],
+                    }),
+                });
+                assert.equal(okHotRes.status, 201);
+                const okHotOrder = await okHotRes.json();
+                createdOrderIds.push(okHotOrder.id);
+                assert.equal(Number(okHotOrder.total_amount), 20.0);
+                assert.equal(okHotOrder.unit_items.length, 1);
+                assert.equal(okHotOrder.unit_items[0].name, 'Hot Camarão');
+                assert.equal(Number(okHotOrder.unit_items[0].subtotal), 20.0);
+
+                // 3) Pedido combinando Joy Camarão (2x 4,50) + Sushi Salmão Flambado (2x 3,00) + Sashimi Peixe Branco Flambado (1x 4,20) = 19,20
+                const comboRes = await fetch(`${url}/pedidos/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${userJwt}` },
+                    body: JSON.stringify({
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        unit_items: [
+                            { unit_id: byName.get('Joy Camarão').id, quantity: 2 },
+                            { unit_id: byName.get('Sushi Salmão Flambado').id, quantity: 2 },
+                            { unit_id: byName.get('Sashimi Peixe Branco Flambado').id, quantity: 1 },
+                        ],
+                    }),
+                });
+                assert.equal(comboRes.status, 201);
+                const comboOrder = await comboRes.json();
+                createdOrderIds.push(comboOrder.id);
+                assert.equal(Number(comboOrder.total_amount), 19.2);
+                const subtotalsByName = Object.fromEntries(
+                    comboOrder.unit_items.map((ui) => [ui.name, Number(ui.subtotal)])
+                );
+                assert.equal(subtotalsByName['Joy Camarão'], 9.0);
+                assert.equal(subtotalsByName['Sushi Salmão Flambado'], 6.0);
+                assert.equal(subtotalsByName['Sashimi Peixe Branco Flambado'], 4.2);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
             await dataSource.Customer.destroy({ where: { id: customer.id } }).catch(() => {});
         }
     });

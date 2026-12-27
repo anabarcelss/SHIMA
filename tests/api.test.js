@@ -1306,8 +1306,18 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
 
                 const joyRes = await apiRequest('/units/?category=Joy');
                 assert.equal(joyRes.status, 200);
-                assert.equal(joyRes.data.length, 10);
-                assert.ok(joyRes.data.every((u) => u.category === 'Joy' && u.price === 4.2));
+                assert.equal(joyRes.data.length, 11);
+                assert.ok(joyRes.data.every((u) => u.category === 'Joy'));
+                const joyCamarao = joyRes.data.find((u) => u.name === 'Joy Camarão');
+                assert.ok(joyCamarao, 'Joy Camarão deve estar na categoria Joy');
+                assert.equal(joyCamarao.price, 4.5);
+                assert.equal(joyCamarao.quantity_step, 1);
+                assert.ok(
+                    joyRes.data
+                        .filter((u) => u.name !== 'Joy Camarão')
+                        .every((u) => u.price === 4.2),
+                    'Demais 10 peças de Joy devem manter preço R$ 4,20'
+                );
                 assert.ok(joyRes.data.some((u) => u.name === 'Joy Doritos'));
 
                 const ptFilterRes = await apiRequest('/units/?categoria=Hot%20Especial');
@@ -1464,8 +1474,18 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
 
                 const joyRes = await apiRequest('/menu/pecas?categoria=Joy');
                 assert.equal(joyRes.status, 200);
-                assert.equal(joyRes.data.length, 10);
-                assert.ok(joyRes.data.every((u) => u.category === 'Joy' && u.price === 4.2));
+                assert.equal(joyRes.data.length, 11);
+                assert.ok(joyRes.data.every((u) => u.category === 'Joy'));
+                const joyCamaraoMenu = joyRes.data.find((u) => u.name === 'Joy Camarão');
+                assert.ok(joyCamaraoMenu, 'Joy Camarão deve aparecer em /menu/pecas?categoria=Joy');
+                assert.equal(joyCamaraoMenu.price, 4.5);
+                assert.equal(joyCamaraoMenu.quantity_step, 1);
+                assert.ok(
+                    joyRes.data
+                        .filter((u) => u.name !== 'Joy Camarão')
+                        .every((u) => u.price === 4.2),
+                    'Demais 10 peças de Joy em /menu/pecas devem manter preço R$ 4,20'
+                );
                 assert.ok(joyRes.data.some((u) => u.name === 'Joy Doritos'));
 
                 const byIdRes = await apiRequest('/menu/pecas/5');

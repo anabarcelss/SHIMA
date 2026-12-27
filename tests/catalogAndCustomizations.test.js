@@ -984,4 +984,116 @@ describe('Catálogo Unificado, Complementos, Yakisoba, Adicionais Avulsos e Dest
             assert.ok(String(deliveryJob.items[0].notes || '').includes('Sabor: Misto (+R$ 4,00)'));
         }
     });
+
+    it('CAT-14: syncMonteSeuComboCatalogUnits remove Sushi Salmão Black, adiciona flambados + Joy/Hot Camarão de forma idempotente e protege banco zerado de CI', async () => {
+        const {
+            MONTE_SEU_COMBO_EXTRA_UNITS,
+            REMOVED_LEGACY_UNIT_NAMES,
+            syncMonteSeuComboCatalogUnits,
+        } = require('../src/cfg/unitCatalogUpdates.js');
+        const migration = require('../src/migrations/20261226213000-sync-monte-seu-combo-flambados-camarao-units.js');
+        const { UNIT_ITEMS } = require('../src/seeders/20261129120004-seed-units.js');
+        const { UNIT_INGREDIENT_ALIASES } = require('../src/cfg/comboUnitCatalog.js');
+        const { getUnitQuantityStep } = require('../src/cfg/unitRules.js');
+
+        // 1) Definição oficial das 6 novas peças e remoção de Sushi Salmão Black
+        assert.deepEqual(REMOVED_LEGACY_UNIT_NAMES, ['Sushi Salmão Black']);
+        assert.deepEqual(
+            MONTE_SEU_COMBO_EXTRA_UNITS.map((u) => [u.category, u.name, u.price]),
+            [
+                ['Sushi', 'Sushi Salmão Flambado', 3.0],
+                ['Sushi', 'Sushi Peixe Branco Flambado', 3.0],
+                ['Sashimi', 'Sashimi Salmão Flambado', 4.2],
+                ['Sashimi', 'Sashimi Peixe Branco Flambado', 4.2],
+                ['Joy', 'Joy Camarão', 4.5],
+                ['Hot', 'Hot Camarão', 4.0],
+            ]
+        );
+
+        // Passo de quantidade por peça
+        assert.equal(getUnitQuantityStep({ category: 'Hot', name: 'Hot Camarão' }), 5);
+        assert.equal(getUnitQuantityStep({ category: 'Joy', name: 'Joy Camarão' }), 1);
+        assert.equal(getUnitQuantityStep({ category: 'Sushi', name: 'Sushi Salmão Flambado' }), 1);
+        assert.equal(getUnitQuantityStep({ category: 'Sashimi', name: 'Sashimi Peixe Branco Flambado' }), 1);
+
+        // Seeder base não contém Sushi Salmão Black e preserva IDs 1..3 e 5..32
+        assert.equal(UNIT_ITEMS.some((u) => u.name === 'Sushi Salmão Black'), false);
+        assert.equal(UNIT_ITEMS.find((u) => u.id === 1)?.name, 'Sushi Salmão');
+        assert.equal(UNIT_ITEMS.find((u) => u.id === 5)?.name, 'Joy Cream Cheese');
+        assert.equal(UNIT_ITEMS.find((u) => u.id === 24)?.name, 'Sashimi Salmão Black');
+        assert.equal(
+            UNIT_INGREDIENT_ALIASES.some((a) => a.unitName === 'Sushi Salmão Black'),
+            false,
+            'Alias legado de Sushi Salmão Black deve ser removido'
+        );
+
+        function createMockQi(initialUnits = []) {
+            const units = initialUnits.map((u) => ({ ...u }));
+            let nextId = units.reduce((max, u) => Math.max(max, Number(u.id || 0)), 0) + 1;
+            return {
+                units,
+                sequelize: {
+                    async query(sql) {
+                        if (sql.includes('FROM units')) {
+                            return [units.map((u) => ({ ...u }))];
+                        }
+                        return [[]];
+                    },
+                },
+                async bulkDelete(table, where) {
+                    if (table !== 'units') return;
+                    const ids = Array.isArray(where?.id) ? where.id.map(Number) : [Number(where?.id)];
+                    for (let i = units.length - 1; i >= 0; i -= 1) {
+                        if (ids.includes(Number(units[i].id))) {
+                            units.splice(i, 1);
+                        }
+                    }
+                },
+                async bulkInsert(table, rows) {
+                    if (table !== 'units') return;
+                    for (const row of rows) {
+                        units.push({ id: nextId++, ...row });
+                    }
+                },
+            };
+        }
+
+        // 2) Banco vazio (antes do seeder no CI): não insere para não roubar IDs 1..32
+        const emptyQi = createMockQi([]);
+        const emptyResult = await syncMonteSeuComboCatalogUnits(emptyQi);
+        assert.equal(emptyResult.skippedEmptyTable, true);
+        assert.equal(emptyQi.units.length, 0);
+
+        // 3) Banco já populado com peças legadas (incluindo Sushi Salmão Black id=4)
+        const populatedQi = createMockQi([
+            { id: 1, category: 'Sushi', name: 'Sushi Salmão', price: 3.0 },
+            { id: 3, category: 'Sushi', name: 'Sushi Kani', price: 3.0 },
+            { id: 4, category: 'Sushi', name: 'Sushi Salmão Black', price: 3.0 },
+            { id: 5, category: 'Joy', name: 'Joy Cream Cheese', price: 4.2 },
+            { id: 24, category: 'Sashimi', name: 'Sashimi Salmão Black', price: 4.2 },
+            { id: 25, category: 'Hot', name: 'Hot Salmão', price: 3.1 },
+        ]);
+
+        await migration.up(populatedQi);
+        assert.equal(populatedQi.units.some((u) => u.name === 'Sushi Salmão Black'), false);
+        assert.equal(populatedQi.units.some((u) => u.name === 'Sushi Kani Flambado'), false);
+        assert.equal(populatedQi.units.some((u) => u.name === 'Sashimi Salmão Black Flambado'), false);
+        assert.equal(populatedQi.units.find((u) => u.id === 1)?.name, 'Sushi Salmão');
+        assert.equal(populatedQi.units.find((u) => u.id === 5)?.name, 'Joy Cream Cheese');
+        assert.equal(populatedQi.units.find((u) => u.id === 24)?.name, 'Sashimi Salmão Black');
+        assert.equal(populatedQi.units.length, 11, '5 preservadas + 6 novas peças');
+
+        for (const expected of MONTE_SEU_COMBO_EXTRA_UNITS) {
+            const created = populatedQi.units.find((u) => u.name === expected.name);
+            assert.ok(created, `Peça "${expected.name}" deve ser criada`);
+            assert.equal(created.category, expected.category);
+            assert.equal(Number(created.price), expected.price);
+        }
+
+        // 4) Idempotência: segunda execução não duplica nem remove nada
+        const secondRes = await syncMonteSeuComboCatalogUnits(populatedQi);
+        assert.equal(secondRes.removedCount, 0);
+        assert.equal(secondRes.insertedCount, 0);
+        assert.equal(populatedQi.units.length, 11);
+    });
 });

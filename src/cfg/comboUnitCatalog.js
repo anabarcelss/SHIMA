@@ -73,14 +73,19 @@ const DEFAULT_COMBO_UNIT_LINKS = {
 
 // Apelidos frequentes escritos em `ingredients` dos combos -> nome exato da peça unitária
 const UNIT_INGREDIENT_ALIASES = [
+    { pattern: 'sashimi salmao flambado', unitName: 'Sashimi Salmão Flambado' },
+    { pattern: 'sashimi peixe branco flambado', unitName: 'Sashimi Peixe Branco Flambado' },
     { pattern: 'sashimi salmao black', unitName: 'Sashimi Salmão Black' },
     { pattern: 'sashimi black', unitName: 'Sashimi Salmão Black' },
     { pattern: 'sashimi peixe branco', unitName: 'Sashimi Peixe Branco' },
     { pattern: 'sashimi salmao', unitName: 'Sashimi Salmão' },
-    { pattern: 'sushi salmao black', unitName: 'Sushi Salmão Black' },
+    { pattern: 'sushi salmao flambado', unitName: 'Sushi Salmão Flambado' },
+    { pattern: 'sushi peixe branco flambado', unitName: 'Sushi Peixe Branco Flambado' },
     { pattern: 'sushi peixe branco', unitName: 'Sushi Peixe Branco' },
     { pattern: 'sushi kani', unitName: 'Sushi Kani' },
     { pattern: 'sushi salmao', unitName: 'Sushi Salmão' },
+    { pattern: 'joy camarao', unitName: 'Joy Camarão' },
+    { pattern: 'joe camarao', unitName: 'Joy Camarão' },
     { pattern: 'joy cream cheese flambado', unitName: 'Joy Cream Cheese Flambado' },
     { pattern: 'joe cream cheese flambado', unitName: 'Joy Cream Cheese Flambado' },
     { pattern: 'joy cream cheese', unitName: 'Joy Cream Cheese' },
@@ -97,6 +102,7 @@ const UNIT_INGREDIENT_ALIASES = [
     { pattern: 'hot alho poro', unitName: 'Hot Salmão Alho-Poró' },
     { pattern: 'hot cenoura frita', unitName: 'Hot Salmão Cenoura Frita' },
     { pattern: 'hot geleia', unitName: 'Hot Salmão Geleia de Morango' },
+    { pattern: 'hot camarao', unitName: 'Hot Camarão' },
     { pattern: 'hot skin', unitName: 'Hot Skin' },
     { pattern: 'hot peixe branco', unitName: 'Hot Peixe Branco' },
     { pattern: 'hot salmao', unitName: 'Hot Salmão' },

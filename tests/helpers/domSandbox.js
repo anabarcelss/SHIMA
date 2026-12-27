@@ -35,49 +35,62 @@ async function fastLocalHttpFetch(urlStr, fetchInit = {}, fallbackFetch = global
     }
 
     const parsedUrl = new URL(urlStr)
-    return new Promise((resolve, reject) => {
-        const req = http.request(
-            parsedUrl,
-            {
-                method: fetchInit.method || 'GET',
-                headers,
-                agent: localHttpAgent,
-            },
-            (res) => {
-                const chunks = []
-                res.on('data', (chunk) => chunks.push(chunk))
-                res.on('end', () => {
-                    const respHeaders = new Headers()
-                    const rawHeaders = Array.isArray(res.rawHeaders) ? res.rawHeaders : []
-                    for (let i = 0; i < rawHeaders.length; i += 2) {
-                        const key = rawHeaders[i]
-                        const val = rawHeaders[i + 1]
-                        if (!key) continue
-                        const lower = key.toLowerCase()
-                        if (lower === 'transfer-encoding' || lower === 'connection') continue
-                        respHeaders.append(key, val)
-                    }
-                    const status = res.statusCode || 200
-                    const nullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304
-                    resolve(
-                        new Response(nullBodyStatus ? null : Buffer.concat(chunks), {
-                            status,
-                            statusText: res.statusMessage || '',
-                            headers: respHeaders,
-                        })
-                    )
-                })
-                res.on('error', (err) => reject(new TypeError('fetch failed', { cause: err })))
+    const enviarRequisicao = (ehTentativaExtra) =>
+        new Promise((resolve, reject) => {
+            let respostaRecebida = false
+            const req = http.request(
+                parsedUrl,
+                {
+                    method: fetchInit.method || 'GET',
+                    headers,
+                    agent: ehTentativaExtra ? false : localHttpAgent,
+                },
+                (res) => {
+                    respostaRecebida = true
+                    const chunks = []
+                    res.on('data', (chunk) => chunks.push(chunk))
+                    res.on('end', () => {
+                        const respHeaders = new Headers()
+                        const rawHeaders = Array.isArray(res.rawHeaders) ? res.rawHeaders : []
+                        for (let i = 0; i < rawHeaders.length; i += 2) {
+                            const key = rawHeaders[i]
+                            const val = rawHeaders[i + 1]
+                            if (!key) continue
+                            const lower = key.toLowerCase()
+                            if (lower === 'transfer-encoding' || lower === 'connection') continue
+                            respHeaders.append(key, val)
+                        }
+                        const status = res.statusCode || 200
+                        const nullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304
+                        resolve(
+                            new Response(nullBodyStatus ? null : Buffer.concat(chunks), {
+                                status,
+                                statusText: res.statusMessage || '',
+                                headers: respHeaders,
+                            })
+                        )
+                    })
+                    res.on('error', (err) => reject(new TypeError('fetch failed', { cause: err })))
+                }
+            )
+            req.setNoDelay(true)
+            req.on('error', (err) => {
+                const erroSocketObsoleto =
+                    err && (err.code === 'ECONNRESET' || err.code === 'EPIPE' || err.code === 'ECONNABORTED')
+                if (!ehTentativaExtra && !respostaRecebida && req.reusedSocket && erroSocketObsoleto) {
+                    enviarRequisicao(true).then(resolve, reject)
+                    return
+                }
+                reject(new TypeError('fetch failed', { cause: err }))
+            })
+            if (bodyBuffer !== null) {
+                req.end(bodyBuffer)
+            } else {
+                req.end()
             }
-        )
-        req.setNoDelay(true)
-        req.on('error', (err) => reject(new TypeError('fetch failed', { cause: err })))
-        if (bodyBuffer !== null) {
-            req.end(bodyBuffer)
-        } else {
-            req.end()
-        }
-    })
+        })
+
+    return enviarRequisicao(false)
 }
 
 function decodeEntities(text) {

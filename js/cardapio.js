@@ -23,49 +23,6 @@ const MAPA_IMAGENS_PECAS = {
     'hot especial': '../img/pecas/hot_especial.jpg',
 }
 
-// Foto específica referente a cada peça oficial do Monte seu Combo (usada quando o Admin não subiu foto própria)
-const MAPA_IMAGENS_PECAS_INDIVIDUAIS = {
-    'sushi salmao': '../img/pecas/sushi_salmao.jpg',
-    'sushi peixe branco': '../img/pecas/sushi_peixe_branco.jpg',
-    'sushi kani': '../img/pecas/sushi_kani.jpg',
-    'sushi salmao flambado': '../img/pecas/sushi_salmao_flambado.jpg',
-    'sushi peixe branco flambado': '../img/pecas/sushi_peixe_branco_flambado.jpg',
-    'joy cream cheese': '../img/pecas/joy_cream_cheese.jpg',
-    'joy salmao': '../img/pecas/joy_salmao.jpg',
-    'joy geleia de morango': '../img/pecas/joy_geleia_de_morango.jpg',
-    'joy geleia de pimenta': '../img/pecas/joy_geleia_de_pimenta.jpg',
-    'joy cream cheese flambado': '../img/pecas/joy_cream_cheese_flambado.jpg',
-    'joy gambei': '../img/pecas/joy_gambei.jpg',
-    'joy alho poro': '../img/pecas/joy_alho_poro.jpg',
-    'joy cenoura frita': '../img/pecas/joy_cenoura_frita.jpg',
-    'joy flambado com acucar mascavo': '../img/pecas/joy_flambado_com_acucar_mascavo.jpg',
-    'joy doritos': '../img/pecas/joy_doritos.jpg',
-    'joy camarao': '../img/pecas/joy_camarao.jpg',
-    'maki salmao': '../img/pecas/maki_salmao.jpg',
-    'maki skin': '../img/pecas/maki_skin.jpg',
-    'maki peixe branco': '../img/pecas/maki_peixe_branco.jpg',
-    'maki kani': '../img/pecas/maki_kani.jpg',
-    'uramaki salmao': '../img/pecas/uramaki_salmao.jpg',
-    'uramaki skin': '../img/pecas/uramaki_skin.jpg',
-    'uramaki peixe branco': '../img/pecas/uramaki_peixe_branco.jpg',
-    'uramaki kani': '../img/pecas/uramaki_kani.jpg',
-    'sashimi peixe branco': '../img/pecas/sashimi_peixe_branco.jpg',
-    'sashimi salmao': '../img/pecas/sashimi_salmao.jpg',
-    'sashimi salmao black': '../img/pecas/sashimi_salmao_black.jpg',
-    'sashimi salmao flambado': '../img/pecas/sashimi_salmao_flambado.jpg',
-    'sashimi peixe branco flambado': '../img/pecas/sashimi_peixe_branco_flambado.jpg',
-    'hot salmao': '../img/pecas/hot_salmao.jpg',
-    'hot skin': '../img/pecas/hot_skin.jpg',
-    'hot peixe branco': '../img/pecas/hot_peixe_branco.jpg',
-    'hot camarao': '../img/pecas/hot_camarao.jpg',
-    'hot salmao alho poro': '../img/pecas/hot_salmao_alho_poro.jpg',
-    'hot salmao cenoura frita': '../img/pecas/hot_salmao_cenoura_frita.jpg',
-    'hot salmao gambei': '../img/pecas/hot_salmao_gambei.jpg',
-    'hot salmao geleia de morango': '../img/pecas/hot_salmao_geleia_de_morango.jpg',
-    'hot salmao geleia de pimenta': '../img/pecas/hot_salmao_geleia_de_pimenta.jpg',
-    'hot salmao doritos': '../img/pecas/hot_salmao_doritos.jpg',
-}
-
 const MAPA_IMAGENS_COMBOS = {
     'combo shima start': '../img/imagens_combos/combo_shima_start.jpg',
     'combo shima uno': '../img/imagens_combos/combo_shima_uno.jpg',
@@ -479,22 +436,7 @@ function resolverUrlImagem(item, idSecao) {
     }
 }
 
-function normalizarChavePeca(texto) {
-    return normalizarTexto(texto)
-        .replace(/-/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-}
-
-function obterImagemPorNomePeca(peca) {
-    const chaveNome = normalizarChavePeca(peca && peca.name)
-    if (chaveNome && MAPA_IMAGENS_PECAS_INDIVIDUAIS[chaveNome]) {
-        return MAPA_IMAGENS_PECAS_INDIVIDUAIS[chaveNome]
-    }
-    return ''
-}
-
-function obterImagemFallbackCategoriaPeca(peca) {
+function obterImagemPadraoPeca(peca) {
     const catNorm = normalizarTexto(peca && peca.category)
     if (MAPA_IMAGENS_PECAS[catNorm]) {
         return MAPA_IMAGENS_PECAS[catNorm]
@@ -509,14 +451,6 @@ function obterImagemFallbackCategoriaPeca(peca) {
         }
     }
     return IMAGEM_PECA_PADRAO
-}
-
-function obterImagemPadraoPeca(peca) {
-    const imagemIndividual = obterImagemPorNomePeca(peca)
-    if (imagemIndividual) {
-        return imagemIndividual
-    }
-    return obterImagemFallbackCategoriaPeca(peca)
 }
 
 function validarUrlImagemSeguraComFallback(urlBruta, fallback) {
@@ -1569,8 +1503,7 @@ function criarCardPecaUnitaria(peca) {
     article.className = 'peca__item'
     article.dataset.unitId = String(peca.id || '')
 
-    const imagemPadraoPeca = obterImagemPadraoPeca(peca)
-    const imagemCategoriaPeca = obterImagemFallbackCategoriaPeca(peca)
+    const imagemFallbackPeca = obterImagemPadraoPeca(peca)
     const urlImagemPeca = resolverUrlImagemPeca(peca)
     const btnFoto = document.createElement('button')
     btnFoto.type = 'button'
@@ -1582,7 +1515,7 @@ function criarCardPecaUnitaria(peca) {
     imgPeca.setAttribute('src', urlImagemPeca)
     imgPeca.setAttribute('alt', String(peca.name || 'Peça unitária'))
     const filaFallbacks = []
-    for (const candidato of [imagemPadraoPeca, imagemCategoriaPeca, IMAGEM_PECA_PADRAO]) {
+    for (const candidato of [imagemFallbackPeca, IMAGEM_PECA_PADRAO]) {
         if (candidato && candidato !== urlImagemPeca && !filaFallbacks.includes(candidato)) {
             filaFallbacks.push(candidato)
         }

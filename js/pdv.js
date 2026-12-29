@@ -439,6 +439,8 @@ const PDV_ITEM_GRUPOS_SECTION = document.querySelector('#pdvItemGruposSection')
 const PDV_ITEM_GRUPOS = document.querySelector('#pdvItemGrupos')
 const PDV_ITEM_YAKISOBA_SECTION = document.querySelector('#pdvItemYakisobaSection')
 const PDV_ITEM_YAKISOBA = document.querySelector('#pdvItemYakisoba')
+const PDV_ITEM_BIGHOT_SECTION = document.querySelector('#pdvItemBigHotSection')
+const PDV_ITEM_BIGHOT = document.querySelector('#pdvItemBigHot')
 const PDV_ITEM_FICHA_SECTION = document.querySelector('#pdvItemFichaSection')
 const PDV_ITEM_COMPLEMENTOS_SECTION = document.querySelector('#pdvItemComplementosSection')
 const PDV_ITEM_ERRO = document.querySelector('#pdvItemErro')
@@ -462,6 +464,9 @@ const OPCOES_CATALOGO_PDV_FALLBACK = [
     { id: 16, type: 'yakisoba_vegetable', name: 'Cenoura', price: 0.0, is_active: true },
     { id: 17, type: 'yakisoba_protein', name: 'Frango', price: 0.0, is_active: true },
     { id: 18, type: 'yakisoba_protein', name: 'Carne', price: 0.0, is_active: true },
+    { id: 19, type: 'big_hot_jelly', name: 'Geleia de morango', price: 0.0, is_active: true },
+    { id: 20, type: 'big_hot_jelly', name: 'Geleia de pimenta', price: 0.0, is_active: true },
+    { id: 21, type: 'big_hot_jelly', name: 'Geleia de menta com hortelã', price: 0.0, is_active: true },
 ]
 
 let catalogOptionsPdv = OPCOES_CATALOGO_PDV_FALLBACK.slice()
@@ -1610,6 +1615,17 @@ function calcularExtraGruposModalPdv() {
             extraUnit += obterAdicionalSaborYakisobaPdv(itemPdvEmEdicao.item, selSabor.value)
         }
     }
+    if (PDV_ITEM_BIGHOT && PDV_ITEM_BIGHOT_SECTION && !PDV_ITEM_BIGHOT_SECTION.hidden) {
+        const selGeleia = PDV_ITEM_BIGHOT.querySelector('#pdvBigHotGeleiaSelect')
+        if (selGeleia && selGeleia.value && selGeleia.value !== '__none__') {
+            const optGel = catalogOptionsPdv.find(
+                (o) => o.type === 'big_hot_jelly' && String(o.id) === String(selGeleia.value)
+            )
+            if (optGel && Number(optGel.price) > 0) {
+                extraUnit += Number(optGel.price)
+            }
+        }
+    }
     return Number(extraUnit.toFixed(2))
 }
 
@@ -1717,12 +1733,15 @@ function abrirModalItemPdv(origemTipo, item) {
 
     const ehYakPuro = origemTipo === 'menu' && ehYakisobaPuroPdv(item)
     const ehYakPromo = origemTipo === 'menu' && ehPromoYakisobaPdv(item)
+    const ehBigHot =
+        origemTipo === 'menu' &&
+        /\bbig\s+hot\b/.test(normalizarTextoPdv(item && item.name).replace(/-/g, ' '))
     const complementosAtivos = obterOpcoesPdvPorTipo('piece_complement', true)
 
     // Grupos de complementos do combo (Combo Shima Hot / Joy Cream Cheese / custom admin groups)
     if (PDV_ITEM_GRUPOS && PDV_ITEM_GRUPOS_SECTION) {
         PDV_ITEM_GRUPOS.replaceChildren()
-        const grupos = origemTipo === 'menu' && Array.isArray(item.complement_groups) ? item.complement_groups : []
+        const grupos = !ehBigHot && origemTipo === 'menu' && Array.isArray(item.complement_groups) ? item.complement_groups : []
         if (grupos.length > 0) {
             PDV_ITEM_GRUPOS_SECTION.hidden = false
             for (const grupo of grupos) {
@@ -1952,12 +1971,96 @@ function abrirModalItemPdv(origemTipo, item) {
         }
     }
 
+    if (PDV_ITEM_BIGHOT && PDV_ITEM_BIGHOT_SECTION) {
+        PDV_ITEM_BIGHOT.replaceChildren()
+        if (ehBigHot) {
+            PDV_ITEM_BIGHOT_SECTION.hidden = false
+            const geleiasAtivas = obterOpcoesPdvPorTipo('big_hot_jelly', true)
+            if (geleiasAtivas.length === 0) {
+                PDV_ITEM_BIGHOT.appendChild(
+                    criarTexto('p', 'Geleias indisponíveis hoje — sairá sem geleia.', 'pdv-msg erro')
+                )
+            } else {
+                const selGeleia = document.createElement('select')
+                selGeleia.setAttribute('id', 'pdvBigHotGeleiaSelect')
+
+                const optPh = document.createElement('option')
+                optPh.value = ''
+                optPh.textContent = '-- Escolha a geleia (ou Sem geleia) --'
+                selGeleia.appendChild(optPh)
+
+                for (const gel of geleiasAtivas) {
+                    const oEl = document.createElement('option')
+                    oEl.value = String(gel.id)
+                    const precoGel = Number(gel.price || 0)
+                    oEl.textContent = precoGel > 0 ? `${gel.name} (+${formatarMoeda(precoGel)})` : String(gel.name)
+                    selGeleia.appendChild(oEl)
+                }
+
+                const optSem = document.createElement('option')
+                optSem.value = '__none__'
+                optSem.textContent = 'Sem geleia'
+                selGeleia.appendChild(optSem)
+
+                selGeleia.value = ''
+
+                const pillsWrap = document.createElement('div')
+                pillsWrap.className = 'pdv-yakisoba-flavor-pills'
+                const botoesGeleia = []
+                const sincronizarPillsGeleia = () => {
+                    for (const b of botoesGeleia) {
+                        const ativo = b.getAttribute('data-geleia-val') === selGeleia.value
+                        b.classList.toggle('is-active', ativo)
+                        b.setAttribute('aria-pressed', ativo ? 'true' : 'false')
+                    }
+                }
+
+                const opcoesPills = [
+                    ...geleiasAtivas.map((g) => ({
+                        val: String(g.id),
+                        label: Number(g.price || 0) > 0 ? `${g.name} (+${formatarMoeda(g.price)})` : String(g.name),
+                    })),
+                    { val: '__none__', label: 'Sem geleia' },
+                ]
+                for (const itemPill of opcoesPills) {
+                    const btn = document.createElement('button')
+                    btn.type = 'button'
+                    btn.className = 'pdv-yakisoba-flavor-btn'
+                    btn.setAttribute('data-geleia-val', itemPill.val)
+                    btn.textContent = itemPill.label
+                    btn.addEventListener('click', () => {
+                        selGeleia.value = itemPill.val
+                        sincronizarPillsGeleia()
+                        atualizarSubtotalItemPdv()
+                    })
+                    botoesGeleia.push(btn)
+                    pillsWrap.appendChild(btn)
+                }
+
+                selGeleia.addEventListener('change', () => {
+                    sincronizarPillsGeleia()
+                    atualizarSubtotalItemPdv()
+                })
+                selGeleia.addEventListener('input', () => {
+                    sincronizarPillsGeleia()
+                    atualizarSubtotalItemPdv()
+                })
+
+                sincronizarPillsGeleia()
+                PDV_ITEM_BIGHOT.appendChild(pillsWrap)
+                PDV_ITEM_BIGHOT.appendChild(selGeleia)
+            }
+        } else {
+            PDV_ITEM_BIGHOT_SECTION.hidden = true
+        }
+    }
+
     if (PDV_ITEM_COMPLEMENTOS_SECTION) {
-        PDV_ITEM_COMPLEMENTOS_SECTION.hidden = ehYakPuro
+        PDV_ITEM_COMPLEMENTOS_SECTION.hidden = ehYakPuro || ehBigHot
     }
     if (PDV_ITEM_COMPLEMENTOS) {
         PDV_ITEM_COMPLEMENTOS.replaceChildren()
-        if (!ehYakPuro) {
+        if (!ehYakPuro && !ehBigHot) {
             for (const addon of complementosAtivos) {
                 const row = document.createElement('div')
                 row.className = 'pdv__complemento__linha'
@@ -2114,6 +2217,51 @@ function confirmarItemPdv() {
                     option_name: chk.dataset.optionName,
                 })
                 customizationsResumo.push(`Sem ${chk.dataset.optionName}`)
+            }
+        }
+    }
+
+    if (PDV_ITEM_BIGHOT && PDV_ITEM_BIGHOT_SECTION && !PDV_ITEM_BIGHOT_SECTION.hidden) {
+        const selGeleia = PDV_ITEM_BIGHOT.querySelector('#pdvBigHotGeleiaSelect')
+        if (!selGeleia) {
+            customizations.push({
+                customization_type: 'big_hot_jelly',
+                value: 'Sem geleia',
+                option_name: 'Sem geleia',
+            })
+            customizationsResumo.push('Sem geleia')
+        } else {
+            const valGel = String(selGeleia.value || '')
+            if (!valGel) {
+                if (PDV_ITEM_ERRO) {
+                    PDV_ITEM_ERRO.textContent = 'Selecione uma opção de geleia ou "Sem geleia" para o Big Hot.'
+                    PDV_ITEM_ERRO.hidden = false
+                }
+                return
+            }
+            if (valGel === '__none__') {
+                customizations.push({
+                    customization_type: 'big_hot_jelly',
+                    value: 'Sem geleia',
+                    option_name: 'Sem geleia',
+                })
+                customizationsResumo.push('Sem geleia')
+            } else {
+                const optGel = catalogOptionsPdv.find(
+                    (o) => o.type === 'big_hot_jelly' && String(o.id) === valGel
+                )
+                const nomeGel = optGel ? optGel.name : valGel
+                const precoGel = optGel ? Number(optGel.price || 0) : 0
+                unitExtraPrice = Number((unitExtraPrice + precoGel).toFixed(2))
+                customizations.push({
+                    customization_type: 'big_hot_jelly',
+                    option_id: Number(valGel),
+                    option_name: nomeGel,
+                    value: nomeGel,
+                })
+                customizationsResumo.push(
+                    precoGel > 0 ? `Geleia: ${nomeGel} (+${formatarMoeda(precoGel)})` : `Geleia: ${nomeGel}`
+                )
             }
         }
     }

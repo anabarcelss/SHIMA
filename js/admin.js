@@ -323,6 +323,7 @@ const TEXTO_CONFLITO_EXCLUSAO_OPTION = document.querySelector('#textoConflitoExc
 const BTN_CONFIRMAR_EXCLUSAO_FORCADA_OPTION = document.querySelector('#btnConfirmarExclusaoForcadaOption')
 const BTN_CANCELAR_EXCLUSAO_FORCADA_OPTION = document.querySelector('#btnCancelarExclusaoForcadaOption')
 const LISTA_OPCOES_COMPLEMENTOS_PECA = document.querySelector('#listaOpcoesComplementosPeca')
+const LISTA_OPCOES_BIGHOT_GELEIA = document.querySelector('#listaOpcoesBigHotGeleia')
 const LISTA_OPCOES_ADICIONAIS_AVULSOS = document.querySelector('#listaOpcoesAdicionaisAvulsos')
 const LISTA_OPCOES_YAKISOBA = document.querySelector('#listaOpcoesYakisoba')
 
@@ -3196,6 +3197,11 @@ function renderizarCatalogOptionsAdmin() {
     renderizarGrupoCatalogOptions(
         LISTA_OPCOES_COMPLEMENTOS_PECA,
         catalogOptionsEmCache.filter((o) => o.type === 'piece_complement'),
+        false
+    )
+    renderizarGrupoCatalogOptions(
+        LISTA_OPCOES_BIGHOT_GELEIA,
+        catalogOptionsEmCache.filter((o) => o.type === 'big_hot_jelly'),
         false
     )
     renderizarGrupoCatalogOptions(

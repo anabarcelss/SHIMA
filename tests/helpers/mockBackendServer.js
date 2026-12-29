@@ -279,7 +279,21 @@ const DEFAULT_MOCK_CATALOG_OPTIONS = [
     { id: 16, type: 'yakisoba_vegetable', name: 'Cenoura', price: 0.0, is_active: true, sort_order: 4 },
     { id: 17, type: 'yakisoba_protein', name: 'Frango', price: 0.0, is_active: true, sort_order: 1 },
     { id: 18, type: 'yakisoba_protein', name: 'Carne', price: 0.0, is_active: true, sort_order: 2 },
+    { id: 19, type: 'big_hot_jelly', name: 'Geleia de morango', price: 0.0, is_active: true, sort_order: 1 },
+    { id: 20, type: 'big_hot_jelly', name: 'Geleia de pimenta', price: 0.0, is_active: true, sort_order: 2 },
+    { id: 21, type: 'big_hot_jelly', name: 'Geleia de menta com hortelã', price: 0.0, is_active: true, sort_order: 3 },
 ]
+
+function ehBigHotMock(menu) {
+    if (!menu) return false
+    const norm = normalizarSemAcentoMock(menu.name || '').replace(/-/g, ' ')
+    return /\bbig\s+hot\b/.test(norm)
+}
+
+function ehSemGeleiaMock(valor) {
+    const norm = normalizarSemAcentoMock(valor || '')
+    return norm === 'sem geleia' || norm === 'none' || norm === '__none__' || norm === '__remove__'
+}
 
 function inferMockUnitOptionName(unitName, options) {
     const normUnit = normalizarSemAcentoMock(unitName).replace(/-/g, ' ').replace(/\s+/g, ' ').trim()
@@ -1156,7 +1170,13 @@ async function createMockBackendServer(initialOptions = {}) {
                 }
                 if (req.method === 'POST') {
                     if (!requireAdmin()) return
-                    const validTypes = ['piece_complement', 'standalone_addon', 'yakisoba_vegetable', 'yakisoba_protein']
+                    const validTypes = [
+                        'piece_complement',
+                        'standalone_addon',
+                        'yakisoba_vegetable',
+                        'yakisoba_protein',
+                        'big_hot_jelly',
+                    ]
                     if (!body || !validTypes.includes(body.type) || !String(body.name || '').trim()) {
                         sendJson(res, 400, { msg: 'Dados da opção de catálogo inválidos', status: 400 })
                         return
@@ -2446,10 +2466,71 @@ async function createMockBackendServer(initialOptions = {}) {
                     deducoesEstoque.push({ menu, qtd })
                     let extraUnitCust = 0
                     const custsSalvas = []
+                    const isBigHot = ehBigHotMock(menu)
+                    let handledBigHot = false
                     if (Array.isArray(item.customizations)) {
                         const groups = Array.isArray(menu.complement_groups) ? menu.complement_groups : []
                         for (const c of item.customizations) {
                             const ctype = String(c.customization_type || '')
+                            if (isBigHot && ctype !== 'big_hot_jelly') {
+                                sendJson(res, 400, { msg: 'O item "Big Hot" aceita apenas opções de geleia.', status: 400 })
+                                return
+                            }
+                            if (ctype === 'big_hot_jelly') {
+                                if (!isBigHot) {
+                                    sendJson(res, 400, { msg: `O item "${menu.name}" não aceita seleção de geleia exclusiva do Big Hot`, status: 400 })
+                                    return
+                                }
+                                if (handledBigHot) {
+                                    sendJson(res, 400, { msg: 'Selecione apenas uma opção de geleia para o Big Hot', status: 400 })
+                                    return
+                                }
+                                const rawOptId = c.selected_option_id ?? c.option_id ?? null
+                                const rawOptVal = c.selected_option_name ?? c.option_name ?? c.value ?? ''
+                                if (!rawOptId && ehSemGeleiaMock(rawOptVal)) {
+                                    handledBigHot = true
+                                    custsSalvas.push({
+                                        group_id: null,
+                                        group_label: 'Geleia',
+                                        customization_type: 'big_hot_jelly',
+                                        original_option_name: null,
+                                        selected_option_id: null,
+                                        selected_option_name: 'Sem geleia',
+                                        quantity: 1,
+                                        unit_price: 0,
+                                        subtotal: 0,
+                                    })
+                                    continue
+                                }
+                                const jellyOpt = rawOptId
+                                    ? state.catalogOptions.find((o) => Number(o.id) === Number(rawOptId) && o.type === 'big_hot_jelly')
+                                    : state.catalogOptions.find(
+                                          (o) => o.type === 'big_hot_jelly' && normalizarSemAcentoMock(o.name) === normalizarSemAcentoMock(rawOptVal)
+                                      )
+                                if (!jellyOpt) {
+                                    sendJson(res, 400, { msg: 'Opção de geleia inválida para o Big Hot', status: 400 })
+                                    return
+                                }
+                                if (jellyOpt.is_active === false) {
+                                    sendJson(res, 400, { msg: `A opção "${jellyOpt.name}" está temporariamente pausada e não pode ser selecionada`, status: 400 })
+                                    return
+                                }
+                                handledBigHot = true
+                                const jPrice = Number(Number(jellyOpt.price || 0).toFixed(2))
+                                extraUnitCust = Number((extraUnitCust + jPrice).toFixed(2))
+                                custsSalvas.push({
+                                    group_id: null,
+                                    group_label: 'Geleia',
+                                    customization_type: 'big_hot_jelly',
+                                    original_option_name: null,
+                                    selected_option_id: jellyOpt.id,
+                                    selected_option_name: jellyOpt.name,
+                                    quantity: 1,
+                                    unit_price: jPrice,
+                                    subtotal: jPrice,
+                                })
+                                continue
+                            }
                             const grp = c.group_id ? groups.find((g) => Number(g.id) === Number(c.group_id)) : null
                             const optId = c.selected_option_id ?? c.option_id ?? null
                             const optObj = optId
@@ -2500,6 +2581,29 @@ async function createMockBackendServer(initialOptions = {}) {
                                 subtotal: cSub,
                             })
                         }
+                    }
+                    if (isBigHot && !handledBigHot) {
+                        const activeJellies = state.catalogOptions.filter(
+                            (o) => o.type === 'big_hot_jelly' && o.is_active !== false
+                        )
+                        if (activeJellies.length > 0) {
+                            sendJson(res, 400, {
+                                msg: 'Selecione uma opção de geleia ou "Sem geleia" para o Big Hot',
+                                status: 400,
+                            })
+                            return
+                        }
+                        custsSalvas.push({
+                            group_id: null,
+                            group_label: 'Geleia',
+                            customization_type: 'big_hot_jelly',
+                            original_option_name: null,
+                            selected_option_id: null,
+                            selected_option_name: 'Sem geleia',
+                            quantity: 1,
+                            unit_price: 0,
+                            subtotal: 0,
+                        })
                     }
                     const precoFinalUnit = Number((precoUnit + extraUnitCust).toFixed(2))
                     const subtotal = Number((precoFinalUnit * qtd).toFixed(2))

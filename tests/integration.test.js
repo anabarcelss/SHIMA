@@ -9173,4 +9173,332 @@ describe('Testes de Integração — Fluxos Frontend SHIMA ↔ API Backend', () 
             mockServer.state.units = prevUnits
         }
     })
+
+    it('T-FE-46: Cardápio exibe apenas geleias exclusivas no Big Hot (ocultando outros complementos), exige escolha quando há ativas, reflete pausa e libera Sem geleia se todas estiverem pausadas', async () => {
+        const prevMenu = mockServer.state.menuItems.map((m) => ({ ...m }))
+        const prevCatalog = mockServer.state.catalogOptions.map((o) => ({ ...o }))
+        const prevOrders = mockServer.state.orders.slice()
+
+        try {
+            const bigHotId = 9461
+            mockServer.state.menuItems = [
+                ...prevMenu,
+                {
+                    id: bigHotId,
+                    name: 'Big Hot',
+                    category: 'Temaki',
+                    price: 47.0,
+                    stock: 30,
+                    quantity: 1,
+                    ingredients: 'Alga nori, arroz japonês, salmão, cream cheese, cebolinha e empanamento crocante frito',
+                    images: [],
+                    complement_groups: [],
+                },
+            ]
+
+            // 1) Modal do Big Hot oculta complementos comuns (Cream cheese, Doritos, Gambei...) e mostra apenas as 3 geleias + Sem geleia
+            const cardapioPage = loadHtmlPage('html/cardapio.html', {
+                apiUrl: mockServer.url,
+                hash: '#temaki',
+            })
+            await cardapioPage.waitFor(
+                () => cardapioPage.document.querySelectorAll('#temaki article').some((el) => el.textContent.includes('Big Hot')),
+                { timeoutMs: 2500 }
+            )
+
+            const cardBigHot = cardapioPage.document
+                .querySelectorAll('#temaki article')
+                .find((el) => el.textContent.includes('Big Hot'))
+            assert.ok(cardBigHot, 'Card do Big Hot deve aparecer na seção Temaki')
+            await cardBigHot.querySelector('button').click()
+
+            const blocoExtrasPeca = cardapioPage.document.querySelector('#modal_adicionais_peca')
+            assert.equal(blocoExtrasPeca.hidden, true, 'Complementos comuns devem ficar ocultos no Big Hot')
+            assert.equal(blocoExtrasPeca.textContent.includes('Cream cheese'), false)
+            assert.equal(blocoExtrasPeca.textContent.includes('Doritos'), false)
+
+            const blocoBigHot = cardapioPage.document.querySelector('#modal_bighot_opcoes')
+            assert.ok(blocoBigHot && blocoBigHot.hidden === false, 'Bloco exclusivo de geleia do Big Hot deve aparecer')
+            const selGeleia = cardapioPage.document.querySelector('#bighot_geleia_select')
+            assert.ok(selGeleia, 'Seletor #bighot_geleia_select deve existir no modal do Big Hot')
+            const labelsOpcoes = Array.from(selGeleia.querySelectorAll('option')).map((o) => o.textContent)
+            assert.ok(labelsOpcoes.some((t) => t.includes('Geleia de morango')))
+            assert.ok(labelsOpcoes.some((t) => t.includes('Geleia de pimenta')))
+            assert.ok(labelsOpcoes.some((t) => t.includes('Geleia de menta com hortelã')))
+            assert.ok(labelsOpcoes.some((t) => t.includes('Sem geleia')))
+            assert.equal(labelsOpcoes.some((t) => t.includes('Cream cheese') || t.includes('Doritos')), false)
+
+            // 2) Tentar confirmar sem escolher bloqueia com aviso claro no modal
+            await cardapioPage.document.querySelector('#confirmar_adicionais').click()
+            assert.equal(cardapioPage.document.querySelector('#modal_adicionais_erro').hidden, false)
+            assert.equal(JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho') || '[]').length, 0)
+
+            // 3) Seleciona Geleia de menta com hortelã e confirma no carrinho (R$ 47,00)
+            const optMenta = mockServer.state.catalogOptions.find(
+                (o) => o.type === 'big_hot_jelly' && o.name === 'Geleia de menta com hortelã'
+            )
+            await cardapioPage.setInput('#bighot_geleia_select', String(optMenta.id))
+            await cardapioPage.document.querySelector('#confirmar_adicionais').click()
+
+            const carrinho = JSON.parse(cardapioPage.localStorage.getItem('shima_carrinho') || '[]')
+            assert.equal(carrinho.length, 1)
+            assert.equal(carrinho[0].precoTotal, 47)
+            assert.ok(
+                carrinho[0].customizations.some(
+                    (c) => c.customization_type === 'big_hot_jelly' && Number(c.option_id) === Number(optMenta.id)
+                )
+            )
+            assert.equal(blocoBigHot._innerHTMLWrites, 0)
+
+            // 4) Finaliza pedido no pagamento.html e confirma HTTP 201 no backend
+            const cpfCli = gerarCpfValido(146)
+            const cliId = mockServer.state.nextId++
+            mockServer.state.users.push({
+                id: cliId,
+                name: 'Cliente Big Hot T46',
+                password: 'SenhaBigHot46!',
+                cpf: cpfCli,
+                phone: '27999004646',
+                role: 'user',
+            })
+            const tokenCli = mockServer.signJwt({ id: cliId, cpf: cpfCli, role: 'user' })
+            const pagPage = loadHtmlPage('html/pagamento.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenCli },
+                initialStorage: {
+                    shima_usuario: JSON.stringify({ id: cliId, name: 'Cliente Big Hot T46' }),
+                    shima_carrinho: JSON.stringify(carrinho),
+                },
+            })
+            await pagPage.flushAsync(140)
+            const radiosTipo = pagPage.document.querySelectorAll('input[name="tipo_pedido"]')
+            for (const r of radiosTipo) {
+                r.checked = r.value === 'pickup'
+            }
+            const radioPickup = radiosTipo.find((r) => r.value === 'pickup')
+            if (radioPickup) {
+                await radioPickup.dispatchEvent({ type: 'change' })
+            }
+            for (const r of pagPage.document.querySelectorAll('input[name="metodo_pagamento"]')) {
+                r.checked = r.value === 'Dinheiro'
+            }
+            await pagPage.submitForm('#form_pagamento')
+            await pagPage.flushAsync(160)
+
+            const pedCriado = mockServer.state.orders.find((o) => Number(o.customer_id) === cliId)
+            assert.ok(pedCriado, 'Pedido de Big Hot com Geleia de menta com hortelã deve ser salvo')
+            assert.equal(Number(pedCriado.total_amount), 47.0)
+
+            // 5) Pausar Geleia de morango remove ela das opções do modal
+            const optMorango = mockServer.state.catalogOptions.find(
+                (o) => o.type === 'big_hot_jelly' && o.name === 'Geleia de morango'
+            )
+            optMorango.is_active = false
+            const cardapioPausado = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url, hash: '#temaki' })
+            await cardapioPausado.waitFor(
+                () => cardapioPausado.document.querySelectorAll('#temaki article').some((el) => el.textContent.includes('Big Hot')),
+                { timeoutMs: 2500 }
+            )
+            await cardapioPausado.document
+                .querySelectorAll('#temaki article')
+                .find((el) => el.textContent.includes('Big Hot'))
+                .querySelector('button')
+                .click()
+            const labelsPausado = Array.from(
+                cardapioPausado.document.querySelectorAll('#bighot_geleia_select option')
+            ).map((o) => o.textContent)
+            assert.equal(labelsPausado.some((t) => t.includes('Geleia de morango')), false)
+            assert.ok(labelsPausado.some((t) => t.includes('Geleia de menta com hortelã')))
+
+            // 6) Pausar TODAS as geleias mantém o Big Hot disponível e adiciona como "Sem geleia"
+            for (const o of mockServer.state.catalogOptions) {
+                if (o.type === 'big_hot_jelly') o.is_active = false
+            }
+            const cardapioSemGeleias = loadHtmlPage('html/cardapio.html', { apiUrl: mockServer.url, hash: '#temaki' })
+            await cardapioSemGeleias.waitFor(
+                () => cardapioSemGeleias.document.querySelectorAll('#temaki article').some((el) => el.textContent.includes('Big Hot')),
+                { timeoutMs: 2500 }
+            )
+            const cardSemGel = cardapioSemGeleias.document
+                .querySelectorAll('#temaki article')
+                .find((el) => el.textContent.includes('Big Hot'))
+            assert.equal(cardSemGel.querySelector('button').disabled, false)
+            await cardSemGel.querySelector('button').click()
+            assert.ok(
+                cardapioSemGeleias.document.querySelector('#modal_bighot_opcoes').textContent.includes('indisponíveis')
+            )
+            await cardapioSemGeleias.document.querySelector('#confirmar_adicionais').click()
+            const carrinhoSem = JSON.parse(cardapioSemGeleias.localStorage.getItem('shima_carrinho') || '[]')
+            assert.equal(carrinhoSem.length, 1)
+            assert.ok(
+                carrinhoSem[0].customizations.some(
+                    (c) => c.customization_type === 'big_hot_jelly' && c.value === 'Sem geleia'
+                )
+            )
+        } finally {
+            mockServer.state.menuItems = prevMenu
+            mockServer.state.catalogOptions = prevCatalog
+            mockServer.state.orders = prevOrders
+        }
+    })
+
+    it('T-FE-47: Admin gerencia Geleias do Big Hot (criar, editar, pausar e excluir) e PDV exibe apenas geleias ativas ao lançar Big Hot', async () => {
+        const prevMenu = mockServer.state.menuItems.map((m) => ({ ...m }))
+        const prevCatalog = mockServer.state.catalogOptions.map((o) => ({ ...o }))
+        const prevOrders = mockServer.state.orders.slice()
+        let pdvPage = null
+
+        try {
+            const bigHotId = 9471
+            mockServer.state.menuItems = [
+                ...prevMenu,
+                {
+                    id: bigHotId,
+                    name: 'Big Hot',
+                    category: 'Temaki',
+                    price: 47.0,
+                    stock: 25,
+                    quantity: 1,
+                    ingredients: 'Alga nori, arroz japonês, salmão, cream cheese, cebolinha',
+                    images: [],
+                    complement_groups: [],
+                },
+            ]
+
+            const cpfAdmin = gerarCpfValido(147)
+            const adminId = mockServer.state.nextId++
+            mockServer.state.users.push({
+                id: adminId,
+                name: 'Admin Big Hot T47',
+                password: 'SenhaAdmin47!',
+                cpf: cpfAdmin,
+                phone: '27999004747',
+                role: 'admin',
+            })
+            const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+
+            // 1) Painel Admin -> aba Complementos exibe seção dedicada #listaOpcoesBigHotGeleia
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Big Hot T47' }) },
+            })
+            await adminPage.flushAsync(160)
+
+            const listaBigHotAdmin = adminPage.document.querySelector('#listaOpcoesBigHotGeleia')
+            assert.ok(listaBigHotAdmin, 'Container #listaOpcoesBigHotGeleia deve existir no Admin')
+            assert.ok(listaBigHotAdmin.textContent.includes('Geleia de morango'))
+            assert.ok(listaBigHotAdmin.textContent.includes('Geleia de pimenta'))
+            assert.ok(listaBigHotAdmin.textContent.includes('Geleia de menta com hortelã'))
+            assert.equal(
+                adminPage.document.querySelector('#listaOpcoesComplementosPeca').textContent.includes('menta com hortelã'),
+                false,
+                'Geleia de menta com hortelã não deve misturar com complementos gerais'
+            )
+
+            // Admin cria nova opção exclusiva do Big Hot (Geleia de maracujá, R$ 1,50)
+            await adminPage.setInput('#catalogOptionType', 'big_hot_jelly')
+            await adminPage.setInput('#catalogOptionName', 'Geleia de maracujá')
+            await adminPage.setInput('#catalogOptionPrice', '1.50')
+            await adminPage.setInput('#catalogOptionSortOrder', '4')
+            await adminPage.submitForm('#formCatalogOption')
+            await adminPage.flushAsync(140)
+            assert.ok(
+                mockServer.state.catalogOptions.some(
+                    (o) => o.type === 'big_hot_jelly' && o.name === 'Geleia de maracujá' && Number(o.price) === 1.5
+                )
+            )
+            assert.ok(listaBigHotAdmin.textContent.includes('Geleia de maracujá'))
+
+            // Admin pausa Geleia de pimenta diretamente pelo botão Pausar do card
+            const cardPimenta = Array.from(listaBigHotAdmin.querySelectorAll('article')).find((el) =>
+                el.textContent.includes('Geleia de pimenta')
+            )
+            assert.ok(cardPimenta, 'Card de Geleia de pimenta deve existir no Admin')
+            const btnPausarPimenta = Array.from(cardPimenta.querySelectorAll('button')).find(
+                (b) => b.textContent.trim() === 'Pausar'
+            )
+            await btnPausarPimenta.click()
+            await adminPage.flushAsync(140)
+            assert.equal(
+                mockServer.state.catalogOptions.find(
+                    (o) => o.type === 'big_hot_jelly' && o.name === 'Geleia de pimenta'
+                ).is_active,
+                false
+            )
+
+            // Admin exclui a Geleia de maracujá recém-criada
+            const cardMaracuja = Array.from(listaBigHotAdmin.querySelectorAll('article')).find((el) =>
+                el.textContent.includes('Geleia de maracujá')
+            )
+            const btnExcluirMaracuja = Array.from(cardMaracuja.querySelectorAll('button')).find(
+                (b) => b.textContent.trim() === 'Excluir'
+            )
+            await btnExcluirMaracuja.click()
+            await adminPage.flushAsync(140)
+            assert.equal(
+                mockServer.state.catalogOptions.some(
+                    (o) => o.type === 'big_hot_jelly' && o.name === 'Geleia de maracujá'
+                ),
+                false
+            )
+            assert.equal(listaBigHotAdmin._innerHTMLWrites, 0)
+
+            // 2) PDV: buscar Big Hot oculta complementos comuns e exibe apenas geleias ativas + Sem geleia
+            pdvPage = loadHtmlPage('html/pdv.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin Big Hot T47' }) },
+            })
+            await pdvPage.flushAsync(160)
+
+            await pdvPage.document.querySelector('#btnPdvNovoPedidoF2').click()
+            await pdvPage.flushAsync(40)
+            await pdvPage.setInput('#pdvModalidade', 'dine_in')
+            await pdvPage.setInput('#pdvMesa', '7')
+            await pdvPage.document.querySelector('#btnPdvProdutosF3').click()
+            await pdvPage.setInput('#pdvBuscaItem', 'Big Hot')
+            await pdvPage.flushAsync(40)
+            await pdvPage.document.querySelectorAll('#pdvDropdownItens .pdv__dropdown__item')[0].click()
+
+            assert.equal(
+                pdvPage.document.querySelector('#pdvItemComplementosSection').hidden,
+                true,
+                'Seção de complementos comuns deve ficar oculta no modal PDV do Big Hot'
+            )
+            assert.equal(
+                pdvPage.document.querySelector('#pdvItemBigHotSection').hidden,
+                false,
+                'Seção de geleias do Big Hot deve aparecer no modal PDV'
+            )
+            const selPdvGeleia = pdvPage.document.querySelector('#pdvBigHotGeleiaSelect')
+            assert.ok(selPdvGeleia, 'Seletor #pdvBigHotGeleiaSelect deve existir no modal PDV')
+            const pdvOptTexts = Array.from(selPdvGeleia.querySelectorAll('option')).map((o) => o.textContent)
+            assert.equal(
+                pdvOptTexts.some((t) => t.includes('Geleia de pimenta')),
+                false,
+                'Geleia pausada pelo Admin não deve aparecer no PDV'
+            )
+            assert.ok(pdvOptTexts.some((t) => t.includes('Geleia de menta com hortelã')))
+            assert.ok(pdvOptTexts.some((t) => t.includes('Sem geleia')))
+
+            const optMenta = mockServer.state.catalogOptions.find(
+                (o) => o.type === 'big_hot_jelly' && o.name === 'Geleia de menta com hortelã'
+            )
+            await pdvPage.setInput('#pdvBigHotGeleiaSelect', String(optMenta.id))
+            await pdvPage.document.querySelector('#btnPdvItemConfirmar').click()
+            await pdvPage.document.querySelector('#btnPdvSalvarMesaAberto').click()
+            await pdvPage.flushAsync(160)
+
+            const pedMesa7 = mockServer.state.orders.find((o) => String(o.table_number) === '7')
+            assert.ok(pedMesa7, 'Pedido PDV de Big Hot na Mesa 7 deve ser salvo')
+            assert.equal(Number(pedMesa7.total_amount), 47.0)
+            assert.equal(pdvPage.document.querySelector('#pdvApp')._innerHTMLWrites, 0)
+        } finally {
+            if (pdvPage) pdvPage.closeEventSources()
+            mockServer.state.menuItems = prevMenu
+            mockServer.state.catalogOptions = prevCatalog
+            mockServer.state.orders = prevOrders
+        }
+    })
 })

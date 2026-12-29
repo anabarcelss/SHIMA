@@ -49,6 +49,9 @@ const OPCOES_CATALOGO_FALLBACK = [
     { id: 16, type: 'yakisoba_vegetable', name: 'Cenoura', price: 0.0, is_active: true },
     { id: 17, type: 'yakisoba_protein', name: 'Frango', price: 0.0, is_active: true },
     { id: 18, type: 'yakisoba_protein', name: 'Carne', price: 0.0, is_active: true },
+    { id: 19, type: 'big_hot_jelly', name: 'Geleia de morango', price: 0.0, is_active: true },
+    { id: 20, type: 'big_hot_jelly', name: 'Geleia de pimenta', price: 0.0, is_active: true },
+    { id: 21, type: 'big_hot_jelly', name: 'Geleia de menta com hortelã', price: 0.0, is_active: true },
 ]
 
 const SECOES_VALIDAS = [
@@ -109,6 +112,7 @@ const MODAL_ADICIONAIS = document.querySelector('#modal_adicionais')
 const MODAL_TITULO = document.querySelector('#modal_adicionais_titulo')
 const MODAL_GRUPOS = document.querySelector('#modal_grupos_complementos')
 const MODAL_YAKISOBA = document.querySelector('#modal_yakisoba_opcoes')
+const MODAL_BIGHOT = document.querySelector('#modal_bighot_opcoes')
 const MODAL_ADICIONAIS_PECA = document.querySelector('#modal_adicionais_peca')
 const MODAL_ERRO = document.querySelector('#modal_adicionais_erro')
 const MODAL_PRECO_DINAMICO = document.querySelector('#modal_preco_dinamico')
@@ -570,7 +574,19 @@ function calcularExtrasAtuaisModal() {
         }
     }
 
-    if (MODAL_ADICIONAIS_PECA) {
+    if (MODAL_BIGHOT && !MODAL_BIGHOT.hidden) {
+        const selGeleia = MODAL_BIGHOT.querySelector('#bighot_geleia_select')
+        if (selGeleia && selGeleia.value && selGeleia.value !== '__none__') {
+            const optGeleia = catalogOptions.find(
+                (o) => o.type === 'big_hot_jelly' && String(o.id) === String(selGeleia.value)
+            )
+            if (optGeleia && Number(optGeleia.price) > 0) {
+                totalExtras += Number(optGeleia.price)
+            }
+        }
+    }
+
+    if (MODAL_ADICIONAIS_PECA && !MODAL_ADICIONAIS_PECA.hidden) {
         const linhas = MODAL_ADICIONAIS_PECA.querySelectorAll('.adicional__item')
         for (const linha of linhas) {
             const spanQtd = linha.querySelector('.contador span')
@@ -590,10 +606,17 @@ function atualizarPrecoDinamicoModal() {
     MODAL_PRECO_DINAMICO.textContent = `Total do item: ${formatarMoeda(total)}`
 }
 
+function ehBigHotItem(item) {
+    if (!item) return false
+    const nome = normalizarTexto(item.name || item.nome).replace(/-/g, ' ')
+    return /\bbig\s+hot\b/.test(nome)
+}
+
 function renderizarModalPersonalizacao(item) {
     const rawItem = item.rawItem || null
     const ehYakPuro = rawItem ? ehYakisobaPuro(rawItem) : false
     const ehYakPromo = rawItem ? ehPromoYakisoba(rawItem) : false
+    const ehBigHot = rawItem ? ehBigHotItem(rawItem) : ehBigHotItem(item)
     const complementosAtivos = obterOpcoesPorTipo('piece_complement', true)
 
     if (MODAL_TITULO) {
@@ -604,7 +627,7 @@ function renderizarModalPersonalizacao(item) {
     // 1) Grupos de complementos do combo (ex.: Combo Shima Hot, Joy Cream Cheese)
     if (MODAL_GRUPOS) {
         MODAL_GRUPOS.replaceChildren()
-        const grupos = rawItem && Array.isArray(rawItem.complement_groups) ? rawItem.complement_groups : []
+        const grupos = !ehBigHot && rawItem && Array.isArray(rawItem.complement_groups) ? rawItem.complement_groups : []
         if (grupos.length > 0) {
             MODAL_GRUPOS.hidden = false
             const h4 = document.createElement('h4')
@@ -832,10 +855,59 @@ function renderizarModalPersonalizacao(item) {
         }
     }
 
-    // 3) Adicionais extras por peça (escondido nos Yakisobas puros; sem molhos/gengibre/wasabi)
+    // 2.5) Opções exclusivas de geleia do Big Hot (oculta todos os outros complementos)
+    if (MODAL_BIGHOT) {
+        MODAL_BIGHOT.replaceChildren()
+        if (ehBigHot) {
+            MODAL_BIGHOT.hidden = false
+            const geleiasAtivas = obterOpcoesPorTipo('big_hot_jelly', true)
+            const h4Geleia = document.createElement('h4')
+            h4Geleia.textContent = 'Geleia do Big Hot'
+            MODAL_BIGHOT.appendChild(h4Geleia)
+
+            if (geleiasAtivas.length === 0) {
+                const avisoSem = document.createElement('p')
+                avisoSem.className = 'grupo__aviso-pausa'
+                avisoSem.textContent = 'Geleias indisponíveis no momento — seu Big Hot será preparado sem geleia.'
+                MODAL_BIGHOT.appendChild(avisoSem)
+            } else {
+                const selGeleia = document.createElement('select')
+                selGeleia.setAttribute('id', 'bighot_geleia_select')
+                selGeleia.className = 'grupo__select'
+
+                const optPlaceholder = document.createElement('option')
+                optPlaceholder.value = ''
+                optPlaceholder.textContent = '-- Escolha a geleia (ou Sem geleia) --'
+                selGeleia.appendChild(optPlaceholder)
+
+                for (const gel of geleiasAtivas) {
+                    const optEl = document.createElement('option')
+                    optEl.value = String(gel.id)
+                    const precoGel = Number(gel.price || 0)
+                    optEl.textContent =
+                        precoGel > 0 ? `${gel.name} (+ ${formatarMoeda(precoGel)})` : String(gel.name)
+                    selGeleia.appendChild(optEl)
+                }
+
+                const optNenhuma = document.createElement('option')
+                optNenhuma.value = '__none__'
+                optNenhuma.textContent = 'Sem geleia'
+                selGeleia.appendChild(optNenhuma)
+
+                selGeleia.value = ''
+                selGeleia.addEventListener('change', atualizarPrecoDinamicoModal)
+                selGeleia.addEventListener('input', atualizarPrecoDinamicoModal)
+                MODAL_BIGHOT.appendChild(selGeleia)
+            }
+        } else {
+            MODAL_BIGHOT.hidden = true
+        }
+    }
+
+    // 3) Adicionais extras por peça (escondido nos Yakisobas puros e no Big Hot; sem molhos/gengibre/wasabi)
     if (MODAL_ADICIONAIS_PECA) {
         MODAL_ADICIONAIS_PECA.replaceChildren()
-        if (!ehYakPuro && complementosAtivos.length > 0) {
+        if (!ehYakPuro && !ehBigHot && complementosAtivos.length > 0) {
             MODAL_ADICIONAIS_PECA.hidden = false
             const h4 = document.createElement('h4')
             h4.textContent = ehYakPromo
@@ -1049,10 +1121,57 @@ if (BTN_CONFIRMAR_ADICIONAIS && MODAL_ADICIONAIS) {
             }
         }
 
+        // 2.5) Coleta escolha exclusiva de geleia do Big Hot
+        if (MODAL_BIGHOT && !MODAL_BIGHOT.hidden) {
+            const selGeleia = MODAL_BIGHOT.querySelector('#bighot_geleia_select')
+            if (!selGeleia) {
+                customizations.push({
+                    customization_type: 'big_hot_jelly',
+                    value: 'Sem geleia',
+                    option_name: 'Sem geleia',
+                })
+                customizationsResumo.push('Sem geleia')
+            } else {
+                const valGeleia = String(selGeleia.value || '')
+                if (!valGeleia) {
+                    mostrarAvisoCardapio(
+                        MODAL_ERRO,
+                        'Escolha uma opção de geleia ou "Sem geleia" para o Big Hot.'
+                    )
+                    return
+                }
+                if (valGeleia === '__none__') {
+                    customizations.push({
+                        customization_type: 'big_hot_jelly',
+                        value: 'Sem geleia',
+                        option_name: 'Sem geleia',
+                    })
+                    customizationsResumo.push('Sem geleia')
+                } else {
+                    const optGeleia = catalogOptions.find(
+                        (o) => o.type === 'big_hot_jelly' && String(o.id) === valGeleia
+                    )
+                    const nomeGel = optGeleia ? optGeleia.name : valGeleia
+                    const precoGel = optGeleia ? Number(optGeleia.price || 0) : 0
+                    totalExtras += precoGel
+                    customizations.push({
+                        customization_type: 'big_hot_jelly',
+                        option_id: Number(valGeleia),
+                        option_name: nomeGel,
+                        value: nomeGel,
+                    })
+                    customizationsResumo.push(
+                        precoGel > 0 ? `Geleia: ${nomeGel} (+${formatarMoeda(precoGel)})` : `Geleia: ${nomeGel}`
+                    )
+                }
+            }
+        }
+
         // 3) Coleta adicionais extras por peça (+ R$ 1,00)
-        const linhasExtras = MODAL_ADICIONAIS_PECA
-            ? MODAL_ADICIONAIS_PECA.querySelectorAll('.adicional__item')
-            : []
+        const linhasExtras =
+            MODAL_ADICIONAIS_PECA && !MODAL_ADICIONAIS_PECA.hidden
+                ? MODAL_ADICIONAIS_PECA.querySelectorAll('.adicional__item')
+                : []
         for (const linha of linhasExtras) {
             const spanQtd = linha.querySelector('.contador span')
             const qtd = Number(spanQtd ? spanQtd.textContent : 0)

@@ -4660,5 +4660,148 @@ describe('Bateria de Testes — Endpoints da API Shimã Sushi', () => {
                 }
             }
         });
+
+        it('CRUD /catalog-options (big_hot_jelly) exclusivo admin e pedido POST /pedidos/ com Big Hot', async () => {
+            const ts = Date.now();
+            let createdOptionId = null;
+            let tempBigHot = null;
+            let createdOrderId = null;
+
+            try {
+                // 1) GET público ?type=big_hot_jelly lista opções sem exigir login
+                const listInit = await apiRequest('/catalog-options/?type=big_hot_jelly');
+                assert.equal(listInit.status, 200);
+                assert.ok(Array.isArray(listInit.data));
+                const seededNames = listInit.data.map((o) => o.name);
+                assert.ok(seededNames.includes('Geleia de morango'));
+                assert.ok(seededNames.includes('Geleia de pimenta'));
+                assert.ok(seededNames.includes('Geleia de menta com hortelã'));
+
+                // 2) Usuário comum não pode criar opção big_hot_jelly (403)
+                const forbiddenCreate = await apiRequest('/catalog-options/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: { type: 'big_hot_jelly', name: 'Geleia proibida', price: 0 },
+                });
+                assert.equal(forbiddenCreate.status, 403);
+
+                // 3) Admin cria nova geleia, edita nome/preço e pausa/reativa
+                const createOpt = await apiRequest('/catalog-options/', {
+                    method: 'POST',
+                    token: adminToken,
+                    body: { type: 'big_hot_jelly', name: `Geleia Abacaxi ${ts}`, price: 0, sort_order: 9 },
+                });
+                assert.equal(createOpt.status, 201);
+                createdOptionId = createOpt.data.id;
+                assert.equal(createOpt.data.type, 'big_hot_jelly');
+                assert.equal(Number(createOpt.data.price), 0);
+
+                const updateOpt = await apiRequest(`/catalog-options/${createdOptionId}`, {
+                    method: 'PUT',
+                    token: adminToken,
+                    body: { name: `Geleia Abacaxi Especial ${ts}`, price: 2.0 },
+                });
+                assert.equal(updateOpt.status, 200);
+                assert.equal(Number(updateOpt.data.price), 2.0);
+
+                const pauseOpt = await apiRequest(`/catalog-options/${createdOptionId}/toggle`, {
+                    method: 'PATCH',
+                    token: adminToken,
+                    body: { is_active: false },
+                });
+                assert.equal(pauseOpt.status, 200);
+                assert.equal(pauseOpt.data.option.is_active, false);
+
+                // 4) Garante um item Big Hot para teste de pedido real no MySQL
+                tempBigHot = await dataSource.Menu_item.create({
+                    name: `Big Hot Teste ${ts}`,
+                    category: 'Temaki',
+                    ingredients: 'Alga nori, arroz, salmão, cream cheese',
+                    price: 47.0,
+                    description: 'Big Hot temporário de teste HTTP',
+                    quantity: 1,
+                    stock: 20,
+                });
+
+                // Sem escolha de geleia -> 400
+                const missingJelly = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        order_items: [{ menu_item_id: tempBigHot.id, quantity: 1 }],
+                    },
+                });
+                assert.equal(missingJelly.status, 400);
+
+                // Geleia pausada -> 400
+                const pausedJellyOrder = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        order_items: [
+                            {
+                                menu_item_id: tempBigHot.id,
+                                quantity: 1,
+                                customizations: [
+                                    { customization_type: 'big_hot_jelly', option_id: createdOptionId },
+                                ],
+                            },
+                        ],
+                    },
+                });
+                assert.equal(pausedJellyOrder.status, 400);
+
+                // Reativa a geleia e cria pedido com ela (+R$ 2,00 -> total R$ 49,00)
+                const resumeOpt = await apiRequest(`/catalog-options/${createdOptionId}/toggle`, {
+                    method: 'PATCH',
+                    token: adminToken,
+                    body: { is_active: true },
+                });
+                assert.equal(resumeOpt.status, 200);
+
+                const validOrder = await apiRequest('/pedidos/', {
+                    method: 'POST',
+                    token: userToken,
+                    body: {
+                        order_type: 'pickup',
+                        payment_method: 'Pix',
+                        order_items: [
+                            {
+                                menu_item_id: tempBigHot.id,
+                                quantity: 1,
+                                customizations: [
+                                    { customization_type: 'big_hot_jelly', option_id: createdOptionId },
+                                ],
+                            },
+                        ],
+                    },
+                });
+                assert.equal(validOrder.status, 201);
+                createdOrderId = validOrder.data.id;
+                assert.equal(Number(validOrder.data.total_amount), 49.0);
+
+                // 5) Admin remove a geleia criada preservando o pedido
+                const deleteOpt = await apiRequest(`/catalog-options/${createdOptionId}`, {
+                    method: 'DELETE',
+                    token: adminToken,
+                });
+                assert.equal(deleteOpt.status, 200);
+                createdOptionId = null;
+            } finally {
+                if (createdOrderId) {
+                    await dataSource.Order.destroy({ where: { id: createdOrderId } }).catch(() => {});
+                }
+                if (tempBigHot) {
+                    await dataSource.Menu_item.destroy({ where: { id: tempBigHot.id } }).catch(() => {});
+                }
+                if (createdOptionId) {
+                    await dataSource.Catalog_option.destroy({ where: { id: createdOptionId } }).catch(() => {});
+                }
+            }
+        });
     });
 });

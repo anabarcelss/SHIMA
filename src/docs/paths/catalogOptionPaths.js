@@ -3,9 +3,9 @@ module.exports = {
     '/catalog-options/': {
         get: {
             tags: ['Complementos e Ingredientes'],
-            summary: 'Listar opções de catálogo (complementos, molhos avulsos e ingredientes do Yakisoba)',
+            summary: 'Listar opções de catálogo (complementos, molhos avulsos, geleias do Big Hot e ingredientes do Yakisoba)',
             description:
-                'Lista publicamente os complementos de peças (`piece_complement`), adicionais avulsos/molhos (`standalone_addon`) e ingredientes do Yakisoba (`yakisoba_vegetable`, `yakisoba_protein`), incluindo status `is_active` para refletir pausas no cardápio e PDV.',
+                'Lista publicamente os complementos de peças (`piece_complement`), adicionais avulsos/molhos (`standalone_addon`), ingredientes do Yakisoba (`yakisoba_vegetable`, `yakisoba_protein`) e geleias exclusivas do Big Hot (`big_hot_jelly`), incluindo status `is_active` para refletir pausas no cardápio e PDV.',
             parameters: [
                 {
                     name: 'type',
@@ -13,7 +13,13 @@ module.exports = {
                     required: false,
                     schema: {
                         type: 'string',
-                        enum: ['piece_complement', 'standalone_addon', 'yakisoba_vegetable', 'yakisoba_protein'],
+                        enum: [
+                            'piece_complement',
+                            'standalone_addon',
+                            'yakisoba_vegetable',
+                            'yakisoba_protein',
+                            'big_hot_jelly',
+                        ],
                     },
                 },
                 {

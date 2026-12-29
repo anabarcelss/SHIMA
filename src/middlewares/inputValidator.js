@@ -864,7 +864,7 @@ function extractValidatedItemCustomizations(rawCustomizations) {
                 return { error: 'Nome da opção da personalização inválido' };
             }
             out.option_name = sanitizedOptName;
-            if (type === 'yakisoba_flavor') {
+            if (type === 'yakisoba_flavor' || type === 'big_hot_jelly') {
                 out.value = sanitizedOptName;
             }
         }

@@ -8,6 +8,7 @@ const ALLOWED_CUSTOMIZATION_TYPES = [
     'extra_piece',
     'yakisoba_flavor',
     'yakisoba_remove_veg',
+    'big_hot_jelly',
 ];
 
 const ALLOWED_YAKISOBA_FLAVORS = ['Frango', 'Carne', 'Misto'];
@@ -92,6 +93,17 @@ function isYakisobaMenuItem(menuItem) {
     return isPureYakisobaMenuItem(menuItem) || isPromoYakisobaMenuItem(menuItem);
 }
 
+function isBigHotMenuItem(menuItem) {
+    if (!menuItem) return false;
+    const normName = normalizeAddonKey(menuItem.name).replace(/-/g, ' ');
+    return /\bbig\s+hot\b/.test(normName);
+}
+
+function isBigHotNoJellyChoice(rawValue) {
+    const norm = normalizeAddonKey(rawValue);
+    return norm === 'sem geleia' || norm === 'none' || norm === '__none__' || norm === '__remove__';
+}
+
 function normalizeYakisobaFlavor(rawFlavor) {
     const cleaned = String(rawFlavor || '').replace(/^\s*sabor\s*:\s*/i, '');
     const norm = normalizeAddonKey(cleaned);
@@ -172,6 +184,17 @@ function formatCustomizationDiffLine(c) {
         return veg ? `Sem ${veg}` : null;
     }
 
+    if (type === 'big_hot_jelly') {
+        const target = String(c.selected_option_name || '').trim();
+        if (!target) return null;
+        if (normalizeAddonKey(target) === 'sem geleia') {
+            return 'Sem geleia';
+        }
+        const sub = roundMoney(c.subtotal);
+        const priceSuffix = sub > 0 ? ` (+R$ ${formatMoneyBr(sub)})` : '';
+        return `Geleia: ${target}${priceSuffix}`;
+    }
+
     return null;
 }
 
@@ -198,6 +221,7 @@ function buildOptionIndexes(catalogOptions = []) {
         standalone_addon: [],
         yakisoba_vegetable: [],
         yakisoba_protein: [],
+        big_hot_jelly: [],
     };
 
     for (const raw of catalogOptions || []) {
@@ -297,6 +321,8 @@ function validateAndPriceItemCustomizations({
     const handledPaidToppingGroups = new Set();
     const removedVegNorms = new Set();
     let chosenYakisobaFlavor = null;
+    let handledBigHotJelly = false;
+    const isBigHot = isBigHotMenuItem(menuItem);
 
     const list = Array.isArray(rawCustomizations) ? rawCustomizations : [];
 
@@ -308,6 +334,72 @@ function validateAndPriceItemCustomizations({
         const type = String(entry.customization_type || '').trim();
         if (!ALLOWED_CUSTOMIZATION_TYPES.includes(type)) {
             throw new RequisicaoIncorreta(`Tipo de personalização inválido: ${type || '(vazio)'}`);
+        }
+
+        if (isBigHot && type !== 'big_hot_jelly') {
+            throw new RequisicaoIncorreta('O item "Big Hot" aceita apenas opções de geleia.');
+        }
+
+        if (type === 'big_hot_jelly') {
+            if (!isBigHot) {
+                throw new RequisicaoIncorreta(
+                    `O item "${menuItem?.name || ''}" não aceita seleção de geleia exclusiva do Big Hot`
+                );
+            }
+            if (handledBigHotJelly) {
+                throw new RequisicaoIncorreta('Selecione apenas uma opção de geleia para o Big Hot');
+            }
+
+            const rawOptionId = entry.selected_option_id ?? entry.option_id;
+            const rawOptionName = entry.selected_option_name ?? entry.option_name ?? entry.value;
+
+            if (
+                (rawOptionId === null || rawOptionId === undefined || rawOptionId === '') &&
+                isBigHotNoJellyChoice(rawOptionName)
+            ) {
+                handledBigHotJelly = true;
+                resolvedCustomizations.push({
+                    group_id: null,
+                    group_label: 'Geleia',
+                    customization_type: 'big_hot_jelly',
+                    original_option_name: null,
+                    selected_option_id: null,
+                    selected_option_name: 'Sem geleia',
+                    quantity: 1,
+                    unit_price: 0,
+                    subtotal: 0,
+                });
+                continue;
+            }
+
+            const opt = lookupOption(indexes, 'big_hot_jelly', {
+                optionId: rawOptionId,
+                optionName: rawOptionName,
+            });
+            if (!opt) {
+                throw new RequisicaoIncorreta('Opção de geleia inválida para o Big Hot');
+            }
+            if (!opt.is_active) {
+                throw new RequisicaoIncorreta(
+                    `A opção "${opt.name}" está temporariamente pausada e não pode ser selecionada`
+                );
+            }
+
+            handledBigHotJelly = true;
+            const jellyPrice = roundMoney(opt.price);
+            unitExtraPrice = roundMoney(unitExtraPrice + jellyPrice);
+            resolvedCustomizations.push({
+                group_id: null,
+                group_label: 'Geleia',
+                customization_type: 'big_hot_jelly',
+                original_option_name: null,
+                selected_option_id: opt.id,
+                selected_option_name: opt.name,
+                quantity: 1,
+                unit_price: jellyPrice,
+                subtotal: jellyPrice,
+            });
+            continue;
         }
 
         if (type === 'swap' || type === 'remove' || type === 'paid_group_topping') {
@@ -548,6 +640,27 @@ function validateAndPriceItemCustomizations({
                 `O complemento padrão "${group.default_option.name}" de "${group.label}" está indisponível no momento. Escolha outro complemento ou "Sem complemento".`
             );
         }
+    }
+
+    // Regra do Big Hot: exige escolha explícita quando há geleia ativa; se todas estiverem pausadas/removidas, sai "Sem geleia"
+    if (isBigHot && !handledBigHotJelly) {
+        const activeJellies = indexes.byType.big_hot_jelly.filter((j) => j.is_active);
+        if (activeJellies.length > 0) {
+            throw new RequisicaoIncorreta(
+                'Selecione uma opção de geleia ou "Sem geleia" para o Big Hot'
+            );
+        }
+        resolvedCustomizations.push({
+            group_id: null,
+            group_label: 'Geleia',
+            customization_type: 'big_hot_jelly',
+            original_option_name: null,
+            selected_option_id: null,
+            selected_option_name: 'Sem geleia',
+            quantity: 1,
+            unit_price: 0,
+            subtotal: 0,
+        });
     }
 
     // Regra Q18/Q19: Validação de proteínas pausadas e injeção automática de legumes pausados para Yakisoba
@@ -1007,6 +1120,7 @@ function buildKitchenItemPresentation(ingredientsText, customizations = [], base
     const extraPieces = [];
     const yakisobaFlavors = [];
     const yakisobaRemovedVeggies = [];
+    const bigHotJellies = [];
 
     for (const c of list) {
         const type = c.customization_type;
@@ -1033,6 +1147,8 @@ function buildKitchenItemPresentation(ingredientsText, customizations = [], base
             yakisobaFlavors.push(c);
         } else if (type === 'yakisoba_remove_veg') {
             yakisobaRemovedVeggies.push(c);
+        } else if (type === 'big_hot_jelly') {
+            bigHotJellies.push(c);
         } else {
             const fallback = formatCustomizationDiffLine(c);
             if (fallback) pushUnmatchedBullet(fallback);
@@ -1131,12 +1247,21 @@ function buildKitchenItemPresentation(ingredientsText, customizations = [], base
         }
     }
 
-    // 3) Sabor do Yakisoba da Promoção destacado no topo dos ingredientes
+    // 3) Sabor do Yakisoba e geleia exclusiva do Big Hot destacados no topo dos ingredientes
     const flavorPieces = [];
     for (const c of yakisobaFlavors) {
         const flavor = String(c.selected_option_name || '').trim();
         if (flavor) {
             flavorPieces.push({ text: `Sabor: ${flavor} [ALTERADO]`, highlighted: true });
+        }
+    }
+    for (const c of bigHotJellies) {
+        const jelly = String(c.selected_option_name || '').trim();
+        if (!jelly) continue;
+        if (normalizeAddonKey(jelly) === 'sem geleia') {
+            flavorPieces.push({ text: 'SEM geleia [ALTERADO]', highlighted: true });
+        } else {
+            flavorPieces.push({ text: `Geleia: ${jelly} [ALTERADO]`, highlighted: true });
         }
     }
 
@@ -1183,6 +1308,8 @@ module.exports = {
     yakisobaNeedsFlavorSelection,
     getYakisobaFlavorExtraPrice,
     isYakisobaMenuItem,
+    isBigHotMenuItem,
+    isBigHotNoJellyChoice,
     normalizeYakisobaFlavor,
     getYakisobaRequiredProteins,
     formatCustomizationDiffLine,

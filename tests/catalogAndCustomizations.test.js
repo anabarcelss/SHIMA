@@ -1096,4 +1096,423 @@ describe('Catálogo Unificado, Complementos, Yakisoba, Adicionais Avulsos e Dest
         assert.equal(secondRes.insertedCount, 0);
         assert.equal(populatedQi.units.length, 11);
     });
+
+    it('CAT-15: syncBigHotAndJellies e migration/seeder criam Big Hot e 3 geleias exclusivas idempotentemente sem vazar para adicionais gerais', async () => {
+        const {
+            DEFAULT_BIG_HOT_MENU_ITEM,
+            DEFAULT_BIG_HOT_JELLY_OPTIONS,
+            syncBigHotAndJellies,
+        } = require('../src/cfg/bigHotCatalogUpdates.js');
+        const migration = require('../src/migrations/20261229194000-sync-big-hot-and-jelly-options.js');
+        const seeder = require('../src/seeders/20261229194001-seed-big-hot-and-jellies.js');
+
+        assert.equal(DEFAULT_BIG_HOT_MENU_ITEM.name, 'Big Hot');
+        assert.equal(DEFAULT_BIG_HOT_MENU_ITEM.category, 'Temaki');
+        assert.equal(DEFAULT_BIG_HOT_MENU_ITEM.price, 47.0);
+        assert.equal(DEFAULT_BIG_HOT_MENU_ITEM.quantity, 1);
+        assert.equal(DEFAULT_BIG_HOT_MENU_ITEM.stock, 50);
+        assert.deepEqual(
+            DEFAULT_BIG_HOT_JELLY_OPTIONS.map((o) => o.name),
+            ['Geleia de morango', 'Geleia de pimenta', 'Geleia de menta com hortelã']
+        );
+        for (const opt of DEFAULT_BIG_HOT_JELLY_OPTIONS) {
+            assert.equal(opt.type, 'big_hot_jelly');
+            assert.equal(opt.price, 0.0);
+        }
+
+        function createMockQi({ menuItems = [], catalogOptions = [] } = {}) {
+            const tables = {
+                menu_items: menuItems.map((m) => ({ ...m })),
+                catalog_options: catalogOptions.map((c) => ({ ...c })),
+            };
+            const enumChanges = [];
+            return {
+                tables,
+                enumChanges,
+                sequelize: {
+                    async query(sql) {
+                        if (sql.includes('FROM catalog_options')) {
+                            return [tables.catalog_options.map((c) => ({ ...c }))];
+                        }
+                        if (sql.includes('FROM menu_items')) {
+                            return [tables.menu_items.map((m) => ({ ...m }))];
+                        }
+                        return [[]];
+                    },
+                },
+                async changeColumn(table, column, spec) {
+                    enumChanges.push({ table, column, spec });
+                },
+                async bulkInsert(table, rows) {
+                    const arr = tables[table];
+                    let nextId = arr.reduce((max, r) => Math.max(max, Number(r.id || 0)), 0) + 1;
+                    for (const row of rows) {
+                        arr.push({ id: nextId++, ...row });
+                    }
+                },
+            };
+        }
+
+        const mockSequelize = { ENUM: (...vals) => ({ type: 'ENUM', values: vals }) };
+
+        // 1) Banco vazio de CI na migration (allowEmptyMenuTable=false): insere as 3 geleias e pula menu_items vazia
+        const emptyQi = createMockQi({ menuItems: [], catalogOptions: [] });
+        await migration.up(emptyQi, mockSequelize);
+        assert.equal(emptyQi.tables.catalog_options.length, 3);
+        assert.equal(emptyQi.tables.menu_items.length, 0, 'Migration não deve roubar id=1 em menu_items vazia');
+        assert.ok(emptyQi.enumChanges.some((c) => c.table === 'catalog_options' && c.column === 'type'));
+        assert.ok(
+            emptyQi.enumChanges.some(
+                (c) => c.table === 'order_item_customizations' && c.column === 'customization_type'
+            )
+        );
+
+        // 2) Seeder em banco vazio/populado cria Big Hot e garante as 3 geleias sem duplicar
+        await seeder.up(emptyQi);
+        assert.equal(emptyQi.tables.catalog_options.length, 3);
+        assert.equal(emptyQi.tables.menu_items.length, 1);
+        assert.equal(emptyQi.tables.menu_items[0].name, 'Big Hot');
+        assert.equal(emptyQi.tables.menu_items[0].category, 'Temaki');
+        assert.equal(Number(emptyQi.tables.menu_items[0].price), 47.0);
+
+        // 3) Banco onde Big Hot já foi personalizado pelo Admin (preço R$ 52,00 e estoque 12): preserva dados e não duplica
+        const existingQi = createMockQi({
+            menuItems: [
+                { id: 1, name: 'Combo Shima Start (20 peças)', category: 'Combos Simples', price: 45, stock: 50 },
+                { id: 42, name: 'Big Hot', category: 'Entradas', price: 52.0, stock: 12 },
+            ],
+            catalogOptions: [],
+        });
+        const firstRun = await syncBigHotAndJellies(existingQi, { allowEmptyMenuTable: false });
+        assert.equal(firstRun.insertedJelliesCount, 3);
+        assert.equal(firstRun.insertedBigHot, false);
+        const bigHotAfter1 = existingQi.tables.menu_items.find((m) => m.name === 'Big Hot');
+        assert.equal(Number(bigHotAfter1.price), 52.0);
+        assert.equal(Number(bigHotAfter1.stock), 12);
+        assert.equal(bigHotAfter1.category, 'Entradas');
+
+        // 4) 2ª execução idempotente não duplica nada
+        const secondRun = await syncBigHotAndJellies(existingQi, { allowEmptyMenuTable: false });
+        assert.equal(secondRun.insertedJelliesCount, 0);
+        assert.equal(secondRun.insertedBigHot, false);
+        assert.equal(existingQi.tables.catalog_options.length, 3);
+        assert.equal(existingQi.tables.menu_items.filter((m) => m.name === 'Big Hot').length, 1);
+
+        // 5) Geleia de menta com hortelã (type: big_hot_jelly) não entra no cache de adicionais gerais
+        try {
+            setDynamicAddonCatalog([
+                { id: 101, type: 'big_hot_jelly', name: 'Geleia de menta com hortelã', price: 0, is_active: true },
+                { id: 102, type: 'piece_complement', name: 'Doritos', price: 1.0, is_active: true },
+            ]);
+            assert.equal(resolveCanonicalAddon('Geleia de menta com hortelã'), null);
+            assert.ok(resolveCanonicalAddon('Doritos'));
+        } finally {
+            clearDynamicAddonCatalog();
+        }
+    });
+
+    it('CAT-16: Big Hot valida escolha obrigatória de geleia (ou Sem geleia), respeita preço/pausa do Admin, bloqueia outros complementos e libera Sem geleia quando todas estiverem pausadas', async () => {
+        const { isBigHotMenuItem } = require('../src/cfg/customizationRules.js');
+        const { DEFAULT_BIG_HOT_JELLY_OPTIONS } = require('../src/cfg/bigHotCatalogUpdates.js');
+
+        const bigHotItem = { id: 700, name: 'Big Hot', category: 'Temaki', price: 47.0 };
+        const bigHotVariant = { id: 701, name: 'Big Hot Salmão', category: 'Temaki', price: 49.0 };
+        const temakiCru = { id: 702, name: 'Temaki Salmão Cru', category: 'Temaki', price: 42.0 };
+        const comboMix = { id: 703, name: 'Combo Shima Mix (20 peças)', category: 'Combos Simples', price: 52.0 };
+
+        assert.equal(isBigHotMenuItem(bigHotItem), true);
+        assert.equal(isBigHotMenuItem(bigHotVariant), true);
+        assert.equal(isBigHotMenuItem(temakiCru), false);
+        assert.equal(isBigHotMenuItem(comboMix), false);
+
+        const baseCatalog = buildMockCatalog();
+        const jellies = DEFAULT_BIG_HOT_JELLY_OPTIONS.map((opt, idx) => ({
+            id: 500 + idx + 1,
+            type: 'big_hot_jelly',
+            name: opt.name,
+            price: opt.price,
+            sort_order: opt.sort_order,
+            is_active: true,
+        }));
+        const fullCatalog = [...baseCatalog, ...jellies];
+        const mentaOpt = jellies.find((j) => j.name === 'Geleia de menta com hortelã');
+        const morangoOpt = jellies.find((j) => j.name === 'Geleia de morango');
+
+        // Caso A1: geleia válida grátis (R$ 0,00)
+        const resMentaGratis = validateAndPriceItemCustomizations({
+            menuItem: bigHotItem,
+            groups: [],
+            rawCustomizations: [
+                { customization_type: 'big_hot_jelly', option_name: 'Geleia de menta com hortelã' },
+            ],
+            catalogOptions: fullCatalog,
+        });
+        assert.equal(resMentaGratis.unitExtraPrice, 0);
+        assert.deepEqual(resMentaGratis.diffLines, ['Geleia: Geleia de menta com hortelã']);
+        assert.equal(resMentaGratis.resolvedCustomizations[0].selected_option_id, mentaOpt.id);
+
+        // Caso A2: Admin alterou o preço da Geleia de menta com hortelã para R$ 2,50
+        const pricedCatalog = fullCatalog.map((o) =>
+            o.id === mentaOpt.id ? { ...o, price: 2.5 } : o
+        );
+        const resMentaPaga = validateAndPriceItemCustomizations({
+            menuItem: bigHotItem,
+            groups: [],
+            rawCustomizations: [
+                { customization_type: 'big_hot_jelly', option_id: mentaOpt.id },
+            ],
+            catalogOptions: pricedCatalog,
+        });
+        assert.equal(resMentaPaga.unitExtraPrice, 2.5);
+        assert.deepEqual(resMentaPaga.diffLines, ['Geleia: Geleia de menta com hortelã (+R$ 2,50)']);
+
+        // Caso B: escolha explícita "Sem geleia"
+        const resSemGeleia = validateAndPriceItemCustomizations({
+            menuItem: bigHotItem,
+            groups: [],
+            rawCustomizations: [{ customization_type: 'big_hot_jelly', value: 'Sem geleia' }],
+            catalogOptions: fullCatalog,
+        });
+        assert.equal(resSemGeleia.unitExtraPrice, 0);
+        assert.deepEqual(resSemGeleia.diffLines, ['Sem geleia']);
+        assert.equal(resSemGeleia.resolvedCustomizations[0].selected_option_id, null);
+        assert.equal(resSemGeleia.resolvedCustomizations[0].selected_option_name, 'Sem geleia');
+
+        // Caso C: bloqueio quando nenhuma escolha é enviada havendo geleias ativas
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: bigHotItem,
+                    groups: [],
+                    rawCustomizations: [],
+                    catalogOptions: fullCatalog,
+                }),
+            /Selecione uma opção de geleia ou "Sem geleia" para o Big Hot/i
+        );
+
+        // Caso D1: bloqueio de complementos comuns (extra_piece Cream cheese / Doritos) no Big Hot
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: bigHotItem,
+                    groups: [],
+                    rawCustomizations: [
+                        { customization_type: 'big_hot_jelly', option_id: mentaOpt.id },
+                        { customization_type: 'extra_piece', option_name: 'Cream cheese', quantity: 1 },
+                    ],
+                    catalogOptions: fullCatalog,
+                }),
+            /aceita apenas opções de geleia/i
+        );
+
+        // Caso D2: bloqueio de geleia pausada pelo Admin
+        const pausedMorangoCatalog = fullCatalog.map((o) =>
+            o.id === morangoOpt.id ? { ...o, is_active: false } : o
+        );
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: bigHotItem,
+                    groups: [],
+                    rawCustomizations: [
+                        { customization_type: 'big_hot_jelly', option_id: morangoOpt.id },
+                    ],
+                    catalogOptions: pausedMorangoCatalog,
+                }),
+            /pausada/i
+        );
+
+        // Caso D3: bloqueio de 2 geleias simultâneas no mesmo Big Hot
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: bigHotItem,
+                    groups: [],
+                    rawCustomizations: [
+                        { customization_type: 'big_hot_jelly', option_id: morangoOpt.id },
+                        { customization_type: 'big_hot_jelly', option_id: mentaOpt.id },
+                    ],
+                    catalogOptions: fullCatalog,
+                }),
+            /apenas uma opção de geleia/i
+        );
+
+        // Caso D4: bloqueio de big_hot_jelly em item que não é Big Hot
+        assert.throws(
+            () =>
+                validateAndPriceItemCustomizations({
+                    menuItem: temakiCru,
+                    groups: [],
+                    rawCustomizations: [
+                        { customization_type: 'big_hot_jelly', option_id: mentaOpt.id },
+                    ],
+                    catalogOptions: fullCatalog,
+                }),
+            /não aceita seleção de geleia exclusiva do Big Hot/i
+        );
+
+        // Caso E: todas as geleias pausadas ou removidas -> Big Hot aceita customizations: [] saindo "Sem geleia"
+        const allPausedCatalog = fullCatalog.map((o) =>
+            o.type === 'big_hot_jelly' ? { ...o, is_active: false } : o
+        );
+        const resTodasPausadas = validateAndPriceItemCustomizations({
+            menuItem: bigHotItem,
+            groups: [],
+            rawCustomizations: [],
+            catalogOptions: allPausedCatalog,
+        });
+        assert.equal(resTodasPausadas.unitExtraPrice, 0);
+        assert.deepEqual(resTodasPausadas.diffLines, ['Sem geleia']);
+        assert.equal(resTodasPausadas.resolvedCustomizations.length, 1);
+        assert.equal(resTodasPausadas.resolvedCustomizations[0].selected_option_name, 'Sem geleia');
+
+        // Validador HTTP aceita big_hot_jelly em POST /pedidos/ e POST /pedidos/mesa
+        const mwOrder = await runMiddleware(validateCreateOrderInput, {
+            order_type: 'pickup',
+            payment_method: 'Pix',
+            order_items: [
+                {
+                    menu_item_id: 700,
+                    quantity: 1,
+                    customizations: [
+                        { customization_type: 'big_hot_jelly', value: 'Geleia de menta com hortelã' },
+                    ],
+                },
+            ],
+        });
+        assert.equal(mwOrder.err, null);
+        assert.equal(mwOrder.req.body.order_items[0].customizations[0].customization_type, 'big_hot_jelly');
+        assert.equal(mwOrder.req.body.order_items[0].customizations[0].value, 'Geleia de menta com hortelã');
+
+        const mwMesa = await runMiddleware(validatePublicTableOrderInput, {
+            table_number: 2,
+            table_token: 'tok-mesa-2-valido',
+            customer_name: 'Cliente Big Hot',
+            order_items: [
+                {
+                    menu_item_id: 700,
+                    quantity: 1,
+                    customizations: [{ customization_type: 'big_hot_jelly', value: 'Sem geleia' }],
+                },
+            ],
+        });
+        assert.equal(mwMesa.err, null);
+    });
+
+    it('CAT-17: comanda da cozinha, comanda de entrega, WhatsApp e validador de catalog-options suportam big_hot_jelly corretamente', async () => {
+        const { buildKitchenItemPresentation } = require('../src/cfg/customizationRules.js');
+
+        // 1) Cozinha destaca geleia escolhida ou SEM geleia em negrito no topo sem exibir R$
+        const kitchenComGeleia = buildKitchenItemPresentation(
+            'Alga nori, arroz japonês, salmão, cream cheese',
+            [
+                {
+                    customization_type: 'big_hot_jelly',
+                    selected_option_name: 'Geleia de menta com hortelã',
+                    subtotal: 2.5,
+                },
+            ],
+            'sem cebolinha'
+        );
+        assert.deepEqual(kitchenComGeleia.kitchenPieces[0], {
+            text: 'Geleia: Geleia de menta com hortelã [ALTERADO]',
+            highlighted: true,
+        });
+        assert.equal(
+            kitchenComGeleia.kitchenPieces.some((p) => p.text.includes('R$')),
+            false,
+            'Via da cozinha não deve imprimir valores em R$'
+        );
+        assert.equal(kitchenComGeleia.remainingNotes, 'sem cebolinha');
+
+        const kitchenSemGeleia = buildKitchenItemPresentation(
+            'Alga nori, arroz japonês, salmão',
+            [{ customization_type: 'big_hot_jelly', selected_option_name: 'Sem geleia', subtotal: 0 }],
+            null
+        );
+        assert.deepEqual(kitchenSemGeleia.kitchenPieces[0], {
+            text: 'SEM geleia [ALTERADO]',
+            highlighted: true,
+        });
+
+        // 2) buildPrintJobPayload (kitchen vs delivery) e formatOrderMessage (WhatsApp)
+        const fakeOrder = {
+            id: 9817,
+            order_type: 'delivery',
+            payment_method: 'Pix',
+            paid: true,
+            total_amount: 47.0,
+            delivery_fee: 0,
+            delivery_address: 'Rua Teste, 10 - Centro, Vitória - ES',
+            Customer: { name: 'Cliente Big Hot', phone: '5527999990000' },
+            order_items: [
+                {
+                    quantity: 1,
+                    unit_price: 47.0,
+                    subtotal: 47.0,
+                    Menu_item: {
+                        name: 'Big Hot',
+                        ingredients: 'Alga nori, arroz japonês, salmão, cream cheese',
+                    },
+                    customizations: [
+                        {
+                            customization_type: 'big_hot_jelly',
+                            selected_option_name: 'Geleia de menta com hortelã',
+                            subtotal: 0,
+                        },
+                    ],
+                },
+                {
+                    quantity: 1,
+                    unit_price: 47.0,
+                    subtotal: 47.0,
+                    Menu_item: {
+                        name: 'Big Hot',
+                        ingredients: 'Alga nori, arroz japonês, salmão, cream cheese',
+                    },
+                    customizations: [
+                        {
+                            customization_type: 'big_hot_jelly',
+                            selected_option_name: 'Sem geleia',
+                            subtotal: 0,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const kitchenPayload = buildPrintJobPayload(fakeOrder, { ticketType: 'kitchen' });
+        assert.equal(kitchenPayload.items[0].kitchen_pieces[0].text, 'Geleia: Geleia de menta com hortelã [ALTERADO]');
+        assert.equal(kitchenPayload.items[0].kitchen_pieces[0].highlighted, true);
+        assert.equal(kitchenPayload.items[1].kitchen_pieces[0].text, 'SEM geleia [ALTERADO]');
+        assert.equal(kitchenPayload.items[1].kitchen_pieces[0].highlighted, true);
+
+        const deliveryPayload = buildPrintJobPayload(fakeOrder, { ticketType: 'delivery' });
+        assert.ok(
+            deliveryPayload.items[0].notes &&
+                deliveryPayload.items[0].notes.includes('Geleia: Geleia de menta com hortelã')
+        );
+        assert.ok(deliveryPayload.items[1].notes && deliveryPayload.items[1].notes.includes('Sem geleia'));
+
+        const wppMsg = formatOrderMessage(fakeOrder);
+        assert.ok(wppMsg.includes('Geleia: Geleia de menta com hortelã'), `WhatsApp deve conter geleia: ${wppMsg}`);
+        assert.ok(wppMsg.includes('Sem geleia'), `WhatsApp deve conter Sem geleia: ${wppMsg}`);
+
+        // 3) Validador de criação de Catalog_option aceita type: big_hot_jelly com preço padrão 0 ou customizado
+        const mwCreateDefault = await runMiddleware(validateCreateCatalogOptionInput, {
+            type: 'big_hot_jelly',
+            name: 'Geleia de maracujá',
+        });
+        assert.equal(mwCreateDefault.err, null);
+        assert.equal(mwCreateDefault.req.body.type, 'big_hot_jelly');
+        assert.equal(mwCreateDefault.req.body.price, 0);
+
+        const mwCreatePriced = await runMiddleware(validateCreateCatalogOptionInput, {
+            type: 'big_hot_jelly',
+            name: 'Geleia especial',
+            price: '2,50',
+        });
+        assert.equal(mwCreatePriced.err, null);
+        assert.equal(mwCreatePriced.req.body.price, 2.5);
+    });
 });

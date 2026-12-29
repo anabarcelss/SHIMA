@@ -3,6 +3,7 @@ const CATALOG_OPTION_TYPES = [
     'standalone_addon',
     'yakisoba_vegetable',
     'yakisoba_protein',
+    'big_hot_jelly',
 ];
 
 const ADDON_CATALOG = {

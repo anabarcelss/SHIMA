@@ -5265,10 +5265,18 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             'OpenAPI deve documentar POST /units/{id}/image/upload'
         );
         assert.ok(
+            swaggerSpec.paths['/couriers/{id}/work-logs']?.post,
+            'OpenAPI deve documentar POST /couriers/{id}/work-logs'
+        );
+        assert.ok(
+            swaggerSpec.paths['/couriers/{id}/payments']?.post,
+            'OpenAPI deve documentar POST /couriers/{id}/payments'
+        );
+        assert.ok(
             swaggerSpec.paths['/menu/pecas/{id}/image/upload']?.post,
             'OpenAPI deve documentar POST /menu/pecas/{id}/image/upload'
         );
-        assert.equal(totalOps, 115, `OpenAPI deve documentar exatamente 115 operações, encontrou ${totalOps}`);
+        assert.equal(totalOps, 122, `OpenAPI deve documentar exatamente 122 operações, encontrou ${totalOps}`);
     });
 
     it('REG-049: tabela orders persiste order_type (delivery/pickup/dine_in) e table_number, exige endereço em delivery, zera taxa em pickup/dine_in e retorna delivery em /addresses?include_delivery_fee=true', async () => {

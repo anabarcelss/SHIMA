@@ -109,7 +109,7 @@ tests/
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp
 src/
   routes/                 # index.js agrega customer/order/printer/menuItem/menuImage/unit/address/deliveryFee/storeSetting/cashRegister/errorReport routes e monta Swagger
-  docs/                   # Especificação OpenAPI 3.0.3 (swaggerSpec.js, schemas.js, paths/) e mountSwagger.js (103 rotas)
+  docs/                   # Especificação OpenAPI 3.0.3 (swaggerSpec.js, schemas.js, paths/) e mountSwagger.js (122 rotas)
   controller/             # Controller.js (base genérica) + subclasses por entidade (inclui CashRegisterController)
   services/               # Services.js (base genérica com whitelist de campos) + subclasses (inclui OrderWhatsAppServices, CashRegisterServices, OrderDispatchLockServices, MarketingInsightsServices e CollaboratorWorkLogServices com DI)
   models/                 # Modelos Sequelize; index.js carrega todos automaticamente (inclui Store_setting, Cash_register, Cash_movement, Order_dispatch_lock)

@@ -12258,4 +12258,235 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             await dataSource.Customer.destroy({ where: { id: customer.id } }).catch(() => {});
         }
     });
+
+    it('REG-099: GET /pedidos/dashboard retorna marketing_insights (bairros/regionais, peças Monte seu Combo, personalizações, pico horário/dia e CRM anti-PII) com RBAC estrito', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const suffix = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+        const hashedPassword = await EncryptPassword('Teste@1234');
+        const createdOrderIds = [];
+        const createdCustomerIds = [];
+        const createdAddressIds = [];
+
+        const admin = await dataSource.Customer.create({
+            name: `Admin REG099 ${suffix}`,
+            cpf: buildValidCpf(991),
+            phone: `2799${String(Math.floor(1000000 + Math.random() * 8999999))}`,
+            password: hashedPassword,
+            address: 'Vitória - ES',
+            role: 'admin',
+        });
+        createdCustomerIds.push(admin.id);
+
+        const vip = await dataSource.Customer.create({
+            name: `Cliente VIP REG099 ${suffix}`,
+            cpf: buildValidCpf(992),
+            phone: `2798${String(Math.floor(1000000 + Math.random() * 8999999))}`,
+            password: hashedPassword,
+            address: 'Jardim Camburi, Vitória - ES',
+            role: 'user',
+        });
+        createdCustomerIds.push(vip.id);
+
+        const churnUser = await dataSource.Customer.create({
+            name: `Cliente Churn REG099 ${suffix}`,
+            cpf: buildValidCpf(993),
+            phone: `2797${String(Math.floor(1000000 + Math.random() * 8999999))}`,
+            password: hashedPassword,
+            address: 'São Pedro, Vitória - ES',
+            role: 'user',
+        });
+        createdCustomerIds.push(churnUser.id);
+
+        const silentUser = await dataSource.Customer.create({
+            name: `Cliente Silencioso REG099 ${suffix}`,
+            cpf: null,
+            phone: `2796${String(Math.floor(1000000 + Math.random() * 8999999))}`,
+            password: null,
+            address: 'Centro, Vitória - ES',
+            role: 'user',
+        });
+        createdCustomerIds.push(silentUser.id);
+
+        const adminJwt = await generateToken({ id: admin.id, cpf: admin.cpf, role: 'admin' });
+        const userJwt = await generateToken({ id: vip.id, cpf: vip.cpf, role: 'user' });
+
+        try {
+            const addrCamburi = await dataSource.Address.create({
+                customer_id: vip.id,
+                name: 'Casa',
+                CEP: '29090-000',
+                estado: 'ES',
+                rua: 'Av. Dante Michelini',
+                numero_casa: '100',
+                bairro: 'Jardim Camburi',
+                cidade: 'Vitória',
+            });
+            createdAddressIds.push(addrCamburi.id);
+
+            const menuItem = await dataSource.Menu_item.findOne({ order: [['id', 'ASC']] });
+            const unitItem = await dataSource.Unit.findOne({ order: [['id', 'ASC']] });
+            assert.ok(menuItem && unitItem, 'Cardápio e peças unitárias devem existir no banco de teste');
+
+            const now = new Date();
+            const recentDate = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000);
+            const oldDate1 = new Date(now.getTime() - 45 * 24 * 60 * 60 * 1000);
+            const oldDate2 = new Date(now.getTime() - 32 * 24 * 60 * 60 * 1000);
+
+            // Pedido recente do VIP com endereço estruturado, unit_item e order_addon
+            const vipOrder = await dataSource.Order.create({
+                customer_id: vip.id,
+                address_id: addrCamburi.id,
+                order_date: recentDate,
+                order_items_id: menuItem.id,
+                total_amount: 145.0,
+                delivery_fee: 14.0,
+                order_type: 'delivery',
+                origin: 'site',
+                status: 'Entregue',
+                payment_method: 'Pix',
+                paid: true,
+            });
+            createdOrderIds.push(vipOrder.id);
+
+            await dataSource.Order_item.create({
+                order_id: vipOrder.id,
+                menu_item_id: menuItem.id,
+                quantity: 1,
+                unit_price: Number(menuItem.price),
+                subtotal: Number(menuItem.price),
+            });
+            await dataSource.Order_unit_item.create({
+                order_id: vipOrder.id,
+                unit_id: unitItem.id,
+                name: unitItem.name,
+                category: unitItem.category,
+                quantity: 3,
+                unit_price: Number(unitItem.price),
+                subtotal: Number((Number(unitItem.price) * 3).toFixed(2)),
+            });
+            if (dataSource.Order_addon) {
+                await dataSource.Order_addon.create({
+                    order_id: vipOrder.id,
+                    name: 'Molho tarê',
+                    quantity: 2,
+                    unit_price: 3.0,
+                    subtotal: 6.0,
+                });
+            }
+
+            // 2 pedidos antigos confirmados do churnUser (> 25 dias)
+            for (const dt of [oldDate1, oldDate2]) {
+                const o = await dataSource.Order.create({
+                    customer_id: churnUser.id,
+                    order_date: dt,
+                    order_items_id: menuItem.id,
+                    total_amount: 950.0,
+                    delivery_fee: 2.0,
+                    order_type: 'delivery',
+                    origin: 'site',
+                    status: 'Entregue',
+                    payment_method: 'Pix',
+                    paid: true,
+                });
+                createdOrderIds.push(o.id);
+                await dataSource.Order_item.create({
+                    order_id: o.id,
+                    menu_item_id: menuItem.id,
+                    quantity: 1,
+                    unit_price: Number(menuItem.price),
+                    subtotal: Number(menuItem.price),
+                });
+            }
+
+            // Pedido confirmado de conta silenciosa com telefone
+            const silentOrder = await dataSource.Order.create({
+                customer_id: silentUser.id,
+                order_date: recentDate,
+                order_items_id: menuItem.id,
+                total_amount: 960.0,
+                delivery_fee: 0,
+                order_type: 'pickup',
+                origin: 'pdv',
+                status: 'Entregue',
+                payment_method: 'Dinheiro',
+                paid: true,
+            });
+            createdOrderIds.push(silentOrder.id);
+
+            await withEphemeralServer(async (url) => {
+                // RBAC: 401 sem token e 403 para user comum
+                assert.equal((await fetch(`${url}/pedidos/dashboard?period=30d&churn_days=25`)).status, 401);
+                assert.equal(
+                    (
+                        await fetch(`${url}/pedidos/dashboard?period=30d&churn_days=25`, {
+                            headers: { authorization: `Bearer ${userJwt}` },
+                        })
+                    ).status,
+                    403
+                );
+
+                // Validação 400 para churn_days inválido
+                assert.equal(
+                    (
+                        await fetch(`${url}/pedidos/dashboard?period=30d&churn_days=3`, {
+                            headers: { authorization: `Bearer ${adminJwt}` },
+                        })
+                    ).status,
+                    400
+                );
+
+                // 200 Admin com marketing_insights completo e sem vazamento de PII
+                const res = await fetch(`${url}/pedidos/dashboard?period=30d&churn_days=25`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(res.status, 200);
+                const body = await res.json();
+
+                assert.ok(body.today && body.period && Array.isArray(body.popular_combos));
+                assert.ok(body.marketing_insights, 'Payload deve conter marketing_insights');
+
+                const mkt = body.marketing_insights;
+                const camburi = mkt.neighborhoods.find((n) => n.neighborhood === 'Jardim Camburi');
+                assert.ok(camburi, 'Jardim Camburi deve constar no ranking de bairros');
+                assert.equal(camburi.region, 'VIII - Jardim Camburi');
+                assert.ok(camburi.orders_count >= 1);
+
+                assert.ok(
+                    mkt.popular_units.some((u) => u.name === unitItem.name),
+                    'Peça unitária vendida deve constar em popular_units'
+                );
+                assert.ok(
+                    mkt.popular_customizations.some((c) => c.name === 'Molho tarê'),
+                    'Adicional avulso vendido deve constar em popular_customizations'
+                );
+                assert.ok(Array.isArray(mkt.peak_hours) && Array.isArray(mkt.weekdays) && mkt.weekdays.length === 7);
+
+                assert.equal(mkt.customer_crm.churn_days_threshold, 25);
+                assert.ok(
+                    mkt.customer_crm.churn_risk_customers.some((c) => Number(c.customer_id) === churnUser.id),
+                    'Cliente recorrente há 32 dias sem pedir deve constar em churn_risk_customers'
+                );
+                assert.ok(
+                    mkt.customer_crm.silent_accounts.customers.some((c) => Number(c.customer_id) === silentUser.id),
+                    'Conta silenciosa com telefone deve constar em silent_accounts'
+                );
+
+                const rawJson = JSON.stringify(mkt);
+                assert.equal(rawJson.includes(vip.cpf), false);
+                assert.equal(rawJson.includes(churnUser.cpf), false);
+                assert.equal(rawJson.includes('"cpf"'), false);
+                assert.equal(rawJson.includes('"password"'), false);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdAddressIds.length > 0) {
+                await dataSource.Address.destroy({ where: { id: createdAddressIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
 });

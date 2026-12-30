@@ -22,6 +22,7 @@ Uso:
   npm run test -- --printer                Executa apenas a suíte de impressão térmica sem MySQL (tests/printerIntegration.test.js)
   npm run test -- --catalog                Executa apenas a suíte de catálogo, complementos, yakisoba e destaques sem MySQL (tests/catalogAndCustomizations.test.js)
   npm run test -- --sse                    Executa apenas a suíte de SSE em tempo real no PDV sem MySQL (tests/pdvSse.test.js)
+  npm run test -- --marketing              Executa apenas a suíte de Inteligência de Marketing & CRM sem MySQL (tests/marketingInsights.test.js)
   npm run test -- --lint                   Executa apenas a verificação de lint (scripts/lint-imports.js)
   npm run test -- --random <numero>        Executa tests/sendRandomOrder.js enviando pedido aleatório real no WhatsApp
   npm run test -- --dispatch <numero> [id] Executa tests/dispatchLastOrder.js liberando entrega pelo admin no WhatsApp
@@ -44,7 +45,7 @@ function verifyCliValidation() {
         { file: 'tests/dispatchLastOrder.js', expectedText: 'Uso: node tests/dispatchLastOrder.js' },
     ];
 
-    console.log('\n[11/11] Validando comportamento dos scripts CLI sem argumentos...');
+    console.log('\n[12/12] Validando comportamento dos scripts CLI sem argumentos...');
     for (const { file, expectedText } of scripts) {
         const res = runNodeScript([path.join(rootDir, file)], { captureOutput: true });
         assert.equal(res.status, 1, `${file} deveria encerrar com código 1 sem argumentos`);
@@ -59,61 +60,68 @@ function verifyCliValidation() {
 function runAutomatedSuite() {
     const results = [];
 
-    console.log('\n[1/11] Executando bateria dos endpoints da API (tests/api.test.js)...');
+    console.log('\n[1/12] Executando bateria dos endpoints da API (tests/api.test.js)...');
     const apiRes = runNodeScript(['--test', path.join(__dirname, 'api.test.js')]);
     results.push({ name: 'API Endpoints (tests/api.test.js)', ok: apiRes.status === 0 });
 
-    console.log('\n[2/11] Executando bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)...');
+    console.log('\n[2/12] Executando bateria funcional do Bot WhatsApp (tests/whatsappBot.test.js)...');
     const botRes = runNodeScript(['--test', path.join(__dirname, 'whatsappBot.test.js')]);
     results.push({ name: 'Bot WhatsApp (tests/whatsappBot.test.js)', ok: botRes.status === 0 });
 
-    console.log('\n[3/11] Executando bateria de não-regressão (tests/regression.test.js)...');
+    console.log('\n[3/12] Executando bateria de não-regressão (tests/regression.test.js)...');
     const regRes = runNodeScript(['--test', path.join(__dirname, 'regression.test.js')]);
     results.push({ name: 'Não-Regressão (tests/regression.test.js)', ok: regRes.status === 0 });
 
-    console.log('\n[4/11] Executando suíte de sanitização e validação (tests/inputValidation.test.js)...');
+    console.log('\n[4/12] Executando suíte de sanitização e validação (tests/inputValidation.test.js)...');
     const valRes = runNodeScript(['--test', path.join(__dirname, 'inputValidation.test.js')]);
     results.push({
         name: 'Sanitização e Validação (tests/inputValidation.test.js)',
         ok: valRes.status === 0,
     });
 
-    console.log('\n[5/11] Executando suíte de hardening de segurança (tests/securityHardening.test.js)...');
+    console.log('\n[5/12] Executando suíte de hardening de segurança (tests/securityHardening.test.js)...');
     const secRes = runNodeScript(['--test', path.join(__dirname, 'securityHardening.test.js')]);
     results.push({
         name: 'Hardening de Segurança (tests/securityHardening.test.js)',
         ok: secRes.status === 0,
     });
 
-    console.log('\n[6/11] Executando suíte da esteira CI/CD (tests/cicd.test.js)...');
+    console.log('\n[6/12] Executando suíte da esteira CI/CD (tests/cicd.test.js)...');
     const cicdRes = runNodeScript(['--test', path.join(__dirname, 'cicd.test.js')]);
     results.push({
         name: 'Esteira CI/CD (tests/cicd.test.js)',
         ok: cicdRes.status === 0,
     });
 
-    console.log('\n[7/11] Executando suíte de impressão térmica (tests/printerIntegration.test.js)...');
+    console.log('\n[7/12] Executando suíte de impressão térmica (tests/printerIntegration.test.js)...');
     const printRes = runNodeScript(['--test', path.join(__dirname, 'printerIntegration.test.js')]);
     results.push({
         name: 'Impressão Térmica (tests/printerIntegration.test.js)',
         ok: printRes.status === 0,
     });
 
-    console.log('\n[8/11] Executando suíte de catálogo, complementos e destaques (tests/catalogAndCustomizations.test.js)...');
+    console.log('\n[8/12] Executando suíte de catálogo, complementos e destaques (tests/catalogAndCustomizations.test.js)...');
     const catRes = runNodeScript(['--test', path.join(__dirname, 'catalogAndCustomizations.test.js')]);
     results.push({
         name: 'Catálogo e Personalizações (tests/catalogAndCustomizations.test.js)',
         ok: catRes.status === 0,
     });
 
-    console.log('\n[9/11] Executando suíte de SSE em tempo real no PDV (tests/pdvSse.test.js)...');
+    console.log('\n[9/12] Executando suíte de SSE em tempo real no PDV (tests/pdvSse.test.js)...');
     const sseRes = runNodeScript(['--test', path.join(__dirname, 'pdvSse.test.js')]);
     results.push({
         name: 'SSE Tempo Real PDV (tests/pdvSse.test.js)',
         ok: sseRes.status === 0,
     });
 
-    console.log('\n[10/11] Executando verificação de lint de importações (scripts/lint-imports.js)...');
+    console.log('\n[10/12] Executando suíte de Inteligência de Marketing & CRM (tests/marketingInsights.test.js)...');
+    const mktRes = runNodeScript(['--test', path.join(__dirname, 'marketingInsights.test.js')]);
+    results.push({
+        name: 'Inteligência de Marketing & CRM (tests/marketingInsights.test.js)',
+        ok: mktRes.status === 0,
+    });
+
+    console.log('\n[11/12] Executando verificação de lint de importações (scripts/lint-imports.js)...');
     const lintRes = runNodeScript([path.join(rootDir, 'scripts/lint-imports.js')]);
     results.push({
         name: 'Lint de Importações (scripts/lint-imports.js)',
@@ -238,6 +246,11 @@ async function main() {
 
     if (firstArg === '--sse') {
         const res = runNodeScript(['--test', path.join(__dirname, 'pdvSse.test.js')]);
+        process.exit(res.status ?? 1);
+    }
+
+    if (firstArg === '--marketing') {
+        const res = runNodeScript(['--test', path.join(__dirname, 'marketingInsights.test.js')]);
         process.exit(res.status ?? 1);
     }
 

@@ -1,6 +1,7 @@
 const { Op } = require("sequelize");
 const Services = require("./Services.js");
 const StoreSettingServices = require("./StoreSettingServices.js");
+const MarketingInsightsServices = require("./MarketingInsightsServices.js");
 const RequisicaoIncorreta = require("../errors/RequisicaoIncorreta.js");
 const { buildFullTextBooleanQuery } = require("../middlewares/inputValidator.js");
 const {
@@ -12,6 +13,7 @@ const {
 const dataSource = require("../models");
 
 const storeSettingServices = new StoreSettingServices();
+const defaultMarketingInsightsServices = new MarketingInsightsServices();
 const CLOCK_SKEW_BUFFER_MS = 5000;
 
 const BRT_FORMATTER = new Intl.DateTimeFormat('en-CA', {
@@ -338,7 +340,7 @@ function buildOrderListQueryOptions({ customerId = null, filters = {}, now = new
 }
 
 class OrderServices extends Services {
-    constructor() {
+    constructor(options = {}) {
         super('Order', {
             createFields: [
                 'customer_id',
@@ -403,6 +405,10 @@ class OrderServices extends Services {
                 'last_print_error',
             ],
         });
+        // Injeção de dependências opcionais (DIP) mantendo compatibilidade com instanciação padrão
+        this.storeSettingServices = options.storeSettingServices || storeSettingServices;
+        this.marketingInsightsServices =
+            options.marketingInsightsServices || defaultMarketingInsightsServices;
     }
 
     async createOrderUnitItems(rows, options = {}) {
@@ -560,7 +566,14 @@ class OrderServices extends Services {
     }
 
     // Calcula os indicadores operacionais e financeiros do restaurante (Horário de Brasília)
-    async getDashboardMetrics({ period = 'today', date = null, start_date = null, end_date = null, now = new Date() } = {}) {
+    async getDashboardMetrics({
+        period = 'today',
+        date = null,
+        start_date = null,
+        end_date = null,
+        churn_days = MarketingInsightsServices.DEFAULT_CHURN_DAYS,
+        now = new Date(),
+    } = {}) {
         const effectiveNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
         const todayStr = toBrtDateString(effectiveNow);
         const todayBounds = getBrtRangeBounds(todayStr, todayStr);
@@ -609,19 +622,28 @@ class OrderServices extends Services {
         }
 
         const periodBounds = getBrtRangeBounds(startStr, endStr);
-        const [allOrders, storeStatus, closedIfoodMovements] = await Promise.all([
+        const dashboardOrderIncludes = [
+            {
+                model: dataSource.Customer,
+                // Carrega password apenas para derivar booleano has_site_account internamente (nunca exposto no JSON)
+                attributes: ['id', 'name', 'phone', 'password'],
+            },
+            ADDRESS_PUBLIC_INCLUDE,
+            {
+                model: dataSource.Menu_item,
+                attributes: ['id', 'name', 'category', 'price', 'stock'],
+            },
+            ORDER_ITEMS_INCLUDE,
+            ORDER_UNIT_ITEMS_INCLUDE,
+            ...(ORDER_ADDONS_INCLUDE ? [ORDER_ADDONS_INCLUDE] : []),
+            ...(COURIER_PUBLIC_INCLUDE ? [COURIER_PUBLIC_INCLUDE] : []),
+        ];
+        const [allOrders, storeStatus, closedIfoodMovements, deliveryFees] = await Promise.all([
             dataSource[this.model].findAll({
-                include: [
-                    {
-                        model: dataSource.Menu_item,
-                        attributes: ['id', 'name', 'category', 'price', 'stock'],
-                    },
-                    ORDER_ITEMS_INCLUDE,
-                    ...(COURIER_PUBLIC_INCLUDE ? [COURIER_PUBLIC_INCLUDE] : []),
-                ],
+                include: dashboardOrderIncludes,
                 order: [['id', 'ASC']],
             }),
-            storeSettingServices.getStoreStatus(),
+            this.storeSettingServices.getStoreStatus(),
             dataSource.Cash_movement &&
             dataSource.Cash_register &&
             typeof dataSource.Cash_movement.findAll === 'function'
@@ -642,6 +664,9 @@ class OrderServices extends Services {
                       ],
                       order: [['id', 'ASC']],
                   })
+                : Promise.resolve([]),
+            typeof this.marketingInsightsServices.loadDeliveryFees === 'function'
+                ? this.marketingInsightsServices.loadDeliveryFees()
                 : Promise.resolve([]),
         ]);
 
@@ -676,6 +701,7 @@ class OrderServices extends Services {
         const courierMap = new Map();
         const itemMap = new Map();
         const dailyMap = new Map();
+        const periodOrders = [];
         const originSummary = {
             site: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
             pdv: { count: 0, total: 0, confirmed_count: 0, confirmed_total: 0, percentage: 0 },
@@ -740,6 +766,7 @@ class OrderServices extends Services {
                 (orderDate >= periodBounds.start && orderDate <= periodBounds.end);
 
             if (!inSelectedPeriod) continue;
+            periodOrders.push(order);
 
             const orderDateBrt = toBrtDateString(orderDate);
             if (orderDateBrt) {
@@ -1098,6 +1125,17 @@ class OrderServices extends Services {
             );
         });
 
+        const marketingInsights =
+            this.marketingInsightsServices && typeof this.marketingInsightsServices.computeInsights === 'function'
+                ? this.marketingInsightsServices.computeInsights({
+                      allOrders,
+                      periodOrders,
+                      deliveryFees,
+                      now: effectiveNow,
+                      churnDays: churn_days,
+                  })
+                : null;
+
         return {
             restaurant_open: Boolean(storeStatus.is_open),
             today: {
@@ -1139,6 +1177,7 @@ class OrderServices extends Services {
                 period_deliveries_count: periodSummary.confirmed_delivery_orders,
                 by_courier: byCourier,
             },
+            ...(marketingInsights ? { marketing_insights: marketingInsights } : {}),
         };
     }
 }

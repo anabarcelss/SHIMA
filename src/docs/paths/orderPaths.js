@@ -315,9 +315,9 @@ module.exports = {
     '/pedidos/dashboard': {
         get: {
             tags: ['Pedidos'],
-            summary: 'Dashboard gerencial do restaurante (Admin)',
+            summary: 'Dashboard gerencial e inteligência de marketing/CRM do restaurante (Admin)',
             description:
-                'Retorna métricas consolidadas (Horário de Brasília): resumo fixo de hoje, resumo do período (confirmado vs. pendente, descontos, entregas, ticket médio), formas de pagamento, origens, modalidades, vendas diárias, combos populares (somente combos com score ponderado) e todos os itens populares. Suporta atalhos e intervalo personalizado (`start_date`/`end_date`). Exclusivo `admin`.',
+                'Retorna métricas consolidadas (Horário de Brasília): resumo fixo de hoje, resumo do período (confirmado vs. pendente, descontos, entregas, ticket médio), formas de pagamento, origens, modalidades, vendas diárias, combos populares (somente combos com score ponderado), todos os itens populares e o bloco `marketing_insights` (ranking de bairros/regionais, peças do Monte seu Combo, personalizações/adicionais, horários/dias de pico e carteira CRM com VIPs, risco de churn e contas silenciosas sem expor `cpf`/`password`). Suporta atalhos, intervalo personalizado (`start_date`/`end_date`) e limiar `churn_days` (`7..180`, padrão `25`). Exclusivo `admin`.',
             security: [{ bearerAuth: [] }],
             parameters: [
                 {
@@ -351,6 +351,13 @@ module.exports = {
                     required: false,
                     schema: { type: 'string', format: 'date', example: '2026-12-31' },
                     description: 'Data final inclusiva do intervalo (YYYY-MM-DD, Horário de Brasília).',
+                },
+                {
+                    name: 'churn_days',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'integer', minimum: 7, maximum: 180, default: 25, example: 25 },
+                    description: 'Quantidade mínima de dias sem pedido confirmado para classificar clientes recorrentes (2+ pedidos) em risco de churn no bloco `marketing_insights.customer_crm`.',
                 },
             ],
             responses: {

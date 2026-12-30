@@ -3401,6 +3401,24 @@ describe('Suíte de Hardening de Segurança (sem dependência de MySQL) — SHIM
         assert.equal((await runMw(validateDashboardQuery, { query: { period: 'this_month' } })).err, null);
         assert.equal((await runMw(validateDashboardQuery, { query: { period: 'last_month' } })).err, null);
 
+        // Dashboard: churn_days opcional (padrão 25; aceita inteiro 7..180; rejeita fora do intervalo ou não inteiro)
+        const okDefaultChurn = await runMw(validateDashboardQuery, { query: { period: '30d' } });
+        assert.equal(okDefaultChurn.err, null);
+        assert.equal(okDefaultChurn.req.dashboardFilter.churn_days, 25);
+
+        const okMinChurn = await runMw(validateDashboardQuery, { query: { period: '30d', churn_days: '7' } });
+        assert.equal(okMinChurn.err, null);
+        assert.equal(okMinChurn.req.dashboardFilter.churn_days, 7);
+
+        const okMaxChurn = await runMw(validateDashboardQuery, { query: { period: '30d', churn_days: '180' } });
+        assert.equal(okMaxChurn.err, null);
+        assert.equal(okMaxChurn.req.dashboardFilter.churn_days, 180);
+
+        assert.equal((await runMw(validateDashboardQuery, { query: { churn_days: '3' } })).err?.status, 400);
+        assert.equal((await runMw(validateDashboardQuery, { query: { churn_days: '200' } })).err?.status, 400);
+        assert.equal((await runMw(validateDashboardQuery, { query: { churn_days: 'abc' } })).err?.status, 400);
+        assert.equal((await runMw(validateDashboardQuery, { query: { churn_days: '12.5' } })).err?.status, 400);
+
         // Dashboard: erros 400
         assert.equal(
             (await runMw(validateDashboardQuery, { query: { start_date: '2026-12-31', end_date: '2026-12-04' } })).err?.status,

@@ -3116,7 +3116,20 @@ function validateDashboardQuery(req, res, next) {
         return next(new RequisicaoIncorreta('Informe start_date e/ou end_date para o período personalizado'));
     }
 
-    req.dashboardFilter = { period, date, start_date: startDate, end_date: endDate };
+    let churnDays = 25;
+    if (query.churn_days !== undefined && String(query.churn_days).trim() !== '') {
+        const rawChurn = String(query.churn_days).trim();
+        if (!/^\d+$/.test(rawChurn)) {
+            return next(new RequisicaoIncorreta('Parâmetro churn_days inválido: informe um inteiro entre 7 e 180'));
+        }
+        const parsedChurn = Number(rawChurn);
+        if (!Number.isInteger(parsedChurn) || parsedChurn < 7 || parsedChurn > 180) {
+            return next(new RequisicaoIncorreta('Parâmetro churn_days inválido: informe um inteiro entre 7 e 180'));
+        }
+        churnDays = parsedChurn;
+    }
+
+    req.dashboardFilter = { period, date, start_date: startDate, end_date: endDate, churn_days: churnDays };
     return next();
 }
 

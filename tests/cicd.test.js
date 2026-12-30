@@ -395,4 +395,16 @@ describe('Esteira CI/CD — Frontend SHIMA (tests/cicd.test.js)', () => {
         const yml = fs.readFileSync(workflowPath, 'utf8')
         assert.ok(yml.includes('[Deploy Frontend] Concluído com sucesso!'))
     })
+
+    it('CICD-13: workflow SSH força IPv4 (-4) para hostnames/IPv4, aplica retry 3x em erro 255, ConnectTimeout=30 e diagnóstico claro', () => {
+        const yml = fs.readFileSync(workflowPath, 'utf8')
+        assert.ok(yml.includes('SSH_ADDR_FAMILY'), 'Workflow deve definir flag de família IP (IPv4 vs IPv6 literal)')
+        assert.match(yml, /SSH_ADDR_FAMILY="-4"/, 'Workflow deve forçar -4 quando VPS_HOST não for IPv6 literal')
+        assert.ok(yml.includes('SSH_MAX_ATTEMPTS=3'), 'Workflow deve tentar 3 vezes em falha transitória 255')
+        assert.ok(yml.includes('ConnectTimeout=30'), 'ConnectTimeout deve ser 30s')
+        assert.ok(yml.includes('ServerAliveInterval=15'), 'ServerAliveInterval deve ser 15s')
+        assert.ok(yml.includes('ServerAliveCountMax=4'), 'ServerAliveCountMax deve ser 4')
+        assert.ok(yml.includes('StrictHostKeyChecking=yes'), 'StrictHostKeyChecking=yes deve permanecer ativo')
+        assert.match(yml, /ufw|fail2ban|firewall/i, 'Workflow deve exibir diagnóstico útil em timeout SSH 255')
+    })
 })

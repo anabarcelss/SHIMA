@@ -138,16 +138,46 @@ jobs:
           set -euo pipefail
           CLEAN_HOST="$(printf '%s' "${VPS_HOST}" | tr -d '\r' | xargs)"
           CLEAN_USER="$(printf '%s' "${VPS_USER}" | tr -d '\r' | xargs)"
+          # Runners GitHub-hosted (Azure) não têm rota IPv6 pública; força IPv4 (-4) salvo quando VPS_HOST for IPv6 literal
+          if [[ "${CLEAN_HOST}" == *:* ]]; then
+            SSH_ADDR_FAMILY="-6"
+          else
+            SSH_ADDR_FAMILY="-4"
+          fi
           DEPLOY_LOG="$(mktemp)"
           trap 'rm -f "${DEPLOY_LOG}"' EXIT
-          ssh -p "${EFFECTIVE_PORT}" \
-            -i ~/.ssh/id_ed25519 \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile=~/.ssh/known_hosts \
-            -o ConnectTimeout=15 \
-            "${CLEAN_USER}@${CLEAN_HOST}" \
-            "DEPLOY_BRANCH='${TARGET_BRANCH}' FRONTEND_DIR='${EFFECTIVE_FRONTEND_DIR}' bash -s" < deploy/deploy-frontend-vps.sh | tee "${DEPLOY_LOG}"
+          SSH_ATTEMPT=1
+          SSH_MAX_ATTEMPTS=3
+          SSH_EXIT=0
+          while [ "${SSH_ATTEMPT}" -le "${SSH_MAX_ATTEMPTS}" ]; do
+            : > "${DEPLOY_LOG}"
+            set +e
+            ssh ${SSH_ADDR_FAMILY} -p "${EFFECTIVE_PORT}" \
+              -i ~/.ssh/id_ed25519 \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile=~/.ssh/known_hosts \
+              -o ConnectTimeout=30 \
+              -o ServerAliveInterval=15 \
+              -o ServerAliveCountMax=4 \
+              "${CLEAN_USER}@${CLEAN_HOST}" \
+              "DEPLOY_BRANCH='${TARGET_BRANCH}' FRONTEND_DIR='${EFFECTIVE_FRONTEND_DIR}' bash -s" < deploy/deploy-frontend-vps.sh | tee "${DEPLOY_LOG}"
+            SSH_EXIT="${PIPESTATUS[0]}"
+            set -e
+            if [ "${SSH_EXIT}" -eq 0 ]; then
+              break
+            fi
+            if [ "${SSH_EXIT}" -eq 255 ] && [ "${SSH_ATTEMPT}" -lt "${SSH_MAX_ATTEMPTS}" ]; then
+              echo "Aviso: falha transitória de conexão SSH (tentativa ${SSH_ATTEMPT}/${SSH_MAX_ATTEMPTS}, código 255). Tentando novamente em 10s..." >&2
+              SSH_ATTEMPT=$((SSH_ATTEMPT + 1))
+              sleep 10
+              continue
+            fi
+            if [ "${SSH_EXIT}" -eq 255 ]; then
+              echo "Diagnóstico SSH (255): conexão falhou após ${SSH_MAX_ATTEMPTS} tentativas na porta ${EFFECTIVE_PORT} (${SSH_ADDR_FAMILY}). Verifique na VPS/provedor se VPS_HOST está atualizado e se ufw/fail2ban/firewall não está bloqueando a porta ${EFFECTIVE_PORT} para IPs do GitHub Actions." >&2
+            fi
+            exit "${SSH_EXIT}"
+          done
           if ! grep -qF "[Deploy Frontend] Concluído com sucesso!" "${DEPLOY_LOG}"; then
             echo "Erro: deploy remoto do frontend encerrou sem confirmar '[Deploy Frontend] Concluído com sucesso!' (possível truncamento de stdin)." >&2
             exit 1

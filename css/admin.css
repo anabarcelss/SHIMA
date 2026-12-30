@@ -3363,3 +3363,32 @@ body.modo-pdv-ativo #aba_pdv {
         transition: none;
     }
 }
+
+/* Colaboradores e Tabela A Pagar */
+#adminConteudo .colab__cards {
+    margin-bottom: 16px;
+}
+
+#adminConteudo .colab__gaveta {
+    margin-top: 16px;
+}
+
+#adminConteudo .colab__saldo--pendente {
+    color: var(--dourado-texto);
+    font-weight: 700;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+#adminConteudo .colab__saldo--quitado {
+    color: #86efac;
+    font-weight: 600;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+#adminConteudo .colab__btn-tabela {
+    font-size: 0.78rem;
+    padding: 6px 10px;
+    white-space: nowrap;
+}

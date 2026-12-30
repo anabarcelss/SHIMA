@@ -4516,7 +4516,7 @@ function renderizarSelectMotoboyPdv(courierIdPreferido) {
 
 async function carregarMotoboysPdv() {
     try {
-        const res = await requisicaoApi('/couriers?active_only=true', { method: 'GET', comAuth: true })
+        const res = await requisicaoApi('/couriers?active_only=true&delivery_only=true', { method: 'GET', comAuth: true })
         if (res && res.ok) {
             motoboysAtivosPdv = extrairLista(res.dados)
             renderizarSelectMotoboyPdv(pedidoEmEdicaoId ? undefined : obterIdMotoboyPadraoPdv())

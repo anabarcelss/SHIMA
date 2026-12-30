@@ -1919,15 +1919,139 @@ async function createMockBackendServer(initialOptions = {}) {
                 return
             }
 
-            // /couriers CRUD + toggle + default
+            // /couriers (Colaboradores) CRUD + toggle + default + work-logs + payments
+            const enrichMockCollaborator = (c, parsedUrl) => {
+                const todayIso = toBrtDateStr(new Date())
+                const period = (parsedUrl && parsedUrl.searchParams.get('period')) || 'all'
+                const startParam = parsedUrl && parsedUrl.searchParams.get('start_date')
+                const endParam = parsedUrl && parsedUrl.searchParams.get('end_date')
+                let startStr = null
+                let endStr = null
+                if (startParam || endParam) {
+                    startStr = startParam || endParam
+                    endStr = endParam || startParam
+                } else if (period === 'today') {
+                    startStr = todayIso
+                    endStr = todayIso
+                } else if (period === '7d') {
+                    startStr = addDaysMock(todayIso, -6)
+                    endStr = todayIso
+                } else if (period === '30d') {
+                    startStr = addDaysMock(todayIso, -29)
+                    endStr = todayIso
+                } else if (period === 'this_month') {
+                    startStr = `${todayIso.slice(0, 8)}01`
+                    endStr = todayIso
+                } else if (period === 'last_month') {
+                    const [y, m] = todayIso.split('-').map(Number)
+                    const firstPrev = new Date(Date.UTC(y, m - 2, 1))
+                    const lastPrev = new Date(Date.UTC(firstPrev.getUTCFullYear(), firstPrev.getUTCMonth() + 1, 0))
+                    startStr = firstPrev.toISOString().slice(0, 10)
+                    endStr = lastPrev.toISOString().slice(0, 10)
+                }
+                const inPer = (d) => !startStr || !endStr || (d >= startStr && d <= endStr)
+
+                if (!Array.isArray(state.courierWorkLogs)) state.courierWorkLogs = []
+                if (!Array.isArray(state.courierPayments)) state.courierPayments = []
+
+                const cid = Number(c.id)
+                let workedDays = 0
+                let dailyPer = 0
+                let bonusPer = 0
+                let dailyAll = 0
+                let bonusAll = 0
+                let workedToday = false
+                for (const wl of state.courierWorkLogs) {
+                    if (Number(wl.courier_id) !== cid) continue
+                    const wd = String(wl.work_date).slice(0, 10)
+                    const dr = Number(wl.daily_rate || 0)
+                    const bn = Number(wl.bonus_amount || 0)
+                    dailyAll = roundMoneyMock(dailyAll + dr)
+                    bonusAll = roundMoneyMock(bonusAll + bn)
+                    if (wd === todayIso) workedToday = true
+                    if (inPer(wd)) {
+                        workedDays += 1
+                        dailyPer = roundMoneyMock(dailyPer + dr)
+                        bonusPer = roundMoneyMock(bonusPer + bn)
+                    }
+                }
+
+                let feesCountPer = 0
+                let feesPer = 0
+                let feesAll = 0
+                for (const o of state.orders) {
+                    if (Number(o.courier_id) !== cid) continue
+                    if ((o.order_type || 'delivery') !== 'delivery') continue
+                    if (o.status === 'Cancelado' || o.status === 'Pendente') continue
+                    const fee = Number(o.delivery_fee || 0)
+                    if (fee <= 0) continue
+                    feesAll = roundMoneyMock(feesAll + fee)
+                    const od = toBrtDateStr(o.order_date || o.createdAt || new Date())
+                    if (inPer(od)) {
+                        feesCountPer += 1
+                        feesPer = roundMoneyMock(feesPer + fee)
+                    }
+                }
+
+                let paidPer = 0
+                let paidAll = 0
+                for (const p of state.courierPayments) {
+                    if (Number(p.courier_id) !== cid) continue
+                    const amt = Number(p.amount || 0)
+                    paidAll = roundMoneyMock(paidAll + amt)
+                    const pd = String(p.payment_date || todayIso).slice(0, 10)
+                    if (inPer(pd)) paidPer = roundMoneyMock(paidPer + amt)
+                }
+
+                const totalEarnedAll = roundMoneyMock(dailyAll + feesAll + bonusAll)
+                const pendingAll = roundMoneyMock(totalEarnedAll - paidAll)
+
+                return {
+                    ...c,
+                    role_title: c.role_title || 'Motoboy',
+                    daily_rate: roundMoneyMock(c.daily_rate || 0),
+                    period_summary: {
+                        worked_days: workedDays,
+                        daily_total: dailyPer,
+                        delivery_fees_count: feesCountPer,
+                        delivery_fees_total: feesPer,
+                        bonus_total: bonusPer,
+                        total_earnings: roundMoneyMock(dailyPer + feesPer + bonusPer),
+                        paid_in_period: paidPer,
+                        worked_today: workedToday,
+                    },
+                    payable_summary: {
+                        daily_earned_all_time: dailyAll,
+                        delivery_fees_all_time: feesAll,
+                        bonus_earned_all_time: bonusAll,
+                        total_earned: totalEarnedAll,
+                        paid_amount: paidAll,
+                        pending_amount: pendingAll,
+                    },
+                }
+            }
+
             if (cleanPath === '/couriers') {
                 if (!requireAdmin()) return
                 if (req.method === 'GET') {
                     const parsedUrl = new URL(req.url || '/couriers', 'http://localhost')
-                    const activeOnly = parsedUrl.searchParams.get('active_only') === 'true'
+                    const activeOnly =
+                        parsedUrl.searchParams.get('active_only') === 'true' ||
+                        parsedUrl.searchParams.get('active') === 'true'
+                    const deliveryOnly = parsedUrl.searchParams.get('delivery_only') === 'true'
+                    const roleFilter = (parsedUrl.searchParams.get('role_title') || '').trim().toLowerCase()
                     recalculateMockCourierTotals()
-                    let list = [...state.couriers]
+                    let list = state.couriers.map((c) => enrichMockCollaborator(c, parsedUrl))
                     if (activeOnly) list = list.filter((c) => c.is_active !== false)
+                    if (deliveryOnly) {
+                        list = list.filter((c) => {
+                            const r = String(c.role_title || 'Motoboy').toLowerCase()
+                            return r.includes('motoboy') || r.includes('entregador') || r.includes('delivery')
+                        })
+                    }
+                    if (roleFilter) {
+                        list = list.filter((c) => String(c.role_title || 'Motoboy').toLowerCase() === roleFilter)
+                    }
                     list.sort((a, b) => Number(Boolean(b.is_default)) - Number(Boolean(a.is_default)) || a.id - b.id)
                     sendJson(res, 200, list)
                     return
@@ -1935,7 +2059,7 @@ async function createMockBackendServer(initialOptions = {}) {
                 if (req.method === 'POST') {
                     const name = body && typeof body.name === 'string' ? body.name.trim() : ''
                     if (name.length < 2) {
-                        sendJson(res, 400, { msg: 'Nome do motoboy é obrigatório', status: 400 })
+                        sendJson(res, 400, { msg: 'Nome do colaborador é obrigatório', status: 400 })
                         return
                     }
                     const isActive = body.is_active !== false
@@ -1950,6 +2074,8 @@ async function createMockBackendServer(initialOptions = {}) {
                     const created = {
                         id: state.nextCourierId++,
                         name,
+                        role_title: (body.role_title && String(body.role_title).trim()) || 'Motoboy',
+                        daily_rate: roundMoneyMock(body.daily_rate || 0),
                         phone: body.phone || null,
                         notes: body.notes || null,
                         is_active: isActive,
@@ -1959,6 +2085,122 @@ async function createMockBackendServer(initialOptions = {}) {
                         total_received_amount: 0,
                     }
                     state.couriers.push(created)
+                    sendJson(res, 201, enrichMockCollaborator(created, null))
+                    return
+                }
+            }
+
+            const courierWorkLogIdMatch = cleanPath.match(/^\/couriers\/(\d+)\/work-logs\/(\d+)$/)
+            if (courierWorkLogIdMatch) {
+                if (!requireAdmin()) return
+                if (!Array.isArray(state.courierWorkLogs)) state.courierWorkLogs = []
+                const cid = Number(courierWorkLogIdMatch[1])
+                const lid = Number(courierWorkLogIdMatch[2])
+                const idx = state.courierWorkLogs.findIndex((w) => Number(w.id) === lid && Number(w.courier_id) === cid)
+                if (idx === -1) {
+                    sendJson(res, 404, { msg: 'Lançamento de diária não encontrado', status: 404 })
+                    return
+                }
+                if (req.method === 'PUT') {
+                    const row = state.courierWorkLogs[idx]
+                    if (body.work_date !== undefined) row.work_date = String(body.work_date).slice(0, 10)
+                    if (body.daily_rate !== undefined) row.daily_rate = roundMoneyMock(body.daily_rate)
+                    if (body.bonus_amount !== undefined) row.bonus_amount = roundMoneyMock(body.bonus_amount)
+                    if (body.notes !== undefined) row.notes = body.notes || null
+                    sendJson(res, 200, row)
+                    return
+                }
+                if (req.method === 'DELETE') {
+                    state.courierWorkLogs.splice(idx, 1)
+                    sendJson(res, 200, { msg: 'Lançamento de diária removido com sucesso', deleted_id: lid })
+                    return
+                }
+            }
+
+            const courierWorkLogsMatch = cleanPath.match(/^\/couriers\/(\d+)\/work-logs$/)
+            if (courierWorkLogsMatch) {
+                if (!requireAdmin()) return
+                if (!Array.isArray(state.courierWorkLogs)) state.courierWorkLogs = []
+                if (!state.nextWorkLogId) state.nextWorkLogId = 1
+                const cid = Number(courierWorkLogsMatch[1])
+                const colab = state.couriers.find((x) => Number(x.id) === cid)
+                if (!colab) {
+                    sendJson(res, 404, { msg: 'Colaborador não encontrado', status: 404 })
+                    return
+                }
+                if (req.method === 'GET') {
+                    sendJson(res, 200, state.courierWorkLogs.filter((w) => Number(w.courier_id) === cid))
+                    return
+                }
+                if (req.method === 'POST') {
+                    const wd = String((body && body.work_date) || toBrtDateStr(new Date())).slice(0, 10)
+                    if (state.courierWorkLogs.some((w) => Number(w.courier_id) === cid && String(w.work_date) === wd)) {
+                        sendJson(res, 409, { msg: 'Este colaborador já possui presença registrada nessa data.', status: 409 })
+                        return
+                    }
+                    const created = {
+                        id: state.nextWorkLogId++,
+                        courier_id: cid,
+                        work_date: wd,
+                        daily_rate:
+                            body && body.daily_rate !== undefined && body.daily_rate !== ''
+                                ? roundMoneyMock(body.daily_rate)
+                                : roundMoneyMock(colab.daily_rate || 0),
+                        bonus_amount: roundMoneyMock((body && body.bonus_amount) || 0),
+                        notes: (body && body.notes) || null,
+                    }
+                    state.courierWorkLogs.push(created)
+                    sendJson(res, 201, created)
+                    return
+                }
+            }
+
+            const courierPaymentIdMatch = cleanPath.match(/^\/couriers\/(\d+)\/payments\/(\d+)$/)
+            if (req.method === 'DELETE' && courierPaymentIdMatch) {
+                if (!requireAdmin()) return
+                if (!Array.isArray(state.courierPayments)) state.courierPayments = []
+                const cid = Number(courierPaymentIdMatch[1])
+                const pid = Number(courierPaymentIdMatch[2])
+                const idx = state.courierPayments.findIndex((p) => Number(p.id) === pid && Number(p.courier_id) === cid)
+                if (idx === -1) {
+                    sendJson(res, 404, { msg: 'Pagamento de colaborador não encontrado', status: 404 })
+                    return
+                }
+                state.courierPayments.splice(idx, 1)
+                sendJson(res, 200, { msg: 'Pagamento removido com sucesso', deleted_id: pid })
+                return
+            }
+
+            const courierPaymentsMatch = cleanPath.match(/^\/couriers\/(\d+)\/payments$/)
+            if (courierPaymentsMatch) {
+                if (!requireAdmin()) return
+                if (!Array.isArray(state.courierPayments)) state.courierPayments = []
+                if (!state.nextCourierPaymentId) state.nextCourierPaymentId = 1
+                const cid = Number(courierPaymentsMatch[1])
+                const colab = state.couriers.find((x) => Number(x.id) === cid)
+                if (!colab) {
+                    sendJson(res, 404, { msg: 'Colaborador não encontrado', status: 404 })
+                    return
+                }
+                if (req.method === 'GET') {
+                    sendJson(res, 200, state.courierPayments.filter((p) => Number(p.courier_id) === cid))
+                    return
+                }
+                if (req.method === 'POST') {
+                    const amount = roundMoneyMock(body && body.amount)
+                    if (amount <= 0) {
+                        sendJson(res, 400, { msg: 'Valor do pagamento inválido', status: 400 })
+                        return
+                    }
+                    const created = {
+                        id: state.nextCourierPaymentId++,
+                        courier_id: cid,
+                        payment_date: String((body && body.payment_date) || toBrtDateStr(new Date())).slice(0, 10),
+                        amount,
+                        payment_method: (body && body.payment_method) || 'Dinheiro',
+                        notes: (body && body.notes) || null,
+                    }
+                    state.courierPayments.push(created)
                     sendJson(res, 201, created)
                     return
                 }
@@ -2012,6 +2254,7 @@ async function createMockBackendServer(initialOptions = {}) {
                     return
                 }
                 if (req.method === 'GET') {
+                    const parsedUrl = new URL(req.url || cleanPath, 'http://localhost')
                     recalculateMockCourierTotals()
                     const deliveries = state.orders
                         .filter((o) => Number(o.courier_id) === cid)
@@ -2026,7 +2269,14 @@ async function createMockBackendServer(initialOptions = {}) {
                             delivery_address: o.delivery_address || null,
                             neighborhood: o.deliveryAddressRecord ? o.deliveryAddressRecord.bairro : null,
                         }))
-                    sendJson(res, 200, { ...state.couriers[idx], deliveries })
+                    const workLogs = (state.courierWorkLogs || []).filter((w) => Number(w.courier_id) === cid)
+                    const payments = (state.courierPayments || []).filter((p) => Number(p.courier_id) === cid)
+                    sendJson(res, 200, {
+                        ...enrichMockCollaborator(state.couriers[idx], parsedUrl),
+                        deliveries,
+                        work_logs: workLogs,
+                        payments,
+                    })
                     return
                 }
                 if (req.method === 'PUT') {
@@ -2044,11 +2294,13 @@ async function createMockBackendServer(initialOptions = {}) {
                         }
                     }
                     if (body.name !== undefined) c.name = String(body.name).trim()
+                    if (body.role_title !== undefined) c.role_title = String(body.role_title).trim() || 'Motoboy'
+                    if (body.daily_rate !== undefined) c.daily_rate = roundMoneyMock(body.daily_rate)
                     if (body.phone !== undefined) c.phone = body.phone || null
                     if (body.notes !== undefined) c.notes = body.notes || null
                     c.is_active = nextActive
                     c.is_default = nextDefault
-                    sendJson(res, 200, c)
+                    sendJson(res, 200, enrichMockCollaborator(c, null))
                     return
                 }
                 if (req.method === 'DELETE') {
@@ -2056,7 +2308,7 @@ async function createMockBackendServer(initialOptions = {}) {
                         if (Number(o.courier_id) === cid) o.courier_id = null
                     }
                     state.couriers.splice(idx, 1)
-                    sendJson(res, 200, { msg: 'Motoboy removido com sucesso', deleted_id: cid })
+                    sendJson(res, 200, { msg: 'Colaborador removido com sucesso', deleted_id: cid })
                     return
                 }
             }

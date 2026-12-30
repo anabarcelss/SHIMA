@@ -196,6 +196,7 @@ const SECAO_RESUMO_DIARIO_DASHBOARD = document.querySelector('#secaoResumoDiario
 const DASHBOARD_TABELA_DIARIA = document.querySelector('#dashboardTabelaDiaria')
 const BOTOES_SUBABAS_MKT = document.querySelectorAll('.dashboard__mkt__tab')
 const PAINEIS_SUBABAS_MKT = {
+    populares: document.querySelector('#painelMktPopulares'),
     bairros: document.querySelector('#painelMktBairros'),
     ocultos: document.querySelector('#painelMktOcultos'),
     horarios: document.querySelector('#painelMktHorarios'),
@@ -381,9 +382,19 @@ const BTN_FECHAR_MODAL_EDITAR_UNIDADE = document.querySelector('#btnFecharModalE
 const LISTA_UNIDADES = document.querySelector('#listaUnidades')
 
 const BTN_RECARREGAR_MOTOBOYS = document.querySelector('#btnRecarregarMotoboys')
+const FILTRO_PERIODO_COLABORADORES = document.querySelector('#filtroPeriodoColaboradores')
+const FILTRO_DATA_INICIO_COLABORADORES = document.querySelector('#filtroDataInicioColaboradores')
+const FILTRO_DATA_FIM_COLABORADORES = document.querySelector('#filtroDataFimColaboradores')
+const FILTRO_CARGO_COLABORADORES = document.querySelector('#filtroCargoColaboradores')
+const FILTRO_STATUS_COLABORADORES = document.querySelector('#filtroStatusColaboradores')
+const MSG_ERRO_FILTRO_COLABORADORES = document.querySelector('#msgErroFiltroColaboradores')
+const RESUMO_COLABORADORES_CARDS = document.querySelector('#resumoColaboradoresCards')
+const TABELA_A_PAGAR_COLABORADORES = document.querySelector('#tabelaAPagarColaboradores')
 const GAVETA_FORM_MOTOBOY = document.querySelector('#gavetaFormMotoboy')
 const FORM_MOTOBOY = document.querySelector('#formMotoboy')
 const INPUT_MOTOBOY_NAME = document.querySelector('#motoboyName')
+const INPUT_MOTOBOY_ROLE = document.querySelector('#motoboyRole')
+const INPUT_MOTOBOY_DAILY_RATE = document.querySelector('#motoboyDailyRate')
 const INPUT_MOTOBOY_PHONE = document.querySelector('#motoboyPhone')
 const INPUT_MOTOBOY_NOTES = document.querySelector('#motoboyNotes')
 const CHECK_MOTOBOY_IS_DEFAULT = document.querySelector('#motoboyIsDefault')
@@ -394,13 +405,38 @@ const MENSAGEM_MODAL_EDITAR_MOTOBOY = document.querySelector('#mensagemModalEdit
 const FORM_EDITAR_MOTOBOY = document.querySelector('#formEditarMotoboy')
 const INPUT_EDIT_MOTOBOY_ID = document.querySelector('#editMotoboyId')
 const INPUT_EDIT_MOTOBOY_NAME = document.querySelector('#editMotoboyName')
+const INPUT_EDIT_MOTOBOY_ROLE = document.querySelector('#editMotoboyRole')
+const INPUT_EDIT_MOTOBOY_DAILY_RATE = document.querySelector('#editMotoboyDailyRate')
 const INPUT_EDIT_MOTOBOY_PHONE = document.querySelector('#editMotoboyPhone')
 const INPUT_EDIT_MOTOBOY_NOTES = document.querySelector('#editMotoboyNotes')
 const CHECK_EDIT_MOTOBOY_IS_ACTIVE = document.querySelector('#editMotoboyIsActive')
 const CHECK_EDIT_MOTOBOY_IS_DEFAULT = document.querySelector('#editMotoboyIsDefault')
 const BTN_FECHAR_MODAL_EDITAR_MOTOBOY = document.querySelector('#btnFecharModalEditarMotoboy')
 const RESUMO_HISTORICO_MOTOBOY_MODAL = document.querySelector('#resumoHistoricoMotoboyModal')
+const LISTA_DIARIAS_COLAB_MODAL = document.querySelector('#listaDiariasColabModal')
+const LISTA_PAGAMENTOS_COLAB_MODAL = document.querySelector('#listaPagamentosColabModal')
 const LISTA_ENTREGAS_MOTOBOY_MODAL = document.querySelector('#listaEntregasMotoboyModal')
+const MODAL_DIARIA_COLABORADOR = document.querySelector('#modalDiariaColaborador')
+const TITULO_MODAL_DIARIA_COLAB = document.querySelector('#tituloModalDiariaColab')
+const MENSAGEM_MODAL_DIARIA_COLAB = document.querySelector('#mensagemModalDiariaColab')
+const FORM_DIARIA_COLABORADOR = document.querySelector('#formDiariaColaborador')
+const INPUT_DIARIA_COLAB_ID = document.querySelector('#inputDiariaColabId')
+const INPUT_DIARIA_COLAB_DATA = document.querySelector('#inputDiariaColabData')
+const INPUT_DIARIA_COLAB_VALOR = document.querySelector('#inputDiariaColabValor')
+const INPUT_DIARIA_COLAB_BONUS = document.querySelector('#inputDiariaColabBonus')
+const INPUT_DIARIA_COLAB_OBS = document.querySelector('#inputDiariaColabObs')
+const BTN_FECHAR_MODAL_DIARIA_COLAB = document.querySelector('#btnFecharModalDiariaColab')
+const MODAL_PAGAMENTO_COLABORADOR = document.querySelector('#modalPagamentoColaborador')
+const TITULO_MODAL_PAGAMENTO_COLAB = document.querySelector('#tituloModalPagamentoColab')
+const RESUMO_SALDO_PAGAMENTO_COLAB = document.querySelector('#resumoSaldoPagamentoColab')
+const MENSAGEM_MODAL_PAGAMENTO_COLAB = document.querySelector('#mensagemModalPagamentoColab')
+const FORM_PAGAMENTO_COLABORADOR = document.querySelector('#formPagamentoColaborador')
+const INPUT_PAGAMENTO_COLAB_ID = document.querySelector('#inputPagamentoColabId')
+const INPUT_PAGAMENTO_COLAB_DATA = document.querySelector('#inputPagamentoColabData')
+const INPUT_PAGAMENTO_COLAB_VALOR = document.querySelector('#inputPagamentoColabValor')
+const SELECT_PAGAMENTO_COLAB_METODO = document.querySelector('#selectPagamentoColabMetodo')
+const INPUT_PAGAMENTO_COLAB_OBS = document.querySelector('#inputPagamentoColabObs')
+const BTN_FECHAR_MODAL_PAGAMENTO_COLAB = document.querySelector('#btnFecharModalPagamentoColab')
 const LISTA_MOTOBOYS = document.querySelector('#listaMotoboys')
 
 const FORM_BUSCA_CLIENTES = document.querySelector('#formBuscaClientes')
@@ -1730,7 +1766,7 @@ async function salvarConfiguracaoDestaques() {
 }
 
 function ativarSubAbaMarketing(chaveAba) {
-    const alvo = PAINEIS_SUBABAS_MKT[chaveAba] ? chaveAba : 'bairros'
+    const alvo = PAINEIS_SUBABAS_MKT[chaveAba] ? chaveAba : 'populares'
     BOTOES_SUBABAS_MKT.forEach((btn) => {
         const ativa = btn.getAttribute('data-mkt-aba') === alvo
         btn.classList.toggle('ativo', ativa)
@@ -4947,14 +4983,56 @@ if (FORM_EDITAR_UNIDADE) {
     })
 }
 
+function ehCargoEntregaAdmin(cargo) {
+    const texto = String(cargo || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim()
+    if (!texto) return true
+    return (
+        texto.includes('motoboy') ||
+        texto.includes('entregador') ||
+        texto.includes('delivery') ||
+        texto.includes('motoqueiro')
+    )
+}
+
+function obterDataHojeIsoBrt() {
+    try {
+        return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Sao_Paulo',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(new Date())
+    } catch (_err) {
+        return new Date().toISOString().slice(0, 10)
+    }
+}
+
+function converterValorMonetarioInput(textoBruto) {
+    const limpo = String(textoBruto || '')
+        .trim()
+        .replace(/^R\$\s*/i, '')
+        .replace(/\./g, '')
+        .replace(',', '.')
+    if (!limpo) return 0
+    const num = Number(limpo)
+    if (!Number.isFinite(num)) return NaN
+    return Number(num.toFixed(2))
+}
+
 function obterIdMotoboyPadraoAdmin() {
-    const padrao = motoboysEmCache.find((m) => m && m.is_default === true && m.is_active !== false)
+    const padrao = motoboysEmCache.find(
+        (m) => m && m.is_default === true && m.is_active !== false && ehCargoEntregaAdmin(m.role_title)
+    )
     return padrao ? String(padrao.id) : ''
 }
 
 function preencherSelectMotoboyAdmin(selectEl, courierIdPreferido) {
     if (!selectEl) return
-    const ativos = motoboysEmCache.filter((m) => m.is_active !== false)
+    const ativos = motoboysEmCache.filter((m) => m.is_active !== false && ehCargoEntregaAdmin(m.role_title))
     const valorAlvo = courierIdPreferido !== undefined ? String(courierIdPreferido || '') : String(selectEl.value || '')
     selectEl.replaceChildren()
 
@@ -4976,19 +5054,69 @@ function preencherSelectMotoboyAdmin(selectEl, courierIdPreferido) {
     selectEl.value = valorAlvo && achou ? valorAlvo : ''
 }
 
+function abrirModalDiariaColaborador(colab) {
+    if (!MODAL_DIARIA_COLABORADOR) return
+    if (INPUT_DIARIA_COLAB_ID) INPUT_DIARIA_COLAB_ID.value = String(colab.id || '')
+    if (TITULO_MODAL_DIARIA_COLAB) {
+        TITULO_MODAL_DIARIA_COLAB.textContent = `Registrar diária e bônus — ${colab.name}`
+    }
+    if (INPUT_DIARIA_COLAB_DATA) INPUT_DIARIA_COLAB_DATA.value = obterDataHojeIsoBrt()
+    if (INPUT_DIARIA_COLAB_VALOR) {
+        INPUT_DIARIA_COLAB_VALOR.value = Number(colab.daily_rate || 0).toFixed(2).replace('.', ',')
+    }
+    if (INPUT_DIARIA_COLAB_BONUS) INPUT_DIARIA_COLAB_BONUS.value = '0,00'
+    if (INPUT_DIARIA_COLAB_OBS) INPUT_DIARIA_COLAB_OBS.value = ''
+    abrirModalAdmin(MODAL_DIARIA_COLABORADOR, MENSAGEM_MODAL_DIARIA_COLAB)
+}
+
+function abrirModalPagamentoColaborador(colab) {
+    if (!MODAL_PAGAMENTO_COLABORADOR) return
+    const saldos = colab.payable_summary || {}
+    const pendente = Math.max(0, Number(saldos.pending_amount || 0))
+    const pago = Number(saldos.paid_amount || 0)
+    const ganho = Number(saldos.total_earned || 0)
+
+    if (INPUT_PAGAMENTO_COLAB_ID) INPUT_PAGAMENTO_COLAB_ID.value = String(colab.id || '')
+    if (TITULO_MODAL_PAGAMENTO_COLAB) {
+        TITULO_MODAL_PAGAMENTO_COLAB.textContent = `Registrar pagamento — ${colab.name}`
+    }
+    if (RESUMO_SALDO_PAGAMENTO_COLAB) {
+        RESUMO_SALDO_PAGAMENTO_COLAB.textContent =
+            `Total ganho: ${formatarMoeda(ganho)} · Já pago: ${formatarMoeda(pago)} · Pendente (A Pagar): ${formatarMoeda(pendente)}`
+    }
+    if (INPUT_PAGAMENTO_COLAB_DATA) INPUT_PAGAMENTO_COLAB_DATA.value = obterDataHojeIsoBrt()
+    if (INPUT_PAGAMENTO_COLAB_VALOR) {
+        INPUT_PAGAMENTO_COLAB_VALOR.value = pendente > 0 ? pendente.toFixed(2).replace('.', ',') : ''
+    }
+    if (SELECT_PAGAMENTO_COLAB_METODO) SELECT_PAGAMENTO_COLAB_METODO.value = 'Dinheiro'
+    if (INPUT_PAGAMENTO_COLAB_OBS) INPUT_PAGAMENTO_COLAB_OBS.value = ''
+    abrirModalAdmin(MODAL_PAGAMENTO_COLABORADOR, MENSAGEM_MODAL_PAGAMENTO_COLAB)
+}
+
 async function abrirModalEditarMotoboy(motoboy) {
     if (INPUT_EDIT_MOTOBOY_ID) INPUT_EDIT_MOTOBOY_ID.value = String(motoboy.id || '')
     if (INPUT_EDIT_MOTOBOY_NAME) INPUT_EDIT_MOTOBOY_NAME.value = motoboy.name || ''
+    if (INPUT_EDIT_MOTOBOY_ROLE) INPUT_EDIT_MOTOBOY_ROLE.value = motoboy.role_title || 'Motoboy'
+    if (INPUT_EDIT_MOTOBOY_DAILY_RATE) {
+        INPUT_EDIT_MOTOBOY_DAILY_RATE.value = Number(motoboy.daily_rate || 0).toFixed(2).replace('.', ',')
+    }
     if (INPUT_EDIT_MOTOBOY_PHONE) INPUT_EDIT_MOTOBOY_PHONE.value = motoboy.phone || ''
     if (INPUT_EDIT_MOTOBOY_NOTES) INPUT_EDIT_MOTOBOY_NOTES.value = motoboy.notes || ''
     if (CHECK_EDIT_MOTOBOY_IS_ACTIVE) CHECK_EDIT_MOTOBOY_IS_ACTIVE.checked = motoboy.is_active !== false
     if (CHECK_EDIT_MOTOBOY_IS_DEFAULT) CHECK_EDIT_MOTOBOY_IS_DEFAULT.checked = Boolean(motoboy.is_default)
     if (TITULO_MODAL_EDITAR_MOTOBOY) {
-        TITULO_MODAL_EDITAR_MOTOBOY.textContent = `Editar motoboy #${motoboy.id}`
+        TITULO_MODAL_EDITAR_MOTOBOY.textContent = `Editar colaborador #${motoboy.id}`
     }
+    const saldos = motoboy.payable_summary || {}
     if (RESUMO_HISTORICO_MOTOBOY_MODAL) {
         RESUMO_HISTORICO_MOTOBOY_MODAL.textContent =
-            `Total histórico: ${Number(motoboy.total_deliveries || 0)} entrega(s) · ${Number(motoboy.total_fees_count || 0)} taxa(s) · ${formatarMoeda(motoboy.total_received_amount || 0)} recebido do SHIMA`
+            `Ganho total: ${formatarMoeda(saldos.total_earned || motoboy.total_received_amount || 0)} · Já pago: ${formatarMoeda(saldos.paid_amount || 0)} · Pendente (A Pagar): ${formatarMoeda(saldos.pending_amount || 0)}`
+    }
+    if (LISTA_DIARIAS_COLAB_MODAL) {
+        LISTA_DIARIAS_COLAB_MODAL.replaceChildren(criarTexto('p', 'Carregando diárias...', 'admin__vazio'))
+    }
+    if (LISTA_PAGAMENTOS_COLAB_MODAL) {
+        LISTA_PAGAMENTOS_COLAB_MODAL.replaceChildren(criarTexto('p', 'Carregando pagamentos...', 'admin__vazio'))
     }
     if (LISTA_ENTREGAS_MOTOBOY_MODAL) {
         LISTA_ENTREGAS_MOTOBOY_MODAL.replaceChildren(
@@ -4998,18 +5126,110 @@ async function abrirModalEditarMotoboy(motoboy) {
     abrirModalAdmin(MODAL_EDITAR_MOTOBOY, MENSAGEM_MODAL_EDITAR_MOTOBOY)
 
     const res = await requisicaoApi(`/couriers/${Number(motoboy.id)}`, { method: 'GET', comAuth: true })
-    if (!LISTA_ENTREGAS_MOTOBOY_MODAL) return
-    LISTA_ENTREGAS_MOTOBOY_MODAL.replaceChildren()
     if (!res.ok || !res.dados) {
-        LISTA_ENTREGAS_MOTOBOY_MODAL.appendChild(
-            criarTexto('p', 'Não foi possível carregar o histórico de entregas.', 'admin__vazio')
-        )
+        if (LISTA_DIARIAS_COLAB_MODAL) {
+            LISTA_DIARIAS_COLAB_MODAL.replaceChildren(criarTexto('p', 'Não foi possível carregar as diárias.', 'admin__vazio'))
+        }
+        if (LISTA_PAGAMENTOS_COLAB_MODAL) {
+            LISTA_PAGAMENTOS_COLAB_MODAL.replaceChildren(criarTexto('p', 'Não foi possível carregar os pagamentos.', 'admin__vazio'))
+        }
+        if (LISTA_ENTREGAS_MOTOBOY_MODAL) {
+            LISTA_ENTREGAS_MOTOBOY_MODAL.replaceChildren(
+                criarTexto('p', 'Não foi possível carregar o histórico de entregas.', 'admin__vazio')
+            )
+        }
         return
     }
+
+    if (LISTA_DIARIAS_COLAB_MODAL) {
+        LISTA_DIARIAS_COLAB_MODAL.replaceChildren()
+        const diarias = Array.isArray(res.dados.work_logs) ? res.dados.work_logs : []
+        if (diarias.length === 0) {
+            LISTA_DIARIAS_COLAB_MODAL.appendChild(
+                criarTexto('p', 'Nenhuma diária registrada para este colaborador ainda.', 'admin__vazio')
+            )
+        } else {
+            for (const wl of diarias) {
+                const cardWl = document.createElement('article')
+                cardWl.className = 'admin__card'
+                const topoWl = document.createElement('div')
+                topoWl.className = 'admin__card__topo'
+                topoWl.appendChild(criarTexto('strong', formatarDataBrCurta(wl.work_date)))
+                const bonusTxt = Number(wl.bonus_amount || 0) > 0 ? ` + Bônus ${formatarMoeda(wl.bonus_amount)}` : ''
+                topoWl.appendChild(criarTexto('span', `Diária ${formatarMoeda(wl.daily_rate)}${bonusTxt}`, 'dashboard__metrica__num'))
+                cardWl.appendChild(topoWl)
+                if (wl.notes) {
+                    cardWl.appendChild(criarTexto('p', String(wl.notes), 'admin__card__texto'))
+                }
+                const acoesWl = document.createElement('div')
+                acoesWl.className = 'admin__card__acoes'
+                acoesWl.appendChild(
+                    criarBotaoAcao('Remover diária', 'admin__btn--perigo', async () => {
+                        await executarAcaoAdmin(
+                            `/couriers/${Number(motoboy.id)}/work-logs/${Number(wl.id)}`,
+                            { method: 'DELETE' },
+                            'Diária removida com sucesso.',
+                            async () => {
+                                await carregarMotoboys()
+                                const atualizado = motoboysEmCache.find((c) => Number(c.id) === Number(motoboy.id))
+                                if (atualizado) abrirModalEditarMotoboy(atualizado)
+                            }
+                        )
+                    })
+                )
+                cardWl.appendChild(acoesWl)
+                LISTA_DIARIAS_COLAB_MODAL.appendChild(cardWl)
+            }
+        }
+    }
+
+    if (LISTA_PAGAMENTOS_COLAB_MODAL) {
+        LISTA_PAGAMENTOS_COLAB_MODAL.replaceChildren()
+        const pags = Array.isArray(res.dados.payments) ? res.dados.payments : []
+        if (pags.length === 0) {
+            LISTA_PAGAMENTOS_COLAB_MODAL.appendChild(
+                criarTexto('p', 'Nenhum pagamento registrado para este colaborador ainda.', 'admin__vazio')
+            )
+        } else {
+            for (const pg of pags) {
+                const cardPg = document.createElement('article')
+                cardPg.className = 'admin__card'
+                const topoPg = document.createElement('div')
+                topoPg.className = 'admin__card__topo'
+                topoPg.appendChild(criarTexto('strong', `${formatarDataBrCurta(pg.payment_date)} · ${pg.payment_method || 'Dinheiro'}`))
+                topoPg.appendChild(criarTexto('span', formatarMoeda(pg.amount || 0), 'dashboard__metrica__num'))
+                cardPg.appendChild(topoPg)
+                if (pg.notes) {
+                    cardPg.appendChild(criarTexto('p', String(pg.notes), 'admin__card__texto'))
+                }
+                const acoesPg = document.createElement('div')
+                acoesPg.className = 'admin__card__acoes'
+                acoesPg.appendChild(
+                    criarBotaoAcao('Estornar pagamento', 'admin__btn--perigo', async () => {
+                        await executarAcaoAdmin(
+                            `/couriers/${Number(motoboy.id)}/payments/${Number(pg.id)}`,
+                            { method: 'DELETE' },
+                            'Pagamento estornado. Saldo pendente atualizado.',
+                            async () => {
+                                await carregarMotoboys()
+                                const atualizado = motoboysEmCache.find((c) => Number(c.id) === Number(motoboy.id))
+                                if (atualizado) abrirModalEditarMotoboy(atualizado)
+                            }
+                        )
+                    })
+                )
+                cardPg.appendChild(acoesPg)
+                LISTA_PAGAMENTOS_COLAB_MODAL.appendChild(cardPg)
+            }
+        }
+    }
+
+    if (!LISTA_ENTREGAS_MOTOBOY_MODAL) return
+    LISTA_ENTREGAS_MOTOBOY_MODAL.replaceChildren()
     const entregas = Array.isArray(res.dados.deliveries) ? res.dados.deliveries : []
     if (entregas.length === 0) {
         LISTA_ENTREGAS_MOTOBOY_MODAL.appendChild(
-            criarTexto('p', 'Nenhuma entrega vinculada a este motoboy ainda.', 'admin__vazio')
+            criarTexto('p', 'Nenhuma entrega vinculada a este colaborador ainda.', 'admin__vazio')
         )
         return
     }
@@ -5036,7 +5256,141 @@ async function abrirModalEditarMotoboy(motoboy) {
     }
 }
 
+function atualizarOpcoesCargoColaboradores(lista) {
+    if (!FILTRO_CARGO_COLABORADORES) return
+    const atual = FILTRO_CARGO_COLABORADORES.value || ''
+    const cargos = Array.from(
+        new Set(
+            (Array.isArray(lista) ? lista : [])
+                .map((c) => String((c && c.role_title) || 'Motoboy').trim())
+                .filter(Boolean)
+        )
+    ).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+
+    FILTRO_CARGO_COLABORADORES.replaceChildren()
+    const optTodos = document.createElement('option')
+    optTodos.value = ''
+    optTodos.textContent = 'Todos os cargos'
+    FILTRO_CARGO_COLABORADORES.appendChild(optTodos)
+    for (const cargo of cargos) {
+        const opt = document.createElement('option')
+        opt.value = cargo
+        opt.textContent = cargo
+        FILTRO_CARGO_COLABORADORES.appendChild(opt)
+    }
+    FILTRO_CARGO_COLABORADORES.value = cargos.includes(atual) ? atual : ''
+}
+
+function renderizarResumoETabelaAPagar(lista) {
+    const itens = Array.isArray(lista) ? lista : []
+
+    if (RESUMO_COLABORADORES_CARDS) {
+        RESUMO_COLABORADORES_CARDS.replaceChildren()
+        let totalDias = 0
+        let totalDiarias = 0
+        let totalTaxas = 0
+        let totalBonus = 0
+        let totalPeriodo = 0
+        let totalPendente = 0
+        let totalPago = 0
+
+        for (const c of itens) {
+            const per = c.period_summary || {}
+            const pay = c.payable_summary || {}
+            totalDias += Number(per.worked_days || 0)
+            totalDiarias += Number(per.daily_total || 0)
+            totalTaxas += Number(per.delivery_fees_total !== undefined ? per.delivery_fees_total : (c.total_received_amount || 0))
+            totalBonus += Number(per.bonus_total || 0)
+            totalPeriodo += Number(per.total_earnings !== undefined ? per.total_earnings : (c.total_received_amount || 0))
+            totalPendente += Number(pay.pending_amount || 0)
+            totalPago += Number(pay.paid_amount || 0)
+        }
+
+        RESUMO_COLABORADORES_CARDS.appendChild(
+            criarCardMetricaDashboard(
+                'Pendente (A Pagar)',
+                formatarMoeda(totalPendente),
+                `Já pago no histórico: ${formatarMoeda(totalPago)}`,
+                totalPendente > 0 ? 'warn' : 'hero'
+            )
+        )
+        RESUMO_COLABORADORES_CARDS.appendChild(
+            criarCardMetricaDashboard(
+                'Ganhos no período',
+                formatarMoeda(totalPeriodo),
+                `${totalDias} dia(s) trabalhado(s) na equipe`,
+                'hero'
+            )
+        )
+        RESUMO_COLABORADORES_CARDS.appendChild(
+            criarCardMetricaDashboard(
+                'Diárias no período',
+                formatarMoeda(totalDiarias),
+                `Bônus: ${formatarMoeda(totalBonus)}`
+            )
+        )
+        RESUMO_COLABORADORES_CARDS.appendChild(
+            criarCardMetricaDashboard(
+                'Taxas de entrega',
+                formatarMoeda(totalTaxas),
+                'Entregas confirmadas no período'
+            )
+        )
+    }
+
+    if (TABELA_A_PAGAR_COLABORADORES) {
+        TABELA_A_PAGAR_COLABORADORES.replaceChildren()
+        if (itens.length === 0) {
+            const trVazio = document.createElement('tr')
+            const tdVazio = document.createElement('td')
+            tdVazio.setAttribute('colspan', '8')
+            tdVazio.textContent = 'Nenhum colaborador encontrado para os filtros selecionados.'
+            trVazio.appendChild(tdVazio)
+            TABELA_A_PAGAR_COLABORADORES.appendChild(trVazio)
+            return
+        }
+
+        for (const c of itens) {
+            const per = c.period_summary || {}
+            const pay = c.payable_summary || {}
+            const pendente = Number(pay.pending_amount || 0)
+
+            const tr = document.createElement('tr')
+            const colunas = [
+                String(c.name || ''),
+                String(c.role_title || 'Motoboy'),
+                formatarMoeda(c.daily_rate || 0),
+                formatarMoeda(per.total_earnings || 0),
+                formatarMoeda(pay.total_earned || 0),
+                formatarMoeda(pay.paid_amount || 0),
+            ]
+            for (const texto of colunas) {
+                const td = document.createElement('td')
+                td.textContent = texto
+                tr.appendChild(td)
+            }
+
+            const tdPendente = document.createElement('td')
+            tdPendente.className = pendente > 0 ? 'colab__saldo--pendente' : 'colab__saldo--quitado'
+            tdPendente.textContent = formatarMoeda(pendente)
+            tr.appendChild(tdPendente)
+
+            const tdAcao = document.createElement('td')
+            const btnPagar = document.createElement('button')
+            btnPagar.type = 'button'
+            btnPagar.className = 'container__botao container__botao--secundario btn-registrar-pagamento colab__btn-tabela'
+            btnPagar.textContent = pendente > 0 ? 'Registrar pagamento' : 'Lançar adiantamento'
+            btnPagar.addEventListener('click', () => abrirModalPagamentoColaborador(c))
+            tdAcao.appendChild(btnPagar)
+            tr.appendChild(tdAcao)
+
+            TABELA_A_PAGAR_COLABORADORES.appendChild(tr)
+        }
+    }
+}
+
 function renderizarMotoboys(lista) {
+    renderizarResumoETabelaAPagar(lista)
     if (!LISTA_MOTOBOYS) return
     LISTA_MOTOBOYS.replaceChildren()
 
@@ -5044,7 +5398,7 @@ function renderizarMotoboys(lista) {
         LISTA_MOTOBOYS.appendChild(
             criarTexto(
                 'p',
-                'Nenhum motoboy cadastrado. Use "+ Cadastrar novo motoboy" acima para adicionar.',
+                'Nenhum colaborador encontrado. Use "+ Cadastrar novo colaborador" acima para adicionar.',
                 'admin__vazio'
             )
         )
@@ -5053,6 +5407,9 @@ function renderizarMotoboys(lista) {
 
     for (const m of lista) {
         const ativo = m.is_active !== false
+        const per = m.period_summary || {}
+        const pay = m.payable_summary || {}
+        const ehEntrega = ehCargoEntregaAdmin(m.role_title)
         const card = document.createElement('article')
         card.className = 'admin__card admin__card--clicavel'
         card.dataset.courierId = String(m.id)
@@ -5064,8 +5421,9 @@ function renderizarMotoboys(lista) {
         const topo = document.createElement('div')
         topo.className = 'admin__card__topo'
         topo.appendChild(criarTexto('h4', `#${m.id} — ${m.name}`, 'admin__card__titulo'))
+        topo.appendChild(criarTexto('span', String(m.role_title || 'Motoboy'), 'dashboard__tag__categoria'))
         if (m.is_default) {
-            topo.appendChild(criarTexto('span', 'Padrão', 'admin__badge admin__badge--confirmado'))
+            topo.appendChild(criarTexto('span', 'Padrão entregas', 'admin__badge admin__badge--confirmado'))
         }
         topo.appendChild(
             criarTexto(
@@ -5076,10 +5434,19 @@ function renderizarMotoboys(lista) {
         )
         card.appendChild(topo)
 
+        const taxasMostrar = per.delivery_fees_total !== undefined ? per.delivery_fees_total : (m.total_received_amount || 0)
+        const totalPerMostrar = per.total_earnings !== undefined ? per.total_earnings : (m.total_received_amount || 0)
         card.appendChild(
             criarTexto(
                 'p',
-                `Entregas: ${Number(m.total_deliveries || 0)} | Taxas: ${Number(m.total_fees_count || 0)} | Total recebido do SHIMA: ${formatarMoeda(m.total_received_amount || 0)}`,
+                `Diária: ${formatarMoeda(m.daily_rate || 0)} | Dias trab.: ${Number(per.worked_days || 0)} (${formatarMoeda(per.daily_total || 0)}) | Taxas: ${formatarMoeda(taxasMostrar)} | Bônus: ${formatarMoeda(per.bonus_total || 0)} | Ganho no período: ${formatarMoeda(totalPerMostrar)}`,
+                'admin__card__texto'
+            )
+        )
+        card.appendChild(
+            criarTexto(
+                'p',
+                `A Pagar (Pendente): ${formatarMoeda(pay.pending_amount || 0)} | Já pago: ${formatarMoeda(pay.paid_amount || 0)} | Entregas históricas: ${Number(m.total_deliveries || 0)}`,
                 'admin__card__texto'
             )
         )
@@ -5092,12 +5459,42 @@ function renderizarMotoboys(lista) {
 
         const acoes = document.createElement('div')
         acoes.className = 'admin__card__acoes'
+
+        const btnPresenca = criarBotaoAcao(
+            per.worked_today ? 'Presença marcada hoje' : 'Marcar presença hoje',
+            'admin__btn--destaque btn-presenca-hoje',
+            () => {
+                executarAcaoAdmin(
+                    `/couriers/${m.id}/work-logs`,
+                    { method: 'POST', body: { work_date: obterDataHojeIsoBrt() } },
+                    `Presença de hoje registrada para "${m.name}" (${formatarMoeda(m.daily_rate || 0)}).`,
+                    async () => {
+                        await carregarMotoboys()
+                    }
+                )
+            }
+        )
+        if (per.worked_today || !ativo) {
+            btnPresenca.disabled = true
+        }
+        acoes.appendChild(btnPresenca)
+
         acoes.appendChild(
-            criarBotaoAcao('Editar / Entregas', 'admin__btn--destaque', () => {
+            criarBotaoAcao('Diária / Bônus', '', () => {
+                abrirModalDiariaColaborador(m)
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Registrar pagamento', '', () => {
+                abrirModalPagamentoColaborador(m)
+            })
+        )
+        acoes.appendChild(
+            criarBotaoAcao('Editar / Histórico', '', () => {
                 abrirModalEditarMotoboy(m)
             })
         )
-        if (ativo && !m.is_default) {
+        if (ativo && ehEntrega && !m.is_default) {
             acoes.appendChild(
                 criarBotaoAcao('Definir como padrão', '', () => {
                     executarAcaoAdmin(
@@ -5116,7 +5513,7 @@ function renderizarMotoboys(lista) {
                 executarAcaoAdmin(
                     `/couriers/${m.id}/toggle`,
                     { method: 'PATCH', body: { is_active: !ativo } },
-                    `Motoboy "${m.name}" ${ativo ? 'pausado' : 'reativado'}.`,
+                    `Colaborador "${m.name}" ${ativo ? 'pausado' : 'reativado'}.`,
                     async () => {
                         await Promise.all([carregarMotoboys(), carregarPedidos()])
                     }
@@ -5128,7 +5525,7 @@ function renderizarMotoboys(lista) {
                 executarAcaoAdmin(
                     `/couriers/${m.id}`,
                     { method: 'DELETE' },
-                    `Motoboy #${m.id} removido. Histórico de pedidos preservado.`,
+                    `Colaborador #${m.id} removido. Histórico de pedidos preservado.`,
                     async () => {
                         await Promise.all([carregarMotoboys(), carregarPedidos(), carregarDashboard()])
                     }
@@ -5140,13 +5537,59 @@ function renderizarMotoboys(lista) {
     }
 }
 
+function mostrarErroFiltroColaboradores(texto) {
+    if (!MSG_ERRO_FILTRO_COLABORADORES) return
+    if (!texto) {
+        MSG_ERRO_FILTRO_COLABORADORES.textContent = ''
+        MSG_ERRO_FILTRO_COLABORADORES.hidden = true
+        return
+    }
+    MSG_ERRO_FILTRO_COLABORADORES.textContent = String(texto)
+    MSG_ERRO_FILTRO_COLABORADORES.hidden = false
+}
+
 async function carregarMotoboys() {
-    const res = await requisicaoApi('/couriers', { method: 'GET', comAuth: true })
+    const params = []
+    const periodo = FILTRO_PERIODO_COLABORADORES ? FILTRO_PERIODO_COLABORADORES.value : 'this_month'
+    const dtIni = FILTRO_DATA_INICIO_COLABORADORES ? FILTRO_DATA_INICIO_COLABORADORES.value.trim() : ''
+    const dtFim = FILTRO_DATA_FIM_COLABORADORES ? FILTRO_DATA_FIM_COLABORADORES.value.trim() : ''
+    const statusSel = FILTRO_STATUS_COLABORADORES ? FILTRO_STATUS_COLABORADORES.value : 'all'
+
+    if (dtIni && dtFim && dtIni > dtFim) {
+        mostrarErroFiltroColaboradores('A data inicial (De) não pode ser maior que a data final (Até).')
+        return
+    }
+    mostrarErroFiltroColaboradores('')
+
+    if (dtIni || dtFim) {
+        params.push('period=custom')
+        params.push(`start_date=${encodeURIComponent(dtIni || dtFim)}`)
+        params.push(`end_date=${encodeURIComponent(dtFim || dtIni)}`)
+    } else if (periodo === 'custom') {
+        mostrarErroFiltroColaboradores('Selecione ao menos uma data (De ou Até) para o período personalizado.')
+        return
+    } else if (periodo) {
+        params.push(`period=${encodeURIComponent(periodo)}`)
+    }
+    if (statusSel === 'active') {
+        params.push('active_only=true')
+    }
+
+    const sufixoQuery = params.length > 0 ? `?${params.join('&')}` : ''
+    const res = await requisicaoApi(`/couriers${sufixoQuery}`, { method: 'GET', comAuth: true })
     if (!res.ok) {
         return
     }
-    motoboysEmCache = extrairLista(res.dados)
-    renderizarMotoboys(motoboysEmCache)
+    const todos = extrairLista(res.dados)
+    motoboysEmCache = todos
+    atualizarOpcoesCargoColaboradores(todos)
+
+    const cargoFiltro = FILTRO_CARGO_COLABORADORES ? FILTRO_CARGO_COLABORADORES.value.trim() : ''
+    const listaFiltrada = cargoFiltro
+        ? todos.filter((c) => String(c.role_title || 'Motoboy').trim().toLowerCase() === cargoFiltro.toLowerCase())
+        : todos
+
+    renderizarMotoboys(listaFiltrada)
     preencherSelectMotoboyAdmin(
         SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN,
         SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN && SELECT_MOTOBOY_MODAL_PEDIDO_ADMIN.value
@@ -5158,6 +5601,33 @@ async function carregarMotoboys() {
     }
 }
 
+if (FILTRO_PERIODO_COLABORADORES) {
+    FILTRO_PERIODO_COLABORADORES.addEventListener('change', () => {
+        if (FILTRO_PERIODO_COLABORADORES.value !== 'custom') {
+            if (FILTRO_DATA_INICIO_COLABORADORES) FILTRO_DATA_INICIO_COLABORADORES.value = ''
+            if (FILTRO_DATA_FIM_COLABORADORES) FILTRO_DATA_FIM_COLABORADORES.value = ''
+            carregarMotoboys()
+        }
+    })
+}
+if (FILTRO_DATA_INICIO_COLABORADORES) {
+    FILTRO_DATA_INICIO_COLABORADORES.addEventListener('change', () => {
+        if (FILTRO_PERIODO_COLABORADORES) FILTRO_PERIODO_COLABORADORES.value = 'custom'
+        carregarMotoboys()
+    })
+}
+if (FILTRO_DATA_FIM_COLABORADORES) {
+    FILTRO_DATA_FIM_COLABORADORES.addEventListener('change', () => {
+        if (FILTRO_PERIODO_COLABORADORES) FILTRO_PERIODO_COLABORADORES.value = 'custom'
+        carregarMotoboys()
+    })
+}
+if (FILTRO_CARGO_COLABORADORES) {
+    FILTRO_CARGO_COLABORADORES.addEventListener('change', carregarMotoboys)
+}
+if (FILTRO_STATUS_COLABORADORES) {
+    FILTRO_STATUS_COLABORADORES.addEventListener('change', carregarMotoboys)
+}
 if (BTN_RECARREGAR_MOTOBOYS) {
     BTN_RECARREGAR_MOTOBOYS.addEventListener('click', carregarMotoboys)
 }
@@ -5171,11 +5641,19 @@ if (FORM_MOTOBOY) {
         evento.preventDefault()
         const nome = lerTexto(INPUT_MOTOBOY_NAME)
         if (!nome) {
-            mostrarMensagemAdmin('Informe o nome do motoboy.', 'erro')
+            mostrarMensagemAdmin('Informe o nome do colaborador.', 'erro')
+            return
+        }
+        const cargo = lerTexto(INPUT_MOTOBOY_ROLE) || 'Motoboy'
+        const diaria = converterValorMonetarioInput(lerTexto(INPUT_MOTOBOY_DAILY_RATE))
+        if (!Number.isFinite(diaria) || diaria < 0) {
+            mostrarMensagemAdmin('Informe um valor de diária válido (ex.: 100,00).', 'erro')
             return
         }
         const corpo = {
             name: nome,
+            role_title: cargo,
+            daily_rate: diaria,
             is_default: Boolean(CHECK_MOTOBOY_IS_DEFAULT && CHECK_MOTOBOY_IS_DEFAULT.checked),
         }
         adicionarSeDefinido(corpo, 'phone', lerTexto(INPUT_MOTOBOY_PHONE))
@@ -5184,7 +5662,7 @@ if (FORM_MOTOBOY) {
         await executarAcaoAdmin(
             '/couriers',
             { method: 'POST', body: corpo },
-            `Motoboy "${nome}" cadastrado com sucesso!`,
+            `Colaborador "${nome}" cadastrado com sucesso!`,
             async () => {
                 if (typeof FORM_MOTOBOY.reset === 'function') FORM_MOTOBOY.reset()
                 if (GAVETA_FORM_MOTOBOY) GAVETA_FORM_MOTOBOY.open = false
@@ -5204,16 +5682,24 @@ if (FORM_EDITAR_MOTOBOY) {
         mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MOTOBOY, '', null)
         const idEdicao = lerTexto(INPUT_EDIT_MOTOBOY_ID)
         if (!ehIdPositivo(idEdicao)) {
-            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MOTOBOY, 'Motoboy inválido para edição.', 'erro')
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MOTOBOY, 'Colaborador inválido para edição.', 'erro')
             return
         }
         const nome = lerTexto(INPUT_EDIT_MOTOBOY_NAME)
         if (!nome) {
-            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MOTOBOY, 'Informe o nome do motoboy.', 'erro')
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MOTOBOY, 'Informe o nome do colaborador.', 'erro')
+            return
+        }
+        const cargo = lerTexto(INPUT_EDIT_MOTOBOY_ROLE) || 'Motoboy'
+        const diaria = converterValorMonetarioInput(lerTexto(INPUT_EDIT_MOTOBOY_DAILY_RATE))
+        if (!Number.isFinite(diaria) || diaria < 0) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_EDITAR_MOTOBOY, 'Informe um valor de diária válido.', 'erro')
             return
         }
         const corpo = {
             name: nome,
+            role_title: cargo,
+            daily_rate: diaria,
             phone: lerTexto(INPUT_EDIT_MOTOBOY_PHONE) || null,
             notes: lerTexto(INPUT_EDIT_MOTOBOY_NOTES) || null,
             is_active: Boolean(CHECK_EDIT_MOTOBOY_IS_ACTIVE && CHECK_EDIT_MOTOBOY_IS_ACTIVE.checked),
@@ -5227,14 +5713,86 @@ if (FORM_EDITAR_MOTOBOY) {
         if (!res.ok) {
             mostrarMensagemElemento(
                 MENSAGEM_MODAL_EDITAR_MOTOBOY,
-                res.erro || 'Não foi possível atualizar o motoboy.',
+                res.erro || 'Não foi possível atualizar o colaborador.',
                 'erro'
             )
             return
         }
         fecharModalAdmin(MODAL_EDITAR_MOTOBOY)
-        mostrarMensagemAdmin(`Motoboy #${Number(idEdicao)} atualizado.`, 'sucesso')
+        mostrarMensagemAdmin(`Colaborador #${Number(idEdicao)} atualizado.`, 'sucesso')
         await Promise.all([carregarMotoboys(), carregarPedidos(), carregarDashboard()])
+    })
+}
+if (BTN_FECHAR_MODAL_DIARIA_COLAB) {
+    BTN_FECHAR_MODAL_DIARIA_COLAB.addEventListener('click', () => {
+        fecharModalAdmin(MODAL_DIARIA_COLABORADOR)
+    })
+}
+if (FORM_DIARIA_COLABORADOR) {
+    FORM_DIARIA_COLABORADOR.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        mostrarMensagemElemento(MENSAGEM_MODAL_DIARIA_COLAB, '', null)
+        const cid = lerTexto(INPUT_DIARIA_COLAB_ID)
+        if (!ehIdPositivo(cid)) return
+        const dataTrab = lerTexto(INPUT_DIARIA_COLAB_DATA) || obterDataHojeIsoBrt()
+        const valorDiaria = converterValorMonetarioInput(lerTexto(INPUT_DIARIA_COLAB_VALOR))
+        const valorBonus = converterValorMonetarioInput(lerTexto(INPUT_DIARIA_COLAB_BONUS))
+        if (!Number.isFinite(valorDiaria) || valorDiaria < 0 || !Number.isFinite(valorBonus) || valorBonus < 0) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_DIARIA_COLAB, 'Informe valores numéricos válidos para diária e bônus.', 'erro')
+            return
+        }
+        const res = await requisicaoApi(`/couriers/${Number(cid)}/work-logs`, {
+            method: 'POST',
+            body: {
+                work_date: dataTrab,
+                daily_rate: valorDiaria,
+                bonus_amount: valorBonus,
+                notes: lerTexto(INPUT_DIARIA_COLAB_OBS) || null,
+            },
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_DIARIA_COLAB, res.erro || 'Não foi possível registrar a diária.', 'erro')
+            return
+        }
+        fecharModalAdmin(MODAL_DIARIA_COLABORADOR)
+        mostrarMensagemAdmin('Diária registrada com sucesso.', 'sucesso')
+        await carregarMotoboys()
+    })
+}
+if (BTN_FECHAR_MODAL_PAGAMENTO_COLAB) {
+    BTN_FECHAR_MODAL_PAGAMENTO_COLAB.addEventListener('click', () => {
+        fecharModalAdmin(MODAL_PAGAMENTO_COLABORADOR)
+    })
+}
+if (FORM_PAGAMENTO_COLABORADOR) {
+    FORM_PAGAMENTO_COLABORADOR.addEventListener('submit', async (evento) => {
+        evento.preventDefault()
+        mostrarMensagemElemento(MENSAGEM_MODAL_PAGAMENTO_COLAB, '', null)
+        const cid = lerTexto(INPUT_PAGAMENTO_COLAB_ID)
+        if (!ehIdPositivo(cid)) return
+        const valorPago = converterValorMonetarioInput(lerTexto(INPUT_PAGAMENTO_COLAB_VALOR))
+        if (!Number.isFinite(valorPago) || valorPago <= 0) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_PAGAMENTO_COLAB, 'Informe um valor de pagamento maior que zero.', 'erro')
+            return
+        }
+        const res = await requisicaoApi(`/couriers/${Number(cid)}/payments`, {
+            method: 'POST',
+            body: {
+                payment_date: lerTexto(INPUT_PAGAMENTO_COLAB_DATA) || obterDataHojeIsoBrt(),
+                amount: valorPago,
+                payment_method: SELECT_PAGAMENTO_COLAB_METODO ? SELECT_PAGAMENTO_COLAB_METODO.value : 'Dinheiro',
+                notes: lerTexto(INPUT_PAGAMENTO_COLAB_OBS) || null,
+            },
+            comAuth: true,
+        })
+        if (!res.ok) {
+            mostrarMensagemElemento(MENSAGEM_MODAL_PAGAMENTO_COLAB, res.erro || 'Não foi possível registrar o pagamento.', 'erro')
+            return
+        }
+        fecharModalAdmin(MODAL_PAGAMENTO_COLABORADOR)
+        mostrarMensagemAdmin(`Pagamento de ${formatarMoeda(valorPago)} registrado. Saldo pendente atualizado.`, 'sucesso')
+        await carregarMotoboys()
     })
 }
 

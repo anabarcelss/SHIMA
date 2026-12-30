@@ -6019,7 +6019,8 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
                 { timeoutMs: 2500 }
             )
 
-            // 1) Sub-aba Bairros ativa por padrão, demais ocultas e anti-XSS garantido
+            // 1) Sub-aba Mais Pedidos ativa por padrão; alternar para Bairros valida conteúdo e anti-XSS
+            await adminPage.document.querySelector('#tabMktBairros').click()
             assert.equal(adminPage.document.querySelector('#painelMktBairros').hidden, false)
             assert.equal(adminPage.document.querySelector('#painelMktOcultos').hidden, true)
             assert.equal(adminPage.document.querySelector('#painelMktHorarios').hidden, true)
@@ -6089,6 +6090,125 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             assert.ok(emptyPage.document.querySelector('#dashboardMktBairros').textContent.length > 10)
         } finally {
             mockServer.state.marketingInsightsOverride = prevOverride
+            mockServer.state.requests.length = 0
+            mockServer.state.requests.push(...prevRequests)
+        }
+    })
+
+    it('REG-092: Combos Populares dentro do painel de Marketing, aba Colaboradores com cargo/diária/bônus/filtros, Tabela A Pagar (cenário gerente Guilherme) e delivery_only no PDV', async () => {
+        const cpfAdmin = gerarCpfValido(921)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG092',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999920092',
+            address: 'Vitória, ES',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const prevCouriers = mockServer.state.couriers.map((c) => ({ ...c }))
+        const prevLogs = (mockServer.state.courierWorkLogs || []).map((w) => ({ ...w }))
+        const prevPayments = (mockServer.state.courierPayments || []).map((p) => ({ ...p }))
+        const prevRequests = mockServer.state.requests.slice()
+
+        mockServer.state.couriers.length = 0
+        mockServer.state.courierWorkLogs = []
+        mockServer.state.courierPayments = []
+        mockServer.state.requests.length = 0
+
+        try {
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG092' }) },
+            })
+
+            await adminPage.waitFor(
+                () => adminPage.document.querySelector('#adminConteudo')?.hidden === false,
+                { timeoutMs: 2500 }
+            )
+
+            // 1) #dashboardCombosPopulares deve estar DENTRO de #secaoMarketingDashboard na 1ª sub-aba ativa (#painelMktPopulares)
+            const secaoMkt = adminPage.document.querySelector('#secaoMarketingDashboard')
+            const painelPop = adminPage.document.querySelector('#painelMktPopulares')
+            assert.ok(secaoMkt && painelPop, '#painelMktPopulares deve existir dentro de #secaoMarketingDashboard')
+            assert.equal(painelPop.hidden, false, 'Mais Pedidos deve ser a 1ª sub-aba ativa por padrão')
+            assert.ok(
+                painelPop.querySelector('#dashboardCombosPopulares'),
+                '#dashboardCombosPopulares deve morar dentro de #painelMktPopulares'
+            )
+            assert.ok(
+                painelPop.querySelector('#filtroCategoriaPopularesDashboard'),
+                '#filtroCategoriaPopularesDashboard deve morar dentro de #painelMktPopulares'
+            )
+
+            // 2) Aba #tabMotoboys agora se chama Colaboradores e traz filtros + tabela A Pagar
+            const tabColab = adminPage.document.querySelector('#tabMotoboys')
+            assert.ok(tabColab.textContent.includes('Colaboradores'))
+            await tabColab.click()
+            assert.equal(adminPage.document.querySelector('#aba_motoboys').hidden, false)
+            assert.ok(adminPage.document.querySelector('#filtroPeriodoColaboradores'))
+            assert.ok(adminPage.document.querySelector('#filtroCargoColaboradores'))
+            assert.ok(adminPage.document.querySelector('#tabelaAPagarColaboradores'))
+
+            // 3) Cadastrar Gerente Guilherme (diária R$ 100,00) com payload XSS na observação
+            const xssObs = 'Acerto <img src=x onerror="window.pwn92=1"> domingo'
+            adminPage.document.querySelector('#motoboyName').value = 'Guilherme'
+            adminPage.document.querySelector('#motoboyRole').value = 'Gerente'
+            adminPage.document.querySelector('#motoboyDailyRate').value = '100,00'
+            adminPage.document.querySelector('#motoboyNotes').value = xssObs
+            await adminPage.document.querySelector('#formMotoboy').dispatchEvent({ type: 'submit' }, adminPage.document)
+
+            await adminPage.waitFor(
+                () => adminPage.document.querySelector('#listaMotoboys').textContent.includes('Guilherme'),
+                { timeoutMs: 2500 }
+            )
+            assert.equal(adminPage.document.querySelector('#listaMotoboys')._innerHTMLWrites, 0)
+            assert.equal(adminPage.context.window.pwn92, undefined)
+
+            // 4) Marcar presença hoje (+R$ 100,00) e verificar Tabela A Pagar (Pendente R$ 100,00 / Pago R$ 0,00)
+            const btnPresenca = adminPage.document.querySelector('#listaMotoboys .btn-presenca-hoje')
+            assert.ok(btnPresenca, 'Botão Marcar presença hoje deve existir')
+            await btnPresenca.click()
+
+            await adminPage.waitFor(
+                () => adminPage.document.querySelector('#tabelaAPagarColaboradores').textContent.includes('100,00'),
+                { timeoutMs: 2500 }
+            )
+            const tabelaAPagar = adminPage.document.querySelector('#tabelaAPagarColaboradores')
+            assert.equal(tabelaAPagar._innerHTMLWrites, 0)
+            assert.ok(tabelaAPagar.textContent.includes('Guilherme'))
+            assert.ok(tabelaAPagar.textContent.includes('100,00'))
+
+            // 5) Registrar pagamento parcial de R$ 40,00 -> Pendente cai para R$ 60,00 e Pago sobe para R$ 40,00
+            const btnPagar = tabelaAPagar.querySelector('.btn-registrar-pagamento')
+            assert.ok(btnPagar, 'Tabela A Pagar deve ter botão Registrar pagamento')
+            await btnPagar.click()
+            assert.equal(adminPage.document.querySelector('#modalPagamentoColaborador').open, true)
+            adminPage.document.querySelector('#inputPagamentoColabValor').value = '40,00'
+            adminPage.document.querySelector('#inputPagamentoColabObs').value = 'Vale parcial'
+            await adminPage.document.querySelector('#formPagamentoColaborador').dispatchEvent({ type: 'submit' }, adminPage.document)
+
+            await adminPage.waitFor(
+                () =>
+                    adminPage.document.querySelector('#tabelaAPagarColaboradores').textContent.includes('40,00') &&
+                    adminPage.document.querySelector('#tabelaAPagarColaboradores').textContent.includes('60,00'),
+                { timeoutMs: 2500 }
+            )
+
+            // 6) PDV deve consultar /couriers?active_only=true&delivery_only=true (filtrando apenas entregadores)
+            const pdvJs = fs.readFileSync(path.join(ROOT_DIR, 'js/pdv.js'), 'utf8')
+            assert.ok(
+                pdvJs.includes('delivery_only=true'),
+                'js/pdv.js deve passar delivery_only=true ao listar entregadores no PDV'
+            )
+        } finally {
+            mockServer.state.couriers.length = 0
+            mockServer.state.couriers.push(...prevCouriers)
+            mockServer.state.courierWorkLogs = prevLogs
+            mockServer.state.courierPayments = prevPayments
             mockServer.state.requests.length = 0
             mockServer.state.requests.push(...prevRequests)
         }

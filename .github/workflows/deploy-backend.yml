@@ -187,6 +187,12 @@ jobs:
           set -euo pipefail
           CLEAN_HOST="$(printf '%s' "${VPS_HOST}" | tr -d '\r' | xargs)"
           CLEAN_USER="$(printf '%s' "${VPS_USER}" | tr -d '\r' | xargs)"
+          # Runners GitHub-hosted (Azure) não têm rota IPv6 pública; força IPv4 (-4) salvo quando VPS_HOST for IPv6 literal
+          if [[ "${CLEAN_HOST}" == *:* ]]; then
+            SSH_ADDR_FAMILY="-6"
+          else
+            SSH_ADDR_FAMILY="-4"
+          fi
           DEPLOY_LOG="$(mktemp)"
           trap 'rm -f "${DEPLOY_LOG}"' EXIT
           SSH_ATTEMPT=1
@@ -195,7 +201,7 @@ jobs:
           while [ "${SSH_ATTEMPT}" -le "${SSH_MAX_ATTEMPTS}" ]; do
             : > "${DEPLOY_LOG}"
             set +e
-            ssh -p "${EFFECTIVE_PORT}" \
+            ssh ${SSH_ADDR_FAMILY} -p "${EFFECTIVE_PORT}" \
               -i ~/.ssh/id_ed25519 \
               -o BatchMode=yes \
               -o StrictHostKeyChecking=yes \
@@ -215,6 +221,9 @@ jobs:
               SSH_ATTEMPT=$((SSH_ATTEMPT + 1))
               sleep 10
               continue
+            fi
+            if [ "${SSH_EXIT}" -eq 255 ]; then
+              echo "Diagnóstico SSH (255): conexão falhou após ${SSH_MAX_ATTEMPTS} tentativas na porta ${EFFECTIVE_PORT} (${SSH_ADDR_FAMILY}). Verifique na VPS/provedor se VPS_HOST está atualizado e se ufw/fail2ban/firewall não está bloqueando a porta ${EFFECTIVE_PORT} para IPs do GitHub Actions." >&2
             fi
             exit "${SSH_EXIT}"
           done

@@ -12489,4 +12489,196 @@ describe('Suíte de Não-Regressão — Estado Atual e Bugs Corrigidos', () => {
             }
         }
     });
+
+    it('REG-100: Colaboradores (cargo, diária, dias trabalhados, bônus, taxas, tabela A Pagar/pagamentos e filtro delivery_only) ponta a ponta no MySQL', async () => {
+        const { generateToken } = require('../src/middlewares/jwToken.js');
+        const suffix = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+        const hashedPassword = await EncryptPassword('Teste@1234');
+        const createdCourierIds = [];
+        const createdOrderIds = [];
+        const createdCustomerIds = [];
+
+        const admin = await dataSource.Customer.create({
+            name: `Admin REG100 ${suffix}`,
+            cpf: buildValidCpf(1001),
+            phone: `2799${String(Math.floor(1000000 + Math.random() * 8999999))}`,
+            password: hashedPassword,
+            address: 'Vitória - ES',
+            role: 'admin',
+        });
+        createdCustomerIds.push(admin.id);
+
+        const user = await dataSource.Customer.create({
+            name: `User REG100 ${suffix}`,
+            cpf: buildValidCpf(1002),
+            phone: `2798${String(Math.floor(1000000 + Math.random() * 8999999))}`,
+            password: hashedPassword,
+            address: 'Vitória - ES',
+            role: 'user',
+        });
+        createdCustomerIds.push(user.id);
+
+        const adminJwt = await generateToken({ id: admin.id, cpf: admin.cpf, role: 'admin' });
+        const userJwt = await generateToken({ id: user.id, cpf: user.cpf, role: 'user' });
+        const menuItem = await dataSource.Menu_item.findOne({ order: [['id', 'ASC']] });
+        assert.ok(menuItem, 'Deve existir item do cardápio');
+
+        try {
+            await withEphemeralServer(async (url) => {
+                // 1) Criar gerente Guilherme (diária R$ 100) e motoboy Carlos (diária R$ 80)
+                const gRes = await fetch(`${url}/couriers/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ name: `Guilherme ${suffix}`, role_title: 'Gerente', daily_rate: 100 }),
+                });
+                assert.equal(gRes.status, 201);
+                const guilherme = await gRes.json();
+                createdCourierIds.push(guilherme.id);
+                assert.equal(guilherme.role_title, 'Gerente');
+                assert.equal(Number(guilherme.daily_rate), 100);
+
+                const mRes = await fetch(`${url}/couriers/`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ name: `Carlos Moto ${suffix}`, role_title: 'Motoboy', daily_rate: 80 }),
+                });
+                assert.equal(mRes.status, 201);
+                const carlos = await mRes.json();
+                createdCourierIds.push(carlos.id);
+
+                // 2) RBAC em work-logs e payments
+                assert.equal((await fetch(`${url}/couriers/${guilherme.id}/work-logs`, { method: 'POST' })).status, 401);
+                assert.equal(
+                    (
+                        await fetch(`${url}/couriers/${guilherme.id}/work-logs`, {
+                            method: 'POST',
+                            headers: { 'content-type': 'application/json', authorization: `Bearer ${userJwt}` },
+                            body: JSON.stringify({ work_date: '2026-12-28' }),
+                        })
+                    ).status,
+                    403
+                );
+
+                // 3) Registrar 2 dias trabalhados do Guilherme (dia 1 + bônus R$ 20, dia 2 padrão R$ 100)
+                const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+                const yestIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(
+                    new Date(Date.now() - 86400000)
+                );
+
+                const log1Res = await fetch(`${url}/couriers/${guilherme.id}/work-logs`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ work_date: yestIso, bonus_amount: 20, notes: 'Movimento alto' }),
+                });
+                assert.equal(log1Res.status, 201);
+                const log1 = await log1Res.json();
+                assert.equal(Number(log1.daily_rate), 100);
+                assert.equal(Number(log1.bonus_amount), 20);
+
+                // Duplicar mesma data -> 409 Conflict
+                const dupRes = await fetch(`${url}/couriers/${guilherme.id}/work-logs`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ work_date: yestIso }),
+                });
+                assert.equal(dupRes.status, 409);
+
+                const log2Res = await fetch(`${url}/couriers/${guilherme.id}/work-logs`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ work_date: todayIso }),
+                });
+                assert.equal(log2Res.status, 201);
+
+                // 4) Registrar pagamento parcial de R$ 100 -> pendente cai de R$ 220 para R$ 120
+                const pay1Res = await fetch(`${url}/couriers/${guilherme.id}/payments`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ amount: 100, payment_date: todayIso, payment_method: 'Dinheiro', notes: 'Vale' }),
+                });
+                assert.equal(pay1Res.status, 201);
+                const pay1 = await pay1Res.json();
+
+                // Entrega confirmada do Carlos (+R$ 14 taxa) + 1 diária (R$ 80) = R$ 94
+                const ord = await dataSource.Order.create({
+                    customer_id: user.id,
+                    courier_id: carlos.id,
+                    order_date: new Date(),
+                    order_items_id: menuItem.id,
+                    total_amount: 84,
+                    delivery_fee: 14,
+                    order_type: 'delivery',
+                    origin: 'site',
+                    status: 'Entregue',
+                    payment_method: 'Pix',
+                    paid: true,
+                });
+                createdOrderIds.push(ord.id);
+
+                const carlosLogRes = await fetch(`${url}/couriers/${carlos.id}/work-logs`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+                    body: JSON.stringify({ work_date: todayIso }),
+                });
+                assert.equal(carlosLogRes.status, 201);
+
+                // 5) GET /couriers/?period=30d valida saldos de Guilherme e Carlos
+                const listRes = await fetch(`${url}/couriers/?period=30d`, {
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(listRes.status, 200);
+                const list = await listRes.json();
+                const gRow = list.find((c) => Number(c.id) === guilherme.id);
+                const cRow = list.find((c) => Number(c.id) === carlos.id);
+
+                assert.ok(gRow && cRow);
+                assert.equal(gRow.period_summary.worked_days, 2);
+                assert.equal(gRow.period_summary.daily_total, 200);
+                assert.equal(gRow.period_summary.bonus_total, 20);
+                assert.equal(gRow.period_summary.total_earnings, 220);
+                assert.equal(gRow.payable_summary.total_earned, 220);
+                assert.equal(gRow.payable_summary.paid_amount, 100);
+                assert.equal(gRow.payable_summary.pending_amount, 120);
+
+                assert.equal(cRow.period_summary.daily_total, 80);
+                assert.equal(cRow.period_summary.delivery_fees_total, 14);
+                assert.equal(cRow.period_summary.total_earnings, 94);
+                assert.equal(cRow.payable_summary.pending_amount, 94);
+
+                // 6) delivery_only=true retorna Carlos (Motoboy) mas NÃO Guilherme (Gerente)
+                const delivOnly = await (
+                    await fetch(`${url}/couriers/?active_only=true&delivery_only=true`, {
+                        headers: { authorization: `Bearer ${adminJwt}` },
+                    })
+                ).json();
+                assert.equal(delivOnly.some((c) => Number(c.id) === carlos.id), true);
+                assert.equal(delivOnly.some((c) => Number(c.id) === guilherme.id), false);
+
+                // 7) Exclusão do pagamento devolve o saldo pendente para R$ 220
+                const delPay = await fetch(`${url}/couriers/${guilherme.id}/payments/${pay1.id}`, {
+                    method: 'DELETE',
+                    headers: { authorization: `Bearer ${adminJwt}` },
+                });
+                assert.equal(delPay.status, 200);
+
+                const detailAfter = await (
+                    await fetch(`${url}/couriers/${guilherme.id}?period=30d`, {
+                        headers: { authorization: `Bearer ${adminJwt}` },
+                    })
+                ).json();
+                assert.equal(detailAfter.payable_summary.paid_amount, 0);
+                assert.equal(detailAfter.payable_summary.pending_amount, 220);
+            });
+        } finally {
+            if (createdOrderIds.length > 0) {
+                await dataSource.Order.destroy({ where: { id: createdOrderIds } }).catch(() => {});
+            }
+            if (createdCourierIds.length > 0) {
+                await dataSource.Courier.destroy({ where: { id: createdCourierIds } }).catch(() => {});
+            }
+            if (createdCustomerIds.length > 0) {
+                await dataSource.Customer.destroy({ where: { id: createdCustomerIds } }).catch(() => {});
+            }
+        }
+    });
 });

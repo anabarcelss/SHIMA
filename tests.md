@@ -459,6 +459,22 @@ Descritos em linguagem natural com seus **inputs** e **retornos esperados**:
   - **`REG-099` (Integração Ponta a Ponta HTTP + MySQL em `tests/regression.test.js`):**
     - *O que entra no teste:* cria registros reais no MySQL (admin, cliente VIP com endereço em Jardim Camburi, cliente recorrente sem pedir há 32 dias, conta silenciosa PDV, pedido com `unit_items` e `order_addons`) e chama `GET /pedidos/dashboard?period=30d&churn_days=25` sem token, com token de cliente comum, com `churn_days=3` e com token de administrador.
     - *O que deve retornar:* `401` sem token, `403` para cliente comum, `400` para `churn_days=3` e `200` para o admin com todos os indicadores legados intactos somados ao bloco `marketing_insights` completo e livre de `cpf`/`password`.
+  - **`MKT-06` e `CICD-13` (Blindagem do CI/CD — Anti-travamento de pool MySQL e Hardening SSH IPv4):**
+    - *O que entra no teste:* `MKT-06` simula `Order.findAll` mockado com `Delivery_fee.findAll` original do Sequelize (reproduzindo `REG-093` no CI); `CICD-13` audita `.github/workflows/deploy-backend.yml`.
+    - *O que deve retornar:* `loadDeliveryFees()` retorna `[]` sem disparar consulta real no banco (impedindo abertura de pool MySQL em suítes offline); o workflow força `-4` (IPv4) quando o host não for IPv6 literal, aplica 3 tentativas em falha `255` (`ConnectTimeout=30`, `ServerAliveInterval=15`) e exibe diagnóstico útil de firewall/`ufw`/`fail2ban`.
+- **Colaboradores — Cargo, Diárias, Bônus, Taxas e Tabela "A Pagar" (`COLAB-01` a `COLAB-04` em `tests/collaborators.test.js` e `REG-100` em `tests/regression.test.js` — executável offline via `npm run test:collaborators`):**
+  - **`COLAB-01` (Validação de Cadastro, Diárias, Pagamentos e Filtros):**
+    - *O que entra no teste:* criação/edição com `role_title` e `daily_rate` (inclusive com vírgula decimal `'100,00'`), diária/bônus negativos, datas inválidas, pagamentos `<= 0` e filtros `period`/`start_date`/`end_date`/`delivery_only`/`role_title`.
+    - *O que deve retornar:* entradas válidas são normalizadas (`role_title` padrão `'Motoboy'`, `daily_rate` `>= 0`); entradas inválidas retornam `400`.
+  - **`COLAB-02` e `COLAB-03` (Cálculo de Ganhos, Snapshot de Diária, Duplicidade `409`, `delivery_only` e Migration Idempotente):**
+    - *O que entra no teste:* Motoboy e Sushiman com dias trabalhados, bônus, entregas confirmadas e canceladas, reajuste de diária no cadastro após dias já registrados, tentativa de duplicar data no mesmo colaborador e dupla execução da migration `20261230180000-add-collaborator-fields-work-logs-and-payments.js`.
+    - *O que deve retornar:* `period_summary` soma exatamente `Diárias + Taxas de Entrega confirmadas + Bônus` preservando o valor histórico das diárias passadas; data duplicada falha com `409`; `isDeliveryRole` separa cargos de entrega (`Motoboy`/`Entregador`) dos demais cargos; a migration é 100% idempotente.
+  - **`COLAB-04` (Tabela "A Pagar" — Cenário do Gerente Guilherme R$ 100/dia):**
+    - *O que entra no teste:* Guilherme (`Gerente`, diária `R$ 100,00`) trabalha 4 dias com `R$ 20,00` de bônus sem pegar pagamento (`R$ 420,00`), pega um vale parcial de `R$ 100,00`, trabalha mais 3 dias até domingo (`+R$ 300,00`) e recebe o acerto final de `R$ 620,00`.
+    - *O que deve retornar:* o saldo pendente (`payable_summary.pending_amount`) acompanha exatamente `R$ 420,00` → `R$ 320,00` (`paid_amount: 100`) → `R$ 0,00` (`paid_amount: 720`).
+  - **`REG-100` (Integração Ponta a Ponta HTTP + MySQL em `tests/regression.test.js`):**
+    - *O que entra no teste:* cria gerente Guilherme e motoboy Carlos em `POST /couriers/`, registra presenças e bônus em `POST /couriers/:id/work-logs` (incluindo tentativa duplicada), lança pagamento parcial em `POST /couriers/:id/payments`, consulta `GET /couriers/?period=30d` e `?active_only=true&delivery_only=true`, e estorna o pagamento via `DELETE`.
+    - *O que deve retornar:* `401`/`403` sem admin, `409` em data duplicada, saldos pendentes/pagos e totais exatos no MySQL, `delivery_only=true` retornando apenas o Motoboy e estorno restaurando o valor pendente imediatamente.
 
 ---
 

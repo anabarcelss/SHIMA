@@ -1,8 +1,11 @@
 const { Op } = require('sequelize');
 const Services = require('./Services.js');
+const CollaboratorWorkLogServices = require('./CollaboratorWorkLogServices.js');
 const NotFound = require('../errors/NotFound.js');
 const RequisicaoIncorreta = require('../errors/RequisicaoIncorreta.js');
 const dataSource = require('../models');
+
+const defaultCollaboratorWorkLogServices = new CollaboratorWorkLogServices();
 
 function roundMoney(value) {
     return Number((Number(value) || 0).toFixed(2));
@@ -15,14 +18,25 @@ function isUnmockedModelUnderFakeTx(model, method, transaction) {
 }
 
 class CourierServices extends Services {
-    constructor() {
+    constructor(options = {}) {
         super('Courier', {
-            createFields: ['name', 'phone', 'notes', 'is_active', 'is_default'],
-            updateFields: ['name', 'phone', 'notes', 'is_active', 'is_default'],
+            createFields: ['name', 'role_title', 'daily_rate', 'phone', 'notes', 'is_active', 'is_default'],
+            updateFields: ['name', 'role_title', 'daily_rate', 'phone', 'notes', 'is_active', 'is_default'],
         });
+        this.collaboratorWorkLogServices =
+            options.collaboratorWorkLogServices || defaultCollaboratorWorkLogServices;
     }
 
-    async listCouriers({ activeOnly = false } = {}) {
+    async listCouriers({
+        activeOnly = false,
+        deliveryOnly = false,
+        roleTitle = null,
+        period = 'all',
+        date = null,
+        start_date = null,
+        end_date = null,
+        now = new Date(),
+    } = {}) {
         const where = {};
         if (activeOnly === true) {
             where.is_active = true;
@@ -36,10 +50,31 @@ class CourierServices extends Services {
                 ['id', 'ASC'],
             ],
         });
-        return rows.map((row) => (typeof row.toJSON === 'function' ? row.toJSON() : row));
+        let list = rows.map((row) => (typeof row.toJSON === 'function' ? row.toJSON() : row));
+
+        if (deliveryOnly === true) {
+            list = list.filter((c) => CollaboratorWorkLogServices.isDeliveryRole(c.role_title));
+        }
+        if (roleTitle) {
+            const targetRole = String(roleTitle).trim().toLowerCase();
+            list = list.filter((c) => String(c.role_title || 'Motoboy').trim().toLowerCase() === targetRole);
+        }
+
+        const ids = list.map((c) => Number(c.id)).filter((id) => Number.isInteger(id) && id > 0);
+        const { workLogs, payments, orders } =
+            await this.collaboratorWorkLogServices.loadDataForCollaborators(ids);
+
+        return this.collaboratorWorkLogServices.enrichCollaboratorsWithEarnings({
+            collaborators: list,
+            workLogs,
+            payments,
+            orders,
+            filters: { period, date, start_date, end_date },
+            now,
+        });
     }
 
-    async getCourierWithDeliveries(id, { limit = 50 } = {}) {
+    async getCourierWithDeliveries(id, { limit = 50, period = 'all', date = null, start_date = null, end_date = null } = {}) {
         const record = await dataSource.Courier.findByPk(id);
         if (!record) {
             throw new NotFound('Motoboy não encontrado');
@@ -108,9 +143,22 @@ class CourierServices extends Services {
             };
         });
 
+        const plainRecord = typeof record.toJSON === 'function' ? record.toJSON() : record;
+        const { workLogs, payments, orders: earningOrders } =
+            await this.collaboratorWorkLogServices.loadDataForCollaborators([Number(record.id)]);
+        const [enriched] = this.collaboratorWorkLogServices.enrichCollaboratorsWithEarnings({
+            collaborators: [plainRecord],
+            workLogs,
+            payments,
+            orders: earningOrders,
+            filters: { period, date, start_date, end_date },
+        });
+
         return {
-            ...(typeof record.toJSON === 'function' ? record.toJSON() : record),
+            ...enriched,
             deliveries,
+            work_logs: workLogs.map((w) => (typeof w.toJSON === 'function' ? w.toJSON() : w)),
+            payments: payments.map((p) => (typeof p.toJSON === 'function' ? p.toJSON() : p)),
         };
     }
 
@@ -149,6 +197,8 @@ class CourierServices extends Services {
             const created = await dataSource.Courier.create(
                 {
                     name: payload.name,
+                    role_title: payload.role_title || 'Motoboy',
+                    daily_rate: roundMoney(payload.daily_rate || 0),
                     phone: payload.phone || null,
                     notes: payload.notes || null,
                     is_active: isActive,
@@ -194,6 +244,12 @@ class CourierServices extends Services {
             };
             if (payload.name !== undefined) {
                 updateFields.name = payload.name;
+            }
+            if (payload.role_title !== undefined) {
+                updateFields.role_title = payload.role_title || 'Motoboy';
+            }
+            if (payload.daily_rate !== undefined) {
+                updateFields.daily_rate = roundMoney(payload.daily_rate);
             }
             if (payload.phone !== undefined) {
                 updateFields.phone = payload.phone || null;

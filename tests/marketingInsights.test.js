@@ -1,6 +1,6 @@
 'use strict';
 
-const { describe, it } = require('node:test');
+const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
 
 const MarketingInsightsServices = require('../src/services/MarketingInsightsServices.js');
@@ -650,6 +650,38 @@ describe('MarketingInsightsServices — Inteligência de Marketing & CRM (Offlin
             dataSource.Order.findAll = origOrderFindAll;
             dataSource.Cash_movement.findAll = origCashMovFindAll;
             dataSource.Delivery_fee.findAll = origDeliveryFeeFindAll;
+        }
+    });
+
+    it('MKT-06: loadDeliveryFees não dispara consulta real no Sequelize quando Order.findAll está mockado (evita abertura de pool MySQL em suítes offline como REG-093)', async () => {
+        let realDbCalled = false;
+        const fakeSeqModelFindAll = async () => {
+            realDbCalled = true;
+            return [];
+        };
+
+        const fakeModels = {
+            Sequelize: { Model: { findAll: fakeSeqModelFindAll } },
+            Order: { findAll: async () => [] }, // mockado (diferente de Sequelize.Model.findAll)
+            Delivery_fee: { findAll: fakeSeqModelFindAll }, // original do Sequelize (não mockado)
+            City: {},
+        };
+
+        const service = new MarketingInsightsServices({ models: fakeModels });
+        const fees = await service.loadDeliveryFees();
+
+        assert.deepEqual(fees, []);
+        assert.equal(realDbCalled, false, 'loadDeliveryFees não deve abrir pool real no MySQL quando Order.findAll está mockado');
+
+        // Fallback estático oficial continua resolvendo regionais de Vitória
+        const { now, periodOrders, allOrders } = buildFixtureDataset();
+        const insights = service.computeInsights({ allOrders, periodOrders, deliveryFees: fees, now });
+        assert.equal(insights.neighborhoods[0].region, 'VIII - Jardim Camburi');
+    });
+
+    after(async () => {
+        if (dataSource && dataSource.sequelize && typeof dataSource.sequelize.close === 'function') {
+            await dataSource.sequelize.close().catch(() => {});
         }
     });
 });

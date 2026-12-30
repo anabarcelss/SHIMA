@@ -4813,17 +4813,115 @@ function validateMenuItemUnitsInput(req, res, next) {
     return next();
 }
 
-// Valida filtro opcional ?active_only=true|false em GET /couriers/
+// Valida filtros opcionais em GET /couriers/ (active_only, delivery_only, role_title, period, date, start_date, end_date)
 function validateCourierQuery(req, res, next) {
     const query = req.query || {};
-    const activeRes = resolveAliasedOptionalBoolean(query, ['active_only'], 'active_only');
+    const activeRes = resolveAliasedOptionalBoolean(query, ['active_only', 'active'], 'active_only');
     if (activeRes.error) {
         return next(new RequisicaoIncorreta(activeRes.error));
     }
+    const deliveryRes = resolveAliasedOptionalBoolean(query, ['delivery_only'], 'delivery_only');
+    if (deliveryRes.error) {
+        return next(new RequisicaoIncorreta(deliveryRes.error));
+    }
+
+    let roleTitle = null;
+    if (query.role_title !== undefined && String(query.role_title).trim() !== '') {
+        if (typeof query.role_title !== 'string') {
+            return next(new RequisicaoIncorreta('Parâmetro role_title inválido'));
+        }
+        const cleanRole = sanitizeText(query.role_title);
+        if (cleanRole.length > 60) {
+            return next(new RequisicaoIncorreta('Cargo inválido: máximo de 60 caracteres'));
+        }
+        roleTitle = cleanRole || null;
+    }
+
+    let period = 'all';
+    if (query.period !== undefined && String(query.period).trim() !== '') {
+        if (typeof query.period !== 'string') {
+            return next(new RequisicaoIncorreta('Parâmetro period inválido'));
+        }
+        const normPeriod = sanitizeText(query.period).toLowerCase();
+        if (!ALLOWED_DASHBOARD_PERIODS.includes(normPeriod)) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Parâmetro period inválido. Opções permitidas: ${ALLOWED_DASHBOARD_PERIODS.join(', ')}`
+                )
+            );
+        }
+        period = normPeriod;
+    }
+
+    let date = null;
+    if (query.date !== undefined && String(query.date).trim() !== '') {
+        const cleanDate = sanitizeText(String(query.date));
+        if (!isValidCalendarDateString(cleanDate)) {
+            return next(new RequisicaoIncorreta('Parâmetro date inválido: use o formato YYYY-MM-DD'));
+        }
+        date = cleanDate;
+    }
+
+    let startDate = null;
+    if (query.start_date !== undefined && String(query.start_date).trim() !== '') {
+        const cleanStart = sanitizeText(String(query.start_date));
+        if (!isValidCalendarDateString(cleanStart)) {
+            return next(new RequisicaoIncorreta('Parâmetro start_date inválido: use o formato YYYY-MM-DD'));
+        }
+        startDate = cleanStart;
+    }
+
+    let endDate = null;
+    if (query.end_date !== undefined && String(query.end_date).trim() !== '') {
+        const cleanEnd = sanitizeText(String(query.end_date));
+        if (!isValidCalendarDateString(cleanEnd)) {
+            return next(new RequisicaoIncorreta('Parâmetro end_date inválido: use o formato YYYY-MM-DD'));
+        }
+        endDate = cleanEnd;
+    }
+
+    if (startDate && endDate && startDate > endDate) {
+        return next(new RequisicaoIncorreta('Data inicial não pode ser maior que a data final'));
+    }
+    if (startDate && !endDate) endDate = startDate;
+    if (!startDate && endDate) startDate = endDate;
+
     req.courierFilters = {
         activeOnly: activeRes.present ? activeRes.value === true : false,
+        deliveryOnly: deliveryRes.present ? deliveryRes.value === true : false,
+        roleTitle,
+        period,
+        date,
+        start_date: startDate,
+        end_date: endDate,
     };
     return next();
+}
+
+function parseNonNegativeMoneyField(rawVal, fieldLabel, { max = 100000 } = {}) {
+    if (rawVal === '' || rawVal === null || rawVal === undefined) {
+        return { value: 0 };
+    }
+    let normalized = rawVal;
+    if (typeof normalized === 'string') {
+        normalized = normalized.trim().replace(/^R\$\s*/i, '').replace(/\./g, '').replace(',', '.');
+        if (normalized === '') return { value: 0 };
+    }
+    const num = Number(normalized);
+    if (!Number.isFinite(num) || num < 0 || num > max) {
+        return { error: `${fieldLabel} inválido: informe um valor numérico entre 0 e ${max}` };
+    }
+    return { value: Number(num.toFixed(2)) };
+}
+
+function validatePositiveIntParam(paramName) {
+    return (req, res, next) => {
+        const raw = req.params && req.params[paramName];
+        if (!raw || !/^\d+$/.test(String(raw)) || Number(raw) <= 0) {
+            return next(new RequisicaoIncorreta(`Parâmetro ${paramName} inválido`));
+        }
+        return next();
+    };
 }
 
 function extractValidatedCourierFields(rawBody, { requireName = false } = {}) {
@@ -4832,13 +4930,37 @@ function extractValidatedCourierFields(rawBody, { requireName = false } = {}) {
 
     if (raw.name !== undefined) {
         if (typeof raw.name !== 'string') {
-            return { error: 'Formato inválido para o nome do motoboy' };
+            return { error: 'Formato inválido para o nome do colaborador' };
         }
         const cleanName = sanitizeText(raw.name);
         if (cleanName.length < 2 || cleanName.length > 100) {
-            return { error: 'Nome do motoboy inválido: informe entre 2 e 100 caracteres' };
+            return { error: 'Nome do colaborador inválido: informe entre 2 e 100 caracteres' };
         }
         cleaned.name = cleanName;
+    }
+
+    if (raw.role_title !== undefined) {
+        if (raw.role_title === null || raw.role_title === '') {
+            cleaned.role_title = 'Motoboy';
+        } else if (typeof raw.role_title !== 'string') {
+            return { error: 'Formato inválido para cargo do colaborador' };
+        } else {
+            const cleanRole = sanitizeText(raw.role_title);
+            if (cleanRole.length < 2 || cleanRole.length > 60) {
+                return { error: 'Cargo do colaborador inválido: informe entre 2 e 60 caracteres' };
+            }
+            cleaned.role_title = cleanRole;
+        }
+    } else if (requireName) {
+        cleaned.role_title = 'Motoboy';
+    }
+
+    if (raw.daily_rate !== undefined) {
+        const parsedRate = parseNonNegativeMoneyField(raw.daily_rate, 'Valor da diária');
+        if (parsedRate.error) return { error: parsedRate.error };
+        cleaned.daily_rate = parsedRate.value;
+    } else if (requireName) {
+        cleaned.daily_rate = 0;
     }
 
     if (raw.phone !== undefined) {
@@ -4950,6 +5072,154 @@ function validateSetDefaultCourierInput(req, res, next) {
     return next();
 }
 
+const ALLOWED_COLLABORATOR_PAYMENT_METHODS = ['Dinheiro', 'Pix', 'Transferência', 'Cartão', 'Outro'];
+
+function validateCreateWorkLogInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Dados inválidos para registro de diária'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    const cleaned = {};
+
+    if (raw.work_date !== undefined && raw.work_date !== null && String(raw.work_date).trim() !== '') {
+        const cleanDate = sanitizeText(String(raw.work_date));
+        if (!isValidCalendarDateString(cleanDate)) {
+            return next(new RequisicaoIncorreta('Data do dia trabalhado inválida: use o formato YYYY-MM-DD'));
+        }
+        cleaned.work_date = cleanDate;
+    }
+
+    if (raw.daily_rate !== undefined && raw.daily_rate !== null && raw.daily_rate !== '') {
+        const parsedRate = parseNonNegativeMoneyField(raw.daily_rate, 'Valor da diária');
+        if (parsedRate.error) return next(new RequisicaoIncorreta(parsedRate.error));
+        cleaned.daily_rate = parsedRate.value;
+    }
+
+    if (raw.bonus_amount !== undefined && raw.bonus_amount !== null && raw.bonus_amount !== '') {
+        const parsedBonus = parseNonNegativeMoneyField(raw.bonus_amount, 'Valor do bônus');
+        if (parsedBonus.error) return next(new RequisicaoIncorreta(parsedBonus.error));
+        cleaned.bonus_amount = parsedBonus.value;
+    } else {
+        cleaned.bonus_amount = 0;
+    }
+
+    if (raw.notes !== undefined && raw.notes !== null && raw.notes !== '') {
+        if (typeof raw.notes !== 'string') {
+            return next(new RequisicaoIncorreta('Observação inválida'));
+        }
+        const cleanNotes = sanitizeText(raw.notes);
+        if (cleanNotes.length > 255) {
+            return next(new RequisicaoIncorreta('Observação inválida: máximo de 255 caracteres'));
+        }
+        cleaned.notes = cleanNotes || null;
+    } else {
+        cleaned.notes = null;
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
+function validateUpdateWorkLogInput(req, res, next) {
+    if (!isPlainObject(req.body) || Object.keys(req.body).length === 0) {
+        return next(new RequisicaoIncorreta('Informe ao menos um campo para atualizar a diária'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    const cleaned = {};
+
+    if (raw.work_date !== undefined) {
+        const cleanDate = sanitizeText(String(raw.work_date || ''));
+        if (!isValidCalendarDateString(cleanDate)) {
+            return next(new RequisicaoIncorreta('Data do dia trabalhado inválida: use o formato YYYY-MM-DD'));
+        }
+        cleaned.work_date = cleanDate;
+    }
+    if (raw.daily_rate !== undefined) {
+        const parsedRate = parseNonNegativeMoneyField(raw.daily_rate, 'Valor da diária');
+        if (parsedRate.error) return next(new RequisicaoIncorreta(parsedRate.error));
+        cleaned.daily_rate = parsedRate.value;
+    }
+    if (raw.bonus_amount !== undefined) {
+        const parsedBonus = parseNonNegativeMoneyField(raw.bonus_amount, 'Valor do bônus');
+        if (parsedBonus.error) return next(new RequisicaoIncorreta(parsedBonus.error));
+        cleaned.bonus_amount = parsedBonus.value;
+    }
+    if (raw.notes !== undefined) {
+        if (raw.notes === null || raw.notes === '') {
+            cleaned.notes = null;
+        } else if (typeof raw.notes !== 'string') {
+            return next(new RequisicaoIncorreta('Observação inválida'));
+        } else {
+            const cleanNotes = sanitizeText(raw.notes);
+            if (cleanNotes.length > 255) {
+                return next(new RequisicaoIncorreta('Observação inválida: máximo de 255 caracteres'));
+            }
+            cleaned.notes = cleanNotes || null;
+        }
+    }
+
+    if (Object.keys(cleaned).length === 0) {
+        return next(new RequisicaoIncorreta('Informe ao menos um campo válido para atualizar a diária'));
+    }
+    req.body = cleaned;
+    return next();
+}
+
+function validateCreateCollaboratorPaymentInput(req, res, next) {
+    if (!isPlainObject(req.body)) {
+        return next(new RequisicaoIncorreta('Dados inválidos para registrar pagamento'));
+    }
+    const raw = stripDangerousKeys(req.body);
+    const cleaned = {};
+
+    const parsedAmount = parseNonNegativeMoneyField(raw.amount, 'Valor do pagamento', { max: 500000 });
+    if (parsedAmount.error || parsedAmount.value <= 0) {
+        return next(new RequisicaoIncorreta('Valor do pagamento inválido: informe um valor maior que zero'));
+    }
+    cleaned.amount = parsedAmount.value;
+
+    if (raw.payment_date !== undefined && raw.payment_date !== null && String(raw.payment_date).trim() !== '') {
+        const cleanDate = sanitizeText(String(raw.payment_date));
+        if (!isValidCalendarDateString(cleanDate)) {
+            return next(new RequisicaoIncorreta('Data do pagamento inválida: use o formato YYYY-MM-DD'));
+        }
+        cleaned.payment_date = cleanDate;
+    }
+
+    if (raw.payment_method !== undefined && raw.payment_method !== null && String(raw.payment_method).trim() !== '') {
+        const cleanMethod = sanitizeText(String(raw.payment_method));
+        const matched = ALLOWED_COLLABORATOR_PAYMENT_METHODS.find(
+            (m) => m.toLowerCase() === cleanMethod.toLowerCase()
+        );
+        if (!matched) {
+            return next(
+                new RequisicaoIncorreta(
+                    `Forma de pagamento inválida. Opções: ${ALLOWED_COLLABORATOR_PAYMENT_METHODS.join(', ')}`
+                )
+            );
+        }
+        cleaned.payment_method = matched;
+    } else {
+        cleaned.payment_method = 'Dinheiro';
+    }
+
+    if (raw.notes !== undefined && raw.notes !== null && raw.notes !== '') {
+        if (typeof raw.notes !== 'string') {
+            return next(new RequisicaoIncorreta('Observação inválida'));
+        }
+        const cleanNotes = sanitizeText(raw.notes);
+        if (cleanNotes.length > 255) {
+            return next(new RequisicaoIncorreta('Observação inválida: máximo de 255 caracteres'));
+        }
+        cleaned.notes = cleanNotes || null;
+    } else {
+        cleaned.notes = null;
+    }
+
+    req.body = cleaned;
+    return next();
+}
+
 module.exports = {
     ALLOWED_PAYMENT_METHODS,
     ALLOWED_CASH_MOVEMENT_METHODS,
@@ -5051,4 +5321,8 @@ module.exports = {
     validateUpdateCourierInput,
     validateToggleCourierInput,
     validateSetDefaultCourierInput,
+    validatePositiveIntParam,
+    validateCreateWorkLogInput,
+    validateUpdateWorkLogInput,
+    validateCreateCollaboratorPaymentInput,
 };

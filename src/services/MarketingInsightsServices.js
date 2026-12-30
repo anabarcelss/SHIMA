@@ -104,10 +104,23 @@ class MarketingInsightsServices {
         this.limits = { ...DEFAULT_LIMITS, ...(options.limits || {}) };
     }
 
-    // Carrega tabela de taxas/regionais sem derrubar execuções offline onde o model não está conectado
+    // Carrega tabela de taxas/regionais sem derrubar execuções offline nem abrir pool MySQL quando Order.findAll estiver mockado
     async loadDeliveryFees() {
         const DeliveryFeeModel = this.models && this.models.Delivery_fee;
         if (!DeliveryFeeModel || typeof DeliveryFeeModel.findAll !== 'function') {
+            return [];
+        }
+        const seqBaseFindAll =
+            this.models && this.models.Sequelize && this.models.Sequelize.Model
+                ? this.models.Sequelize.Model.findAll
+                : null;
+        if (
+            seqBaseFindAll &&
+            this.models.Order &&
+            typeof this.models.Order.findAll === 'function' &&
+            this.models.Order.findAll !== seqBaseFindAll &&
+            DeliveryFeeModel.findAll === seqBaseFindAll
+        ) {
             return [];
         }
         try {

@@ -13,6 +13,18 @@ module.exports = (sequelize, DataTypes) => {
           as: 'orders',
         });
       }
+      if (models.Courier_work_log) {
+        Courier.hasMany(models.Courier_work_log, {
+          foreignKey: 'courier_id',
+          as: 'workLogs',
+        });
+      }
+      if (models.Courier_payment) {
+        Courier.hasMany(models.Courier_payment, {
+          foreignKey: 'courier_id',
+          as: 'payments',
+        });
+      }
     }
   }
 
@@ -21,6 +33,20 @@ module.exports = (sequelize, DataTypes) => {
       name: {
         type: DataTypes.STRING(100),
         allowNull: false,
+      },
+      role_title: {
+        type: DataTypes.STRING(60),
+        allowNull: false,
+        defaultValue: 'Motoboy',
+      },
+      daily_rate: {
+        type: DataTypes.DECIMAL(10, 2),
+        allowNull: false,
+        defaultValue: 0,
+        get() {
+          const raw = this.getDataValue('daily_rate');
+          return raw === null || raw === undefined ? 0 : Number(raw);
+        },
       },
       phone: {
         type: DataTypes.STRING(20),

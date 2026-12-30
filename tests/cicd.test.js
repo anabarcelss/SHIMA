@@ -605,4 +605,16 @@ describe('Esteira CI/CD — Backend SHIMA (tests/cicd.test.js)', () => {
             'Workflow deve exigir marcador final de conclusão para evitar falso positivo por EOF em stdin'
         );
     });
+
+    it('CICD-13: workflow SSH força IPv4 (-4) para hostnames/IPv4 (evitando timeout IPv6 em runners GitHub), aplica retry 3x e diagnóstico claro em erro 255', () => {
+        const yml = fs.readFileSync(workflowPath, 'utf8');
+        assert.ok(yml.includes('SSH_ADDR_FAMILY'), 'Workflow deve calcular flag de família IP (IPv4 vs IPv6 literal)');
+        assert.match(yml, /SSH_ADDR_FAMILY="-4"/, 'Workflow deve forçar -4 quando VPS_HOST não for IPv6 literal');
+        assert.ok(yml.includes('SSH_MAX_ATTEMPTS=3'), 'Workflow deve tentar 3 vezes em falha transitória 255');
+        assert.ok(yml.includes('ConnectTimeout=30'), 'ConnectTimeout deve ser 30s');
+        assert.ok(yml.includes('ServerAliveInterval=15'), 'ServerAliveInterval deve ser 15s');
+        assert.ok(yml.includes('ServerAliveCountMax=4'), 'ServerAliveCountMax deve ser 4');
+        assert.ok(yml.includes('StrictHostKeyChecking=yes'), 'StrictHostKeyChecking=yes deve permanecer ativo');
+        assert.match(yml, /ufw|fail2ban|firewall/i, 'Workflow deve exibir diagnóstico útil em timeout SSH 255');
+    });
 });

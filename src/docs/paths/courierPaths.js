@@ -4,9 +4,9 @@ const courierPaths = {
     '/couriers/': {
         get: {
             tags: ['Motoboys'],
-            summary: 'Listar motoboys cadastrados (Admin)',
+            summary: 'Listar colaboradores e folha de ganhos/a pagar (Admin)',
             description:
-                'Retorna todos os motoboys com totais históricos de entregas, taxas e valor recebido do SHIMA. Aceita `?active_only=true`.',
+                'Retorna colaboradores cadastrados com cargo (`role_title`), valor da diária (`daily_rate`), resumo do período (`period_summary`: dias trabalhados, diárias, taxas de entrega, bônus, total ganho) e livro-razão `payable_summary` (total ganho, já pago e pendente a pagar). Suporta `?active_only=true`, `?delivery_only=true`, `?role_title=...`, `?period=...` e `?start_date=&end_date=`.',
             security: [{ bearerAuth: [] }],
             parameters: [
                 {
@@ -14,7 +14,40 @@ const courierPaths = {
                     in: 'query',
                     required: false,
                     schema: { type: 'boolean' },
-                    description: 'Quando `true`, lista apenas motoboys ativos.',
+                    description: 'Quando `true`, lista apenas colaboradores ativos.',
+                },
+                {
+                    name: 'delivery_only',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'boolean' },
+                    description: 'Quando `true`, filtra apenas cargos de entrega (Motoboy/Entregador) para uso no PDV.',
+                },
+                {
+                    name: 'role_title',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string' },
+                    description: 'Filtra colaboradores pelo cargo exato.',
+                },
+                {
+                    name: 'period',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', enum: ['today', '7d', '30d', 'this_month', 'last_month', 'all', 'custom'] },
+                    description: 'Período de apuração de `period_summary`.',
+                },
+                {
+                    name: 'start_date',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', format: 'date' },
+                },
+                {
+                    name: 'end_date',
+                    in: 'query',
+                    required: false,
+                    schema: { type: 'string', format: 'date' },
                 },
             ],
             responses: {
@@ -51,6 +84,8 @@ const courierPaths = {
                             required: ['name'],
                             properties: {
                                 name: { type: 'string' },
+                                role_title: { type: 'string', default: 'Motoboy' },
+                                daily_rate: { type: 'number', default: 0 },
                                 phone: { type: 'string', nullable: true },
                                 notes: { type: 'string', nullable: true },
                                 is_active: { type: 'boolean' },
@@ -116,6 +151,8 @@ const courierPaths = {
                             type: 'object',
                             properties: {
                                 name: { type: 'string' },
+                                role_title: { type: 'string', default: 'Motoboy' },
+                                daily_rate: { type: 'number', default: 0 },
                                 phone: { type: 'string', nullable: true },
                                 notes: { type: 'string', nullable: true },
                                 is_active: { type: 'boolean' },
@@ -242,6 +279,137 @@ const courierPaths = {
                 404: { $ref: '#/components/responses/NotFound' },
                 429: { $ref: '#/components/responses/TooManyRequests' },
                 500: { $ref: '#/components/responses/InternalServerError' },
+            },
+        },
+    },
+    '/couriers/{id}/work-logs': {
+        get: {
+            tags: ['Motoboys'],
+            summary: 'Listar diárias e bônus de um colaborador (Admin)',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: { description: 'Lista de dias trabalhados e bônus do colaborador.' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+            },
+        },
+        post: {
+            tags: ['Motoboys'],
+            summary: 'Registrar dia trabalhado (diária + bônus) do colaborador (Admin)',
+            description: 'Registra presença e snapshot da diária + bônus opcional em uma data (`409` se já houver registro na mesma data).',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            properties: {
+                                work_date: { type: 'string', format: 'date' },
+                                daily_rate: { type: 'number' },
+                                bonus_amount: { type: 'number' },
+                                notes: { type: 'string', nullable: true },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                201: { description: 'Diária registrada com sucesso.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                401: { $ref: '#/components/responses/Unauthorized' },
+                403: { $ref: '#/components/responses/Forbidden' },
+                404: { $ref: '#/components/responses/NotFound' },
+                409: { description: 'Já existe presença registrada nessa data.' },
+            },
+        },
+    },
+    '/couriers/{id}/work-logs/{logId}': {
+        put: {
+            tags: ['Motoboys'],
+            summary: 'Atualizar diária/bônus de um colaborador (Admin)',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                { $ref: '#/components/parameters/IdParam' },
+                { name: 'logId', in: 'path', required: true, schema: { type: 'integer' } },
+            ],
+            responses: {
+                200: { description: 'Diária atualizada.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                404: { $ref: '#/components/responses/NotFound' },
+                409: { description: 'Conflito de data duplicada.' },
+            },
+        },
+        delete: {
+            tags: ['Motoboys'],
+            summary: 'Remover lançamento de diária (Admin)',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                { $ref: '#/components/parameters/IdParam' },
+                { name: 'logId', in: 'path', required: true, schema: { type: 'integer' } },
+            ],
+            responses: {
+                200: { description: 'Diária removida.' },
+                404: { $ref: '#/components/responses/NotFound' },
+            },
+        },
+    },
+    '/couriers/{id}/payments': {
+        get: {
+            tags: ['Motoboys'],
+            summary: 'Listar pagamentos (abatimentos de A Pagar) de um colaborador (Admin)',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            responses: {
+                200: { description: 'Lista de pagamentos efetuados ao colaborador.' },
+                404: { $ref: '#/components/responses/NotFound' },
+            },
+        },
+        post: {
+            tags: ['Motoboys'],
+            summary: 'Registrar pagamento / acerto ao colaborador (Admin)',
+            description: 'Registra pagamento parcial ou total que abate automaticamente do saldo pendente (A Pagar) do colaborador.',
+            security: [{ bearerAuth: [] }],
+            parameters: [{ $ref: '#/components/parameters/IdParam' }],
+            requestBody: {
+                required: true,
+                content: {
+                    'application/json': {
+                        schema: {
+                            type: 'object',
+                            required: ['amount'],
+                            properties: {
+                                payment_date: { type: 'string', format: 'date' },
+                                amount: { type: 'number' },
+                                payment_method: { type: 'string', default: 'Dinheiro' },
+                                notes: { type: 'string', nullable: true },
+                            },
+                        },
+                    },
+                },
+            },
+            responses: {
+                201: { description: 'Pagamento registrado com sucesso.' },
+                400: { $ref: '#/components/responses/BadRequest' },
+                404: { $ref: '#/components/responses/NotFound' },
+            },
+        },
+    },
+    '/couriers/{id}/payments/{paymentId}': {
+        delete: {
+            tags: ['Motoboys'],
+            summary: 'Estornar/remover pagamento de um colaborador (Admin)',
+            security: [{ bearerAuth: [] }],
+            parameters: [
+                { $ref: '#/components/parameters/IdParam' },
+                { name: 'paymentId', in: 'path', required: true, schema: { type: 'integer' } },
+            ],
+            responses: {
+                200: { description: 'Pagamento removido e saldo pendente recalculado.' },
+                404: { $ref: '#/components/responses/NotFound' },
             },
         },
     },

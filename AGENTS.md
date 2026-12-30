@@ -57,6 +57,7 @@ API REST para um restaurante de sushi ("Shimã Sushi"), com CRUD de **clientes**
 | Rodar apenas testes da esteira CI/CD (sem MySQL) | `npm run test:cicd` |
 | Rodar apenas testes de SSE em tempo real no PDV (sem MySQL) | `npm run test:sse` |
 | Rodar apenas testes de Inteligência de Marketing & CRM (sem MySQL) | `npm run test:marketing` |
+| Rodar apenas testes de Colaboradores, Diárias e Tabela A Pagar (sem MySQL) | `npm run test:collaborators` |
 | Enviar pedido aleatório via CLI (WhatsApp) | `npm run test:random -- <numero>` |
 | Liberar pedido como Admin via CLI (WhatsApp) | `npm run test:dispatch -- <numero> [order_id]` |
 | Iniciar bot do WhatsApp | `node src/cfg/whatsappWeb.js` |
@@ -96,20 +97,21 @@ tests/
   runTests.js             # Orquestrador da bateria executado por `npm run test`
   api.test.js             # Bateria dos endpoints HTTP da API
   whatsappBot.test.js     # Bateria funcional do bot de WhatsApp
-  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-099)
+  regression.test.js      # Suíte de não-regressão do estado atual e bugs corrigidos (REG-001..REG-100)
   inputValidation.test.js # Suíte de sanitização e validação de input
   securityHardening.test.js # Suíte de hardening de segurança, rate limit por IP/login, taxas de entrega, ViaCEP, Promoções, Desconto, OTP, storeStatus, Encomendas PDV e SSE offline sem dependência de MySQL
   cicd.test.js            # Suíte da esteira CI/CD (scripts/deploy-backend-vps.sh, workflow e CICD.md) sem dependência de MySQL
   printerIntegration.test.js # Suíte offline de impressão térmica ESC/POS, bairro na comanda da cozinha, encomendas agendadas, adições na comanda, desconto, pagamento não confirmado e anti-duplicação (PRINT-01..11, REG-065, REG-073)
   pdvSse.test.js          # Suíte offline de SSE em tempo real no PDV (SSE-01, REG-088, REG-091 e REG-092: autenticação cookie/Bearer, CORS/Helmet cross-origin, anti-PII, menu.updated, store.status automático, heartbeat, limites 10/30, rate limit skip e Caddyfile)
-  marketingInsights.test.js # Suíte offline SOLID/DI de Inteligência de Marketing e CRM do Dashboard (MKT-01..05: bairros/regionais, peças Monte seu Combo, personalizações/adicionais, horários/dias de pico e CRM anti-PII)
+  marketingInsights.test.js # Suíte offline SOLID/DI de Inteligência de Marketing e CRM do Dashboard (MKT-01..06: bairros/regionais, peças Monte seu Combo, personalizações/adicionais, horários/dias de pico, CRM anti-PII e proteção anti-pool offline)
+  collaborators.test.js   # Suíte offline SOLID/DI de Colaboradores, Diárias, Bônus, Taxas e Tabela A Pagar (COLAB-01..04)
   sendRandomOrder.js      # CLI executável (dev local) para sortear e enviar pedido real do DB no WhatsApp
   dispatchLastOrder.js    # CLI executável para liberar entrega como admin e notificar no WhatsApp
 src/
   routes/                 # index.js agrega customer/order/printer/menuItem/menuImage/unit/address/deliveryFee/storeSetting/cashRegister/errorReport routes e monta Swagger
   docs/                   # Especificação OpenAPI 3.0.3 (swaggerSpec.js, schemas.js, paths/) e mountSwagger.js (103 rotas)
   controller/             # Controller.js (base genérica) + subclasses por entidade (inclui CashRegisterController)
-  services/               # Services.js (base genérica com whitelist de campos) + subclasses (inclui OrderWhatsAppServices, CashRegisterServices, OrderDispatchLockServices, MarketingInsightsServices com DI)
+  services/               # Services.js (base genérica com whitelist de campos) + subclasses (inclui OrderWhatsAppServices, CashRegisterServices, OrderDispatchLockServices, MarketingInsightsServices e CollaboratorWorkLogServices com DI)
   models/                 # Modelos Sequelize; index.js carrega todos automaticamente (inclui Store_setting, Cash_register, Cash_movement, Order_dispatch_lock)
   migrations/             # Migrations do sequelize-cli (ordem por timestamp)
   seeders/                # Dados demo (customers, menu_items com 46 itens em 8 categorias, units, orders)

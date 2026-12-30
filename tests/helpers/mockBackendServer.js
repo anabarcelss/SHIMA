@@ -3039,6 +3039,16 @@ async function createMockBackendServer(initialOptions = {}) {
                 const dateParam = parsedDashUrl.searchParams.get('date') || null
                 let startParam = parsedDashUrl.searchParams.get('start_date') || null
                 let endParam = parsedDashUrl.searchParams.get('end_date') || null
+                const rawChurnParam = parsedDashUrl.searchParams.get('churn_days')
+                let churnDays = 25
+                if (rawChurnParam !== null && String(rawChurnParam).trim() !== '') {
+                    const parsedChurn = Number(String(rawChurnParam).trim())
+                    if (!/^\d+$/.test(String(rawChurnParam).trim()) || parsedChurn < 7 || parsedChurn > 180) {
+                        sendJson(res, 400, { msg: 'Parâmetro churn_days inválido: informe um inteiro entre 7 e 180', status: 400 })
+                        return
+                    }
+                    churnDays = parsedChurn
+                }
                 const todayStr = toBrtDateStr(new Date())
 
                 if (startParam && endParam && startParam > endParam) {
@@ -3442,6 +3452,25 @@ async function createMockBackendServer(initialOptions = {}) {
                         period_deliveries_count: periodSum.confirmed_delivery_orders,
                         by_courier: Array.from(courierMapDash.values()),
                     },
+                    marketing_insights: state.marketingInsightsOverride
+                        ? (typeof state.marketingInsightsOverride === 'function'
+                            ? state.marketingInsightsOverride({ period: effectivePeriod, churnDays })
+                            : state.marketingInsightsOverride)
+                        : {
+                            neighborhoods: [],
+                            popular_units: [],
+                            popular_customizations: [],
+                            peak_hours: [],
+                            peak_hour: null,
+                            weekdays: [],
+                            peak_weekday: null,
+                            customer_crm: {
+                                churn_days_threshold: churnDays,
+                                vip_customers: [],
+                                churn_risk_customers: [],
+                                silent_accounts: { total_count: 0, customers: [] },
+                            },
+                        },
                 })
                 return
             }

@@ -215,6 +215,77 @@
                     </div>
                 </div>
 
+                <div id="secaoMarketingDashboard" class="dashboard__painel__lista dashboard__painel__bloco dashboard__mkt__painel">
+                    <div class="dashboard__painel__cabecalho">
+                        <div>
+                            <h4 class="admin__subsecao">Inteligência de Marketing e CRM</h4>
+                            <p class="dashboard__painel__subtitulo">Bairros mais rentáveis, peças do Monte seu Combo, horários de pico e ações diretas com clientes.</p>
+                        </div>
+                    </div>
+
+                    <div class="dashboard__mkt__tabs" role="tablist" aria-label="Visões de inteligência de marketing">
+                        <button type="button" id="tabMktBairros" class="dashboard__mkt__tab ativo" role="tab" aria-selected="true" aria-controls="painelMktBairros" data-mkt-aba="bairros">Bairros e Regionais</button>
+                        <button type="button" id="tabMktOcultos" class="dashboard__mkt__tab" role="tab" aria-selected="false" aria-controls="painelMktOcultos" data-mkt-aba="ocultos">Monte seu Combo e Personalizações</button>
+                        <button type="button" id="tabMktHorarios" class="dashboard__mkt__tab" role="tab" aria-selected="false" aria-controls="painelMktHorarios" data-mkt-aba="horarios">Horários e Dias de Pico</button>
+                        <button type="button" id="tabMktCrm" class="dashboard__mkt__tab" role="tab" aria-selected="false" aria-controls="painelMktCrm" data-mkt-aba="crm">CRM de Clientes</button>
+                    </div>
+
+                    <div id="painelMktBairros" class="dashboard__mkt__painel-aba" role="tabpanel" aria-labelledby="tabMktBairros">
+                        <div id="dashboardMktBairros" class="dashboard__lista"></div>
+                    </div>
+
+                    <div id="painelMktOcultos" class="dashboard__mkt__painel-aba" role="tabpanel" aria-labelledby="tabMktOcultos" hidden>
+                        <div class="dashboard__mkt__grid-duplo">
+                            <div class="dashboard__mkt__subbloco">
+                                <h5 class="dashboard__mkt__subtitulo">Peças do Monte seu Combo</h5>
+                                <div id="dashboardMktUnidades" class="dashboard__lista"></div>
+                            </div>
+                            <div class="dashboard__mkt__subbloco">
+                                <h5 class="dashboard__mkt__subtitulo">Personalizações e Adicionais</h5>
+                                <div id="dashboardMktPersonalizacoes" class="dashboard__lista"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="painelMktHorarios" class="dashboard__mkt__painel-aba" role="tabpanel" aria-labelledby="tabMktHorarios" hidden>
+                        <div id="dashboardMktDestaquesTempo" class="dashboard__mkt__resumo-tempo"></div>
+                        <div class="dashboard__mkt__grid-duplo">
+                            <div class="dashboard__mkt__subbloco">
+                                <h5 class="dashboard__mkt__subtitulo">Pedidos por Faixa Horária (BRT)</h5>
+                                <div id="dashboardMktHoras" class="dashboard__lista"></div>
+                            </div>
+                            <div class="dashboard__mkt__subbloco">
+                                <h5 class="dashboard__mkt__subtitulo">Performance por Dia da Semana</h5>
+                                <div id="dashboardMktDiasSemana" class="dashboard__lista"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="painelMktCrm" class="dashboard__mkt__painel-aba" role="tabpanel" aria-labelledby="tabMktCrm" hidden>
+                        <div class="dashboard__mkt__crm-barra">
+                            <label class="dashboard__campo__select" for="filtroSegmentoCrmDashboard">
+                                <span>Segmento</span>
+                                <select id="filtroSegmentoCrmDashboard" aria-label="Filtrar segmento de clientes no CRM">
+                                    <option value="vips" selected>Clientes VIPs (maior gasto)</option>
+                                    <option value="churn">Risco de Churn (recorrentes inativos)</option>
+                                    <option value="silenciosas">Contas sem login no site</option>
+                                </select>
+                            </label>
+                            <label class="dashboard__campo__select" for="filtroDiasChurnDashboard">
+                                <span>Sem pedir há pelo menos</span>
+                                <select id="filtroDiasChurnDashboard" aria-label="Dias sem pedido para risco de churn">
+                                    <option value="15">15 dias</option>
+                                    <option value="25" selected>25 dias (padrão)</option>
+                                    <option value="45">45 dias</option>
+                                    <option value="60">60 dias</option>
+                                </select>
+                            </label>
+                        </div>
+                        <p id="dashboardMktCrmResumo" class="dashboard__painel__subtitulo"></p>
+                        <div id="dashboardMktCrmLista" class="dashboard__lista"></div>
+                    </div>
+                </div>
+
                 <div id="painelConfigDestaques" class="dashboard__painel__lista dashboard__painel__bloco dashboard__destaques__painel">
                     <div class="dashboard__destaques__topo">
                         <div>

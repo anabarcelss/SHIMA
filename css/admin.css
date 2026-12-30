@@ -3233,3 +3233,133 @@ body.modo-pdv-ativo #aba_pdv {
     gap: 10px;
     min-width: 0;
 }
+
+/* Inteligência de Marketing e CRM (aba Dashboard) */
+#adminConteudo .dashboard__mkt__tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#adminConteudo .dashboard__mkt__tab {
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid rgba(244, 223, 131, 0.28);
+    background-color: #141418;
+    color: rgba(255, 255, 255, 0.88);
+    font-family: Poppins, sans-serif;
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+#adminConteudo .dashboard__mkt__tab:hover {
+    border-color: rgba(244, 223, 131, 0.58);
+    color: var(--branco-destaque);
+}
+
+#adminConteudo .dashboard__mkt__tab.ativo {
+    background-color: rgba(201, 164, 99, 0.18);
+    border-color: var(--dourado-texto);
+    color: var(--dourado-texto);
+    font-weight: 600;
+}
+
+#adminConteudo .dashboard__mkt__tab:focus-visible,
+#adminConteudo .dashboard__crm__whats:focus-visible {
+    outline: 2px solid var(--foco-visivel, #f3e2be);
+    outline-offset: 2px;
+}
+
+#adminConteudo .dashboard__mkt__grid-duplo {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 18px;
+}
+
+#adminConteudo .dashboard__mkt__subbloco {
+    min-width: 0;
+}
+
+#adminConteudo .dashboard__mkt__subtitulo {
+    margin: 0 0 10px;
+    font-family: Montserrat, sans-serif;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--dourado-texto);
+}
+
+#adminConteudo .dashboard__mkt__resumo-tempo {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+#adminConteudo .dashboard__mkt__crm-barra {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+#adminConteudo .dashboard__crm__linha {
+    align-items: center;
+    gap: 12px;
+}
+
+#adminConteudo .dashboard__crm__info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1 1 260px;
+}
+
+#adminConteudo .dashboard__crm__meta {
+    margin: 0;
+    font-size: 0.79rem;
+    color: rgba(255, 255, 255, 0.8);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+#adminConteudo .dashboard__crm__whats {
+    white-space: nowrap;
+    text-decoration: none;
+    font-size: 0.8rem;
+    padding: 7px 12px;
+}
+
+@media (max-width: 600px) {
+    #adminConteudo .dashboard__mkt__tabs {
+        gap: 6px;
+    }
+
+    #adminConteudo .dashboard__mkt__tab {
+        flex: 1 1 auto;
+        text-align: center;
+        padding: 8px 10px;
+        font-size: 0.78rem;
+    }
+
+    #adminConteudo .dashboard__mkt__grid-duplo {
+        grid-template-columns: 1fr;
+    }
+
+    #adminConteudo .dashboard__crm__whats {
+        width: 100%;
+        text-align: center;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #adminConteudo .dashboard__mkt__tab {
+        transition: none;
+    }
+}

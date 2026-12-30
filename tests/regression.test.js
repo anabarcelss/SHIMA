@@ -5886,4 +5886,211 @@ describe('Suíte de Não-Regressão — Frontend SHIMA', () => {
             mockServer.state.units = prevUnits
         }
     })
+
+    it('REG-091: Dashboard Admin renderiza Inteligência de Marketing e CRM (4 sub-abas, seletor churn_days, link seguro wa.me, estado vazio acionável e proteção anti-XSS)', async () => {
+        const cpfAdmin = gerarCpfValido(911)
+        const adminId = mockServer.state.nextId++
+        mockServer.state.users.push({
+            id: adminId,
+            name: 'Admin REG091',
+            password: 'SenhaAdmin123!',
+            cpf: cpfAdmin,
+            phone: '27999910091',
+            address: 'Vitória, ES',
+            role: 'admin',
+        })
+        const tokenAdmin = mockServer.signJwt({ id: adminId, cpf: cpfAdmin, role: 'admin' })
+        const prevOverride = mockServer.state.marketingInsightsOverride
+        const prevRequests = mockServer.state.requests.slice()
+        const xssBairro = 'Camburi <img src=x onerror="window.pwn91=1">'
+        const xssCliente = 'Carlos <script>window.pwn91=2</script>'
+
+        // Subteste A: Payload completo com tentativa de XSS + teste de alternância das 4 sub-abas, churn_days e wa.me seguro
+        mockServer.state.requests.length = 0
+        mockServer.state.marketingInsightsOverride = ({ churnDays }) => ({
+            neighborhoods: [
+                {
+                    city: 'Vitória',
+                    neighborhood: xssBairro,
+                    region: 'VIII - Jardim Camburi',
+                    orders_count: 5,
+                    revenue: 620.0,
+                    average_ticket: 124.0,
+                    average_delivery_fee: 14.0,
+                    share_percent: 62.5,
+                },
+            ],
+            popular_units: [
+                {
+                    unit_id: 35,
+                    name: 'Joy Camarão',
+                    category: 'Joy',
+                    order_count: 4,
+                    total_quantity: 12,
+                    revenue: 54.0,
+                    share_percent: 60.0,
+                },
+            ],
+            popular_customizations: [
+                {
+                    type: 'big_hot_jelly',
+                    type_label: 'Geleia Big Hot',
+                    name: 'Geleia de morango',
+                    order_count: 3,
+                    total_quantity: 3,
+                    revenue: 0,
+                },
+            ],
+            peak_hours: [
+                { hour: 20, label: '20h–20h59', orders_count: 6, revenue: 720.0, average_ticket: 120.0, share_percent: 75.0 },
+            ],
+            peak_hour: { hour: 20, label: '20h–20h59', orders_count: 6, revenue: 720.0, average_ticket: 120.0, share_percent: 75.0 },
+            weekdays: [
+                { day_of_week: 5, label: 'Sexta-feira', orders_count: 6, revenue: 720.0, average_ticket: 120.0, share_percent: 75.0 },
+            ],
+            peak_weekday: { day_of_week: 5, label: 'Sexta-feira', orders_count: 6, revenue: 720.0, average_ticket: 120.0, share_percent: 75.0 },
+            customer_crm: {
+                churn_days_threshold: churnDays,
+                vip_customers: [
+                    {
+                        customer_id: 501,
+                        name: xssCliente,
+                        phone: '27999001122',
+                        has_site_account: true,
+                        orders_count: 4,
+                        total_spent: 480.0,
+                        average_ticket: 120.0,
+                        days_since_last_order: 2,
+                        favorite_item: 'Combo Shima Hot (30 peças)',
+                    },
+                    {
+                        customer_id: 502,
+                        name: 'Cliente Mesa Sem Telefone',
+                        phone: null,
+                        has_site_account: false,
+                        orders_count: 2,
+                        total_spent: 150.0,
+                        average_ticket: 75.0,
+                        days_since_last_order: 1,
+                        favorite_item: 'Big Hot',
+                    },
+                ],
+                churn_risk_customers: [
+                    {
+                        customer_id: 503,
+                        name: 'Ana Recorrente Inativa',
+                        phone: '27998887766',
+                        has_site_account: true,
+                        orders_count: 3,
+                        total_spent: 330.0,
+                        average_ticket: 110.0,
+                        days_since_last_order: 34,
+                        favorite_item: 'Combo Shima Salmão (50 peças)',
+                    },
+                ],
+                silent_accounts: {
+                    total_count: 1,
+                    customers: [
+                        {
+                            customer_id: 504,
+                            name: 'Lucas Balcão PDV',
+                            phone: '27997776655',
+                            has_site_account: false,
+                            orders_count: 2,
+                            total_spent: 140.0,
+                            average_ticket: 70.0,
+                            days_since_last_order: 4,
+                            favorite_item: 'Combo Shima Crunch (40 peças)',
+                        },
+                    ],
+                },
+            },
+        })
+
+        try {
+            const adminPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG091' }) },
+            })
+
+            await adminPage.waitFor(
+                () => adminPage.document.querySelector('#dashboardMktBairros')?.textContent.includes('VIII - Jardim Camburi'),
+                { timeoutMs: 2500 }
+            )
+
+            // 1) Sub-aba Bairros ativa por padrão, demais ocultas e anti-XSS garantido
+            assert.equal(adminPage.document.querySelector('#painelMktBairros').hidden, false)
+            assert.equal(adminPage.document.querySelector('#painelMktOcultos').hidden, true)
+            assert.equal(adminPage.document.querySelector('#painelMktHorarios').hidden, true)
+            assert.equal(adminPage.document.querySelector('#painelMktCrm').hidden, true)
+            assert.equal(adminPage.document.querySelector('#dashboardMktBairros')._innerHTMLWrites, 0)
+            assert.ok(adminPage.document.querySelector('#dashboardMktBairros').textContent.includes(xssBairro))
+            assert.equal(adminPage.context.window.pwn91, undefined)
+
+            // 2) Alternar para Monte seu Combo e Personalizações
+            await adminPage.document.querySelector('#tabMktOcultos').click()
+            assert.equal(adminPage.document.querySelector('#painelMktBairros').hidden, true)
+            assert.equal(adminPage.document.querySelector('#painelMktOcultos').hidden, false)
+            assert.ok(adminPage.document.querySelector('#dashboardMktUnidades').textContent.includes('Joy Camarão'))
+            assert.ok(adminPage.document.querySelector('#dashboardMktPersonalizacoes').textContent.includes('Geleia de morango'))
+
+            // 3) Alternar para Horários e Dias de Pico
+            await adminPage.document.querySelector('#tabMktHorarios').click()
+            assert.equal(adminPage.document.querySelector('#painelMktHorarios').hidden, false)
+            assert.ok(adminPage.document.querySelector('#dashboardMktHoras').textContent.includes('20h–20h59'))
+            assert.ok(adminPage.document.querySelector('#dashboardMktDiasSemana').textContent.includes('Sexta-feira'))
+
+            // 4) Alternar para CRM de Clientes, validar link wa.me seguro, ausência de link sem telefone e filtro churn_days
+            await adminPage.document.querySelector('#tabMktCrm').click()
+            assert.equal(adminPage.document.querySelector('#painelMktCrm').hidden, false)
+            const crmLista = adminPage.document.querySelector('#dashboardMktCrmLista')
+            assert.equal(crmLista._innerHTMLWrites, 0)
+            assert.ok(crmLista.textContent.includes(xssCliente))
+            assert.equal(adminPage.context.window.pwn91, undefined)
+
+            const linksWhatsVip = crmLista.querySelectorAll('a.dashboard__crm__whats')
+            assert.equal(linksWhatsVip.length, 1, 'Apenas cliente com telefone válido deve renderizar link wa.me')
+            assert.ok(linksWhatsVip[0].getAttribute('href').startsWith('https://wa.me/5527999001122?text='))
+            assert.equal(linksWhatsVip[0].getAttribute('target'), '_blank')
+            assert.equal(linksWhatsVip[0].getAttribute('rel'), 'noopener noreferrer')
+
+            // Trocar segmento para Risco de Churn e Contas Silenciosas
+            const selSeg = adminPage.document.querySelector('#filtroSegmentoCrmDashboard')
+            selSeg.value = 'churn'
+            await selSeg.dispatchEvent({ type: 'change' }, adminPage.document)
+            assert.ok(crmLista.textContent.includes('Ana Recorrente Inativa'))
+            assert.ok(crmLista.textContent.includes('34 dias'))
+
+            selSeg.value = 'silenciosas'
+            await selSeg.dispatchEvent({ type: 'change' }, adminPage.document)
+            assert.ok(crmLista.textContent.includes('Lucas Balcão PDV'))
+
+            // Alterar limiar churn_days deve disparar nova chamada GET /pedidos/dashboard?...&churn_days=45
+            const selChurn = adminPage.document.querySelector('#filtroDiasChurnDashboard')
+            selChurn.value = '45'
+            await selChurn.dispatchEvent({ type: 'change' }, adminPage.document)
+            await adminPage.waitFor(
+                () => mockServer.state.requests.some((r) => r.method === 'GET' && String(r.url).includes('/pedidos/dashboard') && String(r.url).includes('churn_days=45')),
+                { timeoutMs: 2500 }
+            )
+
+            // Subteste B: Estado vazio acionável quando não há dados no período
+            mockServer.state.marketingInsightsOverride = null
+            const emptyPage = loadHtmlPage('html/admin.html', {
+                apiUrl: mockServer.url,
+                initialCookies: { shima_access_token: tokenAdmin },
+                initialStorage: { shima_usuario: JSON.stringify({ id: adminId, name: 'Admin REG091' }) },
+            })
+            await emptyPage.waitFor(
+                () => emptyPage.document.querySelector('#dashboardMktBairros')?.textContent.includes('Nenhuma entrega confirmada'),
+                { timeoutMs: 2500 }
+            )
+            assert.ok(emptyPage.document.querySelector('#dashboardMktBairros').textContent.length > 10)
+        } finally {
+            mockServer.state.marketingInsightsOverride = prevOverride
+            mockServer.state.requests.length = 0
+            mockServer.state.requests.push(...prevRequests)
+        }
+    })
 })

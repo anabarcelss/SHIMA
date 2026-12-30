@@ -194,6 +194,23 @@ const FILTRO_CATEGORIA_POPULARES_DASHBOARD = document.querySelector('#filtroCate
 const DASHBOARD_COMBOS_POPULARES = document.querySelector('#dashboardCombosPopulares')
 const SECAO_RESUMO_DIARIO_DASHBOARD = document.querySelector('#secaoResumoDiarioDashboard')
 const DASHBOARD_TABELA_DIARIA = document.querySelector('#dashboardTabelaDiaria')
+const BOTOES_SUBABAS_MKT = document.querySelectorAll('.dashboard__mkt__tab')
+const PAINEIS_SUBABAS_MKT = {
+    bairros: document.querySelector('#painelMktBairros'),
+    ocultos: document.querySelector('#painelMktOcultos'),
+    horarios: document.querySelector('#painelMktHorarios'),
+    crm: document.querySelector('#painelMktCrm'),
+}
+const DASHBOARD_MKT_BAIRROS = document.querySelector('#dashboardMktBairros')
+const DASHBOARD_MKT_UNIDADES = document.querySelector('#dashboardMktUnidades')
+const DASHBOARD_MKT_PERSONALIZACOES = document.querySelector('#dashboardMktPersonalizacoes')
+const DASHBOARD_MKT_DESTAQUES_TEMPO = document.querySelector('#dashboardMktDestaquesTempo')
+const DASHBOARD_MKT_HORAS = document.querySelector('#dashboardMktHoras')
+const DASHBOARD_MKT_DIAS_SEMANA = document.querySelector('#dashboardMktDiasSemana')
+const FILTRO_SEGMENTO_CRM_DASHBOARD = document.querySelector('#filtroSegmentoCrmDashboard')
+const FILTRO_DIAS_CHURN_DASHBOARD = document.querySelector('#filtroDiasChurnDashboard')
+const DASHBOARD_MKT_CRM_RESUMO = document.querySelector('#dashboardMktCrmResumo')
+const DASHBOARD_MKT_CRM_LISTA = document.querySelector('#dashboardMktCrmLista')
 
 const BADGE_STATUS_DESTAQUES = document.querySelector('#badgeStatusDestaques')
 const BTN_COPIAR_PERIODO_DASHBOARD = document.querySelector('#btnCopiarPeriodoDashboard')
@@ -1510,6 +1527,7 @@ function renderizarDashboard(dados) {
 
     atualizarOpcoesCategoriaPopulares(dados)
     renderizarPopularesDashboard()
+    renderizarMarketingDashboard(dados)
 
     if (SECAO_RESUMO_DIARIO_DASHBOARD && DASHBOARD_TABELA_DIARIA) {
         const diarias = Array.isArray(dados.daily_sales) ? dados.daily_sales : []
@@ -1711,6 +1729,322 @@ async function salvarConfiguracaoDestaques() {
     }
 }
 
+function ativarSubAbaMarketing(chaveAba) {
+    const alvo = PAINEIS_SUBABAS_MKT[chaveAba] ? chaveAba : 'bairros'
+    BOTOES_SUBABAS_MKT.forEach((btn) => {
+        const ativa = btn.getAttribute('data-mkt-aba') === alvo
+        btn.classList.toggle('ativo', ativa)
+        btn.setAttribute('aria-selected', ativa ? 'true' : 'false')
+    })
+    for (const [chave, painel] of Object.entries(PAINEIS_SUBABAS_MKT)) {
+        if (!painel) continue
+        painel.hidden = chave !== alvo
+    }
+}
+
+function montarUrlWhatsAppCrm(cliente, segmento) {
+    if (!cliente || !cliente.phone) return null
+    const digitos = limparDigitos(cliente.phone)
+    if (digitos.length < 10) return null
+    const telefoneComDdi = digitos.startsWith('55') && digitos.length >= 12 ? digitos : `55${digitos}`
+    const primeiroNome = String(cliente.name || 'Cliente').trim().split(/\s+/)[0] || 'Cliente'
+    const pratoFavorito = cliente.favorite_item ? String(cliente.favorite_item).trim() : ''
+
+    let mensagem = ''
+    if (segmento === 'churn') {
+        mensagem = pratoFavorito
+            ? `Olá ${primeiroNome}! Sentimos sua falta aqui no Shima. Que tal matar a vontade do seu ${pratoFavorito} hoje?`
+            : `Olá ${primeiroNome}! Faz um tempinho desde seu último pedido no Shima. Preparamos novidades no cardápio para você!`
+    } else if (segmento === 'silenciosas') {
+        mensagem = `Olá ${primeiroNome}! Obrigado pelos pedidos no Shima. Você já pode ativar sua conta no nosso cardápio online em segundos pelo seu WhatsApp e acompanhar seus pedidos.`
+    } else {
+        mensagem = pratoFavorito
+            ? `Olá ${primeiroNome}! Obrigado por ser cliente fiel do Shima. Quando bater vontade do seu ${pratoFavorito}, estamos à disposição!`
+            : `Olá ${primeiroNome}! Obrigado por ser cliente fiel do Shima. Estamos à disposição para seu próximo pedido!`
+    }
+
+    return `https://wa.me/${telefoneComDdi}?text=${encodeURIComponent(mensagem)}`
+}
+
+function renderizarCrmClientesDashboard() {
+    if (!DASHBOARD_MKT_CRM_LISTA) return
+    DASHBOARD_MKT_CRM_LISTA.replaceChildren()
+
+    const insights = (ultimoDadosDashboard && ultimoDadosDashboard.marketing_insights) || {}
+    const crm = insights.customer_crm || {}
+    const segmento = FILTRO_SEGMENTO_CRM_DASHBOARD ? FILTRO_SEGMENTO_CRM_DASHBOARD.value || 'vips' : 'vips'
+    const diasLimiar = Number(crm.churn_days_threshold || (FILTRO_DIAS_CHURN_DASHBOARD ? FILTRO_DIAS_CHURN_DASHBOARD.value : 25) || 25)
+
+    let lista = []
+    let resumo = ''
+    let msgVazio = ''
+
+    if (segmento === 'churn') {
+        lista = Array.isArray(crm.churn_risk_customers) ? crm.churn_risk_customers : []
+        resumo = `Clientes recorrentes (2 ou mais pedidos confirmados) sem comprar há ${diasLimiar} dias ou mais.`
+        msgVazio = `Nenhum cliente recorrente inativo há ${diasLimiar} dias ou mais. Você pode reduzir o prazo acima para monitorar recompra mais cedo.`
+    } else if (segmento === 'silenciosas') {
+        const blocoSil = crm.silent_accounts || {}
+        lista = Array.isArray(blocoSil.customers) ? blocoSil.customers : []
+        const totalSil = Number(blocoSil.total_count || lista.length || 0)
+        resumo = totalSil > 0
+            ? `${totalSil} cliente(s) com telefone cadastrado pelo balcão/WhatsApp que ainda não ativaram acesso no site.`
+            : 'Clientes com telefone cadastrado no atendimento que ainda não ativaram conta no site.'
+        msgVazio = 'Nenhuma conta sem login no site com telefone pendente de ativação.'
+    } else {
+        lista = Array.isArray(crm.vip_customers) ? crm.vip_customers : []
+        resumo = 'Clientes com maior gasto confirmado em todo o histórico da loja.'
+        msgVazio = 'Ainda não há pedidos confirmados no histórico para montar o ranking de clientes VIPs.'
+    }
+
+    if (DASHBOARD_MKT_CRM_RESUMO) {
+        DASHBOARD_MKT_CRM_RESUMO.textContent = resumo
+    }
+
+    if (lista.length === 0) {
+        DASHBOARD_MKT_CRM_LISTA.appendChild(criarTexto('p', msgVazio, 'admin__vazio'))
+        return
+    }
+
+    lista.forEach((cli, idx) => {
+        const linha = document.createElement('div')
+        linha.className = 'dashboard__linha dashboard__crm__linha'
+
+        const blocoEsq = document.createElement('div')
+        blocoEsq.className = 'dashboard__crm__info'
+
+        const titulo = document.createElement('div')
+        titulo.className = 'dashboard__linha__titulo'
+        titulo.appendChild(criarTexto('span', `${idx + 1}º`, 'dashboard__rank'))
+        titulo.appendChild(criarTexto('strong', String(cli.name || 'Cliente')))
+        if (cli.has_site_account === false) {
+            titulo.appendChild(criarTexto('span', 'Sem login no site', 'dashboard__tag__categoria'))
+        }
+        blocoEsq.appendChild(titulo)
+
+        const detalhes = []
+        detalhes.push(`${Number(cli.orders_count || 0)} pedido(s)`)
+        detalhes.push(`Total: ${formatarMoeda(cli.total_spent || 0)}`)
+        detalhes.push(`Ticket: ${formatarMoeda(cli.average_ticket || 0)}`)
+        if (cli.days_since_last_order !== undefined && cli.days_since_last_order !== null) {
+            detalhes.push(`Último há ${Number(cli.days_since_last_order)} dias`)
+        }
+        if (cli.favorite_item) {
+            detalhes.push(`Favorito: ${String(cli.favorite_item)}`)
+        }
+        blocoEsq.appendChild(criarTexto('p', detalhes.join(' · '), 'dashboard__crm__meta'))
+        linha.appendChild(blocoEsq)
+
+        const urlWhats = montarUrlWhatsAppCrm(cli, segmento)
+        if (urlWhats) {
+            const link = document.createElement('a')
+            link.className = 'container__botao container__botao--secundario dashboard__crm__whats'
+            link.setAttribute('href', urlWhats)
+            link.setAttribute('target', '_blank')
+            link.setAttribute('rel', 'noopener noreferrer')
+            link.textContent = 'Conversar no WhatsApp'
+            linha.appendChild(link)
+        }
+
+        DASHBOARD_MKT_CRM_LISTA.appendChild(linha)
+    })
+}
+
+function renderizarMarketingDashboard(dados) {
+    const insights = (dados && dados.marketing_insights) || {}
+
+    if (DASHBOARD_MKT_BAIRROS) {
+        DASHBOARD_MKT_BAIRROS.replaceChildren()
+        const bairros = Array.isArray(insights.neighborhoods) ? insights.neighborhoods : []
+        if (bairros.length === 0) {
+            DASHBOARD_MKT_BAIRROS.appendChild(
+                criarTexto(
+                    'p',
+                    'Nenhuma entrega confirmada neste período. Selecione um intervalo maior acima (ex.: Últimos 30 dias) para ver o mapa de bairros.',
+                    'admin__vazio'
+                )
+            )
+        } else {
+            bairros.forEach((b, idx) => {
+                const linha = document.createElement('div')
+                linha.className = 'dashboard__linha dashboard__linha--barra'
+                const topo = document.createElement('div')
+                topo.className = 'dashboard__linha__topo'
+
+                const tit = document.createElement('div')
+                tit.className = 'dashboard__linha__titulo'
+                tit.appendChild(criarTexto('span', `${idx + 1}º`, 'dashboard__rank'))
+                tit.appendChild(criarTexto('strong', `${String(b.neighborhood || 'Não informado')} (${String(b.city || 'Não informada')})`))
+                if (b.region) {
+                    tit.appendChild(criarTexto('span', String(b.region), 'dashboard__tag__categoria'))
+                }
+                topo.appendChild(tit)
+
+                const resumo = `${Number(b.orders_count || 0)} entrega(s) (${b.share_percent || 0}%) · ${formatarMoeda(b.revenue || 0)} · Ticket ${formatarMoeda(b.average_ticket || 0)} · Frete médio ${formatarMoeda(b.average_delivery_fee || 0)}`
+                topo.appendChild(criarTexto('span', resumo, 'dashboard__metrica__num'))
+                linha.appendChild(topo)
+                linha.appendChild(criarBarraProporcaoDashboard(b.share_percent || 0))
+                DASHBOARD_MKT_BAIRROS.appendChild(linha)
+            })
+        }
+    }
+
+    if (DASHBOARD_MKT_UNIDADES) {
+        DASHBOARD_MKT_UNIDADES.replaceChildren()
+        const unidades = Array.isArray(insights.popular_units) ? insights.popular_units : []
+        if (unidades.length === 0) {
+            DASHBOARD_MKT_UNIDADES.appendChild(
+                criarTexto('p', 'Nenhuma peça avulsa vendida no período filtrado.', 'admin__vazio')
+            )
+        } else {
+            unidades.forEach((u, idx) => {
+                const linha = document.createElement('div')
+                linha.className = 'dashboard__linha dashboard__linha--barra'
+                const topo = document.createElement('div')
+                topo.className = 'dashboard__linha__topo'
+
+                const tit = document.createElement('div')
+                tit.className = 'dashboard__linha__titulo'
+                tit.appendChild(criarTexto('span', `${idx + 1}º`, 'dashboard__rank'))
+                tit.appendChild(criarTexto('strong', String(u.name || 'Peça')))
+                if (u.category) {
+                    tit.appendChild(criarTexto('span', String(u.category), 'dashboard__tag__categoria'))
+                }
+                topo.appendChild(tit)
+                topo.appendChild(
+                    criarTexto(
+                        'span',
+                        `${Number(u.order_count || 0)} ped. · ${Number(u.total_quantity || 0)} un. (${u.share_percent || 0}%) · ${formatarMoeda(u.revenue || 0)}`,
+                        'dashboard__metrica__num'
+                    )
+                )
+                linha.appendChild(topo)
+                linha.appendChild(criarBarraProporcaoDashboard(u.share_percent || 0))
+                DASHBOARD_MKT_UNIDADES.appendChild(linha)
+            })
+        }
+    }
+
+    if (DASHBOARD_MKT_PERSONALIZACOES) {
+        DASHBOARD_MKT_PERSONALIZACOES.replaceChildren()
+        const pers = Array.isArray(insights.popular_customizations) ? insights.popular_customizations : []
+        if (pers.length === 0) {
+            DASHBOARD_MKT_PERSONALIZACOES.appendChild(
+                criarTexto('p', 'Nenhuma personalização ou adicional registrado no período filtrado.', 'admin__vazio')
+            )
+        } else {
+            pers.forEach((p, idx) => {
+                const linha = document.createElement('div')
+                linha.className = 'dashboard__linha'
+                const topo = document.createElement('div')
+                topo.className = 'dashboard__linha__topo'
+
+                const tit = document.createElement('div')
+                tit.className = 'dashboard__linha__titulo'
+                tit.appendChild(criarTexto('span', `${idx + 1}º`, 'dashboard__rank'))
+                tit.appendChild(criarTexto('strong', String(p.name || 'Personalização')))
+                if (p.type_label) {
+                    tit.appendChild(criarTexto('span', String(p.type_label), 'dashboard__tag__categoria'))
+                }
+                topo.appendChild(tit)
+                const sufixoReceita = Number(p.revenue || 0) > 0 ? ` · ${formatarMoeda(p.revenue)}` : ''
+                topo.appendChild(
+                    criarTexto(
+                        'span',
+                        `${Number(p.order_count || 0)} ped. · ${Number(p.total_quantity || 0)}x${sufixoReceita}`,
+                        'dashboard__metrica__num'
+                    )
+                )
+                linha.appendChild(topo)
+                DASHBOARD_MKT_PERSONALIZACOES.appendChild(linha)
+            })
+        }
+    }
+
+    if (DASHBOARD_MKT_DESTAQUES_TEMPO) {
+        DASHBOARD_MKT_DESTAQUES_TEMPO.replaceChildren()
+        const horaPico = insights.peak_hour || null
+        const diaPico = insights.peak_weekday || null
+        if (horaPico) {
+            DASHBOARD_MKT_DESTAQUES_TEMPO.appendChild(
+                criarTexto(
+                    'span',
+                    `Horário campeão: ${String(horaPico.label)} (${Number(horaPico.orders_count || 0)} ped. · ${formatarMoeda(horaPico.revenue || 0)})`,
+                    'dashboard__badge__dias'
+                )
+            )
+        }
+        if (diaPico) {
+            DASHBOARD_MKT_DESTAQUES_TEMPO.appendChild(
+                criarTexto(
+                    'span',
+                    `Dia campeão: ${String(diaPico.label)} (${Number(diaPico.orders_count || 0)} ped. · ${formatarMoeda(diaPico.revenue || 0)})`,
+                    'dashboard__badge__dias'
+                )
+            )
+        }
+    }
+
+    if (DASHBOARD_MKT_HORAS) {
+        DASHBOARD_MKT_HORAS.replaceChildren()
+        const horas = Array.isArray(insights.peak_hours) ? insights.peak_hours : []
+        if (horas.length === 0) {
+            DASHBOARD_MKT_HORAS.appendChild(
+                criarTexto('p', 'Sem pedidos confirmados para calcular horários de pico neste período.', 'admin__vazio')
+            )
+        } else {
+            for (const h of horas) {
+                const linha = document.createElement('div')
+                linha.className = 'dashboard__linha dashboard__linha--barra'
+                const topo = document.createElement('div')
+                topo.className = 'dashboard__linha__topo'
+                topo.appendChild(criarTexto('strong', String(h.label || `${h.hour}h`)))
+                topo.appendChild(
+                    criarTexto(
+                        'span',
+                        `${Number(h.orders_count || 0)} ped. (${h.share_percent || 0}%) · ${formatarMoeda(h.revenue || 0)}`,
+                        'dashboard__metrica__num'
+                    )
+                )
+                linha.appendChild(topo)
+                linha.appendChild(criarBarraProporcaoDashboard(h.share_percent || 0))
+                DASHBOARD_MKT_HORAS.appendChild(linha)
+            }
+        }
+    }
+
+    if (DASHBOARD_MKT_DIAS_SEMANA) {
+        DASHBOARD_MKT_DIAS_SEMANA.replaceChildren()
+        const dias = Array.isArray(insights.weekdays) ? insights.weekdays : []
+        const temMovimentoSemana = dias.some((d) => Number(d.orders_count || 0) > 0)
+        if (!temMovimentoSemana) {
+            DASHBOARD_MKT_DIAS_SEMANA.appendChild(
+                criarTexto('p', 'Sem pedidos confirmados nos dias da semana deste período.', 'admin__vazio')
+            )
+        } else {
+            for (const d of dias) {
+                const linha = document.createElement('div')
+                linha.className = 'dashboard__linha dashboard__linha--barra'
+                const topo = document.createElement('div')
+                topo.className = 'dashboard__linha__topo'
+                topo.appendChild(criarTexto('strong', String(d.label || '')))
+                topo.appendChild(
+                    criarTexto(
+                        'span',
+                        `${Number(d.orders_count || 0)} ped. · ${formatarMoeda(d.revenue || 0)} · Ticket ${formatarMoeda(d.average_ticket || 0)}`,
+                        'dashboard__metrica__num'
+                    )
+                )
+                linha.appendChild(topo)
+                linha.appendChild(criarBarraProporcaoDashboard(d.share_percent || 0))
+                DASHBOARD_MKT_DIAS_SEMANA.appendChild(linha)
+            }
+        }
+    }
+
+    renderizarCrmClientesDashboard()
+}
+
 async function carregarDashboard() {
     const dataInicio = FILTRO_DATA_INICIO_DASHBOARD ? FILTRO_DATA_INICIO_DASHBOARD.value.trim() : ''
     const dataFim = FILTRO_DATA_FIM_DASHBOARD ? FILTRO_DATA_FIM_DASHBOARD.value.trim() : ''
@@ -1732,6 +2066,11 @@ async function carregarDashboard() {
         return
     } else {
         query = `period=${encodeURIComponent(periodoSelecionado || 'today')}`
+    }
+
+    const churnDaysVal = FILTRO_DIAS_CHURN_DASHBOARD ? FILTRO_DIAS_CHURN_DASHBOARD.value.trim() : ''
+    if (churnDaysVal) {
+        query = `${query}&churn_days=${encodeURIComponent(churnDaysVal)}`
     }
 
     const res = await requisicaoApi(`/pedidos/dashboard?${query}`, {
@@ -3721,6 +4060,19 @@ if (BTN_RECARREGAR_DASHBOARD) {
 }
 if (FILTRO_CATEGORIA_POPULARES_DASHBOARD) {
     FILTRO_CATEGORIA_POPULARES_DASHBOARD.addEventListener('change', renderizarPopularesDashboard)
+}
+BOTOES_SUBABAS_MKT.forEach((btn) => {
+    btn.addEventListener('click', () => {
+        ativarSubAbaMarketing(btn.getAttribute('data-mkt-aba'))
+    })
+})
+if (FILTRO_SEGMENTO_CRM_DASHBOARD) {
+    FILTRO_SEGMENTO_CRM_DASHBOARD.addEventListener('change', renderizarCrmClientesDashboard)
+}
+if (FILTRO_DIAS_CHURN_DASHBOARD) {
+    FILTRO_DIAS_CHURN_DASHBOARD.addEventListener('change', () => {
+        carregarDashboard()
+    })
 }
 
 function dispararPreviaConfigDestaques() {
